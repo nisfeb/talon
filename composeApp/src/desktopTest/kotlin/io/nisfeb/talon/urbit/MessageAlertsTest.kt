@@ -199,8 +199,15 @@ class MessageAlertsTest {
     // it left out. The heads overlap what init-posts brought: read first,
     // they would be "heard" and silence its alerts (2026-11-30).
     @Test
-    fun `the heads read after a catch-up silences none of its alerts`() = runBlocking<Unit> {
+    fun `the heads read after a catch-up silences none of its alerts`() = headsAfterCatchUp(headsReadBefore = false)
+
+    // A device that read heads before reads those busy since: the same.
+    @Test
+    fun `the heads read of what moved since silences none of the alerts either`() = headsAfterCatchUp(headsReadBefore = true)
+
+    private fun headsAfterCatchUp(headsReadBefore: Boolean) = runBlocking<Unit> {
         db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.POSTS_READ, now - 30 * 60_000))
+        if (headsReadBefore) db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.HEADS_READ, now - 30 * 60_000))
         fun head(id: String, author: String, text: String, sent: Long) = post(id, author, text, sent).substringAfter("\":")
         val heads = """{
             "channels":[
@@ -209,7 +216,8 @@ class MessageAlertsTest {
             "dms":[{"whom":"~bus","recency":${now - 120_000},"latest":${head("~bus/170141184602", "~bus", "second", now - 120_000)}}]}"""
         started(prepare = {
             scries["groups-ui/v6/init-posts/10/10"] = changes
-            scries["groups-ui/v4/heads"] = heads
+            val path = if (headsReadBefore) "groups-ui/v4/heads/" else "groups-ui/v4/heads"
+            answerScry = { p -> if (if (headsReadBefore) p.startsWith(path) else p == path) heads else null }
             scries["activity/v4/activity/full"] = activity
         }) { _ ->
             until("the heads") { db.messages().getOne("chat/~bus/quiet", "170141184607") != null }

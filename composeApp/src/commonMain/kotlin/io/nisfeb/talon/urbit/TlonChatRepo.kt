@@ -4140,11 +4140,12 @@ class TlonChatRepo(
             }
         }
         bootstrap(ch, count = INITIAL_PAGE_COUNT, alertsAfterMs = alertsAfter)
+        // Read, before heads: a heads read cut off must not undo it.
+        postsRead(start)
         // After, not beside: what init-posts alerts is what is not stored
         // yet, and a head stored first would silence it. Of what moved
         // since the last read, or of every chat if heads were never read.
         readHeads(ch, alertsAfter.takeIf { db.marks().get(MarkDao.HEADS_READ) != null })
-        postsRead(start)
     }
 
     /** This ship answered no /heads: not asked again this run. */
@@ -4156,19 +4157,20 @@ class TlonChatRepo(
      * the ten chats busy most lately: a first launch showed every other
      * group as empty, one busy for years with "nothing said yet", out of
      * its place in the list (sneagan, 2026-11-30). One post a chat is what
-     * the list needs; opening a chat reads the rest. It alerts nothing.
+     * the list needs; opening a chat reads the rest. It alerts nothing,
+     * and a failure here is only logged: the read before it stands.
      */
     private suspend fun readHeads(ch: UrbitChannel, sinceMs: Long?) {
         if (headsUnserved) return
         val path = "/v4/heads" + sinceMs?.let { "/" + UrbitTime.unixMsToDaText(it) }.orEmpty()
-        val body = io.nisfeb.talon.util.runSuspendCatching { ch.scry("groups-ui", path, BOOTSTRAP_TIMEOUT_SECS) }
-            .getOrElse { t ->
-                if (notServed(t)) headsUnserved = true
-                Log.w(TAG, "heads read failed", t)
-                return
-            }
-        ingestPosts(headsAsPosts(body as? JsonObject ?: return), "heads")
-        db.marks().put(MarkEntity(MarkDao.HEADS_READ, nowMs()))
+        io.nisfeb.talon.util.runSuspendCatching {
+            val body = ch.scry("groups-ui", path, BOOTSTRAP_TIMEOUT_SECS) as? JsonObject ?: return
+            ingestPosts(headsAsPosts(body), "heads")
+            db.marks().put(MarkEntity(MarkDao.HEADS_READ, nowMs()))
+        }.onFailure { t ->
+            if (notServed(t)) headsUnserved = true
+            Log.w(TAG, "heads read failed", t)
+        }
     }
 
     private suspend fun postsRead(startMs: Long) {

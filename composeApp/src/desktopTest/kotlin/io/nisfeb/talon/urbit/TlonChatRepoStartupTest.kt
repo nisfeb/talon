@@ -177,6 +177,34 @@ class TlonChatRepoStartupTest {
         }
     }
 
+    // Stopped while heads were read: the read of init-posts before them
+    // stands, or every launch after reads init-posts again, never
+    // /changes, and catches up alerting nothing.
+    @Test
+    fun `stopped during the heads read, the read before it stands`() = started(prepare = {
+        scries[init] = initPosts
+        scries["groups-ui/v4/heads"] = heads
+        holdScry = { if ("v4/heads" in it) 30_000 else 0 }
+    }) { repo ->
+        until("heads asked") { ship.scried.any { "heads" in it } }
+        repo.stopAndJoinForTest()
+        assertNotNull(db.marks().get(io.nisfeb.talon.data.MarkDao.POSTS_READ), "the read before heads")
+        assertNull(db.marks().get(io.nisfeb.talon.data.MarkDao.HEADS_READ), "heads were not read")
+    }
+
+    // A ship that fails heads (busy, or a shape this cannot read) still
+    // has its read done, and is asked again later.
+    @Test
+    fun `a heads read that fails leaves the rest of the read done`() = started(prepare = {
+        scries[init] = initPosts
+        loseScry = { p -> if ("v4/heads" in p) java.io.IOException("timed out") else null }
+    }) { repo ->
+        connected(repo)
+        until("history") { db.messages().getOne("chat/~bus/general", "170141184507") != null }
+        until("the read marked") { db.marks().get(io.nisfeb.talon.data.MarkDao.POSTS_READ) != null }
+        assertNull(db.marks().get(io.nisfeb.talon.data.MarkDao.HEADS_READ))
+    }
+
     private val init = "groups-ui/v6/init-posts/10/10"
     private fun streams() = ship.requests.count { it.startsWith("GET /~/channel/") }
 
