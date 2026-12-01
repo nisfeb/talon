@@ -18,6 +18,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Android's message alerts, end to end on real time: a repo signed in to a
@@ -193,6 +194,74 @@ class MessageAlertsTest {
             assertEquals(3, decided.size)
             assertEquals(setOf("~bus/170141184602", "170141184605"), alerted.toSet(), "not the one read on the laptop")
         }
+    }
+
+    // A ship without /changes reads init-posts, then /heads for the chats
+    // it left out. The heads overlap what init-posts brought: read first,
+    // they would be "heard" and silence its alerts (2026-11-30).
+    @Test
+    fun `the heads read after a catch-up silences none of its alerts`() = headsAfterCatchUp(headsReadBefore = false)
+
+    // A device that read heads before reads those busy since: the same.
+    @Test
+    fun `the heads read of what moved since silences none of the alerts either`() = headsAfterCatchUp(headsReadBefore = true)
+
+    private fun headsAfterCatchUp(headsReadBefore: Boolean) = runBlocking<Unit> {
+        db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.POSTS_READ, now - 30 * 60_000))
+        if (headsReadBefore) db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.HEADS_READ, now - 30 * 60_000))
+        fun head(id: String, author: String, text: String, sent: Long) = post(id, author, text, sent).substringAfter("\":")
+        val heads = """{
+            "channels":[
+              {"nest":"$nest","recency":${now - 60_000},"latest":${head("170141184606", "~bus", "chatter after it", now - 60_000)}},
+              {"nest":"chat/~bus/quiet","recency":${now - 100_000},"latest":${head("170141184607", "~bus", "a quiet one", now - 100_000)}}],
+            "dms":[{"whom":"~bus","recency":${now - 120_000},"latest":${head("~bus/170141184602", "~bus", "second", now - 120_000)}}]}"""
+        started(prepare = {
+            scries["groups-ui/v6/init-posts/10/10"] = changes
+            val path = if (headsReadBefore) "groups-ui/v4/heads/" else "groups-ui/v4/heads"
+            answerScry = { p -> if (if (headsReadBefore) p.startsWith(path) else p == path) heads else null }
+            scries["activity/v4/activity/full"] = activity
+        }) { _ ->
+            until("the heads") { db.messages().getOne("chat/~bus/quiet", "170141184607") != null }
+            until("the alerts") { decided.size >= 3 }
+            delay(500)
+            assertEquals(setOf("~bus/170141184602", "170141184605"), alerted.toSet(), "decided: $decided")
+            assertEquals(3, decided.size, "a head from before the read alerts nothing: $decided")
+        }
+    }
+
+    // The stream and /heads race for a message said while heads are read:
+    // whichever stores it first makes it "heard" to the other. Heads that
+    // alerted nothing lost its alert when they won (2026-12-01).
+    @Test
+    fun `a message said during the heads read alerts once when heads bring it first`() = headsRace(streamFirst = false)
+
+    @Test
+    fun `a message said during the heads read alerts once when the stream brings it first`() = headsRace(streamFirst = true)
+
+    private fun headsRace(streamFirst: Boolean) = started(prepare = {
+        scries["groups-ui/v6/init-posts/10/10"] = changes
+        scries["activity/v4/activity/full"] = activity
+        val said = post("~bus/170141184610", "~bus", "said meanwhile", now).substringAfter("\":")
+        scries["groups-ui/v4/heads"] = """{"channels":[],"dms":[{"whom":"~bus","recency":$now,"latest":$said}]}"""
+        if (streamFirst) holdScry = { p -> if ("v4/heads" in p) 3_000 else 0 }
+    }) { _ ->
+        val said = "~bus/170141184610"
+        val headsRead = suspend { db.marks().get(io.nisfeb.talon.data.MarkDao.HEADS_READ) != null }
+        until("the stream") { streams >= 1 }
+        if (streamFirst) {
+            ship.emit(dmFact(said, "said meanwhile", now))
+            until("the stream's") { said in decided }
+            assertTrue(!headsRead(), "heads still held")
+            until("the heads") { headsRead() }
+        } else {
+            until("the heads") { headsRead() }
+            ship.emit(dmFact(said, "said meanwhile", now))
+            until("the stream's") { said in decided }
+        }
+        delay(1_000)
+        assertEquals(listOf(said), alerted.toList(), "decided: $decided")
+        // Told once by whichever stored it first, and again, as heard, by the stream after heads.
+        assertEquals(if (streamFirst) 1 else 2, decided.count { it == said }, "decided: $decided")
     }
 
     // A new install, or a database wiped: nothing it reads is news.

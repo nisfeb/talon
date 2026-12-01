@@ -1464,6 +1464,60 @@ class AppShellTest {
         }
     }
 
+    // sneagan, 2026-11-30: "Groups that have been active for years having
+    // no content and saying nothing has been said in here yet when you
+    // first open the app is unintuitive." init-posts has only the ten
+    // chats busy most lately; /heads has the newest of every one.
+    @Test
+    fun `a first launch shows every group's newest message, in recency order`() {
+        val now = System.currentTimeMillis()
+        fun post(id: String, text: String, sent: Long) =
+            """{"seal":{"id":"$id","reacts":{},"replies":{},"meta":{"replyCount":0,"lastReply":null,"lastRepliers":[]}},""" +
+                """"essay":{"content":[{"inline":["$text"]}],"author":"~bus","sent":$sent,"kind":"/chat","blob":null,"meta":null}}"""
+        fun group(flag: String, title: String, nest: String) =
+            """"$flag":{"meta":{"title":"$title"},"channels":{"$nest":{"meta":{"title":"chat"}}}}"""
+        val busy = post("170141184507", "lunch at noon", now - 60 * 60_000L)
+        val quiet = post("170141184400", "see you at the reunion", now - 14 * 24 * 60 * 60_000L)
+        val old = post("170141184300", "anyone still here", now - 365 * 24 * 60 * 60_000L)
+        app(ui = InMemoryUiSettings(initialFolderItemOrder = io.nisfeb.talon.ui.FolderItemOrder.Recent), setup = {
+            scries["groups/v2/groups"] = "{" + listOf(
+                group("~bus/busy", "Busy Place", "chat/~bus/general"),
+                group("~bus/friends", "Old Friends", "chat/~bus/quiet"),
+                group("~bus/aard", "Aardvark Club", "chat/~bus/aard"),
+                group("~bus/empty", "Empty Room", "chat/~bus/empty"),
+            ).joinToString(",") + "}"
+            // Heads come after the first read is done and the bar gone.
+            holdScry = { if ("v4/heads" in it) 3_000 else 0 }
+            scries["groups-ui/v6/init-posts/10/10"] = """{"chat":{},"channels":{"chat/~bus/general":{"170141184507":$busy}}}"""
+            // Opening a chat that holds only its head reads the rest.
+            scries["channels/v4/chat/~bus/quiet/posts/newest/50/post"] =
+                """{"posts":{"170141184399":${post("170141184399", "before the reunion", now - 15 * 24 * 60 * 60_000L)}}}"""
+            scries["groups-ui/v4/heads"] = """{"dms":[{"whom":"~nec","recency":${now - 30 * 24 * 60 * 60_000L},"latest":${post("~nec/170141184200", "an old DM", now - 30 * 24 * 60 * 60_000L).replace("~bus", "~nec")}}],"channels":[
+                {"nest":"chat/~bus/general","recency":${now - 60 * 60_000L},"latest":$busy},
+                {"nest":"chat/~bus/quiet","recency":${now - 14 * 24 * 60 * 60_000L},"latest":$quiet},
+                {"nest":"chat/~bus/aard","recency":${now - 365 * 24 * 60 * 60_000L},"latest":$old}]}"""
+        }) { ship ->
+            home()
+            onNodeWithText("Groups").performClick()
+            waitUntil(timeoutMillis = 20_000) { showing("~bus: lunch at noon") && showing("Old Friends") && ship.scried.any { "v4/heads" in it } }
+            assertTrue(!showing("~bus: see you at the reunion"), "heads still held")
+            assertTrue(!showing("Nothing said yet"), "no group claims silence before the newest of each is read")
+            waitUntil(timeoutMillis = 20_000) { showing("~bus: see you at the reunion") && showing("~bus: anyone still here") }
+            assertTrue(showing("~bus: lunch at noon"))
+            waitUntil(timeoutMillis = 5_000) { showing("Nothing said yet") }
+            assertEquals(1, onAllNodesWithText("Nothing said yet").fetchSemanticsNodes().size, "only the group that never said anything")
+            fun top(title: String) = onAllNodesWithText(title).onFirst().fetchSemanticsNode().boundsInRoot.top
+            // Alphabetical, the order with nothing to go on, puts Aardvark first.
+            assertTrue(top("Busy Place") < top("Old Friends") && top("Old Friends") < top("Aardvark Club"), "newest first")
+            onNodeWithText("Old Friends").performClick()
+            waitUntil(timeoutMillis = 20_000) { showing("before the reunion") && showing("see you at the reunion") }
+            onNodeWithContentDescription("Back").performClick()
+            home()
+            onNodeWithText("DMs").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("an old DM") }
+        }
+    }
+
     // sneagan, 2026-11-06: groups as cards on the app's own list, the
     // only groups view since 2026-11-08; a tap on a one-channel card
     // opens its channel.

@@ -268,3 +268,21 @@ internal fun botAuthorsIn(post: JsonElement): List<PostAuthor> {
     }
     return out
 }
+
+/**
+ * groups-ui's /heads (`channels`: nest, recency, latest; `dms`: whom,
+ * recency, latest or null) in init-posts' shape, each chat a map of its
+ * one post, so it goes in as init-posts does.
+ */
+internal fun headsAsPosts(heads: JsonObject): JsonObject = buildJsonObject {
+    fun part(name: String, list: String, key: String) = put(name, buildJsonObject {
+        (heads[list] as? JsonArray)?.forEach { h ->
+            val head = h as? JsonObject ?: return@forEach
+            val whom = head[key].asStr() ?: return@forEach
+            val latest = head["latest"] as? JsonObject ?: return@forEach
+            put(whom, buildJsonObject { put("latest", latest) })
+        }
+    })
+    part("channels", "channels", "nest")
+    part("chat", "dms", "whom")
+}

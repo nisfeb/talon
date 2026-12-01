@@ -96,6 +96,133 @@ class TlonChatRepoStartupTest {
         assertNull(db.groups().getGroup("~bus/garden"))
     }
 
+    /** One post as a value, not a map entry: a head's `latest`. */
+    private fun postObj(id: String, author: String, text: String, sent: Long) = post(id, author, text, sent).substringAfter("\":")
+
+    /**
+     * groups-ui's /v4/heads as the ship's mark writes it (channel-json v10,
+     * chat-json v7): the general channel init-posts has too, a quiet one
+     * and a quiet DM it does not, and a club with nothing in it.
+     */
+    private val heads = """{
+        "channels":[
+          {"nest":"chat/~bus/general","recency":2000,"latest":${postObj("170141184507", "~nec", "a channel post", 2_000)}},
+          {"nest":"chat/~bus/quiet","recency":500,"latest":${postObj("170141184400", "~bus", "from last year", 500)}}],
+        "dms":[
+          {"whom":"~nec","recency":300,"latest":${postObj("~nec/170141184300", "~nec", "an old DM", 300)}},
+          {"whom":"0v4.00000.3bbbb.qsltp.qpqp3.07u9r","recency":100,"latest":null}]}"""
+
+    private fun quietOnes() = runBlocking {
+        db.messages().getOne("chat/~bus/quiet", "170141184400") != null && db.messages().getOne("~nec", "~nec/170141184300") != null
+    }
+
+    // init-posts has the ten chats busy most lately and nothing of the
+    // rest: a group busy for years said "Nothing said yet" on a first
+    // launch, out of its place in the list (sneagan, 2026-11-30).
+    @Test
+    fun `a first launch has the newest post of every chat, not only the ten busiest`() = started(prepare = {
+        scries[init] = initPosts
+        scries["groups-ui/v4/heads"] = heads
+    }) { repo ->
+        connected(repo)
+        until("the quiet chats' newest") { quietOnes() }
+        assertEquals(2_000, db.messages().getOne("chat/~bus/general", "170141184507")?.sentMs, "the one both had")
+        assertEquals(listOf("groups-ui/v4/heads"), ship.scried.filter { "heads" in it }, "all of them, once")
+    }
+
+    // A device signed in before /heads was read has its quiet chats empty,
+    // and /changes brings only what moved since: heads, once.
+    @Test
+    fun `a device signed in before reads the newest of every chat once`() = runBlocking<Unit> {
+        db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.POSTS_READ, System.currentTimeMillis() - 60 * 60_000L))
+        val changed: (String) -> String? = { p -> if (p.startsWith("groups-ui/v11/changes/")) changes else null }
+        started(prepare = { answerScry = changed; scries["groups-ui/v4/heads"] = heads }) { _ ->
+            until("the quiet chats' newest") { quietOnes() }
+        }
+        started(prepare = {}) { repo ->
+            until("changes read again") { ship.scried.count { it.startsWith("groups-ui/v11/changes/") } >= 2 }
+            until("the read done") { !repo.bootstrapping.value }
+            kotlinx.coroutines.delay(500)
+        }
+        assertEquals(listOf("groups-ui/v4/heads"), ship.scried.filter { "heads" in it }, "once, of all of them")
+    }
+
+    // Three days away, init-posts again: heads of what moved since.
+    @Test
+    fun `back after days the heads read is of what moved since`() = runBlocking<Unit> {
+        val last = System.currentTimeMillis() - 4 * 24 * 60 * 60_000L
+        db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.POSTS_READ, last))
+        db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.HEADS_READ, last))
+        started(prepare = {
+            scries[init] = initPosts
+            answerScry = { p -> if (p.startsWith("groups-ui/v4/heads/")) heads else null }
+        }) { _ ->
+            until("the quiet chats' newest") { quietOnes() }
+            val asked = ship.scried.single { "heads" in it }.removePrefix("groups-ui/v4/heads/")
+            assertEquals(UrbitTime.unixMsToDaText(last - CHANGES_OVERLAP_MS), asked)
+        }
+    }
+
+    // The same away, but heads never read: what moved since is not enough,
+    // the quiet chats it would leave out are the ones heads are for.
+    @Test
+    fun `back after days on a device that never read heads it reads every one`() = runBlocking<Unit> {
+        db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.POSTS_READ, System.currentTimeMillis() - 4 * 24 * 60 * 60_000L))
+        started(prepare = {
+            scries[init] = initPosts
+            scries["groups-ui/v4/heads"] = heads
+        }) { _ ->
+            until("the quiet chats' newest") { quietOnes() }
+            assertEquals(listOf("groups-ui/v4/heads"), ship.scried.filter { "heads" in it })
+        }
+    }
+
+    // Stopped while heads were read: the read of init-posts before them
+    // stands, or every launch after reads init-posts again, never
+    // /changes, and catches up alerting nothing.
+    @Test
+    fun `stopped during the heads read, the read before it stands`() = started(prepare = {
+        scries[init] = initPosts
+        scries["groups-ui/v4/heads"] = heads
+        holdScry = { if ("v4/heads" in it) 30_000 else 0 }
+    }) { repo ->
+        until("heads asked") { ship.scried.any { "heads" in it } }
+        repo.stopAndJoinForTest()
+        assertNotNull(db.marks().get(io.nisfeb.talon.data.MarkDao.POSTS_READ), "the read before heads")
+        assertNull(db.marks().get(io.nisfeb.talon.data.MarkDao.HEADS_READ), "heads were not read")
+    }
+
+    // A ship that fails heads (busy, or a shape this cannot read) still
+    // has its read done, and is asked again later.
+    @Test
+    fun `a heads read that fails leaves the rest of the read done`() = started(prepare = {
+        scries[init] = initPosts
+        loseScry = { p -> if ("v4/heads" in p) java.io.IOException("timed out") else null }
+    }) { repo ->
+        connected(repo)
+        until("history") { db.messages().getOne("chat/~bus/general", "170141184507") != null }
+        until("the read marked") { db.marks().get(io.nisfeb.talon.data.MarkDao.POSTS_READ) != null }
+        assertNull(db.marks().get(io.nisfeb.talon.data.MarkDao.HEADS_READ))
+    }
+
+    // The first catch-up after updating reads every head, on a busy ship
+    // slowly: what is said meanwhile still comes in on the stream.
+    @Test
+    fun `a slow heads read holds back no live message`() = runBlocking<Unit> {
+        db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.POSTS_READ, System.currentTimeMillis() - 60_000L))
+        started(prepare = {
+            answerScry = { p -> if (p.startsWith("groups-ui/v11/changes/")) changes else null }
+            scries["groups-ui/v4/heads"] = heads
+            holdScry = { if ("v4/heads" in it) 30_000 else 0 }
+        }) { _ ->
+            until("heads asked") { ship.scried.any { "heads" in it } }
+            until("the stream") { streams() >= 1 }
+            ship.emit(dmFact("~bus/170141184520", "said meanwhile", System.currentTimeMillis()))
+            until("the live DM") { db.messages().getOne("~bus", "~bus/170141184520") != null }
+            assertNull(db.marks().get(io.nisfeb.talon.data.MarkDao.HEADS_READ), "heads still being read")
+        }
+    }
+
     private val init = "groups-ui/v6/init-posts/10/10"
     private fun streams() = ship.requests.count { it.startsWith("GET /~/channel/") }
 
@@ -618,6 +745,9 @@ class TlonChatRepoStartupTest {
         }
         assertEquals(1, ship.scried.count { it.startsWith("groups-ui/v11/changes/") }, "${ship.scried}")
         assertEquals(1, ship.scried.count { it.startsWith("groups-ui/v8/changes/") })
+        // Nor /heads: what init-posts has still loads, and it is asked once.
+        delay(500)
+        assertEquals(1, ship.scried.count { "v4/heads" in it }, "${ship.scried}")
     }
 
     // A /changes read that does not come back is a busy ship: init-posts

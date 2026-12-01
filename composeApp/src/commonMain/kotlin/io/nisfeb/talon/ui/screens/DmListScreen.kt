@@ -354,6 +354,7 @@ fun DmListScreen(
     val contactMap by io.nisfeb.talon.ui.rememberContactMap(db)
 
     val drafts by drafts.state.collectAsState()
+    val headsKnown by repo.headsKnown.collectAsState(initial = false)
     val updateStatus by updateState.status.collectAsState()
 
     // distinctUntilChanged on the folder/member/order streams: same
@@ -1395,6 +1396,7 @@ fun DmListScreen(
                                 contactMap = contactMap,
                                 ourShip = activeShip,
                                 draftOf = { drafts[it] },
+                                headsKnown = headsKnown,
                                 openWhom = openWhom,
                                 onOpen = onRowOpen,
                                 onShowAll = {},
@@ -1646,6 +1648,7 @@ fun DmListScreen(
                                         contactMap = contactMap,
                                         ourShip = activeShip,
                                         draftOf = { drafts[it] },
+                                        headsKnown = headsKnown,
                                         openWhom = openWhom,
                                         onOpen = onRowOpen,
                                         // The toggle itself, not the head's lambda:
@@ -1791,6 +1794,7 @@ fun DmListScreen(
                                         contactMap = contactMap,
                                         ourShip = activeShip,
                                         draftOf = { drafts[it] },
+                                        headsKnown = headsKnown,
                                         openWhom = openWhom,
                                         onOpen = onRowOpen,
                                         // The toggle itself, not the head's lambda:
@@ -2866,6 +2870,7 @@ private fun GroupCard(
     contactMap: ContactMap,
     ourShip: String?,
     draftOf: (String) -> String?,
+    headsKnown: Boolean,
     openWhom: String?,
     onOpen: (String) -> Unit,
     onShowAll: (String) -> Unit,
@@ -2914,7 +2919,7 @@ private fun GroupCard(
                     if (row.totalUnread > 0) io.nisfeb.talon.ui.NotificationBadge(row.totalUnread)
                     if (children.size > 1) ChannelsToggle(children.size, row.expanded)
                 }
-                CardLatest(children, contactMap, ourShip, draftOf)
+                CardLatest(children, contactMap, ourShip, draftOf, headsKnown)
                 if (news != null) {
                     Text(
                         news,
@@ -2982,6 +2987,7 @@ private fun CardLatest(
     contactMap: ContactMap,
     ourShip: String?,
     draftOf: (String) -> String?,
+    headsKnown: Boolean,
 ) {
     val drafted = children.firstNotNullOfOrNull { c -> draftOf(c.whom)?.trim()?.takeIf { it.isNotEmpty() }?.let { c.whom to it } }
     val newest = children.mapNotNull { it.m }.maxByOrNull { it.sentMs }
@@ -3007,11 +3013,14 @@ private fun CardLatest(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        else -> Text(
+        // Not before the newest of every chat is read: a group busy for
+        // years said it on a first launch (sneagan, 2026-11-30).
+        headsKnown -> Text(
             "Nothing said yet",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        else -> {}
     }
 }
 
