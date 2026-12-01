@@ -4130,7 +4130,7 @@ class TlonChatRepo(
                 readChanges(ch, since - CHANGES_OVERLAP_MS)
                 postsRead(start)
                 // A device signed in before heads were read: its quiet chats, once.
-                if (db.marks().get(MarkDao.HEADS_READ) == null) readHeads(ch, null)
+                if (db.marks().get(MarkDao.HEADS_READ) == null) readHeadsSoon(ch, null)
                 return
             } catch (t: Throwable) {
                 // A slow ship is not asked for init-posts on top.
@@ -4145,11 +4145,25 @@ class TlonChatRepo(
         // After, not beside: what init-posts alerts is what is not stored
         // yet, and a head stored first would silence it. Of what moved
         // since the last read, or of every chat if heads were never read.
-        readHeads(ch, alertsAfter.takeIf { db.marks().get(MarkDao.HEADS_READ) != null })
+        readHeadsSoon(ch, alertsAfter.takeIf { db.marks().get(MarkDao.HEADS_READ) != null })
     }
 
     /** This ship answered no /heads: not asked again this run. */
     @Volatile private var headsUnserved = false
+
+    /** The heads read under way, if one is. */
+    @Volatile private var headsJob: Job? = null
+
+    /**
+     * Started, not awaited: what the stream brings is applied only once
+     * the connect's whole pass is done, and heads inside it held back
+     * every live message until they were read. Stopped with the session.
+     */
+    private fun readHeadsSoon(ch: UrbitChannel, sinceMs: Long?) {
+        // ponytail: check-then-set, two catch-ups at once may both read; harmless.
+        if (headsJob?.isActive == true) return
+        headsJob = scope.launch { readHeads(ch, sinceMs) }
+    }
 
     /**
      * The newest post of every channel and DM, groups-ui's /heads, of

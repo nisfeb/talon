@@ -205,6 +205,24 @@ class TlonChatRepoStartupTest {
         assertNull(db.marks().get(io.nisfeb.talon.data.MarkDao.HEADS_READ))
     }
 
+    // The first catch-up after updating reads every head, on a busy ship
+    // slowly: what is said meanwhile still comes in on the stream.
+    @Test
+    fun `a slow heads read holds back no live message`() = runBlocking<Unit> {
+        db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.POSTS_READ, System.currentTimeMillis() - 60_000L))
+        started(prepare = {
+            answerScry = { p -> if (p.startsWith("groups-ui/v11/changes/")) changes else null }
+            scries["groups-ui/v4/heads"] = heads
+            holdScry = { if ("v4/heads" in it) 30_000 else 0 }
+        }) { _ ->
+            until("heads asked") { ship.scried.any { "heads" in it } }
+            until("the stream") { streams() >= 1 }
+            ship.emit(dmFact("~bus/170141184520", "said meanwhile", System.currentTimeMillis()))
+            until("the live DM") { db.messages().getOne("~bus", "~bus/170141184520") != null }
+            assertNull(db.marks().get(io.nisfeb.talon.data.MarkDao.HEADS_READ), "heads still being read")
+        }
+    }
+
     private val init = "groups-ui/v6/init-posts/10/10"
     private fun streams() = ship.requests.count { it.startsWith("GET /~/channel/") }
 
