@@ -608,6 +608,17 @@ compose.desktop {
                         <string>Groundwire uses the microphone for voice calls.</string>
                         <key>NSCameraUsageDescription</key>
                         <string>Groundwire uses the camera for video calls.</string>
+                        <key>CFBundleURLTypes</key>
+                        <array>
+                            <dict>
+                                <key>CFBundleURLName</key>
+                                <string>io.nisfeb.talon.scheme</string>
+                                <key>CFBundleURLSchemes</key>
+                                <array>
+                                    <string>talon</string>
+                                </array>
+                            </dict>
+                        </array>
                     """
                 }
             }

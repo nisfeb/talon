@@ -1823,6 +1823,58 @@ fun App(
                   runCatching { repo.pokeRaw(app, mark, body) }.isSuccess
               },
           )
+          val handleTalonLink: (String) -> Boolean = { uri ->
+              when (val link = io.nisfeb.talon.urbit.TalonLink.parse(uri)) {
+                  // Every section down, not a list of three: a chat
+                  // link in a loop's output opened behind Loops.
+                  is io.nisfeb.talon.urbit.TalonLink.Chat -> {
+                      jumpToChat(link.whom)
+                      true
+                  }
+                  is io.nisfeb.talon.urbit.TalonLink.Message -> {
+                      jumpToChat(link.whom)
+                      if (link.parentId != null) { openThreadParent = link.parentId; openThreadReplyAnchor = link.id }
+                      else openChatFocusMessageId = link.id
+                      true
+                  }
+                  is io.nisfeb.talon.urbit.TalonLink.Mail -> {
+                      leaveAllFor {
+                          openMailThread = link.threadId
+                          uiSettings.setActiveRailTab(RailTab.Mail)
+                      }
+                      true
+                  }
+                  is io.nisfeb.talon.urbit.TalonLink.Group -> {
+                      leaveAllFor {
+                          uiSettings.setActiveRailTab(RailTab.Chats)
+                          openGroupHomeFlag = link.flag
+                      }
+                      true
+                  }
+                  is io.nisfeb.talon.urbit.TalonLink.InviteMe -> {
+                      inviteShipFromCode = link.ship
+                      true
+                  }
+                  null -> {
+                      // A talon:// shape we don't know. Returning
+                      // false hands it to the OS handler, which on
+                      // desktop surfaces an OS-level error for what
+                      // is really just an unrecognized link.
+                      io.nisfeb.talon.util.Log.w("App", "unrecognized talon link: $uri", null)
+                      true
+                  }
+              }
+          }
+          // External talon:// links from desktop CLI args, single-instance
+          // IPC handoff, or macOS OpenURIHandler. Held until signed in so a
+          // cold-start click before login still lands once the ship opens.
+          val pendingTalonLinks by io.nisfeb.talon.urbit.OpenTalonLinkRequests.pending.collectAsState()
+          LaunchedEffect(pendingTalonLinks, loggedInShip) {
+              if (loggedInShip == null || pendingTalonLinks.isEmpty()) return@LaunchedEffect
+              for (uri in io.nisfeb.talon.urbit.OpenTalonLinkRequests.takeAll()) {
+                  handleTalonLink(uri)
+              }
+          }
           // Wrap the platform URI handler so urb:// links opened via
           // Compose's built-in LinkAnnotation handling (statuses, bios)
           // also route here, not just the chat screens' onLinkTap.
@@ -1830,44 +1882,7 @@ fun App(
               io.nisfeb.talon.ui.UrbAwareUriHandler(
                   delegate = platformUriHandler,
                   // A talon:// address lands on its message or mail thread.
-                  onTalon = { uri ->
-                      when (val link = io.nisfeb.talon.urbit.TalonLink.parse(uri)) {
-                          // Every section down, not a list of three: a chat
-                          // link in a loop's output opened behind Loops.
-                          is io.nisfeb.talon.urbit.TalonLink.Message -> {
-                              jumpToChat(link.whom)
-                              if (link.parentId != null) { openThreadParent = link.parentId; openThreadReplyAnchor = link.id }
-                              else openChatFocusMessageId = link.id
-                              true
-                          }
-                          is io.nisfeb.talon.urbit.TalonLink.Mail -> {
-                              leaveAllFor {
-                                  openMailThread = link.threadId
-                                  uiSettings.setActiveRailTab(RailTab.Mail)
-                              }
-                              true
-                          }
-                          is io.nisfeb.talon.urbit.TalonLink.Group -> {
-                              leaveAllFor {
-                                  uiSettings.setActiveRailTab(RailTab.Chats)
-                                  openGroupHomeFlag = link.flag
-                              }
-                              true
-                          }
-                          is io.nisfeb.talon.urbit.TalonLink.InviteMe -> {
-                              inviteShipFromCode = link.ship
-                              true
-                          }
-                          null -> {
-                              // A talon:// shape we don't know. Returning
-                              // false hands it to the OS handler, which on
-                              // desktop surfaces an OS-level error for what
-                              // is really just an unrecognized link.
-                              io.nisfeb.talon.util.Log.w("App", "unrecognized talon link: $uri", null)
-                              true
-                          }
-                      }
-                  },
+                  onTalon = handleTalonLink,
                   onUrb = urbLinkHandler,
               )
           }
