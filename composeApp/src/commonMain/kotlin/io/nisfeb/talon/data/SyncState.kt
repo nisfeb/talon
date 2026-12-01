@@ -48,7 +48,8 @@ interface SettingsOutboxDao {
 
 /**
  * One number this device keeps for itself, by name: when every chat was
- * last read whole ([POSTS_READ]), and whether the dotted-id cleanup ran
+ * last read whole ([POSTS_READ]), when the newest post of every chat was
+ * ([HEADS_READ]), and whether the dotted-id cleanup ran
  * ([DOTTED_IDS_DEDUPED]). Never synced.
  */
 @Entity(tableName = "marks")
@@ -67,6 +68,8 @@ interface MarkDao {
 
     companion object {
         const val POSTS_READ = "posts-read"
+        /** When the newest post of every chat was last read (/heads). */
+        const val HEADS_READ = "heads-read"
         const val DOTTED_IDS_DEDUPED = "dotted-ids-deduped"
     }
 }

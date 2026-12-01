@@ -1464,6 +1464,44 @@ class AppShellTest {
         }
     }
 
+    // sneagan, 2026-11-30: "Groups that have been active for years having
+    // no content and saying nothing has been said in here yet when you
+    // first open the app is unintuitive." init-posts has only the ten
+    // chats busy most lately; /heads has the newest of every one.
+    @Test
+    fun `a first launch shows every group's newest message, in recency order`() {
+        val now = System.currentTimeMillis()
+        fun post(id: String, text: String, sent: Long) =
+            """{"seal":{"id":"$id","reacts":{},"replies":{},"meta":{"replyCount":0,"lastReply":null,"lastRepliers":[]}},""" +
+                """"essay":{"content":[{"inline":["$text"]}],"author":"~bus","sent":$sent,"kind":"/chat","blob":null,"meta":null}}"""
+        fun group(flag: String, title: String, nest: String) =
+            """"$flag":{"meta":{"title":"$title"},"channels":{"$nest":{"meta":{"title":"chat"}}}}"""
+        val busy = post("170141184507", "lunch at noon", now - 60 * 60_000L)
+        val quiet = post("170141184400", "see you at the reunion", now - 14 * 24 * 60 * 60_000L)
+        val old = post("170141184300", "anyone still here", now - 365 * 24 * 60 * 60_000L)
+        app(ui = InMemoryUiSettings(initialFolderItemOrder = io.nisfeb.talon.ui.FolderItemOrder.Recent), setup = {
+            scries["groups/v2/groups"] = "{" + listOf(
+                group("~bus/busy", "Busy Place", "chat/~bus/general"),
+                group("~bus/friends", "Old Friends", "chat/~bus/quiet"),
+                group("~bus/aard", "Aardvark Club", "chat/~bus/aard"),
+            ).joinToString(",") + "}"
+            scries["groups-ui/v6/init-posts/10/10"] = """{"chat":{},"channels":{"chat/~bus/general":{"170141184507":$busy}}}"""
+            scries["groups-ui/v4/heads"] = """{"dms":[],"channels":[
+                {"nest":"chat/~bus/general","recency":${now - 60 * 60_000L},"latest":$busy},
+                {"nest":"chat/~bus/quiet","recency":${now - 14 * 24 * 60 * 60_000L},"latest":$quiet},
+                {"nest":"chat/~bus/aard","recency":${now - 365 * 24 * 60 * 60_000L},"latest":$old}]}"""
+        }) {
+            home()
+            onNodeWithText("Groups").performClick()
+            waitUntil(timeoutMillis = 20_000) { showing("~bus: see you at the reunion") && showing("~bus: anyone still here") }
+            assertTrue(showing("~bus: lunch at noon"))
+            assertTrue(!showing("Nothing said yet"), "every group has said something")
+            fun top(title: String) = onAllNodesWithText(title).onFirst().fetchSemanticsNode().boundsInRoot.top
+            // Alphabetical, the order with nothing to go on, puts Aardvark first.
+            assertTrue(top("Busy Place") < top("Old Friends") && top("Old Friends") < top("Aardvark Club"), "newest first")
+        }
+    }
+
     // sneagan, 2026-11-06: groups as cards on the app's own list, the
     // only groups view since 2026-11-08; a tap on a one-channel card
     // opens its channel.

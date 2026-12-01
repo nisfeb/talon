@@ -195,6 +195,31 @@ class MessageAlertsTest {
         }
     }
 
+    // A ship without /changes reads init-posts, then /heads for the chats
+    // it left out. The heads overlap what init-posts brought: read first,
+    // they would be "heard" and silence its alerts (2026-11-30).
+    @Test
+    fun `the heads read after a catch-up silences none of its alerts`() = runBlocking<Unit> {
+        db.marks().put(io.nisfeb.talon.data.MarkEntity(io.nisfeb.talon.data.MarkDao.POSTS_READ, now - 30 * 60_000))
+        fun head(id: String, author: String, text: String, sent: Long) = post(id, author, text, sent).substringAfter("\":")
+        val heads = """{
+            "channels":[
+              {"nest":"$nest","recency":${now - 60_000},"latest":${head("170141184606", "~bus", "chatter after it", now - 60_000)}},
+              {"nest":"chat/~bus/quiet","recency":${now - 100_000},"latest":${head("170141184607", "~bus", "a quiet one", now - 100_000)}}],
+            "dms":[{"whom":"~bus","recency":${now - 120_000},"latest":${head("~bus/170141184602", "~bus", "second", now - 120_000)}}]}"""
+        started(prepare = {
+            scries["groups-ui/v6/init-posts/10/10"] = changes
+            scries["groups-ui/v4/heads"] = heads
+            scries["activity/v4/activity/full"] = activity
+        }) { _ ->
+            until("the heads") { db.messages().getOne("chat/~bus/quiet", "170141184607") != null }
+            until("the alerts") { decided.size >= 3 }
+            delay(500)
+            assertEquals(setOf("~bus/170141184602", "170141184605"), alerted.toSet(), "decided: $decided")
+            assertEquals(3, decided.size, "a head alerts nothing: $decided")
+        }
+    }
+
     // A new install, or a database wiped: nothing it reads is news.
     @Test
     fun `a first sign-in alerts nothing it reads`() = started(prepare = {
