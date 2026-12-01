@@ -66,6 +66,9 @@ interface MarkDao {
     @Query("SELECT value FROM marks WHERE name = :name")
     suspend fun get(name: String): Long?
 
+    @Query("SELECT value FROM marks WHERE name = :name")
+    fun watch(name: String): kotlinx.coroutines.flow.Flow<Long?>
+
     companion object {
         const val POSTS_READ = "posts-read"
         /** When the newest post of every chat was last read (/heads). */

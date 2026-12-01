@@ -1484,7 +1484,10 @@ class AppShellTest {
                 group("~bus/busy", "Busy Place", "chat/~bus/general"),
                 group("~bus/friends", "Old Friends", "chat/~bus/quiet"),
                 group("~bus/aard", "Aardvark Club", "chat/~bus/aard"),
+                group("~bus/empty", "Empty Room", "chat/~bus/empty"),
             ).joinToString(",") + "}"
+            // Heads come after the first read is done and the bar gone.
+            holdScry = { if ("v4/heads" in it) 3_000 else 0 }
             scries["groups-ui/v6/init-posts/10/10"] = """{"chat":{},"channels":{"chat/~bus/general":{"170141184507":$busy}}}"""
             // Opening a chat that holds only its head reads the rest.
             scries["channels/v4/chat/~bus/quiet/posts/newest/50/post"] =
@@ -1493,12 +1496,16 @@ class AppShellTest {
                 {"nest":"chat/~bus/general","recency":${now - 60 * 60_000L},"latest":$busy},
                 {"nest":"chat/~bus/quiet","recency":${now - 14 * 24 * 60 * 60_000L},"latest":$quiet},
                 {"nest":"chat/~bus/aard","recency":${now - 365 * 24 * 60 * 60_000L},"latest":$old}]}"""
-        }) {
+        }) { ship ->
             home()
             onNodeWithText("Groups").performClick()
+            waitUntil(timeoutMillis = 20_000) { showing("~bus: lunch at noon") && showing("Old Friends") && ship.scried.any { "v4/heads" in it } }
+            assertTrue(!showing("~bus: see you at the reunion"), "heads still held")
+            assertTrue(!showing("Nothing said yet"), "no group claims silence before the newest of each is read")
             waitUntil(timeoutMillis = 20_000) { showing("~bus: see you at the reunion") && showing("~bus: anyone still here") }
             assertTrue(showing("~bus: lunch at noon"))
-            assertTrue(!showing("Nothing said yet"), "every group has said something")
+            waitUntil(timeoutMillis = 5_000) { showing("Nothing said yet") }
+            assertEquals(1, onAllNodesWithText("Nothing said yet").fetchSemanticsNodes().size, "only the group that never said anything")
             fun top(title: String) = onAllNodesWithText(title).onFirst().fetchSemanticsNode().boundsInRoot.top
             // Alphabetical, the order with nothing to go on, puts Aardvark first.
             assertTrue(top("Busy Place") < top("Old Friends") && top("Old Friends") < top("Aardvark Club"), "newest first")
