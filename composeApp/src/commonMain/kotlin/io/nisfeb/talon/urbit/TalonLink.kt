@@ -8,12 +8,14 @@ import io.ktor.http.encodeURLParameter
  * can be copied and pasted anywhere text goes: a note on an event, a
  * task, another chat. Tapped in Talon, it lands on the thing.
  *
+ *   talon://chat/<whom>
  *   talon://chat/<whom>?id=<post>[&parent=<parent>]
  *   talon://mail/<thread>
  *   talon://group/~host/name   a group, which a scan joins
  *   talon://invite/~ship       a ship asking to be invited
  */
 sealed interface TalonLink {
+    data class Chat(val whom: String) : TalonLink
     data class Message(val whom: String, val id: String, val parentId: String?) : TalonLink
     data class Mail(val threadId: String) : TalonLink
     /** A group by its flag, `~host/name`. */
@@ -30,6 +32,8 @@ sealed interface TalonLink {
         private val FLAG = Regex("~$SHIP_BODY/[a-z0-9][a-z0-9-]*")
         private val NEST = Regex("(chat|heap|diary)/~$SHIP_BODY/[a-z0-9][a-z0-9-]*")
         private val CLUB = Regex("0v[0-9a-v]+(\\.[0-9a-v]+)*")
+
+        fun forChat(whom: String): String = "${SCHEME}chat/${whom.encodeURLParameter()}"
 
         fun forMessage(whom: String, id: String, parentId: String? = null): String =
             "${SCHEME}chat/${whom.encodeURLParameter()}?id=${id.encodeURLParameter()}" +
@@ -83,26 +87,30 @@ sealed interface TalonLink {
             return t.removePrefix("/1/group/").takeIf { FLAG.matches(it) }
         }
 
-        fun isTalonUrl(s: String): Boolean = s.trim().startsWith(SCHEME)
+        fun isTalonUrl(s: String): Boolean = s.trim().startsWith(SCHEME, ignoreCase = true)
 
         /** The thing an address names, or null for one that is not ours. */
         fun parse(uri: String): TalonLink? {
             val t = uri.trim()
-            if (!t.startsWith(SCHEME)) return null
-            val rest = t.removePrefix(SCHEME)
+            if (!t.startsWith(SCHEME, ignoreCase = true)) return null
+            val rest = t.substring(SCHEME.length)
             val path = rest.substringBefore('?')
             val query = rest.substringAfter('?', "").split('&').filter { it.contains('=') }
                 .associate { it.substringBefore('=') to it.substringAfter('=').decodeURLPart() }
             return when {
                 path.startsWith("chat/") -> {
                     val whom = path.removePrefix("chat/").decodeURLPart()
-                    val id = query["id"] ?: return null
                     // whom names a conversation: a ship, a channel nest,
                     // or a club — the same shapes the rest of the app
                     // insists on, so a garbage link can't open a
                     // conversation that doesn't exist.
-                    if (id.isBlank() || !(SHIP.matches(whom) || NEST.matches(whom) || CLUB.matches(whom))) null
-                    else Message(whom, id, query["parent"]?.takeIf { it.isNotBlank() })
+                    if (!(SHIP.matches(whom) || NEST.matches(whom) || CLUB.matches(whom))) return null
+                    val id = query["id"]
+                    when {
+                        id == null && query["parent"] == null -> Chat(whom)
+                        id.isNullOrBlank() -> null
+                        else -> Message(whom, id, query["parent"]?.takeIf { it.isNotBlank() })
+                    }
                 }
                 path.startsWith("mail/") -> path.removePrefix("mail/").decodeURLPart().takeIf { it.isNotBlank() }?.let { Mail(it) }
                 path.startsWith("group/") -> path.removePrefix("group/").decodeURLPart().takeIf { FLAG.matches(it) }?.let { Group(it) }

@@ -14,8 +14,14 @@ class TalonLinkTest {
 
     @Test fun `a mail address names its thread, and the rest is not ours`() {
         assertEquals(TalonLink.Mail("0v3.abc.def"), TalonLink.parse(TalonLink.forMail("0v3.abc.def")))
+        assertEquals(TalonLink.Chat("~zod"), TalonLink.parse("talon://chat/~zod"))
+        assertEquals(
+            TalonLink.Chat("chat/~sampel-palnet/general"),
+            TalonLink.parse(TalonLink.forChat("chat/~sampel-palnet/general")),
+        )
+        assertEquals(TalonLink.Group("~bus/crew"), TalonLink.parse("TALON://group/~bus/crew"))
         assertNull(TalonLink.parse("https://example.com"))
-        assertNull(TalonLink.parse("talon://chat/~zod"))
+        assertNull(TalonLink.parse("talon://chat/~zod?parent=1"))
         assertNull(TalonLink.parse("talon://what/ever"))
     }
 

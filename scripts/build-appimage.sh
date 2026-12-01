@@ -171,12 +171,13 @@ cat > "$APPDIR/talon.desktop" <<EOF
 Type=Application
 Name=$APP_TITLE
 GenericName=Urbit Chat Client
-Exec=Talon
+Exec=Talon %u
 Icon=talon
 Categories=Network;InstantMessaging;
 Comment=Native chat client for Urbit
 Terminal=false
 StartupWMClass=Talon
+MimeType=x-scheme-handler/talon;
 EOF
 
 # AppRun: AppImage's entrypoint. Mirrors what the bin/Talon launcher

@@ -1502,6 +1502,13 @@ fun TalonApp(
                 when (val link = io.nisfeb.talon.urbit.TalonLink.parse(uri)) {
                     // Every section down, not a list of five: a chat link
                     // in a loop's output opened behind Loops.
+                    is io.nisfeb.talon.urbit.TalonLink.Chat -> {
+                        sections.leave {
+                            closeSections()
+                            openWhom = link.whom
+                        }
+                        true
+                    }
                     is io.nisfeb.talon.urbit.TalonLink.Message -> {
                         sections.leave {
                             closeSections()

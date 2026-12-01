@@ -285,14 +285,37 @@ private fun setX11WmClass(name: String) {
     }
 }
 
-fun main() {
+fun main(args: Array<String>) {
     io.nisfeb.talon.util.DesktopNetworkWatcher.start()
     io.nisfeb.talon.util.UiWatchdog.start()
+    val incomingUris = io.nisfeb.talon.urbit.OpenTalonLinkRequests.extractTalonUris(args.toList())
+    val activateWindow = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+    val handleIncomingUris: (List<String>) -> Unit = { uris ->
+        uris.forEach(io.nisfeb.talon.urbit.OpenTalonLinkRequests::enqueue)
+        activateWindow.get()?.invoke()
+    }
     // Single-instance guard. Must be the first call so we exit before
     // racing the existing Talon on DJL native extraction, SQLite open,
-    // SSE channel, etc. See SingleInstance.kt for the full post-mortem
-    // of what 10 simultaneous Talons did to one user's machine.
-    SingleInstance.acquireOrExit()
+    // SSE channel, etc. If another Talon is running, any talon:// URIs
+    // from CLI args are forwarded to it over loopback IPC.
+    SingleInstance.acquireOrExit(incomingUris, onActivate = handleIncomingUris)
+    // Cold-start talon:// links wait in the queue until App mounts a signed-in ship.
+    incomingUris.forEach(io.nisfeb.talon.urbit.OpenTalonLinkRequests::enqueue)
+    // macOS delivers talon:// clicks via AppleEvent GURL rather than CLI args.
+    runCatching {
+        if (java.awt.Desktop.isDesktopSupported()) {
+            val desktop = java.awt.Desktop.getDesktop()
+            if (desktop.isSupported(java.awt.Desktop.Action.APP_OPEN_URI)) {
+                desktop.setOpenURIHandler { event ->
+                    event.uri?.toString()?.let { uri -> handleIncomingUris(listOf(uri)) }
+                }
+            }
+        }
+    }
+    // Register talon:// with the OS in the background when running as a packaged binary.
+    Thread({ DesktopSchemeRegistration.registerIfPackaged() }, "talon-scheme-register")
+        .apply { isDaemon = true }
+        .start()
     // Out of memory anywhere ends the process at once, rather than leave
     // it holding the lock above with no window: see ExitPolicy.
     Thread.setDefaultUncaughtExceptionHandler(
@@ -417,7 +440,9 @@ fun main() {
             // window's last place is written inside it, from a copy
             // taken before the window goes.
             val closing = windowState.run { androidx.compose.ui.window.WindowState(placement, isMinimized, position, size) }
+            activateWindow.set(null)
             ExitPolicy.exitAfterShutdown {
+                SingleInstance.stopIpc()
                 windowMemory.keep(closing)
                 graph.shutdown()
             }
@@ -454,6 +479,7 @@ fun main() {
                     }
             }
         }
+        activateWindow.set(showAndFocus)
         Tray(
             icon = trayIconPainter,
             state = trayState,
