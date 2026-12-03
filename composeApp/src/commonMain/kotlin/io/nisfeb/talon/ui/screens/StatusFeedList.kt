@@ -39,10 +39,12 @@ fun StatusFeedList(
     val contacts by remember {
         db.contacts().streamStatusFeed()
     }.collectAsState(initial = emptyList())
+    val blocked = io.nisfeb.talon.ui.currentBlockedShips()
     // streamStatusFeed doesn't exclude our own ship, and the header
-    // row above already shows it — filter self out so setting a status
-    // doesn't render it twice.
-    val others = remember(contacts, ourPatp) { contacts.filter { it.ship != ourPatp } }
+    // row above already shows it — filter self and blocked ships out.
+    val others = remember(contacts, ourPatp, blocked) {
+        contacts.filter { it.ship != ourPatp && it.ship !in blocked }
+    }
     // Stream our own contact row so the header reflects edits made from
     // this screen the moment the optimistic upsert lands.
     val self by remember(ourPatp) {

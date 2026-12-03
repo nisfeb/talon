@@ -124,20 +124,30 @@ fun ReferencedPostDialog(
                     null -> CircularProgressIndicator()
                     is Said.Post -> {
                         val post = said.message
-                        Text(
-                            LocalDisplayName.current(post.author),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                        if (post.sentMs > 0) {
-                            Text(
-                                "${io.nisfeb.talon.util.formatMonthDayYear(post.sentMs)} ${io.nisfeb.talon.util.formatClock(post.sentMs)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        val authorBlocked = isBlockedAuthor(post.author)
+                        var revealed by remember(post.id) { mutableStateOf(false) }
+                        if (authorBlocked && !revealed) {
+                            BlockedContentNotice(
+                                kind = BlockedContentKind.Post,
+                                onShow = { revealed = true },
                             )
+                        } else {
+                            Text(
+                                LocalDisplayName.current(post.author),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                            if (post.sentMs > 0) {
+                                Text(
+                                    "${io.nisfeb.talon.util.formatMonthDayYear(post.sentMs)} ${io.nisfeb.talon.util.formatClock(post.sentMs)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            val parts = remember(post.id, post.contentJson) { StoryCache.partsFor(post.id, post.contentJson) }
+                            StoryRenderer(parts = parts, modifier = Modifier.fillMaxWidth())
+                            if (authorBlocked) HideBlockedButton(onHide = { revealed = false })
                         }
-                        Spacer(Modifier.height(8.dp))
-                        val parts = remember(post.id, post.contentJson) { StoryCache.partsFor(post.id, post.contentJson) }
-                        StoryRenderer(parts = parts, modifier = Modifier.fillMaxWidth())
                     }
                     Said.Denied -> Text("Only members of this group can see this post.")
                     Said.Gone -> Text("This post is no longer there. It was deleted, or never was.")

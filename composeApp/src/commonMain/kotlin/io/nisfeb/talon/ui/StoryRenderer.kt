@@ -745,17 +745,27 @@ private fun InlineCitation(cite: StoryPart.Citation) {
         )
         val r = resolved
         if (r != null) {
-            val body = remember(r.id, r.contentJson) {
-                StoryCache.textFor(r.id, r.contentJson)
-                    .replace('\n', ' ')
-                    .take(240)
-            }
-            Text(
-                LocalDisplayName.current(r.author),
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            )
-            if (body.isNotBlank()) {
-                Text(body, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            val authorBlocked = isBlockedAuthor(r.author)
+            var revealed by remember(r.id) { mutableStateOf(false) }
+            if (authorBlocked && !revealed) {
+                BlockedContentNotice(
+                    kind = BlockedContentKind.Message,
+                    onShow = { revealed = true },
+                )
+            } else {
+                val body = remember(r.id, r.contentJson) {
+                    StoryCache.textFor(r.id, r.contentJson)
+                        .replace('\n', ' ')
+                        .take(240)
+                }
+                Text(
+                    LocalDisplayName.current(r.author),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                )
+                if (body.isNotBlank()) {
+                    Text(body, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                if (authorBlocked) HideBlockedButton(onHide = { revealed = false })
             }
         } else {
             Text(

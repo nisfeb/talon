@@ -92,23 +92,47 @@ fun quietAt(q: QuietHours, minuteOfDay: Int): Boolean = q.on && when {
     else -> minuteOfDay >= q.fromMin || minuteOfDay < q.toMin
 }
 
-/** Whether a message from [author] alerts at [minuteOfDay]: a favourite always does. */
-fun messageReaches(r: ReachSettings, author: String, minuteOfDay: Int): Boolean =
-    author in r.favourites || !quietAt(r.quiet, minuteOfDay)
+/** Whether a message from [author] alerts at [minuteOfDay]: blocked ships never alert; a favourite reaches through quiet hours. */
+fun messageReaches(
+    r: ReachSettings,
+    author: String,
+    minuteOfDay: Int,
+    blocked: Set<String> = emptySet(),
+): Boolean = author !in blocked && (author in r.favourites || !quietAt(r.quiet, minuteOfDay))
 
 /**
- * Whether a push that names only the chat ([whom]), not who wrote, alerts:
- * in quiet hours only a favourite's DM, since nothing else can be told apart.
+ * Whether a push that names only the chat ([whom]), not who wrote (unless
+ * [author] was carried on the push id), alerts: blocked ships never alert,
+ * and in quiet hours only a favourite's DM gets through.
  */
-fun hintReaches(r: ReachSettings, whom: String, minuteOfDay: Int): Boolean =
-    whom in r.favourites || !quietAt(r.quiet, minuteOfDay)
+fun hintReaches(
+    r: ReachSettings,
+    whom: String,
+    minuteOfDay: Int,
+    blocked: Set<String> = emptySet(),
+    author: String? = null,
+): Boolean = whom !in blocked && (author == null || author !in blocked) &&
+    (whom in r.favourites || !quietAt(r.quiet, minuteOfDay))
+
+/** Extract the author's `@p` from a globally-unique event id (`<~author>/<id>`), or null. */
+fun authorFromEventId(eventId: String?): String? {
+    val head = eventId?.substringBefore('/')?.takeIf { it.startsWith("~") && it.length > 1 }
+    return if (eventId != null && '/' in eventId) head else null
+}
 
 /**
- * Whether [ship]'s DM request alerts: with [WhoCanMessage.Added] only a
- * contact's ([inBook]) or a favourite's, and then as a message would.
+ * Whether [ship]'s DM request alerts: blocked ships never alert; with
+ * [WhoCanMessage.Added] only a contact's ([inBook]) or a favourite's, and
+ * then as a message would.
  */
-fun requestReaches(r: ReachSettings, ship: String, inBook: Boolean, minuteOfDay: Int): Boolean =
-    (r.whoCanMessage == WhoCanMessage.Anyone || inBook || ship in r.favourites) && messageReaches(r, ship, minuteOfDay)
+fun requestReaches(
+    r: ReachSettings,
+    ship: String,
+    inBook: Boolean,
+    minuteOfDay: Int,
+    blocked: Set<String> = emptySet(),
+): Boolean = ship !in blocked && (r.whoCanMessage == WhoCanMessage.Anyone || inBook || ship in r.favourites) &&
+    messageReaches(r, ship, minuteOfDay, blocked)
 
 /** Minutes after local midnight now, as [quietAt] reads them. */
 fun localMinuteOfDay(atMs: Long = io.nisfeb.talon.util.nowMs()): Int =

@@ -993,6 +993,7 @@ private fun ChatsPanel(
     onAll: () -> Unit,
     onLongPress: () -> Unit,
 ) {
+    val blocked = io.nisfeb.talon.ui.currentBlockedShips()
     Panel(title(HomeWidgetKind.MESSAGES), TalonIcons.Chat, "All chats" to onAll) {
         if (recent.isEmpty()) {
             Empty("Nothing yet.")
@@ -1001,7 +1002,7 @@ private fun ChatsPanel(
                 val unread = (unreadBy[m.whom]?.count ?: 0) > 0
                 QuickRow(
                     title = contacts.conversationLabel(m.whom),
-                    line = preview(m, contacts, ourShip),
+                    line = preview(m, contacts, ourShip, blocked),
                     at = m.sentMs,
                     strong = unread,
                     onClick = { onOpen(m.whom) },
@@ -1016,7 +1017,9 @@ private fun preview(
     m: io.nisfeb.talon.data.MessageEntity,
     contacts: ContactMap,
     ourShip: String,
+    blocked: Set<String> = emptySet(),
 ): String {
+    if (io.nisfeb.talon.ui.isBlockedAuthor(m.author, blocked)) return io.nisfeb.talon.ui.BLOCKED_PREVIEW
     val body = StoryCache.previewFor(m)
     val who = if (m.author == ourShip) "You" else contacts.displayName(m.author)
     return if (body.isBlank()) who else "$who: $body"

@@ -180,6 +180,22 @@ private fun GalleryTile(
     contactMap: ContactMap,
     onClick: () -> Unit,
 ) {
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(post.author)
+    var revealed by remember(post.id) { mutableStateOf(false) }
+    if (authorBlocked && !revealed) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            tonalElevation = 1.dp,
+        ) {
+            io.nisfeb.talon.ui.BlockedContentNotice(
+                kind = io.nisfeb.talon.ui.BlockedContentKind.Post,
+                onShow = { revealed = true },
+                modifier = Modifier.padding(12.dp),
+            )
+        }
+        return
+    }
     val parts = remember(post.id, post.contentJson) {
         StoryCache.partsFor(post.id, post.contentJson)
     }
@@ -301,16 +317,29 @@ private fun GalleryTile(
                     )
                 }
             }
-            Text(
-                when {
-                    failed -> "Not posted"
-                    pending -> "Sending…"
-                    else -> contactMap.displayName(post.author)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    when {
+                        failed -> "Not posted"
+                        pending -> "Sending…"
+                        else -> contactMap.displayName(post.author)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (authorBlocked) {
+                    io.nisfeb.talon.ui.HideBlockedButton(onHide = { revealed = false })
+                }
+            }
         }
     }
 }

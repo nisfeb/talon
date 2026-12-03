@@ -2589,6 +2589,7 @@ private fun ConversationRow(
     dragHandleModifier: Modifier? = null,
 ) {
     val glow = focusGlow(open)
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = remember(m.id, m.contentJson) {
         StoryCache.textFor(m.id, m.contentJson)
             .take(200)
@@ -2670,6 +2671,14 @@ private fun ConversationRow(
                             "Draft: $draftPreview",
                             style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                             color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else if (authorBlocked) {
+                        Text(
+                            io.nisfeb.talon.ui.BLOCKED_PREVIEW,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2994,18 +3003,29 @@ private fun CardLatest(
             overflow = TextOverflow.Ellipsis,
         )
         newest != null -> {
-            val who = if (newest.author == ourShip) "You" else contactMap.displayName(newest.author)
-            val words = remember(newest.id, newest.contentJson, newest.title) {
-                StoryCache.previewFor(newest).take(200).replace('\n', ' ')
+            val newestBlocked = io.nisfeb.talon.ui.isBlockedAuthor(newest.author)
+            if (newestBlocked) {
+                Text(
+                    listOf(io.nisfeb.talon.ui.BLOCKED_PREVIEW, formatRelative(newest.sentMs)).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                val who = if (newest.author == ourShip) "You" else contactMap.displayName(newest.author)
+                val words = remember(newest.id, newest.contentJson, newest.title) {
+                    StoryCache.previewFor(newest).take(200).replace('\n', ' ')
+                }
+                Text(
+                    listOf(if (words.isBlank()) "$who posted" else "$who: $words", formatRelative(newest.sentMs))
+                        .joinToString(" · ").applyEmojiSpans(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Text(
-                listOf(if (words.isBlank()) "$who posted" else "$who: $words", formatRelative(newest.sentMs))
-                    .joinToString(" · ").applyEmojiSpans(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
         else -> Text(
             "Nothing said yet",
@@ -3045,6 +3065,7 @@ private fun GroupChannelRow(
 ) {
     val shortName = remember(whom) { contactMap.channelShortName(whom) }
     val glow = focusGlow(open)
+    val authorBlocked = m != null && io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = m?.let {
         remember(it.id, it.contentJson, it.title) {
             StoryCache.previewFor(it).take(200).replace('\n', ' ')
@@ -3090,10 +3111,17 @@ private fun GroupChannelRow(
             } else if (timestamp != null) {
                 // Blank preview (image-only post) drops its slot rather
                 // than leaving a dangling separator.
-                Text(
+                val line = if (authorBlocked) {
+                    listOf(io.nisfeb.talon.ui.BLOCKED_PREVIEW, timestamp).joinToString(" · ")
+                } else {
                     listOfNotNull(authorLabel, timestamp, preview?.takeIf { it.isNotBlank() })
-                        .joinToString(" · ").applyEmojiSpans(),
-                    style = MaterialTheme.typography.labelSmall,
+                        .joinToString(" · ")
+                }
+                Text(
+                    line.applyEmojiSpans(),
+                    style = MaterialTheme.typography.labelSmall.let {
+                        if (authorBlocked) it.copy(fontStyle = FontStyle.Italic) else it
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

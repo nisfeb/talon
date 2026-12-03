@@ -491,8 +491,10 @@ private fun RecentRow(query: String, onRun: () -> Unit, onRemove: () -> Unit) {
 
 @Composable
 private fun ResultRow(m: MessageEntity, contactMap: ContactMap, onClick: () -> Unit) {
-    val preview = remember(m.id, m.contentJson, m.title) {
-        StoryCache.previewFor(m).replace('\n', ' ')
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
+    val preview = remember(m.id, m.contentJson, m.title, authorBlocked) {
+        if (authorBlocked) io.nisfeb.talon.ui.BLOCKED_PREVIEW
+        else StoryCache.previewFor(m).replace('\n', ' ')
     }
     val title = remember(m.whom, contactMap) { contactMap.conversationLabel(m.whom) }
     val authorLabel = remember(m.author, contactMap) { contactMap.displayName(m.author) }
@@ -505,7 +507,7 @@ private fun ResultRow(m: MessageEntity, contactMap: ContactMap, onClick: () -> U
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
-            "$title · $authorLabel · $stamp",
+            if (authorBlocked) "$title · $stamp" else "$title · $authorLabel · $stamp",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

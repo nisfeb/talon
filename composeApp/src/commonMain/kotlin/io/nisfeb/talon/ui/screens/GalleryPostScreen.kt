@@ -188,42 +188,52 @@ fun GalleryPostScreen(
                 }
                 return@Column
             }
-            val parts = remember(p.id, p.contentJson) {
-                StoryCache.partsFor(p.id, p.contentJson)
-            }
-            StoryRenderer(parts = parts, modifier = Modifier.fillMaxWidth())
-            // Same fallback as the grid tile: a post with no preview of
-            // its own gets chat's client-side card.
-            val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-            io.nisfeb.talon.ui.galleryPreviewUrl(parts)?.let { url ->
-                io.nisfeb.talon.ui.LinkPreviewCard(
-                    url = url,
-                    http = http,
-                    onOpen = { uriHandler.openUri(it) },
+            val postBlocked = io.nisfeb.talon.ui.isBlockedAuthor(p.author)
+            var postRevealed by remember(p.id) { mutableStateOf(false) }
+            if (postBlocked && !postRevealed) {
+                io.nisfeb.talon.ui.BlockedContentNotice(
+                    kind = io.nisfeb.talon.ui.BlockedContentKind.Post,
+                    onShow = { postRevealed = true },
                 )
-            }
+            } else {
+                val parts = remember(p.id, p.contentJson) {
+                    StoryCache.partsFor(p.id, p.contentJson)
+                }
+                StoryRenderer(parts = parts, modifier = Modifier.fillMaxWidth())
+                // Same fallback as the grid tile: a post with no preview of
+                // its own gets chat's client-side card.
+                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                io.nisfeb.talon.ui.galleryPreviewUrl(parts)?.let { url ->
+                    io.nisfeb.talon.ui.LinkPreviewCard(
+                        url = url,
+                        http = http,
+                        onOpen = { uriHandler.openUri(it) },
+                    )
+                }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Avatar(
-                    label = contactMap.displayName(p.author),
-                    url = contactMap.avatar(p.author),
-                    colorHex = contactMap.shipColor(p.author),
-                    size = 28.dp,
-                )
-                Text(
-                    contactMap.displayName(p.author),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.Medium,
-                    ),
-                )
-                Text(
-                    formatDate(p.sentMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Avatar(
+                        label = contactMap.displayName(p.author),
+                        url = contactMap.avatar(p.author),
+                        colorHex = contactMap.shipColor(p.author),
+                        size = 28.dp,
+                    )
+                    Text(
+                        contactMap.displayName(p.author),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    )
+                    Text(
+                        formatDate(p.sentMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (postBlocked) io.nisfeb.talon.ui.HideBlockedButton(onHide = { postRevealed = false })
             }
 
             HorizontalDivider()
@@ -232,43 +242,56 @@ fun GalleryPostScreen(
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             )
             for (r in replies) {
+                androidx.compose.runtime.key(r.id) {
+                val replyBlocked = io.nisfeb.talon.ui.isBlockedAuthor(r.author)
+                var replyRevealed by remember(r.id) { mutableStateOf(false) }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp),
                     tonalElevation = 1.dp,
                 ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Avatar(
-                                label = contactMap.displayName(r.author),
-                                url = contactMap.avatar(r.author),
-                                colorHex = contactMap.shipColor(r.author),
-                                size = 24.dp,
-                            )
-                            Text(
-                                contactMap.displayName(r.author),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                            )
-                            Text(
-                                formatDate(r.sentMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            // As threads show it: a refused comment otherwise looked posted.
-                            if (r.status == "pending") SendingIcon()
+                    if (replyBlocked && !replyRevealed) {
+                        io.nisfeb.talon.ui.BlockedContentNotice(
+                            kind = io.nisfeb.talon.ui.BlockedContentKind.Message,
+                            onShow = { replyRevealed = true },
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    } else {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Avatar(
+                                    label = contactMap.displayName(r.author),
+                                    url = contactMap.avatar(r.author),
+                                    colorHex = contactMap.shipColor(r.author),
+                                    size = 24.dp,
+                                )
+                                Text(
+                                    contactMap.displayName(r.author),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                )
+                                Text(
+                                    formatDate(r.sentMs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                // As threads show it: a refused comment otherwise looked posted.
+                                if (r.status == "pending") SendingIcon()
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            val rParts = remember(r.id, r.contentJson) {
+                                StoryCache.partsFor(r.id, r.contentJson)
+                            }
+                            StoryRenderer(parts = rParts)
+                            SendStateNote(r.status)
+                            if (replyBlocked) io.nisfeb.talon.ui.HideBlockedButton(onHide = { replyRevealed = false })
                         }
-                        Spacer(Modifier.height(6.dp))
-                        val rParts = remember(r.id, r.contentJson) {
-                            StoryCache.partsFor(r.id, r.contentJson)
-                        }
-                        StoryRenderer(parts = rParts)
-                        SendStateNote(r.status)
                     }
+                }
                 }
             }
         }

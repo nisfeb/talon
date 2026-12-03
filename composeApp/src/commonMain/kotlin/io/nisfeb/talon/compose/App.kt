@@ -1597,7 +1597,10 @@ fun App(
                             mailRepo.setForeground(focused)
                             calendarRepo.setForeground(focused)
                             orreryRepo.setForeground(focused)
-                            if (focused) io.nisfeb.talon.ai.LatticeKeys.refreshSkills()
+                            if (focused) {
+                                io.nisfeb.talon.ai.LatticeKeys.refreshSkills()
+                                launch { runCatching { repo.refreshBlocked() } }
+                            }
                         }
                 }
             }
@@ -1607,29 +1610,35 @@ fun App(
             // against), so a brand-new DM no longer arrives silently.
             DisposableEffect(repo, notifier) {
                 repo.dmInviteListener = { ship ->
-                    // Held, not dropped: it still waits under Requests, and in the notices.
-                    if (io.nisfeb.talon.ui.requestReaches(uiSettings.reach.value, ship, ship in repo.bookContacts.value, io.nisfeb.talon.ui.localMinuteOfDay())) {
-                        runCatching { notifier.notify(callContacts.displayName(ship), "wants to message you", "dm:$ship") }
+                    val blocked = repo.blockedShips.value.orEmpty()
+                    if (ship !in blocked) {
+                        // Held, not dropped: it still waits under Requests, and in the notices.
+                        if (io.nisfeb.talon.ui.requestReaches(uiSettings.reach.value, ship, ship in repo.bookContacts.value, io.nisfeb.talon.ui.localMinuteOfDay(), blocked)) {
+                            runCatching { notifier.notify(callContacts.displayName(ship), "wants to message you", "dm:$ship") }
+                        }
+                        noticeRepo.record(
+                            "dm:$ship", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "dm-request",
+                            callContacts.displayName(ship), "wants to message you", "dm:$ship",
+                        )
                     }
-                    noticeRepo.record(
-                        "dm:$ship", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "dm-request",
-                        callContacts.displayName(ship), "wants to message you", "dm:$ship",
-                    )
                 }
                 // A new group invite is as easy to miss as a DM request —
                 // toast it the same way so it doesn't sit unseen behind a
                 // badge you have no reason to check.
                 repo.groupInviteListener = { invite ->
-                    val name = invite.title ?: invite.flag
-                    val from = invite.inviter?.let { " from " + callContacts.displayName(it) } ?: ""
-                    // Quiet hours hold an invite too, but a favourite's; it still waits under Invites.
-                    if (io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, invite.inviter.orEmpty(), io.nisfeb.talon.ui.localMinuteOfDay())) {
-                        runCatching { notifier.notify(name, "invited you to a group$from", "invite:${invite.flag}") }
+                    val blocked = repo.blockedShips.value.orEmpty()
+                    if (invite.inviter == null || invite.inviter !in blocked) {
+                        val name = invite.title ?: invite.flag
+                        val from = invite.inviter?.let { " from " + callContacts.displayName(it) } ?: ""
+                        // Quiet hours hold an invite too, but a favourite's; it still waits under Invites.
+                        if (io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, invite.inviter.orEmpty(), io.nisfeb.talon.ui.localMinuteOfDay(), blocked)) {
+                            runCatching { notifier.notify(name, "invited you to a group$from", "invite:${invite.flag}") }
+                        }
+                        noticeRepo.record(
+                            "invite:${invite.flag}", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "group-invite",
+                            name, "invited you to a group$from", "invite:${invite.flag}",
+                        )
                     }
-                    noticeRepo.record(
-                        "invite:${invite.flag}", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "group-invite",
-                        name, "invited you to a group$from", "invite:${invite.flag}",
-                    )
                 }
                 onDispose {
                     repo.dmInviteListener = null
@@ -1707,10 +1716,11 @@ fun App(
                             )
                         lastSeenIds = diff.newLastSeen
                         val minute = io.nisfeb.talon.ui.localMinuteOfDay()
+                        val blocked = repo.blockedShips.value.orEmpty()
                         for (n in diff.notifications) {
-                            // Quiet hours: only a favourite's gets through.
+                            // Quiet hours: only a favourite's gets through; blocked ships never alert.
                             val author = rows.firstOrNull { it.whom == n.whom }?.author ?: n.whom
-                            if (!io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, author, minute)) continue
+                            if (!io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, author, minute, blocked)) continue
                             runCatching { notifier.notify(n.title, n.body, n.whom) }
                         }
                     }
@@ -1721,9 +1731,9 @@ fun App(
             val replyScope = rememberCoroutineScope()
             DisposableEffect(repo, notifier, loggedInShip) {
                 repo.messageListener = { m, _, heard ->
-                    // Quiet hours hold a reply as they do a message; a request's waits for Accept.
+                    // Quiet hours hold a reply as they do a message; blocked ships never alert; a request's waits for Accept.
                     if (m.parentId != null && !heard &&
-                        io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, m.author, io.nisfeb.talon.ui.localMinuteOfDay())
+                        io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, m.author, io.nisfeb.talon.ui.localMinuteOfDay(), repo.blockedShips.value.orEmpty())
                     ) replyScope.launch {
                         if (db.dmInvites().has(m.whom)) return@launch
                         val level = db.notifyLevelOf(m.whom)
