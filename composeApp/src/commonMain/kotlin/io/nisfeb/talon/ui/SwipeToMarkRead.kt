@@ -15,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -63,8 +66,7 @@ fun SwipeToMarkRead(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val active = enabled && LocalSwipeMarkReadEnabled.current
-    if (!active) {
+    if (!LocalSwipeMarkReadEnabled.current) {
         Box(modifier = modifier.fillMaxWidth()) { content() }
         return
     }
@@ -74,55 +76,76 @@ fun SwipeToMarkRead(
     var dragging by remember(key) { mutableStateOf(false) }
     var dragX by remember(key) { mutableFloatStateOf(0f) }
     val snapX = remember(key) { Animatable(0f) }
+    var snapJob by remember(key) { mutableStateOf<Job?>(null) }
     var armedHaptic by remember(key) { mutableStateOf(false) }
     val latestMarkRead by rememberUpdatedState(onMarkRead)
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
 
+    fun snapBackFrom(endX: Float) {
+        snapJob?.cancel()
+        // UNDISPATCHED runs snapTo(endX) synchronously before dragging flips
+        // false, preventing a 1-frame jump to 0f before the return animation.
+        snapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            snapX.snapTo(endX)
+            dragging = false
+            dragX = 0f
+            snapX.animateTo(0f, tween(180))
+        }
+    }
+
+    LaunchedEffect(enabled) {
+        if (!enabled && dragging) {
+            armedHaptic = false
+            snapBackFrom(dragX)
+        }
+    }
+
+    // Keep the outer Box structure stable when `enabled` toggles (for instance
+    // right after a swipe commits and drops unread to 0) so the return
+    // animation finishes smoothly and `content()` is not torn down.
+    val dragMod = if (enabled) {
+        Modifier.leftwardDrag(
+            key = key,
+            onDrag = { dx ->
+                if (!dragging) {
+                    snapJob?.cancel()
+                    snapJob = null
+                    dragging = true
+                    dragX = snapX.value
+                }
+                val next = (dragX + dx).coerceIn(-maxPx, 0f)
+                dragX = next
+                val crossed = swipeReadCommits(next, thresholdPx)
+                if (crossed && !armedHaptic) {
+                    armedHaptic = true
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                } else if (!crossed && armedHaptic) {
+                    armedHaptic = false
+                }
+            },
+            onEnd = {
+                val endX = dragX
+                armedHaptic = false
+                val commit = swipeReadCommits(endX, thresholdPx)
+                snapBackFrom(endX)
+                if (commit) latestMarkRead()
+            },
+            onCancel = {
+                val endX = dragX
+                armedHaptic = false
+                snapBackFrom(endX)
+            },
+        )
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clipToBounds()
-            .leftwardDrag(
-                key = key,
-                onDrag = { dx ->
-                    if (!dragging) {
-                        dragging = true
-                        dragX = snapX.value
-                    }
-                    val next = (dragX + dx).coerceIn(-maxPx, 0f)
-                    dragX = next
-                    val crossed = swipeReadCommits(next, thresholdPx)
-                    if (crossed && !armedHaptic) {
-                        armedHaptic = true
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    } else if (!crossed && armedHaptic) {
-                        armedHaptic = false
-                    }
-                },
-                onEnd = {
-                    val endX = dragX
-                    dragging = false
-                    dragX = 0f
-                    armedHaptic = false
-                    val commit = swipeReadCommits(endX, thresholdPx)
-                    scope.launch {
-                        snapX.snapTo(endX)
-                        snapX.animateTo(0f, tween(180))
-                    }
-                    if (commit) latestMarkRead()
-                },
-                onCancel = {
-                    val endX = dragX
-                    dragging = false
-                    dragX = 0f
-                    armedHaptic = false
-                    scope.launch {
-                        snapX.snapTo(endX)
-                        snapX.animateTo(0f, tween(180))
-                    }
-                },
-            ),
+            .then(dragMod),
     ) {
         val offset = if (dragging) dragX else snapX.value
         if (offset < -1f) {

@@ -177,4 +177,42 @@ class SwipeGroupMarkReadTest {
             assertEquals(3, generalUnread)
             assertEquals(4, randomUnread)
         }
+
+    @Test
+    fun `swiping an already-read group or channel does not trigger mark-read DB writes`() =
+        runList(
+            seed = {
+                groups().upsertGroups(listOf(GroupEntity(flag = "~host/read", title = "Quiet Club", image = null)))
+                groups().upsertChannelGroups(
+                    listOf(
+                        ChannelGroupEntity(nest = "chat/~host/quiet1", groupFlag = "~host/read", title = "Quiet One"),
+                        ChannelGroupEntity(nest = "chat/~host/quiet2", groupFlag = "~host/read", title = "Quiet Two"),
+                    ),
+                )
+                messages().upsert(msg("chat/~host/quiet1", "~bus/170141184511", "~bus", "already read 1", 10_000))
+                messages().upsert(msg("chat/~host/quiet2", "~nec/170141184512", "~nec", "already read 2", 20_000))
+                unreads().upsert(UnreadEntity("chat/~host/quiet1", count = 0, notifyCount = 0, recencyMs = 1234L))
+                unreads().upsert(UnreadEntity("chat/~host/quiet2", count = 0, notifyCount = 0, recencyMs = 5678L))
+            },
+        ) { db, _ ->
+            waitUntil(timeoutMillis = 20_000) {
+                onAllNodesWithText("Quiet Club").fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Quiet Club").performTouchInput { swipeLeft() }
+            waitForIdle()
+            assertEquals(1234L, runBlocking { db.unreads().getOne("chat/~host/quiet1")?.recencyMs })
+            assertEquals(5678L, runBlocking { db.unreads().getOne("chat/~host/quiet2")?.recencyMs })
+            // Expand (if not already expanded by the unconsumed touch) and swipe
+            // an already-read channel as well.
+            if (onAllNodesWithText("Quiet One").fetchSemanticsNodes().isEmpty()) {
+                onNodeWithText("Quiet Club").performClick()
+            }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Quiet One").fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Quiet One").performTouchInput { swipeLeft() }
+            waitForIdle()
+            assertEquals(1234L, runBlocking { db.unreads().getOne("chat/~host/quiet1")?.recencyMs })
+            assertEquals(5678L, runBlocking { db.unreads().getOne("chat/~host/quiet2")?.recencyMs })
+        }
 }

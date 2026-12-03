@@ -2912,7 +2912,7 @@ private fun GroupCard(
         Column {
         io.nisfeb.talon.ui.SwipeToMarkRead(
             key = "group:${row.flag}",
-            enabled = !editMode && onMarkGroupRead != null,
+            enabled = !editMode && onMarkGroupRead != null && row.totalUnread > 0,
             surfaceColor = cardBg,
             onMarkRead = { onMarkGroupRead?.invoke(row.flag, children) },
         ) {
@@ -2965,7 +2965,7 @@ private fun GroupCard(
             children.forEach { child ->
                 io.nisfeb.talon.ui.SwipeToMarkRead(
                     key = "channel:${child.whom}",
-                    enabled = !editMode && onMarkChannelRead != null,
+                    enabled = !editMode && onMarkChannelRead != null && child.unread > 0,
                     surfaceColor = cardBg,
                     onMarkRead = { onMarkChannelRead?.invoke(child.whom) },
                 ) {
