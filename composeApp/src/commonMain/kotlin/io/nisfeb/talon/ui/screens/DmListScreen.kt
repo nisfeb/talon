@@ -1356,6 +1356,12 @@ fun DmListScreen(
         // layout that moved fed the drag its own movement, without end).
         val shown = searchReveal.shownPx
         val shownDp = with(androidx.compose.ui.platform.LocalDensity.current) { shown.toDp() }
+        val onSwipeGroupRead: (String, List<HomeRow.GroupChild>) -> Unit = { flag, kids ->
+            repo.markAllRead(groupChannelWhoms(flag, contactMap.channelGroups, kids))
+        }
+        val onSwipeChannelRead: (String) -> Unit = { whom ->
+            repo.markAllRead(listOf(whom))
+        }
         Box {
         LazyColumn(
             state = listState,
@@ -1400,6 +1406,8 @@ fun DmListScreen(
                                 onShowAll = {},
                                 onLongClick = onGroupHeadLongPress,
                                 onChannelLongPress = onRowLongPress,
+                                onMarkGroupRead = onSwipeGroupRead,
+                                onMarkChannelRead = onSwipeChannelRead,
                                 editMode = false,
                                 dragHandleModifier = null,
                             )
@@ -1654,6 +1662,8 @@ fun DmListScreen(
                                         onShowAll = onGroupHeadToggle,
                                         onLongClick = if (editMode) null else onGroupHeadLongPress,
                                         onChannelLongPress = onRowLongPress,
+                                        onMarkGroupRead = onSwipeGroupRead,
+                                        onMarkChannelRead = onSwipeChannelRead,
                                         editMode = editMode,
                                         dragHandleModifier = if (!canReorder) null else reorderHandle(
                                             onDragStarted = {
@@ -1799,6 +1809,8 @@ fun DmListScreen(
                                         onShowAll = onGroupHeadToggle,
                                         onLongClick = if (editMode) null else onGroupHeadLongPress,
                                         onChannelLongPress = onRowLongPress,
+                                        onMarkGroupRead = onSwipeGroupRead,
+                                        onMarkChannelRead = onSwipeChannelRead,
                                         editMode = editMode,
                                         dragHandleModifier = if (!canReorder) null else reorderHandle(
                                             onDragStarted = {
@@ -1951,10 +1963,7 @@ fun DmListScreen(
                 // read in turn. We pull from contactMap (which
                 // already has the channel list per group) so we don't
                 // need an extra DAO round-trip.
-                val whoms = contactMap.channelGroups
-                    .filter { it.groupFlag == flag }
-                    .map { it.nest }
-                repo.markAllRead(whoms)
+                repo.markAllRead(groupChannelWhoms(flag, contactMap.channelGroups, emptyList()))
             },
             onLeaveGroup = { repo.leaveGroup(flag) },
         )
@@ -2858,6 +2867,13 @@ private fun SectionHeader(label: String) {
  * and taken off: the faces of recent speakers, and channels as chips,
  * which readers disliked (sneagan, 2026-11-06).
  */
+/** Every channel nest belonging to [groupFlag], combining the channel-group map with any visible children. */
+internal fun groupChannelWhoms(
+    groupFlag: String,
+    channelGroups: List<io.nisfeb.talon.data.ChannelGroupEntity>,
+    children: List<HomeRow.GroupChild>,
+): List<String> = (channelGroups.filter { it.groupFlag == groupFlag }.map { it.nest } + children.map { it.whom }).distinct()
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GroupCard(
@@ -2871,6 +2887,8 @@ private fun GroupCard(
     onShowAll: (String) -> Unit,
     onLongClick: ((String) -> Unit)?,
     onChannelLongPress: (String) -> Unit,
+    onMarkGroupRead: ((String, List<HomeRow.GroupChild>) -> Unit)? = null,
+    onMarkChannelRead: ((String) -> Unit)? = null,
     editMode: Boolean,
     dragHandleModifier: Modifier?,
 ) {
@@ -2884,69 +2902,84 @@ private fun GroupCard(
         onLongClick = onLongClick?.let { { it(row.flag) } },
         onClickLabel = if (children.size > 1) (if (row.expanded) "Hide channels" else "Show channels") else null,
     )
+    val cardBg = MaterialTheme.colorScheme.surfaceContainer
     // Edge to edge, each against the next with a fine rule between
     // (sneagan, 2026-11-06), rather than rounded cards apart.
     androidx.compose.material3.Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = cardBg,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
-        Row(
-            modifier = Modifier.fillMaxWidth().background(glow).then(clicks).padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        io.nisfeb.talon.ui.SwipeToMarkRead(
+            key = "group:${row.flag}",
+            enabled = !editMode && onMarkGroupRead != null,
+            surfaceColor = cardBg,
+            onMarkRead = { onMarkGroupRead?.invoke(row.flag, children) },
         ) {
-            val isHexTint = row.image?.startsWith("#") == true
-            Avatar(
-                label = row.title,
-                url = if (isHexTint) null else row.image,
-                colorHex = if (isHexTint) row.image else null,
-                size = 52.dp,
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        row.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (row.totalUnread > 0) io.nisfeb.talon.ui.NotificationBadge(row.totalUnread)
-                    if (children.size > 1) ChannelsToggle(children.size, row.expanded)
-                }
-                CardLatest(children, contactMap, ourShip, draftOf)
-                if (news != null) {
-                    Text(
-                        news,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (editMode && dragHandleModifier != null) {
-                Icon(
-                    imageVector = TalonIcons.DragHandle,
-                    contentDescription = "Drag to reorder",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.CenterVertically).size(20.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth().background(glow).then(clicks).padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val isHexTint = row.image?.startsWith("#") == true
+                Avatar(
+                    label = row.title,
+                    url = if (isHexTint) null else row.image,
+                    colorHex = if (isHexTint) row.image else null,
+                    size = 52.dp,
                 )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            row.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (row.totalUnread > 0) io.nisfeb.talon.ui.NotificationBadge(row.totalUnread)
+                        if (children.size > 1) ChannelsToggle(children.size, row.expanded)
+                    }
+                    CardLatest(children, contactMap, ourShip, draftOf)
+                    if (news != null) {
+                        Text(
+                            news,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (editMode && dragHandleModifier != null) {
+                    Icon(
+                        imageVector = TalonIcons.DragHandle,
+                        contentDescription = "Drag to reorder",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterVertically).size(20.dp),
+                    )
+                }
             }
         }
         // Opened, the list's own channel rows, set in under the text.
         if (row.expanded && children.size > 1) {
             children.forEach { child ->
-                GroupChannelRow(
-                    whom = child.whom,
-                    m = child.m,
-                    unread = child.unread,
-                    contactMap = contactMap,
-                    draft = draftOf(child.whom),
-                    onClick = onOpen,
-                    onLongClick = onChannelLongPress,
-                    open = child.whom == openWhom,
-                )
+                io.nisfeb.talon.ui.SwipeToMarkRead(
+                    key = "channel:${child.whom}",
+                    enabled = !editMode && onMarkChannelRead != null,
+                    surfaceColor = cardBg,
+                    onMarkRead = { onMarkChannelRead?.invoke(child.whom) },
+                ) {
+                    GroupChannelRow(
+                        whom = child.whom,
+                        m = child.m,
+                        unread = child.unread,
+                        contactMap = contactMap,
+                        draft = draftOf(child.whom),
+                        onClick = onOpen,
+                        onLongClick = onChannelLongPress,
+                        open = child.whom == openWhom,
+                    )
+                }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
