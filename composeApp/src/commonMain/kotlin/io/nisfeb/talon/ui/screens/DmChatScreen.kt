@@ -1263,6 +1263,8 @@ fun DmChatScreen(
             )
         }
 
+        var revealedBlockedIds by remember(whom) { mutableStateOf<Set<String>>(emptySet()) }
+
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -1320,6 +1322,14 @@ fun DmChatScreen(
                             flashAmber = item.row.m.id == flashMessageId,
                             bubbles = chatBubbles,
                             bubbleKind = io.nisfeb.talon.ui.bubbleKindOf(item.row.m.author, ourPatp, book),
+                            revealedBlocked = rowMsg.id in revealedBlockedIds,
+                            onToggleRevealBlocked = {
+                                revealedBlockedIds = if (rowMsg.id in revealedBlockedIds) {
+                                    revealedBlockedIds - rowMsg.id
+                                } else {
+                                    revealedBlockedIds + rowMsg.id
+                                }
+                            },
                         )
                     }
                 }
@@ -1742,9 +1752,46 @@ private fun MessageRow(
     bubbles: Boolean = true,
     /** Whose words, for the bubble's colour. */
     bubbleKind: io.nisfeb.talon.ui.BubbleKind = io.nisfeb.talon.ui.BubbleKind.Theirs,
-    /** What the bubbles sit on, for their ink. */
+    /** Whether the owner chose "Show" on this blocked user's message. */
+    revealedBlocked: Boolean = false,
+    onToggleRevealBlocked: (() -> Unit)? = null,
 ) {
     val m = row.m
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
+    var localRevealed by remember(m.id) { mutableStateOf(false) }
+    val revealed = if (onToggleRevealBlocked != null) revealedBlocked else localRevealed
+    val toggleReveal: () -> Unit = onToggleRevealBlocked ?: { localRevealed = !localRevealed }
+    if (authorBlocked && !revealed) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    top = if (row.showHeader) 8.dp else 2.dp,
+                    bottom = 2.dp,
+                    start = if (bubbles) 8.dp else 0.dp,
+                    end = if (bubbles) 8.dp else 0.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            io.nisfeb.talon.ui.BlockedContentNotice(
+                kind = io.nisfeb.talon.ui.BlockedContentKind.Message,
+                onShow = toggleReveal,
+            )
+            if (row.replyCount > 0) {
+                io.nisfeb.talon.ui.ThreadIndicator(
+                    count = row.replyCount,
+                    lastSentMs = row.lastReplySentMs,
+                    lastAuthor = row.lastReplyAuthor,
+                    contactMap = contactMap,
+                    nowMs = nowMs(),
+                    onClick = { onOpenThread(m) },
+                    hasUnread = row.threadHasUnread,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        return
+    }
     val parts = remember(m.id, m.contentJson) { StoryCache.partsFor(m.id, m.contentJson) }
     val stamp = remember(m.sentMs) { formatMonthDayClock(m.sentMs) }
     val clock = remember(m.sentMs) { io.nisfeb.talon.util.formatClock(m.sentMs) }
@@ -1946,6 +1993,7 @@ private fun MessageRow(
                 folded()
             }
             SendStateNote(m.status)
+            if (authorBlocked && revealed) io.nisfeb.talon.ui.HideBlockedButton(onHide = toggleReveal)
             if (!bubbles) MessageLinkCards(parts, http, onLinkTap)
             if (grouped.isNotEmpty()) {
                 FlowRow(
@@ -2136,6 +2184,7 @@ private fun PinnedPostBanner(
         db.messages().streamOne(whom, postId)
     }.collectAsState(initial = null)
     val m = message ?: return
+    val blocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = remember(m.id, m.contentJson) {
         StoryCache.textFor(m.id, m.contentJson).take(140).replace('\n', ' ')
     }
@@ -2156,7 +2205,7 @@ private fun PinnedPostBanner(
             modifier = Modifier.size(14.dp),
         )
         Text(
-            "$author: $preview",
+            if (blocked) io.nisfeb.talon.ui.BLOCKED_PREVIEW else "$author: $preview",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -2201,7 +2250,7 @@ private fun DmRequestBar(
     }
     if (confirmBlock) io.nisfeb.talon.ui.ConfirmDestructive(
         title = "Block $who?",
-        text = "They won't be able to message or call you, and this request is declined. Their node is told that you blocked them.",
+        text = "They won't be able to message or call you, their messages in channels and groups will be hidden, and this request is declined. Their node is told that you blocked them.",
         confirm = "Block",
         onConfirm = onBlock,
         onDismiss = { confirmBlock = false },

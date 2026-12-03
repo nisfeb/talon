@@ -47,6 +47,7 @@ fun FollowedThreadsList(
         return
     }
     val now = nowMs()
+    val blocked = currentBlockedShips()
     LazyColumn(modifier = modifier, contentPadding = PaddingValues(vertical = 4.dp)) {
         items(rows, key = { "${it.whom}#${it.parentPostId}" }) { row ->
             Row(
@@ -65,7 +66,7 @@ fun FollowedThreadsList(
                         )
                     }
                     Text(
-                        threadTitle(row, contactMap),
+                        threadTitle(row, contactMap, blocked),
                         style = MaterialTheme.typography.bodyMedium.let { if (row.unread > 0) it.copy(fontWeight = FontWeight.SemiBold) else it },
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -85,7 +86,8 @@ fun FollowedThreadsList(
 }
 
 /** The parent post's words, by its author; a placeholder while the post is not kept here. */
-private fun threadTitle(row: FollowedThreadRow, contactMap: ContactMap): String {
+private fun threadTitle(row: FollowedThreadRow, contactMap: ContactMap, blocked: Set<String> = emptySet()): String {
+    if (isBlockedAuthor(row.parentAuthor, blocked)) return BLOCKED_PREVIEW
     val content = row.parentContent ?: return "A post not loaded yet"
     val text = io.nisfeb.talon.urbit.StoryCache.textFor(row.parentPostId, content).replace('\n', ' ').trim()
     val by = row.parentAuthor?.let { contactMap.displayName(it) + ": " }.orEmpty()

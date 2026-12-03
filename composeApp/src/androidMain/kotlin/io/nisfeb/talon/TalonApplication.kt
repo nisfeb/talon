@@ -264,6 +264,9 @@ class TalonApplication : Application() {
                         val m = httpChecker.check()
                         if (m != null) updateState.onManifest(m)
                     }
+                    appScope.launch {
+                        if (::repo.isInitialized) runCatching { repo.refreshBlocked() }
+                    }
                 }
             },
         )
@@ -470,6 +473,14 @@ class TalonApplication : Application() {
     fun reach(): io.nisfeb.talon.ui.ReachSettings =
         if (::uiSettings.isInitialized) uiSettings.reach.value else io.nisfeb.talon.ui.ReachSettings()
 
+    /** Ships blocked on [forShip]'s `%chat`, or empty when that ship is not the active repo. */
+    fun blockedShipsFor(forShip: String?): Set<String> =
+        if (::repo.isInitialized && (forShip == null || forShip == _activeShip.value)) {
+            repo.blockedShips.value.orEmpty()
+        } else {
+            emptySet()
+        }
+
     private fun listenForAlerts(ship: String, shipRepo: TlonChatRepo, shipDb: AppDatabase) {
         val notices = io.nisfeb.talon.notify.NoticeRepo(shipDb.notices(), appScope)
         suspend fun names() = runCatching { kotlinx.coroutines.withTimeoutOrNull(5_000) { shipDb.contactMapNow() } }.getOrNull()
@@ -479,7 +490,7 @@ class TalonApplication : Application() {
                 // On screen is the chat open in front, for the ship signed in now.
                 val onScreen = ship == _activeShip.value && m.whom in io.nisfeb.talon.notify.ShownConversation.keys
                 if (!shipDb.messageAlerts(m, replyToUs, heard, ship, onScreen)) return@launch
-                if (!io.nisfeb.talon.ui.messageReaches(reach(), m.author, io.nisfeb.talon.ui.localMinuteOfDay())) return@launch
+                if (!io.nisfeb.talon.ui.messageReaches(reach(), m.author, io.nisfeb.talon.ui.localMinuteOfDay(), shipRepo.blockedShips.value.orEmpty())) return@launch
                 val names = names()
                 val preview = io.nisfeb.talon.urbit.StoryCache.previewFor(m).replace('\n', ' ').take(160)
                 Notifications.showMessage(
@@ -503,7 +514,7 @@ class TalonApplication : Application() {
                     name, "wants to message you", "dm:$from",
                 )
                 // Held, not dropped: it still waits under Requests, and in the notices.
-                if (!io.nisfeb.talon.ui.requestReaches(reach(), from, from in shipRepo.bookContacts.value, io.nisfeb.talon.ui.localMinuteOfDay())) return@launch
+                if (!io.nisfeb.talon.ui.requestReaches(reach(), from, from in shipRepo.bookContacts.value, io.nisfeb.talon.ui.localMinuteOfDay(), shipRepo.blockedShips.value.orEmpty())) return@launch
                 Notifications.showMessage(
                     context = this@TalonApplication, whom = from, forShip = ship, postId = from, parentId = null,
                     title = name, body = "wants to message you", sentMs = System.currentTimeMillis(),
@@ -521,7 +532,7 @@ class TalonApplication : Application() {
                     title, "invited you to a group$from", "invite:${invite.flag}",
                 )
                 // Quiet hours hold an invite too, but a favourite's; it still waits under Invites.
-                if (!io.nisfeb.talon.ui.messageReaches(reach(), invite.inviter.orEmpty(), io.nisfeb.talon.ui.localMinuteOfDay())) return@launch
+                if (!io.nisfeb.talon.ui.messageReaches(reach(), invite.inviter.orEmpty(), io.nisfeb.talon.ui.localMinuteOfDay(), shipRepo.blockedShips.value.orEmpty())) return@launch
                 Notifications.showMessage(
                     context = this@TalonApplication, whom = "invite:${invite.flag}", forShip = ship, postId = null, parentId = null,
                     title = title, body = "invited you to a group$from", sentMs = System.currentTimeMillis(),

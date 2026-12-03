@@ -216,58 +216,68 @@ fun NotebookPostScreen(
                 return@Column
             }
 
-            p.image?.takeIf { it.isNotBlank() }?.let { url ->
-                AsyncImage(
-                    model = url,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(12.dp)),
+            val postBlocked = io.nisfeb.talon.ui.isBlockedAuthor(p.author)
+            var postRevealed by remember(p.id) { mutableStateOf(false) }
+            if (postBlocked && !postRevealed) {
+                io.nisfeb.talon.ui.BlockedContentNotice(
+                    kind = io.nisfeb.talon.ui.BlockedContentKind.Post,
+                    onShow = { postRevealed = true },
                 )
-            }
-
-            Text(
-                p.title?.takeIf { it.isNotBlank() } ?: "(untitled)",
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                ),
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Avatar(
-                    label = contactMap.displayName(p.author),
-                    url = contactMap.avatar(p.author),
-                    colorHex = contactMap.shipColor(p.author),
-                    size = 32.dp,
-                )
-                Column {
-                    Text(
-                        contactMap.displayName(p.author),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.Medium,
-                        ),
+            } else {
+                p.image?.takeIf { it.isNotBlank() }?.let { url ->
+                    AsyncImage(
+                        model = url,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(12.dp)),
                     )
-                    Text(
-                        formatDate(p.sentMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    // Refused or waiting, not published: as the notebook's card says.
-                    SendStateNote(p.status)
                 }
-            }
 
-            HorizontalDivider()
+                Text(
+                    p.title?.takeIf { it.isNotBlank() } ?: "(untitled)",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
 
-            // Body.
-            val parts = remember(p.id, p.contentJson) {
-                StoryCache.partsFor(p.id, p.contentJson)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Avatar(
+                        label = contactMap.displayName(p.author),
+                        url = contactMap.avatar(p.author),
+                        colorHex = contactMap.shipColor(p.author),
+                        size = 32.dp,
+                    )
+                    Column {
+                        Text(
+                            contactMap.displayName(p.author),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
+                        Text(
+                            formatDate(p.sentMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        // Refused or waiting, not published: as the notebook's card says.
+                        SendStateNote(p.status)
+                    }
+                }
+
+                HorizontalDivider()
+
+                // Body.
+                val parts = remember(p.id, p.contentJson) {
+                    StoryCache.partsFor(p.id, p.contentJson)
+                }
+                StoryRenderer(parts = parts, modifier = Modifier.fillMaxWidth())
+                if (postBlocked) io.nisfeb.talon.ui.HideBlockedButton(onHide = { postRevealed = false })
             }
-            StoryRenderer(parts = parts, modifier = Modifier.fillMaxWidth())
 
             Spacer(Modifier.height(8.dp))
             HorizontalDivider()
@@ -369,42 +379,53 @@ private fun CommentRow(
     reply: io.nisfeb.talon.data.MessageEntity,
     contactMap: ContactMap,
 ) {
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(reply.author)
+    var revealed by remember(reply.id) { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
         tonalElevation = 1.dp,
     ) {
-        Column(Modifier.padding(12.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Avatar(
-                    label = contactMap.displayName(reply.author),
-                    url = contactMap.avatar(reply.author),
-                    colorHex = contactMap.shipColor(reply.author),
-                    size = 24.dp,
-                )
-                Text(
-                    contactMap.displayName(reply.author),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Medium,
-                    ),
-                )
-                Text(
-                    formatDate(reply.sentMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                // As threads show it: a refused comment otherwise looked posted.
-                if (reply.status == "pending") SendingIcon()
+        if (authorBlocked && !revealed) {
+            io.nisfeb.talon.ui.BlockedContentNotice(
+                kind = io.nisfeb.talon.ui.BlockedContentKind.Message,
+                onShow = { revealed = true },
+                modifier = Modifier.padding(12.dp),
+            )
+        } else {
+            Column(Modifier.padding(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Avatar(
+                        label = contactMap.displayName(reply.author),
+                        url = contactMap.avatar(reply.author),
+                        colorHex = contactMap.shipColor(reply.author),
+                        size = 24.dp,
+                    )
+                    Text(
+                        contactMap.displayName(reply.author),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    )
+                    Text(
+                        formatDate(reply.sentMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    // As threads show it: a refused comment otherwise looked posted.
+                    if (reply.status == "pending") SendingIcon()
+                }
+                Spacer(Modifier.height(6.dp))
+                val parts = remember(reply.id, reply.contentJson) {
+                    StoryCache.partsFor(reply.id, reply.contentJson)
+                }
+                StoryRenderer(parts = parts)
+                SendStateNote(reply.status)
+                if (authorBlocked) io.nisfeb.talon.ui.HideBlockedButton(onHide = { revealed = false })
             }
-            Spacer(Modifier.height(6.dp))
-            val parts = remember(reply.id, reply.contentJson) {
-                StoryCache.partsFor(reply.id, reply.contentJson)
-            }
-            StoryRenderer(parts = parts)
-            SendStateNote(reply.status)
         }
     }
 }

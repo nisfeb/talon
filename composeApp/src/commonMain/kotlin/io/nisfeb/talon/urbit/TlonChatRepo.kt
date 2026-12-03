@@ -985,6 +985,7 @@ class TlonChatRepo(
                         ).awaitAll()
                     lastBootstrapMs = nowMs()
                 } else if (forced) {
+                    launch { readBlocked(ch) }
                     listOf(
                         async {
                             runCatching { catchUpPosts(ch) }

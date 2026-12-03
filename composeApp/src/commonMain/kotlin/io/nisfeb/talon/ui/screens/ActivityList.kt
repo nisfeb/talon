@@ -288,9 +288,11 @@ private fun ActivityRow(
     groupTitles: Map<String, String>,
     onClick: () -> Unit,
 ) {
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(item.author)
     val authorLabel = item.author?.let { contactMap.displayName(it) }
-    val preview = remember(item.contentJson) {
-        item.contentJson?.let {
+    val preview = remember(item.contentJson, authorBlocked) {
+        if (authorBlocked) io.nisfeb.talon.ui.BLOCKED_PREVIEW
+        else item.contentJson?.let {
             StoryCache.textFor("activity:${it.hashCode()}", it)
                 .replace('\n', ' ')
                 .take(200)
@@ -309,8 +311,8 @@ private fun ActivityRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Avatar(
-            label = authorLabel ?: item.title,
-            url = item.author?.let { contactMap.avatar(it) },
+            label = if (authorBlocked) "?" else (authorLabel ?: item.title),
+            url = if (authorBlocked) null else item.author?.let { contactMap.avatar(it) },
             size = 40.dp,
         )
         Column(
@@ -321,7 +323,7 @@ private fun ActivityRow(
                 ?: item.whom?.takeIf { it.contains('/') }?.let { contactMap.conversationLabel(it) }
                 ?: item.title
             val header = buildString {
-                append(authorLabel ?: item.author ?: "someone")
+                append(if (authorBlocked) "Blocked user" else (authorLabel ?: item.author ?: "someone"))
                 append(" · ")
                 append(item.kind)
                 append(" · ")

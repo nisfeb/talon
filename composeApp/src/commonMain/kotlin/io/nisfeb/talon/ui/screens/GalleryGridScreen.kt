@@ -180,6 +180,22 @@ private fun GalleryTile(
     contactMap: ContactMap,
     onClick: () -> Unit,
 ) {
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(post.author)
+    var revealed by remember(post.id) { mutableStateOf(false) }
+    if (authorBlocked && !revealed) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            tonalElevation = 1.dp,
+        ) {
+            io.nisfeb.talon.ui.BlockedContentNotice(
+                kind = io.nisfeb.talon.ui.BlockedContentKind.Post,
+                onShow = { revealed = true },
+                modifier = Modifier.padding(12.dp),
+            )
+        }
+        return
+    }
     val parts = remember(post.id, post.contentJson) {
         StoryCache.partsFor(post.id, post.contentJson)
     }
