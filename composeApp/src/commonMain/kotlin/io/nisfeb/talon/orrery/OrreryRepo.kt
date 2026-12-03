@@ -2059,7 +2059,7 @@ class OrreryRepo(
         // at once, the list still had the action open, and the screen put
         // back what the owner had just answered.
         scope.launch {
-            if (token != null) a.landed(token, id, status) else delay(2_000)
+            a.landed(token, id, status)
             refreshActions()
         }
         Unit
@@ -2079,7 +2079,9 @@ class OrreryRepo(
     suspend fun refine(id: String, text: String): Result<io.nisfeb.talon.orrery.Refined> = scope.async { runCatching {
         val a = api ?: error("Not attached to a Groundwire node.")
         val s = ship ?: error("Not attached to a Groundwire node.")
-        val answer = a.refine(db.orreryAccounts().get(s)?.token, id, text)
+        // Typed by the owner under the proposal, so sent as the owner: a
+        // key's refinement sees only its kinds and drops what is beyond them.
+        val answer = a.refine(null, id, text)
         answer.action?.let { revised ->
             _actions.value = (_actions.value.map { if (it.id == revised.id) revised else it } + answer.extras)
                 .distinctBy { it.id }

@@ -557,7 +557,7 @@ class OrreryApi(
      * follows at once can still see the action as it was: read back a
      * few times.
      */
-    suspend fun landed(token: String, id: String, status: String): Boolean =
+    suspend fun landed(token: String?, id: String, status: String): Boolean =
         settle { actions(token, status).any { it.id == id } }
 
     /**

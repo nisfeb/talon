@@ -41,6 +41,7 @@ class OrreryOwnerAnswerTest {
         db.orreryAccounts().upsert(OrreryAccountEntity("~zod", "c1", "k1.secret"))
         val scope = CoroutineScope(SupervisorJob())
         val answers = CopyOnWriteArrayList<String?>()
+        val others = CopyOnWriteArrayList<Pair<String, String?>>()
         val http = HttpClient(MockEngine { req ->
             val json = { status: HttpStatusCode, body: String -> respond(body, status, headersOf(HttpHeaders.ContentType, "application/json")) }
             val auth = req.headers[HttpHeaders.Authorization]
@@ -50,6 +51,8 @@ class OrreryOwnerAnswerTest {
                     if (auth != null) json(HttpStatusCode.Forbidden, """{"error":"a key may not propose a merge"}""") else json(HttpStatusCode.OK, "{}")
                 }
                 req.url.encodedPath == "/apps/orrery/api/state" -> json(HttpStatusCode.OK, "{}")
+                req.url.encodedPath == "/apps/orrery/api/actions/m1/refine" -> { others += "refine" to auth; json(HttpStatusCode.OK, "{}") }
+                req.url.encodedPath == "/apps/orrery/api/actions" && req.url.parameters["status"] == "approved" -> { others += "landed" to auth; json(HttpStatusCode.OK, "[]") }
                 else -> json(HttpStatusCode.OK, "[]")
             }
         })
@@ -61,6 +64,13 @@ class OrreryOwnerAnswerTest {
             delay(200)
             assertEquals(listOf<String?>(null), answers.toList(), "the tap carries no key")
             assertNull(repo.answerProblem.value, "and the ship took it")
+            // Read back as the owner until it shows, not slept through.
+            withTimeout(5_000) { while (others.none { it.first == "landed" }) delay(20) }
+            assertEquals(listOf<String?>(null), others.filter { it.first == "landed" }.map { it.second }.distinct(), "the read back carries no key")
+
+            // What the owner types under a proposal is the owner's too.
+            repo.refine("m1", "the other way round")
+            assertEquals(listOf<String?>(null), others.filter { it.first == "refine" }.map { it.second })
 
             val modelled = repo.setAction("m1", "approved", asOwner = false)
             assertEquals("Bearer k1.secret", answers.last(), "a model's answer is the key's")
