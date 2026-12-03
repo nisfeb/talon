@@ -288,7 +288,7 @@ class VoiceConversation(
          */
         fun briefAct(o: io.nisfeb.talon.orrery.OrreryRepo): suspend (String, String?, String?) -> String? = { id, status, due ->
             val proposed = o.actions.value.firstOrNull { it.id == id }?.status == "proposed"
-            status?.let { o.setAction(id, it, proposed = proposed).exceptionOrNull() }?.let { it.message ?: "no reason given" }
+            status?.let { o.setAction(id, it, proposed = proposed, asOwner = false).exceptionOrNull() }?.let { it.message ?: "no reason given" }
                 ?: due?.let { o.setDue(id, it.takeIf { d -> d != "none" }).exceptionOrNull() }?.let { it.message ?: "no reason given" }
         }
 

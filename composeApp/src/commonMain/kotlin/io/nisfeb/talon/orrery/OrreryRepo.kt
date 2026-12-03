@@ -2037,12 +2037,17 @@ class OrreryRepo(
      * The person's word on an action: done, dismissed, or failed with why.
      * On this repo's scope: an assistant stopped while the ship answers
      * does not take the answer back halfway.
+     *
+     * The owner's own tap goes as the owner ([asOwner]), since orrery
+     * holds a key's approval to what the key could have filed and so
+     * refuses it a merge (403 `a key may not propose a merge`). What a
+     * model answers goes under this install's key, and is held to it.
      */
-    suspend fun setAction(id: String, status: String, note: String = "", proposed: Boolean = false): Result<Unit> = scope.async { runCatching {
+    suspend fun setAction(id: String, status: String, note: String = "", proposed: Boolean = false, asOwner: Boolean = true): Result<Unit> = scope.async { runCatching {
         val a = api ?: error("Not attached to a Groundwire node.")
         val s = ship ?: error("Not attached to a Groundwire node.")
-        // This install's key where it has one, else the owner's own say.
-        val token = db.orreryAccounts().get(s)?.token
+        // A model's answer under this install's key where it has one; else the owner's own say.
+        val token = if (asOwner) null else db.orreryAccounts().get(s)?.token
         // Done on a proposal is approve, then done: the answer below stays
         // done throughout, so a read between the two does not show it back.
         if (status == "done" && proposed) a.finish(token, id, proposed = true) else a.transition(token, id, status, note)
@@ -2054,7 +2059,7 @@ class OrreryRepo(
         // at once, the list still had the action open, and the screen put
         // back what the owner had just answered.
         scope.launch {
-            if (token != null) a.landed(token, id, status) else delay(2_000)
+            a.landed(token, id, status)
             refreshActions()
         }
         Unit
@@ -2074,7 +2079,9 @@ class OrreryRepo(
     suspend fun refine(id: String, text: String): Result<io.nisfeb.talon.orrery.Refined> = scope.async { runCatching {
         val a = api ?: error("Not attached to a Groundwire node.")
         val s = ship ?: error("Not attached to a Groundwire node.")
-        val answer = a.refine(db.orreryAccounts().get(s)?.token, id, text)
+        // Typed by the owner under the proposal, so sent as the owner: a
+        // key's refinement sees only its kinds and drops what is beyond them.
+        val answer = a.refine(null, id, text)
         answer.action?.let { revised ->
             _actions.value = (_actions.value.map { if (it.id == revised.id) revised else it } + answer.extras)
                 .distinctBy { it.id }
