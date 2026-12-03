@@ -275,8 +275,9 @@ fun OrreryRepo.asTap(): OrreryTap = object : OrreryTap {
 
     override suspend fun actions() = readActions()
 
-    // The repo's own answer, so the Actions page shows it too.
-    override suspend fun transition(id: String, status: String, note: String) = setAction(id, status, note)
+    // The repo's own answer, so the Actions page shows it too. The model's
+    // word, not the owner's tap: under the key.
+    override suspend fun transition(id: String, status: String, note: String) = setAction(id, status, note, asOwner = false)
 
     override suspend fun settings(name: String) = readSettings(name)
 

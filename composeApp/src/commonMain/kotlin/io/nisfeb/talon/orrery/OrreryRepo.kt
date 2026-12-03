@@ -2037,12 +2037,17 @@ class OrreryRepo(
      * The person's word on an action: done, dismissed, or failed with why.
      * On this repo's scope: an assistant stopped while the ship answers
      * does not take the answer back halfway.
+     *
+     * The owner's own tap goes as the owner ([asOwner]), since orrery
+     * holds a key's approval to what the key could have filed and so
+     * refuses it a merge (403 `a key may not propose a merge`). What a
+     * model answers goes under this install's key, and is held to it.
      */
-    suspend fun setAction(id: String, status: String, note: String = "", proposed: Boolean = false): Result<Unit> = scope.async { runCatching {
+    suspend fun setAction(id: String, status: String, note: String = "", proposed: Boolean = false, asOwner: Boolean = true): Result<Unit> = scope.async { runCatching {
         val a = api ?: error("Not attached to a Groundwire node.")
         val s = ship ?: error("Not attached to a Groundwire node.")
-        // This install's key where it has one, else the owner's own say.
-        val token = db.orreryAccounts().get(s)?.token
+        // A model's answer under this install's key where it has one; else the owner's own say.
+        val token = if (asOwner) null else db.orreryAccounts().get(s)?.token
         // Done on a proposal is approve, then done: the answer below stays
         // done throughout, so a read between the two does not show it back.
         if (status == "done" && proposed) a.finish(token, id, proposed = true) else a.transition(token, id, status, note)
