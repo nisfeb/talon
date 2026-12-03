@@ -118,6 +118,21 @@ class ActivityEventsTest {
         assertEquals(true, reachAllows(null, "~bus", night), "no setting, no hold")
     }
 
+    @Test
+    fun `blocked ships from chat scry suppress relay pushes even for favourites and daytime`() {
+        val blocked = blockedShipsOf(Json.parseToJsonElement("""["~nec","~bad"]"""))
+        assertEquals(setOf("~nec", "~bad"), blocked)
+        assertEquals(emptySet(), blockedShipsOf(Json.parseToJsonElement("""{}""")))
+        val settings = obj("""{"desk":{"ui-prefs":{"reach":"{\"whoCanMessage\":\"Anyone\",\"favourites\":[\"~nec\"],\"quiet\":{\"on\":true,\"fromMin\":1320,\"toMin\":420,\"zone\":\"America/New_York\"}}"}}}""")
+        val r = reachOf(settings)
+        val noon = java.time.Instant.parse("2026-11-09T17:00:00Z").toEpochMilli()
+        val night = java.time.Instant.parse("2026-11-10T04:30:00Z").toEpochMilli()
+        assertEquals(false, reachAllows(r, "~nec", noon, blocked), "blocked beats favourite and daytime")
+        assertEquals(false, reachAllows(r, "~nec", night, blocked), "blocked beats favourite at night")
+        assertEquals(false, reachAllows(null, "~bad", noon, blocked), "blocked suppresses even with no reach setting")
+        assertEquals(true, reachAllows(r, "~bus", noon, blocked))
+    }
+
     // The group a channel post or reply is in, for a group's level: the
     // event carries it, and so does its source.
     @Test

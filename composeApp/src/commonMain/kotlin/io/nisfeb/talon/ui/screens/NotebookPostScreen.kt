@@ -286,7 +286,9 @@ fun NotebookPostScreen(
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             )
             for (r in replies) {
-                CommentRow(r, contactMap)
+                androidx.compose.runtime.key(r.id) {
+                    CommentRow(r, contactMap)
+                }
             }
         }
 

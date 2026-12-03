@@ -317,16 +317,29 @@ private fun GalleryTile(
                     )
                 }
             }
-            Text(
-                when {
-                    failed -> "Not posted"
-                    pending -> "Sending…"
-                    else -> contactMap.displayName(post.author)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    when {
+                        failed -> "Not posted"
+                        pending -> "Sending…"
+                        else -> contactMap.displayName(post.author)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (authorBlocked) {
+                    io.nisfeb.talon.ui.HideBlockedButton(onHide = { revealed = false })
+                }
+            }
         }
     }
 }

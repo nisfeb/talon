@@ -1611,30 +1611,34 @@ fun App(
             DisposableEffect(repo, notifier) {
                 repo.dmInviteListener = { ship ->
                     val blocked = repo.blockedShips.value.orEmpty()
-                    // Held, not dropped: it still waits under Requests, and in the notices.
-                    if (io.nisfeb.talon.ui.requestReaches(uiSettings.reach.value, ship, ship in repo.bookContacts.value, io.nisfeb.talon.ui.localMinuteOfDay(), blocked)) {
-                        runCatching { notifier.notify(callContacts.displayName(ship), "wants to message you", "dm:$ship") }
+                    if (ship !in blocked) {
+                        // Held, not dropped: it still waits under Requests, and in the notices.
+                        if (io.nisfeb.talon.ui.requestReaches(uiSettings.reach.value, ship, ship in repo.bookContacts.value, io.nisfeb.talon.ui.localMinuteOfDay(), blocked)) {
+                            runCatching { notifier.notify(callContacts.displayName(ship), "wants to message you", "dm:$ship") }
+                        }
+                        noticeRepo.record(
+                            "dm:$ship", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "dm-request",
+                            callContacts.displayName(ship), "wants to message you", "dm:$ship",
+                        )
                     }
-                    noticeRepo.record(
-                        "dm:$ship", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "dm-request",
-                        callContacts.displayName(ship), "wants to message you", "dm:$ship",
-                    )
                 }
                 // A new group invite is as easy to miss as a DM request —
                 // toast it the same way so it doesn't sit unseen behind a
                 // badge you have no reason to check.
                 repo.groupInviteListener = { invite ->
                     val blocked = repo.blockedShips.value.orEmpty()
-                    val name = invite.title ?: invite.flag
-                    val from = invite.inviter?.let { " from " + callContacts.displayName(it) } ?: ""
-                    // Quiet hours hold an invite too, but a favourite's; it still waits under Invites.
-                    if (io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, invite.inviter.orEmpty(), io.nisfeb.talon.ui.localMinuteOfDay(), blocked)) {
-                        runCatching { notifier.notify(name, "invited you to a group$from", "invite:${invite.flag}") }
+                    if (invite.inviter == null || invite.inviter !in blocked) {
+                        val name = invite.title ?: invite.flag
+                        val from = invite.inviter?.let { " from " + callContacts.displayName(it) } ?: ""
+                        // Quiet hours hold an invite too, but a favourite's; it still waits under Invites.
+                        if (io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, invite.inviter.orEmpty(), io.nisfeb.talon.ui.localMinuteOfDay(), blocked)) {
+                            runCatching { notifier.notify(name, "invited you to a group$from", "invite:${invite.flag}") }
+                        }
+                        noticeRepo.record(
+                            "invite:${invite.flag}", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "group-invite",
+                            name, "invited you to a group$from", "invite:${invite.flag}",
+                        )
                     }
-                    noticeRepo.record(
-                        "invite:${invite.flag}", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "group-invite",
-                        name, "invited you to a group$from", "invite:${invite.flag}",
-                    )
                 }
                 onDispose {
                     repo.dmInviteListener = null

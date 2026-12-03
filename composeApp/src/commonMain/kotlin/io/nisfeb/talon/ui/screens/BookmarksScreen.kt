@@ -218,6 +218,9 @@ internal fun BookmarkRow(
     onClick: () -> Unit,
     onAssignToFolder: () -> Unit,
 ) {
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(b.author)
+    var revealed by remember(b.id) { mutableStateOf(false) }
+    val masked = authorBlocked && !revealed
     val fullBody = remember(b.id, b.contentJson) {
         StoryCache.textFor(b.id, b.contentJson)
     }
@@ -241,7 +244,11 @@ internal fun BookmarkRow(
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Avatar(label = title, url = avatar, size = 40.dp)
+            Avatar(
+                label = if (masked) "?" else title,
+                url = if (masked) null else avatar,
+                size = 40.dp,
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -250,17 +257,27 @@ internal fun BookmarkRow(
                     title,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 )
-                Text(
-                    "$authorLabel · $sentStamp",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    body,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 3,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
+                if (masked) {
+                    io.nisfeb.talon.ui.BlockedContentNotice(
+                        kind = io.nisfeb.talon.ui.BlockedContentKind.Message,
+                        onShow = { revealed = true },
+                    )
+                } else {
+                    Text(
+                        "$authorLabel · $sentStamp",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        body,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 3,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    if (authorBlocked) {
+                        io.nisfeb.talon.ui.HideBlockedButton(onHide = { revealed = false })
+                    }
+                }
             }
         }
         DropdownMenu(
@@ -269,7 +286,7 @@ internal fun BookmarkRow(
         ) {
             DropdownMenuItem(
                 text = { Text("Copy text") },
-                enabled = fullBody.isNotEmpty(),
+                enabled = !masked && fullBody.isNotEmpty(),
                 onClick = {
                     clipboard.setText(AnnotatedString(fullBody))
                     menuOpen = false

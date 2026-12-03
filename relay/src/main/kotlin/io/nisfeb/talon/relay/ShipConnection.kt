@@ -326,11 +326,12 @@ class ShipConnection(
             db.setLastEventId(shipRowId, deviceId, postId)
             return
         }
-        // The owner's quiet hours, in their zone: only a favourite's
-        // pushes. An iPhone cannot hold a push itself.
+        // The owner's quiet hours and %chat blocked list: blocked authors
+        // never push, and during quiet hours only a favourite pushes.
         val author = postId.substringBefore('/').takeIf { it.startsWith("~") }
-        if (!reachAllows(reach, author, nowMs)) {
-            log.info("quiet hours whom=$whom post=$postId")
+        val blocked = blockedShips
+        if (whom in blocked || !reachAllows(reach, author, nowMs, blocked)) {
+            log.info("suppressed (reach/blocked) whom=$whom post=$postId")
             db.setLastEventId(shipRowId, deviceId, postId)
             return
         }
@@ -418,6 +419,9 @@ class ShipConnection(
     /** Who can reach the owner, from the same scry as [notifyPrefs]; read as levels are. */
     @Volatile private var reach: RelayReach? = null
 
+    /** Ships blocked in `%chat` (`/chat/blocked`), cached on the same TTL as [notifyPrefs]. */
+    @Volatile private var blockedShips: Set<String> = emptySet()
+
     private fun notifyLevels(): Map<String, String> {
         val now = System.currentTimeMillis()
         if (now - notifyPrefsAtMs > NOTIFY_PREFS_TTL_MS) {
@@ -425,8 +429,23 @@ class ShipConnection(
             runCatching { fetchNotifyPrefs() }
                 .onSuccess { notifyPrefs = it }
                 .onFailure { log.warn("notify-prefs scry failed: ${it.message}") }
+            runCatching { fetchBlockedShips() }
+                .onSuccess { blockedShips = it }
+                .onFailure { log.warn("chat/blocked scry failed: ${it.message}") }
         }
         return notifyPrefs
+    }
+
+    private fun fetchBlockedShips(): Set<String> {
+        val req = Request.Builder()
+            .url("${shipUrl.trimEnd('/')}/~/scry/chat/blocked.json")
+            .header("Cookie", cookie)
+            .get()
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            return blockedShipsOf(Json.parseToJsonElement(resp.body.string()))
+        }
     }
 
     private fun fetchNotifyPrefs(): Map<String, String> {
@@ -610,13 +629,26 @@ internal fun reachOf(settings: JsonObject): RelayReach? {
     )
 }
 
+/** Parse the JSON array returned by `/~/scry/chat/blocked.json`. */
+internal fun blockedShipsOf(body: kotlinx.serialization.json.JsonElement): Set<String> =
+    (body as? kotlinx.serialization.json.JsonArray)
+        ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+        ?.toSet()
+        .orEmpty()
+
 /**
- * Whether a post by [author] pushes at [nowMs]: in the owner's quiet hours,
- * read in their zone, only a favourite's. As Talon's quietAt and
- * messageReaches decide on the device. A zone it cannot read holds nothing:
- * better a push at night than none all day.
+ * Whether a post by [author] pushes at [nowMs]: blocked authors never push;
+ * in the owner's quiet hours, read in their zone, only a favourite's pushes.
+ * As Talon's quietAt and messageReaches decide on the device. A zone it cannot
+ * read holds nothing: better a push at night than none all day.
  */
-internal fun reachAllows(r: RelayReach?, author: String?, nowMs: Long): Boolean {
+internal fun reachAllows(
+    r: RelayReach?,
+    author: String?,
+    nowMs: Long,
+    blocked: Set<String> = emptySet(),
+): Boolean {
+    if (author != null && author in blocked) return false
     if (r == null || !r.quietOn || r.fromMin == r.toMin) return true
     if (author != null && author in r.favourites) return true
     val zone = runCatching { java.time.ZoneId.of(r.zone) }.getOrNull() ?: return true

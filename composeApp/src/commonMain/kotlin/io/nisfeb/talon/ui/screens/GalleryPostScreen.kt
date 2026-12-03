@@ -242,6 +242,7 @@ fun GalleryPostScreen(
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             )
             for (r in replies) {
+                androidx.compose.runtime.key(r.id) {
                 val replyBlocked = io.nisfeb.talon.ui.isBlockedAuthor(r.author)
                 var replyRevealed by remember(r.id) { mutableStateOf(false) }
                 Surface(
@@ -290,6 +291,7 @@ fun GalleryPostScreen(
                             if (replyBlocked) io.nisfeb.talon.ui.HideBlockedButton(onHide = { replyRevealed = false })
                         }
                     }
+                }
                 }
             }
         }

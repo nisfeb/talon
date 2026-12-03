@@ -193,4 +193,86 @@ class BlockedContentTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test
+    fun `thread indicator skips blocked last replier avatar`() {
+        val blockedFlow = MutableStateFlow<Set<String>?>(setOf("~nec"))
+        val contacts = ContactMap(
+            contacts = listOf(
+                io.nisfeb.talon.data.ContactEntity(
+                    ship = "~nec",
+                    nickname = "BlockedNick",
+                    bio = null,
+                    avatarUrl = null,
+                ),
+            ),
+        )
+        runComposeUiTest {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    CompositionLocalProvider(
+                        LocalShipBlocking provides ShipBlocking(blockedFlow) { _, _ -> },
+                    ) {
+                        ThreadIndicator(
+                            count = 2,
+                            lastSentMs = 1_000L,
+                            lastAuthor = "~nec",
+                            contactMap = contacts,
+                            nowMs = 61_000L,
+                            onClick = {},
+                        )
+                    }
+                }
+            }
+            waitForIdle()
+            onNodeWithText("2 replies", useUnmergedTree = true).assertIsDisplayed()
+            // BlockedNick's monogram ("BL") should not be rendered while blocked.
+            assert(onAllNodesWithText("BL", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+            blockedFlow.value = emptySet()
+            waitForIdle()
+            onNodeWithText("BL", useUnmergedTree = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `bookmark row masks blocked author with show and hide toggles`() {
+        val blockedFlow = MutableStateFlow<Set<String>?>(setOf("~nec"))
+        val bookmark = io.nisfeb.talon.data.BookmarkedMessage(
+            bookmarkedMs = 2_000_000L,
+            whom = "chat/~host/general",
+            id = "~nec/170141184520",
+            author = "~nec",
+            sentMs = 1_000_000L,
+            contentJson = """[{"inline":["secret bookmarked text"]}]""",
+            kind = "chat",
+            isDeleted = false,
+            parentId = null,
+        )
+        runComposeUiTest {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    CompositionLocalProvider(
+                        LocalShipBlocking provides ShipBlocking(blockedFlow) { _, _ -> },
+                    ) {
+                        io.nisfeb.talon.ui.screens.BookmarkRow(
+                            b = bookmark,
+                            contactMap = ContactMap(),
+                            onClick = {},
+                            onAssignToFolder = {},
+                        )
+                    }
+                }
+            }
+            waitForIdle()
+            onNodeWithText(BlockedContentKind.Message.notice).assertIsDisplayed()
+            assert(onAllNodesWithText("secret bookmarked text").fetchSemanticsNodes().isEmpty())
+            onNodeWithTag("show-blocked-content").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText("secret bookmarked text").assertIsDisplayed()
+            onNodeWithTag("hide-blocked-content").performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+            onNodeWithText(BlockedContentKind.Message.notice).assertIsDisplayed()
+            assert(onAllNodesWithText("secret bookmarked text").fetchSemanticsNodes().isEmpty())
+        }
+    }
 }
