@@ -396,11 +396,11 @@ class AndroidUiSettings(
     }
 
     private val _favouritesSizeDp = MutableStateFlow(
-        clampFavouritesSizeDp(prefs.getFloat(KEY_FAVOURITES_SIZE_DP, FAVOURITES_SIZE_DEFAULT_DP)),
+        normalizeFavouritesSizeDp(prefs.getFloat(KEY_FAVOURITES_SIZE_DP, FAVOURITES_SIZE_DEFAULT_DP)),
     )
     override val favouritesSizeDp: StateFlow<Float> = _favouritesSizeDp.asStateFlow()
     override fun setFavouritesSizeDp(dp: Float) {
-        val v = clampFavouritesSizeDp(dp)
+        val v = normalizeFavouritesSizeDp(dp)
         if (_favouritesSizeDp.value == v) return
         prefs.edit().putFloat(KEY_FAVOURITES_SIZE_DP, v).apply()
         _favouritesSizeDp.value = v

@@ -286,11 +286,16 @@ const val FONT_SCALE_STEP = 0.1f
 const val FAVOURITES_SIZE_DEFAULT_DP = 52f
 const val FAVOURITES_SIZE_MIN_DP = 28f
 const val FAVOURITES_SIZE_MAX_DP = 96f
+const val FAVOURITES_SIZE_STEP_DP = 8f
 
 /** Clamp to the allowed favourites-circle diameter range; non-finite falls back to default. */
 fun clampFavouritesSizeDp(raw: Float): Float =
     if (raw.isFinite()) raw.coerceIn(FAVOURITES_SIZE_MIN_DP, FAVOURITES_SIZE_MAX_DP)
     else FAVOURITES_SIZE_DEFAULT_DP
+
+/** Clamp and round to a whole dp for persistence so non-integer densities don't drift into float noise. */
+fun normalizeFavouritesSizeDp(raw: Float): Float =
+    kotlin.math.round(clampFavouritesSizeDp(raw))
 
 /** Clamp + round to a clean step so repeated nudges don't drift into
  *  float noise (e.g. 1.0000001). */
@@ -528,7 +533,7 @@ class InMemoryUiSettings(
     private val _favouritesSizeDp = MutableStateFlow(FAVOURITES_SIZE_DEFAULT_DP)
     override val favouritesSizeDp: StateFlow<Float> = _favouritesSizeDp.asStateFlow()
     override fun setFavouritesSizeDp(dp: Float) {
-        _favouritesSizeDp.value = clampFavouritesSizeDp(dp)
+        _favouritesSizeDp.value = normalizeFavouritesSizeDp(dp)
     }
 }
 

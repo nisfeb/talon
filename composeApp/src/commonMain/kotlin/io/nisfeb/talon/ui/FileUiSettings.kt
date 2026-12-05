@@ -293,7 +293,7 @@ class FileUiSettings(
     private val _fontScale = MutableStateFlow(normalizeFontScale(initial.fontScale))
     override val fontScale: StateFlow<Float> = _fontScale.asStateFlow()
 
-    private val _favouritesSizeDp = MutableStateFlow(clampFavouritesSizeDp(initial.favouritesSizeDp))
+    private val _favouritesSizeDp = MutableStateFlow(normalizeFavouritesSizeDp(initial.favouritesSizeDp))
     override val favouritesSizeDp: StateFlow<Float> = _favouritesSizeDp.asStateFlow()
 
     private val _railItemOrder = MutableStateFlow(
@@ -412,7 +412,7 @@ class FileUiSettings(
     }
 
     override fun setFavouritesSizeDp(dp: Float) {
-        val v = clampFavouritesSizeDp(dp)
+        val v = normalizeFavouritesSizeDp(dp)
         if (_favouritesSizeDp.value == v) return
         _favouritesSizeDp.value = v
         persistCurrent()

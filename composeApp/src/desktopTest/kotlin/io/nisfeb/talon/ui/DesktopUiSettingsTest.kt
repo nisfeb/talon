@@ -275,10 +275,22 @@ class DesktopUiSettingsTest {
         assertEquals(FAVOURITES_SIZE_DEFAULT_DP, newStore().favouritesSizeDp.value)
         newStore().setFavouritesSizeDp(FAVOURITES_SIZE_DEFAULT_DP)
         assertFalse(file.exists(), "setting default touches nothing")
-        newStore().setFavouritesSizeDp(74f)
+        newStore().setFavouritesSizeDp(74.4f)
         assertEquals(74f, newStore().favouritesSizeDp.value)
         newStore().setFavouritesSizeDp(5f)
         assertEquals(FAVOURITES_SIZE_MIN_DP, newStore().favouritesSizeDp.value)
+    }
+
+    @Test
+    fun `legacy and out-of-range favouritesSizeDp on disk load safely`() {
+        file.writeText("""{"chatBubbles":false}""")
+        assertEquals(FAVOURITES_SIZE_DEFAULT_DP, newStore().favouritesSizeDp.value)
+
+        file.writeText("""{"favouritesSizeDp":999.7}""")
+        assertEquals(FAVOURITES_SIZE_MAX_DP, newStore().favouritesSizeDp.value)
+
+        file.writeText("""{"favouritesSizeDp":63.4}""")
+        assertEquals(63f, newStore().favouritesSizeDp.value)
     }
 
     // Every time shown reads its clock from ClockStyle; the store is

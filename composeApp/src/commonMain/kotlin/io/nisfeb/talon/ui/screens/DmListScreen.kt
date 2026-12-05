@@ -85,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -280,7 +281,10 @@ fun DmListScreen(
         ?: io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP
     var liveFavouritesSizeDp by remember { mutableStateOf(savedFavouritesSizeDp) }
     var resizingFavourites by remember { mutableStateOf(false) }
-    LaunchedEffect(savedFavouritesSizeDp, resizingFavourites) {
+    // Keyed only on savedFavouritesSizeDp: flipping resizingFavourites back to
+    // false on drag release must not snap back to the pre-drag StateFlow value
+    // before the new persisted value arrives on the next turn.
+    LaunchedEffect(savedFavouritesSizeDp) {
         if (!resizingFavourites) liveFavouritesSizeDp = savedFavouritesSizeDp
     }
     val book by repo.bookContacts.collectAsState()
@@ -1436,8 +1440,14 @@ fun DmListScreen(
                                 onSizeChange = { liveFavouritesSizeDp = it },
                                 onDragEnd = { finalSize ->
                                     resizingFavourites = false
-                                    liveFavouritesSizeDp = finalSize
-                                    uiSettings?.setFavouritesSizeDp(finalSize)
+                                    val normalized = io.nisfeb.talon.ui.normalizeFavouritesSizeDp(finalSize)
+                                    liveFavouritesSizeDp = normalized
+                                    uiSettings?.setFavouritesSizeDp(normalized)
+                                },
+                                onAccessibilityResize = { target ->
+                                    val normalized = io.nisfeb.talon.ui.normalizeFavouritesSizeDp(target)
+                                    liveFavouritesSizeDp = normalized
+                                    uiSettings?.setFavouritesSizeDp(normalized)
                                 },
                             )
                         }
@@ -2623,12 +2633,13 @@ private fun FavouritesResizeHandle(
     onDragStart: () -> Unit,
     onSizeChange: (Float) -> Unit,
     onDragEnd: (Float) -> Unit,
+    onAccessibilityResize: (Float) -> Unit,
 ) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
     val latestSize by rememberUpdatedState(currentSizeDp)
     val latestOnStart by rememberUpdatedState(onDragStart)
     val latestOnChange by rememberUpdatedState(onSizeChange)
     val latestOnEnd by rememberUpdatedState(onDragEnd)
+    val latestOnA11y by rememberUpdatedState(onAccessibilityResize)
     var dragging by remember { mutableStateOf(false) }
     var coords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     val barColor = if (dragging) MaterialTheme.colorScheme.primary
@@ -2637,51 +2648,80 @@ private fun FavouritesResizeHandle(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (io.nisfeb.talon.ui.isTouchPrimary) 28.dp else 20.dp)
+            .height(if (io.nisfeb.talon.ui.isTouchPrimary) 40.dp else 24.dp)
             .onGloballyPositioned { coords = it }
             .pointerHoverIcon(io.nisfeb.talon.ui.ResizeUpDownIcon)
-            .semantics { contentDescription = "Resize favourites" }
-            .pointerInput(Unit) {
-                var lastRootY = 0f
-                var firstDrag = true
-                var workingSize = latestSize
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        dragging = true
-                        firstDrag = true
-                        workingSize = latestSize
-                        latestOnStart()
+            .semantics {
+                contentDescription = "Resize favourites"
+                stateDescription = "${kotlin.math.round(currentSizeDp).toInt()} dp"
+                customActions = listOf(
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Make favourites larger") {
+                        latestOnA11y(io.nisfeb.talon.ui.clampFavouritesSizeDp(latestSize + io.nisfeb.talon.ui.FAVOURITES_SIZE_STEP_DP))
+                        true
                     },
-                    onDragEnd = {
-                        dragging = false
-                        latestOnEnd(workingSize)
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Make favourites smaller") {
+                        latestOnA11y(io.nisfeb.talon.ui.clampFavouritesSizeDp(latestSize - io.nisfeb.talon.ui.FAVOURITES_SIZE_STEP_DP))
+                        true
                     },
-                    onDragCancel = {
-                        dragging = false
-                        latestOnEnd(workingSize)
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        change.consume()
-                        val topY = coords?.takeIf { it.isAttached }?.positionInRoot()?.y
-                        val deltaPx = if (firstDrag || topY == null) {
-                            firstDrag = false
-                            if (topY != null) lastRootY = topY + change.position.y
-                            dragAmount
-                        } else {
-                            val nowRootY = topY + change.position.y
-                            val d = nowRootY - lastRootY
-                            lastRootY = nowRootY
-                            d
-                        }
-                        val next = io.nisfeb.talon.ui.clampFavouritesSizeDp(
-                            workingSize + deltaPx / density.density,
-                        )
-                        if (next != workingSize) {
-                            workingSize = next
-                            latestOnChange(next)
-                        }
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Reset favourites size") {
+                        latestOnA11y(io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP)
+                        true
                     },
                 )
+            }
+            .pointerInput(Unit) {
+                var lastRootY: Float? = null
+                var workingSize = latestSize
+                try {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            dragging = true
+                            lastRootY = null
+                            workingSize = latestSize
+                            latestOnStart()
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            lastRootY = null
+                            latestOnEnd(workingSize)
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            lastRootY = null
+                            latestOnEnd(workingSize)
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            val topY = coords?.takeIf { it.isAttached }?.positionInRoot()?.y
+                            val deltaPx = if (topY == null) {
+                                lastRootY = null
+                                dragAmount
+                            } else {
+                                val nowRootY = topY + change.position.y
+                                val prev = lastRootY
+                                lastRootY = nowRootY
+                                if (prev == null) dragAmount else nowRootY - prev
+                            }
+                            // PointerInputScope's own Density stays current across
+                            // desktop zoom (Ctrl +/-) and display DPI changes.
+                            val next = io.nisfeb.talon.ui.clampFavouritesSizeDp(
+                                workingSize + deltaPx.toDp().value,
+                            )
+                            if (next != workingSize) {
+                                workingSize = next
+                                latestOnChange(next)
+                            }
+                        },
+                    )
+                } finally {
+                    // Leaving composition mid-drag (e.g. exiting edit mode or
+                    // item 0 unmounting) cancels detectVerticalDragGestures
+                    // without firing onDragEnd/onDragCancel: commit and clear.
+                    if (dragging) {
+                        dragging = false
+                        latestOnEnd(workingSize)
+                    }
+                }
             },
     ) {
         HorizontalDivider(
@@ -2691,8 +2731,7 @@ private fun FavouritesResizeHandle(
         Box(
             modifier = Modifier
                 .width(36.dp)
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
+                .height(3.dp)
                 .background(barColor),
         )
     }
