@@ -1611,7 +1611,9 @@ fun TalonApp(
     val callTarget: ((String) -> Unit)? = remember(callController, trunkWire > 0) {
         if (callController != null && trunkWire > 0) { peer: String -> callController.placeCall(peer) } else null
     }
+    val dictationEngine = rememberDictationEngine()
     androidx.compose.runtime.CompositionLocalProvider(
+        LocalDictation provides dictationEngine,
         // The density setting and the font scale, as App.kt provides them.
         *io.nisfeb.talon.ui.chatDensityLocals(app.uiSettings),
         io.nisfeb.talon.ui.LocalFontRepo provides io.nisfeb.talon.ui.rememberFontRepo(

@@ -92,3 +92,8 @@
 # in release — likely because R8 inlined the whole class into the
 # call site and stripped the Log.i along the way.
 -keep class io.nisfeb.talon.notify.** { *; }
+
+# sherpa-onnx JNI classes and config data classes are accessed by name
+# from native C++ code; keep the package intact under R8.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**

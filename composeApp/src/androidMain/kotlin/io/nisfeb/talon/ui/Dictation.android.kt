@@ -1,29 +1,33 @@
 package io.nisfeb.talon.ui
 
+import android.Manifest
 import android.app.Activity
 import android.app.StatusBarManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
-import io.nisfeb.talon.ui.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,30 +35,174 @@ import androidx.compose.ui.platform.LocalContext
 import io.nisfeb.talon.DictationTileService
 import io.nisfeb.talon.DictationWidgetProvider
 import io.nisfeb.talon.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
- * The system's speech recogniser, through its own prompt. Null where the
- * phone has none (GrapheneOS ships without one), so the assistant's field
- * takes the cursor instead of a mic that does nothing. The manifest's
- * <queries> lets Android 11 and later say whether one is there.
+ * Android speech-to-text engine: uses Talon's built-in offline Kroko model
+ * ([BuiltInSpeech]) whenever bundled — working identically on GrapheneOS and
+ * stock Android with no Google Speech Services dependency — and falls back to
+ * the system speech prompt only if a build lacks the model.
  */
-@Composable
-actual fun rememberDictation(onResult: (String) -> Unit): (() -> Unit)? {
-    val current = rememberUpdatedState(onResult)
-    val ctx = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        val text = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!text.isNullOrBlank()) current.value(text)
+private class AndroidDictation(
+    private val context: Context,
+    private val permit: (granted: (Boolean) -> Unit) -> Unit,
+    private val prompt: (Intent, (String?) -> Unit) -> Unit,
+) : Dictation {
+    private val builtIn = BuiltInSpeech.forContext(context)
+    private val hasSystemPrompt: Boolean = runCatching {
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .resolveActivity(context.packageManager) != null
+    }.getOrDefault(false)
+
+    override val available: Boolean = builtIn.present || hasSystemPrompt
+    private val _state = MutableStateFlow<DictationState>(DictationState.Idle)
+    override val state: StateFlow<DictationState> = _state
+    private val main = Handler(Looper.getMainLooper())
+    private var session: BuiltInSpeech.Session? = null
+    private var asking = false
+    private var generation = 0
+
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
-    return remember {
-        val listen = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Tell your assistant")
+
+    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) = onMain {
+        if (_state.value.active || asking || !available) return@onMain
+        _state.value = DictationState.Idle
+        if (!builtIn.present) {
+            askSystemPrompt(onFinal)
+            return@onMain
         }
-        if (listen.resolveActivity(ctx.packageManager) == null) null
-        else { { runCatching { launcher.launch(listen) } } }
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            beginBuiltIn(onPartial, onFinal)
+            return@onMain
+        }
+        asking = true
+        runCatching {
+            permit { granted ->
+                onMain {
+                    asking = false
+                    if (granted) beginBuiltIn(onPartial, onFinal)
+                    else _state.value = DictationState.Error("Dictation needs the microphone permission")
+                }
+            }
+        }.onFailure {
+            asking = false
+            _state.value = DictationState.Error("Couldn't ask for the microphone")
+        }
     }
+
+    private fun beginBuiltIn(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+        lateinit var s: BuiltInSpeech.Session
+        s = builtIn.Session(
+            onHearing = {
+                onMain {
+                    if (session === s && _state.value == DictationState.Starting) {
+                        _state.value = DictationState.Listening
+                    }
+                }
+            },
+            onPartial = { words ->
+                onMain { if (session === s) onPartial(words) }
+            },
+            onDone = { words, error ->
+                onMain {
+                    if (session !== s) return@onMain
+                    session = null
+                    if (error != null) {
+                        _state.value = DictationState.Error(error)
+                        return@onMain
+                    }
+                    words.takeIf { it.isNotBlank() }?.let(onFinal)
+                    _state.value = DictationState.Idle
+                }
+            },
+        )
+        session = s
+        _state.value = DictationState.Starting
+        s.begin()
+    }
+
+    private fun askSystemPrompt(onFinal: (String) -> Unit) {
+        val mine = ++generation
+        _state.value = DictationState.Listening
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        }
+        runCatching {
+            prompt(intent) { text ->
+                onMain {
+                    if (mine != generation) return@onMain
+                    text?.takeIf { it.isNotBlank() }?.let(onFinal)
+                    _state.value = DictationState.Idle
+                }
+            }
+        }.onFailure {
+            _state.value = DictationState.Error("No speech recognizer is available")
+        }
+    }
+
+    override fun stop() = onMain {
+        val now = _state.value
+        if (now != DictationState.Listening && now != DictationState.Starting) return@onMain
+        if (now == DictationState.Starting) {
+            cancel()
+            return@onMain
+        }
+        session?.let {
+            _state.value = DictationState.Working
+            it.finish()
+        }
+    }
+
+    override fun cancel() = onMain {
+        generation++
+        session?.cancel()
+        session = null
+        _state.value = DictationState.Idle
+    }
+
+    override fun prepare() {
+        builtIn.warm()
+    }
+}
+
+@Composable
+actual fun rememberDictationEngine(): Dictation? {
+    val context = LocalContext.current.applicationContext
+    val pendingPermission = remember { arrayOfNulls<(Boolean) -> Unit>(1) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        pendingPermission[0]?.also { pendingPermission[0] = null }?.invoke(granted)
+    }
+    val pendingPrompt = remember { arrayOfNulls<(String?) -> Unit>(1) }
+    val promptLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val text = if (result.resultCode == Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        } else null
+        pendingPrompt[0]?.also { pendingPrompt[0] = null }?.invoke(text)
+    }
+    val engine = remember(context) {
+        AndroidDictation(
+            context = context,
+            permit = { cb ->
+                pendingPermission[0] = cb
+                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            },
+            prompt = { intent, cb ->
+                pendingPrompt[0] = cb
+                promptLauncher.launch(intent)
+            },
+        )
+    }
+    DisposableEffect(engine) {
+        onDispose { engine.cancel() }
+    }
+    return engine
 }
 
 /** The tile, the widget and the assistant role, each asked of the system. */

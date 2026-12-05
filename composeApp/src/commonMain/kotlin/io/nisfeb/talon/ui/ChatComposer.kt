@@ -669,14 +669,83 @@ fun ChatComposer(
         if (hasShip) mentionTransformation { ShipNames.resolve(it) } else EmojiVisualTransformation
     }
 
+    val dictation = LocalDictation.current?.takeIf { it.available }
+    val dictState = dictation?.state?.collectAsState()?.value ?: DictationState.Idle
+    var dictating by remember(whom) { mutableStateOf<DictationDraft?>(null) }
+    var dictOwned by remember(whom) { mutableStateOf(false) }
+
+    fun cancelDictation() {
+        if (dictating == null) return
+        dictating = null
+        dictOwned = false
+        dictation?.cancel()
+    }
+
+    LaunchedEffect(dictState) {
+        if (!dictState.active) dictating = null
+        val err = (dictState as? DictationState.Error)?.text
+        if (err != null && dictOwned) {
+            state.sendError = err
+            dictOwned = false
+        }
+    }
+
+    DisposableEffect(dictation, whom) {
+        onDispose {
+            if (dictating != null) {
+                dictating = null
+                dictOwned = false
+                dictation?.cancel()
+            }
+        }
+    }
+
     val updateDraft: (TextFieldValue) -> Unit = { typed ->
         // A mention shows as a name over its @p: it goes, and is stepped
         // over, as one piece.
         val next = keepMentionsWhole(state.draft, typed)
+        if (next.text != state.draft.text && dictState.active) {
+            dictating?.let { d ->
+                d.edited(next.text)?.also { dictating = it } ?: cancelDictation()
+            }
+        }
         state.draft = next
         // An edit is not a draft: saving it would bring it back as a new
         // message. The draft it displaced stays saved underneath.
         if (state.editing == null) store.save(whom, next.text)
+    }
+
+    fun applyDictated(d: DictationDraft) {
+        dictating = d
+        val next = TextFieldValue(d.text, TextRange(d.cursor))
+        state.draft = next
+        if (state.editing == null) store.save(whom, next.text)
+    }
+
+    fun toggleDictation() {
+        val engine = dictation ?: return
+        when {
+            dictating != null && dictState is DictationState.Starting -> { cancelDictation(); return }
+            dictating != null && dictState is DictationState.Listening -> { engine.stop(); return }
+            dictating != null && dictState is DictationState.Working -> { cancelDictation(); return }
+            dictState.active -> return
+        }
+        state.sendError = null
+        dictOwned = true
+        dictating = dictationInto(state.draft.text, state.draft.selection.min, state.draft.selection.max)
+        engine.start(
+            onPartial = { words ->
+                scope.launch { dictating?.let { applyDictated(it.heard(words)) } }
+            },
+            onFinal = { words ->
+                scope.launch {
+                    val into = dictating ?: return@launch
+                    applyDictated(into.heard(words))
+                    dictating = null
+                    dictOwned = false
+                }
+            },
+        )
     }
 
     // Typing presence. Keying on the draft text means a keystroke
@@ -891,6 +960,7 @@ fun ChatComposer(
         }
 
         val doSend: () -> Boolean = doSend@{
+            cancelDictation()
             // Editing short-circuits everything below: no commands, no
             // quote, no attachments — an edit replaces the text of a
             // post that already exists and nothing else.
@@ -1234,6 +1304,43 @@ fun ChatComposer(
                 enabled = canSend,
                 textStyle = MaterialTheme.typography.bodyMedium,
                 visualTransformation = composerLook,
+                trailingIcon = if (dictation != null && canSend && !state.uploading) {
+                    {
+                        val ours = dictating != null
+                        when {
+                            ours && dictState is DictationState.Listening ->
+                                io.nisfeb.talon.ui.IconButton(tip = "Stop dictation", onClick = ::toggleDictation) {
+                                    Icon(
+                                        TalonIcons.Stop,
+                                        contentDescription = "Stop dictation",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            ours && (dictState is DictationState.Starting || dictState is DictationState.Working) ->
+                                io.nisfeb.talon.ui.IconButton(tip = "Cancel dictation", onClick = ::toggleDictation) {
+                                    Icon(
+                                        TalonIcons.Mic,
+                                        contentDescription = "Cancel dictation",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            else ->
+                                io.nisfeb.talon.ui.IconButton(
+                                    tip = "Dictate",
+                                    onClick = ::toggleDictation,
+                                    enabled = !dictState.active,
+                                ) {
+                                    Icon(
+                                        TalonIcons.Mic,
+                                        contentDescription = "Dictate",
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                        }
+                    }
+                } else null,
                 // A filled pill, as the big messengers draw it: no outline
                 // at rest, a soft one in the accent while typing. Filled with
                 // the raised colour: surfaceVariant on the light page was

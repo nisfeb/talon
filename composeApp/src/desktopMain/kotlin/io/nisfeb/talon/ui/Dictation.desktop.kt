@@ -1,10 +1,20 @@
 package io.nisfeb.talon.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 
-/** No recogniser on the JVM; the assistant is typed to on desktop. */
+// Shared per-process so the Kroko model stays warm across screens.
+private val desktopDictation by lazy { BuiltInDictation() }
+
+/** Desktop built-in offline speech-to-text (sherpa-onnx + Kroko). */
 @Composable
-actual fun rememberDictation(onResult: (String) -> Unit): (() -> Unit)? = null
+actual fun rememberDictationEngine(): Dictation? {
+    val engine = desktopDictation
+    DisposableEffect(engine) {
+        onDispose { engine.cancel() }
+    }
+    return engine
+}
 
 /** No quick dictation on desktop ([isQuickDictationSupported]). */
 @Composable

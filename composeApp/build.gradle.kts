@@ -228,6 +228,8 @@ kotlin {
             implementation("org.unifiedpush.android:connector:${libs.versions.unifiedpush.get()}") {
                 exclude(group = "com.google.crypto.tink")
             }
+            // sherpa-onnx Kotlin API for on-device dictation; :androidApp bundles the AAR.
+            compileOnly(files(rootProject.extra["sherpaClasses"] as File))
         }
         getByName("desktopMain").dependencies {
             implementation(compose.desktop.currentOs)
@@ -279,7 +281,17 @@ kotlin {
             // QrCodeImage composable. No scanner on desktop (the user
             // is already at a keyboard; manual login is the fast path).
             implementation(libs.zxing.core)
+            // On-device speech-to-text (sherpa-onnx + Kroko streaming model),
+            // same engine and model as Android and reins.
+            implementation(
+                files(
+                    rootProject.extra["sherpaJvm"] as File,
+                    rootProject.extra["sherpaNative"] as File,
+                ),
+            )
         }
+        // Kroko streaming speech model under stt/, copied out on first use (SpeechModels).
+        getByName("desktopMain").resources.srcDir(rootProject.extra["speechAssets"] as File)
         // iOS leaf: Darwin (NSURLSession) HTTP engine + the ktor-based
         // Coil network fetcher (coil-network-okhttp is JVM-only). The
         // iosMain intermediate source set is created by the default
@@ -605,7 +617,7 @@ compose.desktop {
                 infoPlist {
                     extraKeysRawXml = """
                         <key>NSMicrophoneUsageDescription</key>
-                        <string>Groundwire uses the microphone for voice calls.</string>
+                        <string>Groundwire uses the microphone for voice calls and speech-to-text dictation.</string>
                         <key>NSCameraUsageDescription</key>
                         <string>Groundwire uses the camera for video calls.</string>
                         <key>CFBundleURLTypes</key>
