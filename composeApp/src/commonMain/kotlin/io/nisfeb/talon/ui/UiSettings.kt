@@ -268,11 +268,29 @@ interface UiSettings {
      */
     val fontScale: StateFlow<Float>
     fun setFontScale(scale: Float)
+
+    /**
+     * Diameter in dp of the circular avatars in the chat list's
+     * favourites strip, which also governs the strip's height.
+     * Clamped to [FAVOURITES_SIZE_MIN_DP]..[FAVOURITES_SIZE_MAX_DP].
+     * Per device: phones and desktop panes favour different sizes.
+     */
+    val favouritesSizeDp: StateFlow<Float>
+    fun setFavouritesSizeDp(dp: Float)
 }
 
 const val FONT_SCALE_MIN = 0.7f
 const val FONT_SCALE_MAX = 2.0f
 const val FONT_SCALE_STEP = 0.1f
+
+const val FAVOURITES_SIZE_DEFAULT_DP = 52f
+const val FAVOURITES_SIZE_MIN_DP = 28f
+const val FAVOURITES_SIZE_MAX_DP = 96f
+
+/** Clamp to the allowed favourites-circle diameter range; non-finite falls back to default. */
+fun clampFavouritesSizeDp(raw: Float): Float =
+    if (raw.isFinite()) raw.coerceIn(FAVOURITES_SIZE_MIN_DP, FAVOURITES_SIZE_MAX_DP)
+    else FAVOURITES_SIZE_DEFAULT_DP
 
 /** Clamp + round to a clean step so repeated nudges don't drift into
  *  float noise (e.g. 1.0000001). */
@@ -505,6 +523,12 @@ class InMemoryUiSettings(
     override val fontScale: StateFlow<Float> = _fontScale.asStateFlow()
     override fun setFontScale(scale: Float) {
         _fontScale.value = normalizeFontScale(scale)
+    }
+
+    private val _favouritesSizeDp = MutableStateFlow(FAVOURITES_SIZE_DEFAULT_DP)
+    override val favouritesSizeDp: StateFlow<Float> = _favouritesSizeDp.asStateFlow()
+    override fun setFavouritesSizeDp(dp: Float) {
+        _favouritesSizeDp.value = clampFavouritesSizeDp(dp)
     }
 }
 

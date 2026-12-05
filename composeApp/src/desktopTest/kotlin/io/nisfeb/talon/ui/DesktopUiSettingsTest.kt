@@ -260,12 +260,25 @@ class DesktopUiSettingsTest {
             setChatPaneListFraction(0.9f)
             setRightPaneWidthDp(10f)
             setFontScale(1.234f)
+            setFavouritesSizeDp(200f)
         }
         newStore().apply {
             kotlin.test.assertEquals(0.50f, chatPaneListFraction.value)
             kotlin.test.assertEquals(280f, rightPaneWidthDp.value)
             kotlin.test.assertEquals(normalizeFontScale(1.234f), fontScale.value)
+            kotlin.test.assertEquals(FAVOURITES_SIZE_MAX_DP, favouritesSizeDp.value)
         }
+    }
+
+    @Test
+    fun `favourites size persists and survives reload, defaulting without touching disk`() {
+        assertEquals(FAVOURITES_SIZE_DEFAULT_DP, newStore().favouritesSizeDp.value)
+        newStore().setFavouritesSizeDp(FAVOURITES_SIZE_DEFAULT_DP)
+        assertFalse(file.exists(), "setting default touches nothing")
+        newStore().setFavouritesSizeDp(74f)
+        assertEquals(74f, newStore().favouritesSizeDp.value)
+        newStore().setFavouritesSizeDp(5f)
+        assertEquals(FAVOURITES_SIZE_MIN_DP, newStore().favouritesSizeDp.value)
     }
 
     // Every time shown reads its clock from ClockStyle; the store is

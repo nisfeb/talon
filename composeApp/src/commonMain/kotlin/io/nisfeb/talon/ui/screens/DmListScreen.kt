@@ -15,6 +15,7 @@ import io.nisfeb.talon.util.nowMs
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import io.nisfeb.talon.ui.combinedClickableWithSecondary
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,7 +92,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -269,7 +274,15 @@ fun DmListScreen(
         .collectAsState(initial = emptyList())
     // With only people added (2026-11-08), anyone else's request folds under
     // one line, closed, below the rest: there, not in the way.
-    val reach = io.nisfeb.talon.ui.LocalUiSettings.current?.reach?.collectAsState()?.value ?: io.nisfeb.talon.ui.ReachSettings()
+    val uiSettings = io.nisfeb.talon.ui.LocalUiSettings.current
+    val reach = uiSettings?.reach?.collectAsState()?.value ?: io.nisfeb.talon.ui.ReachSettings()
+    val savedFavouritesSizeDp = uiSettings?.favouritesSizeDp?.collectAsState()?.value
+        ?: io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP
+    var liveFavouritesSizeDp by remember { mutableStateOf(savedFavouritesSizeDp) }
+    var resizingFavourites by remember { mutableStateOf(false) }
+    LaunchedEffect(savedFavouritesSizeDp, resizingFavourites) {
+        if (!resizingFavourites) liveFavouritesSizeDp = savedFavouritesSizeDp
+    }
     val book by repo.bookContacts.collectAsState()
     val (dmInvites, heldInvites) = remember(allDmInvites, reach, book) {
         if (reach.whoCanMessage == io.nisfeb.talon.ui.WhoCanMessage.Anyone) allDmInvites to emptyList()
@@ -1405,9 +1418,30 @@ fun DmListScreen(
             }
             // The people starred as favourites, a tap from their chat
             // (sneagan, 2026-11-09). Shown on every tab, as the requests are.
+            // In edit mode, a drag handle at the bottom edge resizes both
+            // the strip's height and the circular avatars inside it.
             if (reach.favourites.isNotEmpty()) {
                 item(key = "__favourites", contentType = "favourites") {
-                    FavouritesRow(reach.favourites, contactMap, onOpenConversation)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        FavouritesRow(
+                            favourites = reach.favourites,
+                            contactMap = contactMap,
+                            onOpen = onOpenConversation,
+                            avatarSizeDp = liveFavouritesSizeDp,
+                        )
+                        if (editMode) {
+                            FavouritesResizeHandle(
+                                currentSizeDp = liveFavouritesSizeDp,
+                                onDragStart = { resizingFavourites = true },
+                                onSizeChange = { liveFavouritesSizeDp = it },
+                                onDragEnd = { finalSize ->
+                                    resizingFavourites = false
+                                    liveFavouritesSizeDp = finalSize
+                                    uiSettings?.setFavouritesSizeDp(finalSize)
+                                },
+                            )
+                        }
+                    }
                 }
             }
             // Claims the triage noticed, above everything: each is one tap
@@ -2539,33 +2573,128 @@ private fun FolderCreatePopover(expanded: Boolean, onCreate: (String) -> Unit, o
  * name order, so the row does not shuffle as messages come.
  */
 @Composable
-private fun FavouritesRow(favourites: Set<String>, contactMap: io.nisfeb.talon.ui.ContactMap, onOpen: (String) -> Unit) {
+private fun FavouritesRow(
+    favourites: Set<String>,
+    contactMap: io.nisfeb.talon.ui.ContactMap,
+    onOpen: (String) -> Unit,
+    avatarSizeDp: Float = io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP,
+) {
     val people = remember(favourites, contactMap) {
         favourites.map { it to contactMap.conversationLabel(it) }.sortedBy { it.second.lowercase() }
     }
+    val avatarSize = io.nisfeb.talon.ui.clampFavouritesSizeDp(avatarSizeDp).dp
+    val tileWidth = avatarSize + 20.dp
+    val nameStyle = if (avatarSize >= 68.dp) MaterialTheme.typography.labelMedium
+        else MaterialTheme.typography.labelSmall
     androidx.compose.foundation.lazy.LazyRow(
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         items(items = people, key = { it.first }) { (ship, name) ->
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(72.dp)
+                    .width(tileWidth)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(onClickLabel = "Open chat with $name") { onOpen(ship) }
-                    .padding(vertical = 6.dp),
+                    .padding(vertical = 4.dp),
             ) {
-                Avatar(label = name, url = contactMap.conversationAvatar(ship), size = 52.dp)
+                Avatar(label = name, url = contactMap.conversationAvatar(ship), size = avatarSize)
                 Text(
                     name,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = nameStyle,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
                 )
             }
         }
+    }
+}
+
+/**
+ * Bottom drag grip for [FavouritesRow], shown only while edit mode is on.
+ * Tracks pointer movement in root coordinates so the handle sliding with
+ * the growing/shrinking strip never feeds back into its own drag delta.
+ */
+@Composable
+private fun FavouritesResizeHandle(
+    currentSizeDp: Float,
+    onDragStart: () -> Unit,
+    onSizeChange: (Float) -> Unit,
+    onDragEnd: (Float) -> Unit,
+) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val latestSize by rememberUpdatedState(currentSizeDp)
+    val latestOnStart by rememberUpdatedState(onDragStart)
+    val latestOnChange by rememberUpdatedState(onSizeChange)
+    val latestOnEnd by rememberUpdatedState(onDragEnd)
+    var dragging by remember { mutableStateOf(false) }
+    var coords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val barColor = if (dragging) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(if (io.nisfeb.talon.ui.isTouchPrimary) 28.dp else 20.dp)
+            .onGloballyPositioned { coords = it }
+            .pointerHoverIcon(io.nisfeb.talon.ui.ResizeUpDownIcon)
+            .semantics { contentDescription = "Resize favourites" }
+            .pointerInput(Unit) {
+                var lastRootY = 0f
+                var firstDrag = true
+                var workingSize = latestSize
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        dragging = true
+                        firstDrag = true
+                        workingSize = latestSize
+                        latestOnStart()
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        latestOnEnd(workingSize)
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        latestOnEnd(workingSize)
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        val topY = coords?.takeIf { it.isAttached }?.positionInRoot()?.y
+                        val deltaPx = if (firstDrag || topY == null) {
+                            firstDrag = false
+                            if (topY != null) lastRootY = topY + change.position.y
+                            dragAmount
+                        } else {
+                            val nowRootY = topY + change.position.y
+                            val d = nowRootY - lastRootY
+                            lastRootY = nowRootY
+                            d
+                        }
+                        val next = io.nisfeb.talon.ui.clampFavouritesSizeDp(
+                            workingSize + deltaPx / density.density,
+                        )
+                        if (next != workingSize) {
+                            workingSize = next
+                            latestOnChange(next)
+                        }
+                    },
+                )
+            },
+    ) {
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Box(
+            modifier = Modifier
+                .width(36.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(barColor),
+        )
     }
 }
 
