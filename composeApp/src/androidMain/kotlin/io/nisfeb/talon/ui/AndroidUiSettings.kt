@@ -395,6 +395,17 @@ class AndroidUiSettings(
         _fontScale.value = v
     }
 
+    private val _favouritesSizeDp = MutableStateFlow(
+        normalizeFavouritesSizeDp(prefs.getFloat(KEY_FAVOURITES_SIZE_DP, FAVOURITES_SIZE_DEFAULT_DP)),
+    )
+    override val favouritesSizeDp: StateFlow<Float> = _favouritesSizeDp.asStateFlow()
+    override fun setFavouritesSizeDp(dp: Float) {
+        val v = normalizeFavouritesSizeDp(dp)
+        if (_favouritesSizeDp.value == v) return
+        prefs.edit().putFloat(KEY_FAVOURITES_SIZE_DP, v).apply()
+        _favouritesSizeDp.value = v
+    }
+
     private fun loadDensity(): Density {
         val raw = prefs.getString(KEY_DENSITY, null) ?: return Density.Comfortable
         return runCatching { Density.valueOf(raw) }.getOrDefault(Density.Comfortable)
@@ -484,6 +495,7 @@ private const val KEY_MIC_AGC = "mic_auto_gain"
         private const val KEY_SWIPE_QUOTES = "swipe_quotes"
         private const val KEY_DENSITY = "density"
         private const val KEY_FONT_SCALE = "font_scale"
+        private const val KEY_FAVOURITES_SIZE_DP = "favourites_size_dp"
         private const val KEY_RAIL_ITEM_ORDER = "rail_item_order"
         private const val KEY_NON_COMET_NAMES = "non_comet_names"
 private const val KEY_ALWAYS_PATP = "always_patp"

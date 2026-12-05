@@ -78,6 +78,7 @@ class FileUiSettings(
         val swipeQuotes: Boolean = true,
         val density: String = Density.Comfortable.name,
         val fontScale: Float = 1.0f,
+        val favouritesSizeDp: Float = FAVOURITES_SIZE_DEFAULT_DP,
         val alwaysPatp: Boolean = false,
         val nonCometNames: Boolean = false,
         /** [io.nisfeb.talon.ui.theme.ThemeSettings] as JSON text. */
@@ -292,6 +293,9 @@ class FileUiSettings(
     private val _fontScale = MutableStateFlow(normalizeFontScale(initial.fontScale))
     override val fontScale: StateFlow<Float> = _fontScale.asStateFlow()
 
+    private val _favouritesSizeDp = MutableStateFlow(normalizeFavouritesSizeDp(initial.favouritesSizeDp))
+    override val favouritesSizeDp: StateFlow<Float> = _favouritesSizeDp.asStateFlow()
+
     private val _railItemOrder = MutableStateFlow(
         sanitizeRailItemOrder(
             initial.railItemOrder.mapNotNull { railItemOrNull(it) },
@@ -407,6 +411,13 @@ class FileUiSettings(
         persistCurrent()
     }
 
+    override fun setFavouritesSizeDp(dp: Float) {
+        val v = normalizeFavouritesSizeDp(dp)
+        if (_favouritesSizeDp.value == v) return
+        _favouritesSizeDp.value = v
+        persistCurrent()
+    }
+
     override fun setRailItemOrder(items: List<RailItem>) {
         val sanitized = sanitizeRailItemOrder(items)
         if (_railItemOrder.value == sanitized) return
@@ -448,6 +459,7 @@ class FileUiSettings(
                 swipeQuotes = _swipeQuotes.value,
                 density = _density.value.name,
                 fontScale = _fontScale.value,
+                favouritesSizeDp = _favouritesSizeDp.value,
                 alwaysPatp = ShipNames.alwaysPatp.value,
                 nonCometNames = AzimuthNames.enabled.value,
                 customThemes = _themeSettings.value.toJson(),

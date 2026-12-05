@@ -53,6 +53,7 @@ import kotlinx.serialization.json.jsonObject
 import io.nisfeb.talon.data.DmInviteEntity
 import io.nisfeb.talon.data.FolderEntity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.swipe
@@ -941,5 +942,195 @@ class HomeListTest {
         waitForIdle()
         val plus = onNodeWithText("+").getUnclippedBoundsInRoot()
         assertTrue(plus.right <= search.left, "plus chip scrolls clear of the right controls: plus=$plus search=$search")
+    }
+
+    @Test
+    fun `editing shows a resize handle under favourites that drags up and down to scale circles and space`() {
+        val ui = io.nisfeb.talon.ui.InMemoryUiSettings().apply {
+            setReach(io.nisfeb.talon.ui.ReachSettings(favourites = setOf("~wes", "~nec")))
+        }
+        home(
+            ui = ui,
+            seed = { messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "first chat row", 1_000)) },
+        ) {
+            tap("DMs")
+            shows("~nec")
+            shows("first chat row", substring = true)
+            // Handle stays hidden outside edit mode.
+            assertTrue(onAllNodesWithContentDescription("Resize favourites").fetchSemanticsNodes().isEmpty())
+
+            onNodeWithContentDescription("Edit folders").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithContentDescription("Resize favourites").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            val handleBounds = onNodeWithContentDescription("Resize favourites").getUnclippedBoundsInRoot()
+            val favBefore = onNodeWithText("~nec").getUnclippedBoundsInRoot()
+            val chatBefore = onNodeWithText("first chat row", substring = true).getUnclippedBoundsInRoot()
+            // Handle sits between the favourites area and the top of the chat list.
+            assertTrue(handleBounds.top >= favBefore.bottom - 1.dp, "handle under favourites: handle=$handleBounds fav=$favBefore")
+            assertTrue(handleBounds.bottom <= chatBefore.top + 1.dp, "handle above chat list: handle=$handleBounds chat=$chatBefore")
+
+            // Drag handle down to grow favourites and push the chat list down.
+            onNodeWithContentDescription("Resize favourites").performTouchInput {
+                down(center)
+                moveBy(Offset(0f, 30f))
+                moveBy(Offset(0f, 30f))
+                up()
+            }
+            waitForIdle()
+            val grownSize = ui.favouritesSizeDp.value
+            val favGrown = onNodeWithText("~nec").getUnclippedBoundsInRoot()
+            val chatGrown = onNodeWithText("first chat row", substring = true).getUnclippedBoundsInRoot()
+            assertTrue(grownSize > io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP, "persisted larger size: $grownSize")
+            assertTrue((favGrown.bottom - favGrown.top) > (favBefore.bottom - favBefore.top), "favourite tile grew vertically: $favBefore -> $favGrown")
+            assertTrue((favGrown.right - favGrown.left) > (favBefore.right - favBefore.left), "favourite tile grew horizontally: $favBefore -> $favGrown")
+            assertTrue(chatGrown.top > chatBefore.top, "chat list moved down: $chatBefore -> $chatGrown")
+
+            // Drag handle up to shrink below default and pull the chat list up.
+            onNodeWithContentDescription("Resize favourites").performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -40f))
+                moveBy(Offset(0f, -40f))
+                moveBy(Offset(0f, -40f))
+                up()
+            }
+            waitForIdle()
+            val shrunkSize = ui.favouritesSizeDp.value
+            val favShrunk = onNodeWithText("~nec").getUnclippedBoundsInRoot()
+            val chatShrunk = onNodeWithText("first chat row", substring = true).getUnclippedBoundsInRoot()
+            assertTrue(shrunkSize < io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP, "persisted smaller size: $shrunkSize")
+            assertTrue(shrunkSize >= io.nisfeb.talon.ui.FAVOURITES_SIZE_MIN_DP, "clamped at min: $shrunkSize")
+            assertTrue((favShrunk.bottom - favShrunk.top) < (favBefore.bottom - favBefore.top), "favourite tile shrank: $favBefore -> $favShrunk")
+            assertTrue(chatShrunk.top < chatBefore.top, "chat list moved up: $chatBefore -> $chatShrunk")
+
+            // Leaving edit mode hides the handle while keeping the chosen size.
+            onNodeWithContentDescription("Done editing").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithContentDescription("Resize favourites").fetchSemanticsNodes().isEmpty()
+            }
+            assertEquals(shrunkSize, ui.favouritesSizeDp.value)
+        }
+    }
+
+    @Test
+    fun `with no favourites, edit mode shows no favourites resize handle`() = home(seed = {}) {
+        onNodeWithContentDescription("Edit folders").performClick()
+        shows("+")
+        assertTrue(onAllNodesWithContentDescription("Resize favourites").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `persisted favourites size renders on mount and survives remount`() {
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        val ui = io.nisfeb.talon.ui.InMemoryUiSettings().apply {
+            setReach(io.nisfeb.talon.ui.ReachSettings(favourites = setOf("~nec")))
+            setFavouritesSizeDp(84f)
+        }
+        home(ui = ui, shown = shown, seed = {}) {
+            shows("~nec")
+            val mounted = onNodeWithText("~nec").getUnclippedBoundsInRoot()
+            val widthDp = mounted.right - mounted.left
+            // Tile width is avatarSize + 20.dp = 104.dp.
+            assertTrue(widthDp >= 102.dp && widthDp <= 106.dp, "seeded 84dp avatar renders 104dp tile: $widthDp")
+
+            // Clamp at max and reverse smoothly on drag.
+            onNodeWithContentDescription("Edit folders").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithContentDescription("Resize favourites").fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithContentDescription("Resize favourites").performTouchInput {
+                down(center)
+                moveBy(Offset(0f, 80f))
+                moveBy(Offset(0f, 80f))
+                up()
+            }
+            waitForIdle()
+            assertEquals(io.nisfeb.talon.ui.FAVOURITES_SIZE_MAX_DP, ui.favouritesSizeDp.value)
+
+            // Unmount and remount: keeps 96dp size.
+            runOnIdle { shown.value = false }
+            waitForIdle()
+            runOnIdle { shown.value = true }
+            shows("~nec")
+            val remounted = onNodeWithText("~nec").getUnclippedBoundsInRoot()
+            val remountWidthDp = remounted.right - remounted.left
+            assertTrue(remountWidthDp >= 114.dp && remountWidthDp <= 118.dp, "remounted 96dp avatar renders 116dp tile: $remountWidthDp")
+        }
+    }
+
+    @Test
+    fun `leaving mid-drag commits the resized favourites size without leaking drag state`() {
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        val ui = io.nisfeb.talon.ui.InMemoryUiSettings().apply {
+            setReach(io.nisfeb.talon.ui.ReachSettings(favourites = setOf("~nec")))
+        }
+        home(ui = ui, shown = shown, seed = {}) {
+            shows("~nec")
+            onNodeWithContentDescription("Edit folders").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithContentDescription("Resize favourites").fetchSemanticsNodes().isNotEmpty()
+            }
+            // Start dragging down and leave composition before lifting the pointer.
+            onNodeWithContentDescription("Resize favourites").performTouchInput {
+                down(center)
+                moveBy(Offset(0f, 25f))
+                moveBy(Offset(0f, 25f))
+            }
+            waitForIdle()
+            runOnIdle { shown.value = false }
+            waitForIdle()
+            assertTrue(
+                ui.favouritesSizeDp.value > io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP,
+                "mid-drag unmount committed resized value: ${ui.favouritesSizeDp.value}",
+            )
+            // External update after remount still applies (resizingFavourites did not stay stuck true).
+            runOnIdle { shown.value = true }
+            shows("~nec")
+            runOnIdle { ui.setFavouritesSizeDp(36f) }
+            waitForIdle()
+            val tile = onNodeWithText("~nec").getUnclippedBoundsInRoot()
+            val tileWidth = tile.right - tile.left
+            assertTrue(tileWidth >= 54.dp && tileWidth <= 58.dp, "external update applied after remount: $tileWidth")
+        }
+    }
+
+    @Test
+    fun `favourites resize handle exposes accessibility state and actions`() {
+        val ui = io.nisfeb.talon.ui.InMemoryUiSettings().apply {
+            setReach(io.nisfeb.talon.ui.ReachSettings(favourites = setOf("~nec")))
+        }
+        home(ui = ui, seed = {}) {
+            shows("~nec")
+            onNodeWithContentDescription("Edit folders").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithContentDescription("Resize favourites").fetchSemanticsNodes().isNotEmpty()
+            }
+            fun runAction(label: String) {
+                val node = onNodeWithContentDescription("Resize favourites").fetchSemanticsNode()
+                val action = node.config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+                    .first { it.label == label }
+                runOnIdle { action.action() }
+                waitForIdle()
+            }
+            assertEquals(
+                "52 dp",
+                onNodeWithContentDescription("Resize favourites").fetchSemanticsNode()
+                    .config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription],
+            )
+            runAction("Make favourites larger")
+            assertEquals(60f, ui.favouritesSizeDp.value)
+            assertEquals(
+                "60 dp",
+                onNodeWithContentDescription("Resize favourites").fetchSemanticsNode()
+                    .config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription],
+            )
+            runAction("Make favourites smaller")
+            assertEquals(52f, ui.favouritesSizeDp.value)
+            runAction("Make favourites smaller")
+            assertEquals(44f, ui.favouritesSizeDp.value)
+            runAction("Reset favourites size")
+            assertEquals(io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP, ui.favouritesSizeDp.value)
+        }
     }
 }
