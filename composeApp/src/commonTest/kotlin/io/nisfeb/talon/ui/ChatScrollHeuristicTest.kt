@@ -245,4 +245,94 @@ class ChatScrollHeuristicTest {
         // Scrolled to an old post, with the last frame still showing the bottom.
         assertFalse(readerAtNewest("m259", firstVisibleItemIndex = 238, inserted = 5, visibleKeys = listOf("m259", "m258")))
     }
+
+    // ---- "New" divider placement math --------------------------------
+
+    @Test
+    fun `dividerScrollDelta lands the divider below top content padding, not flush with the clip edge`() {
+        // viewportEndOffset = 631 (639 - 8dp bottom padding), afterContentPadding = 8dp -> targetTop = 623.
+        // Divider sitting at the bottom (offset = 0, size = 39) needs -584f to land at offset 584 (top 623).
+        assertEquals(
+            -584f,
+            dividerScrollDelta(dividerOffset = 0, dividerSize = 39, viewportEndOffset = 631, afterContentPadding = 8),
+        )
+        // Already aligned at targetTop (584 + 39 == 623): zero scroll.
+        assertEquals(
+            0f,
+            dividerScrollDelta(dividerOffset = 584, dividerSize = 39, viewportEndOffset = 631, afterContentPadding = 8),
+        )
+        // Pushed 30 px above targetTop by a reaction below it (614 + 39 == 653): positive +30f brings it back down.
+        assertEquals(
+            30f,
+            dividerScrollDelta(dividerOffset = 614, dividerSize = 39, viewportEndOffset = 631, afterContentPadding = 8),
+        )
+    }
+
+    @Test
+    fun `dividerPushedAboveTop flags partial clip, full clip past top, and ignores dividers still in view`() {
+        // Aligned at targetTop (584 + 39 == 631 - 8): not pushed above.
+        assertFalse(
+            dividerPushedAboveTop(
+                dividerOffset = 584, dividerSize = 39,
+                dividerReverseIndex = 30, topVisibleIndex = 30,
+                viewportEndOffset = 631, afterContentPadding = 8,
+            ),
+        )
+        // Below targetTop (short unread list): not pushed above.
+        assertFalse(
+            dividerPushedAboveTop(
+                dividerOffset = 300, dividerSize = 39,
+                dividerReverseIndex = 5, topVisibleIndex = 12,
+                viewportEndOffset = 631, afterContentPadding = 8,
+            ),
+        )
+        // Pushed 1 px past targetTop into top padding / clip edge: flagged.
+        assertTrue(
+            dividerPushedAboveTop(
+                dividerOffset = 585, dividerSize = 39,
+                dividerReverseIndex = 30, topVisibleIndex = 30,
+                viewportEndOffset = 631, afterContentPadding = 8,
+            ),
+        )
+        // Pushed completely off the top (not in visibleItemsInfo, index > topVisibleIndex): flagged.
+        assertTrue(
+            dividerPushedAboveTop(
+                dividerOffset = null, dividerSize = 0,
+                dividerReverseIndex = 30, topVisibleIndex = 29,
+                viewportEndOffset = 631, afterContentPadding = 8,
+            ),
+        )
+        // Boundary: topVisibleIndex == 0 with divider at index 1 is still pushed above top.
+        assertTrue(
+            dividerPushedAboveTop(
+                dividerOffset = null, dividerSize = 0,
+                dividerReverseIndex = 1, topVisibleIndex = 0,
+                viewportEndOffset = 631, afterContentPadding = 8,
+            ),
+        )
+        // Boundary: dividerReverseIndex == topVisibleIndex (not strictly greater) is NOT pushed above.
+        assertFalse(
+            dividerPushedAboveTop(
+                dividerOffset = null, dividerSize = 0,
+                dividerReverseIndex = 5, topVisibleIndex = 5,
+                viewportEndOffset = 631, afterContentPadding = 8,
+            ),
+        )
+        // Off the bottom (index <= topVisibleIndex): NOT pushed above top.
+        assertFalse(
+            dividerPushedAboveTop(
+                dividerOffset = null, dividerSize = 0,
+                dividerReverseIndex = 5, topVisibleIndex = 20,
+                viewportEndOffset = 631, afterContentPadding = 8,
+            ),
+        )
+        // Empty layout (not laid out yet): NOT pushed above top.
+        assertFalse(
+            dividerPushedAboveTop(
+                dividerOffset = null, dividerSize = 0,
+                dividerReverseIndex = 30, topVisibleIndex = -1,
+                viewportEndOffset = 631, afterContentPadding = 8,
+            ),
+        )
+    }
 }

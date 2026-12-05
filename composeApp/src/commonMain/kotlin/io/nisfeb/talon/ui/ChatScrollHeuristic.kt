@@ -116,3 +116,48 @@ fun decideAutoScroll(
  */
 fun readerAtNewest(lastNewestId: String?, firstVisibleItemIndex: Int, inserted: Int, visibleKeys: List<Any>): Boolean =
     lastNewestId != null && firstVisibleItemIndex <= inserted && lastNewestId in visibleKeys
+
+/**
+ * Scroll delta for `LazyListState.scrollBy` that places the "New" divider's
+ * top edge at the top of the list's content area (below [afterContentPadding])
+ * under `reverseLayout = true`.
+ *
+ * Under `reverseLayout = true`, item offsets grow upward from the bottom edge
+ * toward [viewportEndOffset] (the clipped top edge of the list). An item's top
+ * edge sits at `dividerOffset + dividerSize`, and the top of the padded content
+ * area sits at `viewportEndOffset - afterContentPadding`.
+ *
+ * Returns a negative delta (scroll toward index 0, moving the divider up) when
+ * the divider is below the target, a positive delta (scroll toward older rows,
+ * moving the divider down) when it has been pushed past the top, and `0f` when
+ * it is already aligned.
+ */
+fun dividerScrollDelta(
+    dividerOffset: Int,
+    dividerSize: Int,
+    viewportEndOffset: Int,
+    afterContentPadding: Int,
+): Float {
+    val targetTop = viewportEndOffset - afterContentPadding
+    val currentTop = dividerOffset + dividerSize
+    return (currentTop - targetTop).toFloat()
+}
+
+/**
+ * Whether the "New" divider has been pushed past the top of the list's content
+ * area (partially clipped or scrolled completely off the top) while the reader
+ * has not moved the list.
+ */
+fun dividerPushedAboveTop(
+    dividerOffset: Int?,
+    dividerSize: Int,
+    dividerReverseIndex: Int,
+    topVisibleIndex: Int,
+    viewportEndOffset: Int,
+    afterContentPadding: Int,
+): Boolean {
+    if (dividerOffset != null) {
+        return dividerScrollDelta(dividerOffset, dividerSize, viewportEndOffset, afterContentPadding) > 0f
+    }
+    return topVisibleIndex >= 0 && dividerReverseIndex > topVisibleIndex
+}

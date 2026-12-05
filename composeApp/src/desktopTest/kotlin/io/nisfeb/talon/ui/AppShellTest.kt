@@ -2888,5 +2888,44 @@ class AppShellTest {
         io.nisfeb.talon.urbit.OpenTalonLinkRequests.enqueue("talon://chat/chat%2F~bus%2Fgeneral?id=100")
         waitUntil(timeoutMillis = 10_000) { showing("hello from external link") }
     }
+
+    @Test
+    fun `opening an unread DM lands with the New divider visible at the top of the chat`() = app(seed = {
+        for (i in 1..60) {
+            val id = "~bus/1701411845%03d".format(i)
+            messages().upsert(
+                MessageEntity(
+                    whom = "~bus",
+                    id = id,
+                    author = if (i % 2 == 0) "~bus" else "~zod",
+                    sentMs = 1_700_000_000_000L + i * 60_000L,
+                    contentJson = """[{"inline":["dm line $i"]}]""",
+                    kind = "/chat",
+                ),
+            )
+            if (i >= 35) reactions().upsert(io.nisfeb.talon.data.ReactionEntity("~bus", id, "~bus", "👍"))
+        }
+        unreads().upsert(
+            io.nisfeb.talon.data.UnreadEntity(
+                whom = "~bus", count = 26, notifyCount = 0, recencyMs = 1_700_003_600_000L,
+                firstUnreadId = "~bus/1701411845035",
+            ),
+        )
+    }) {
+        onNodeWithText("DMs", substring = true).performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("~bus").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("~bus")[0].performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("New").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        val chatList = onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction())
+            .fetchSemanticsNodes()
+            .maxBy { it.boundsInRoot.left }
+            .boundsInRoot
+        val divider = onNodeWithText("New").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            divider.top >= chatList.top + 16f && divider.bottom <= chatList.top + 80f,
+            "New divider visible near the top of the chat (list.top=${chatList.top}, divider=$divider)",
+        )
+    }
 }
 

@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -874,6 +875,81 @@ class DmChatScreenTest {
         waitForIdle()
         onNodeWithText("New").assertIsDisplayed()
         assertTrue(drawn("New"), "the divider is still drawn after 20 s in the chat")
+    }
+
+    // Reactions and thread reply counts stream in after the messages and
+    // make rows below the divider taller. Under reverseLayout the bottom
+    // row held its anchor, pushing the "New" divider a few pixels off the
+    // top of the list. It now lands inside the list's top padding and stays
+    // visible as rows below it grow, until the reader scrolls.
+    @Test
+    fun `the New divider stays visible at the top when reactions and replies grow rows below it`() = chat(whom = ours, seed = {
+        ourChannel(*(1..80).map { i ->
+            val text = if (i % 3 == 0) "post $i\nline two\nline three" else "post $i"
+            post("1701411845%03d".format(i), if (i % 2 == 0) "~bus" else "~nec", text, i * 60_000L)
+        }.toTypedArray())()
+        unreadFrom(ours, "1701411845050")()
+    }) { _, db ->
+        mainClock.advanceTimeBy(3_000); waitForIdle()
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("New").fetchSemanticsNodes().isNotEmpty() }
+        val list = onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
+        val initial = onNodeWithText("New").fetchSemanticsNode().boundsInRoot
+        val initialUnclipped = onNodeWithText("New").getUnclippedBoundsInRoot()
+        assertTrue(
+            initial.top >= list.top + 16f && initialUnclipped.top.value >= list.top + 16f,
+            "divider sits below the list's top padding (list.top=${list.top}, text.top=${initial.top})",
+        )
+        onNodeWithText("New").assertIsDisplayed()
+
+        // A reaction arrives on an unread message below the divider, making it taller.
+        runBlocking {
+            db.reactions().upsert(ReactionEntity(ours, "1701411845051", "~bus", "👍"))
+        }
+        mainClock.advanceTimeBy(1_000); waitForIdle()
+        val afterReact = onNodeWithText("New").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            afterReact.top >= list.top + 16f,
+            "divider stayed inside the list after a reaction grew a row below it (list.top=${list.top}, text.top=${afterReact.top})",
+        )
+        onNodeWithText("New").assertIsDisplayed()
+
+        // A thread reply count arrives on another unread message below the divider.
+        runBlocking {
+            db.messages().upsert(
+                MessageEntity(ours, "1701411845999", "~bus", 999 * 60_000L, """[{"inline":["a reply"]}]""", "/chat", parentId = "1701411845052"),
+            )
+        }
+        mainClock.advanceTimeBy(1_000); waitForIdle()
+        val afterReply = onNodeWithText("New").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            afterReply.top >= list.top + 16f,
+            "divider stayed inside the list after a reply indicator grew a row below it (list.top=${list.top}, text.top=${afterReply.top})",
+        )
+        onNodeWithText("New").assertIsDisplayed()
+    }
+
+    @Test
+    fun `once the reader scrolls away from the New divider, late reactions do not pull them back`() = chat(whom = ours, seed = {
+        ourChannel(*(1..80).map { i ->
+            post("1701411845%03d".format(i), if (i % 2 == 0) "~bus" else "~nec", "post $i", i * 60_000L)
+        }.toTypedArray())()
+        unreadFrom(ours, "1701411845050")()
+    }) { _, db ->
+        mainClock.advanceTimeBy(3_000); waitForIdle()
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("New").fetchSemanticsNodes().isNotEmpty() }
+        // Reader jumps to the latest message at the bottom.
+        onNodeWithContentDescription("Jump to latest").performClick()
+        waitForIdle()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("post 80").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(onAllNodesWithText("New").fetchSemanticsNodes().isEmpty(), "divider is above the viewport after jumping to latest")
+
+        // A reaction arrives on a visible row — must NOT yank the reader back to the divider.
+        runBlocking {
+            db.reactions().upsert(ReactionEntity(ours, "1701411845079", "~bus", "🔥"))
+        }
+        mainClock.advanceTimeBy(1_000); waitForIdle()
+        assertTrue(onAllNodesWithText("post 80").fetchSemanticsNodes().isNotEmpty(), "reader stayed at the latest message")
+        assertTrue(onAllNodesWithText("New").fetchSemanticsNodes().isEmpty(), "reader was not pulled back to the divider")
     }
 
     // The pinned post arrives after the list has put the divider at its
