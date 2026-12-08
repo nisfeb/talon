@@ -62,10 +62,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import io.nisfeb.talon.ui.DestructiveTextButton
 import androidx.compose.material3.FilterChip
 import io.nisfeb.talon.ai.AgentPrompt
 import io.nisfeb.talon.ai.AiSettings
@@ -2828,8 +2833,8 @@ private fun StickersSection(uiSettings: UiSettings) {
     pendingDeletePack?.let { pack ->
         io.nisfeb.talon.ui.ConfirmDeleteStickerPackDialog(
             packTitle = pack.title,
+            isOwned = stickerRepo?.isOwnedByUs(pack) == true,
             onConfirm = {
-                pendingDeletePack = null
                 stickerRepo?.launchUninstallPack(pack.packId)
             },
             onDismiss = { pendingDeletePack = null },
@@ -2880,10 +2885,11 @@ private fun StickersSection(uiSettings: UiSettings) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            coil3.compose.AsyncImage(
+                            AsyncImage(
                                 model = pack.coverUrl,
                                 contentDescription = pack.title,
-                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                contentScale = ContentScale.Fit,
+                                error = rememberVectorPainter(TalonIcons.BrokenImage),
                                 modifier = Modifier.size(32.dp),
                             )
                             Column(Modifier.weight(1f)) {
@@ -2891,7 +2897,7 @@ private fun StickersSection(uiSettings: UiSettings) {
                                     pack.title,
                                     style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     "$count sticker${if (count == 1) "" else "s"}",
@@ -2899,8 +2905,8 @@ private fun StickersSection(uiSettings: UiSettings) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            TextButton(onClick = { pendingDeletePack = pack }) {
-                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                            DestructiveTextButton(onClick = { pendingDeletePack = pack }) {
+                                Text("Delete")
                             }
                         }
                     }

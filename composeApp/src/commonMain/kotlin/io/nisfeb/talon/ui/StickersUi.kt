@@ -1,10 +1,8 @@
 package io.nisfeb.talon.ui
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -223,8 +221,8 @@ fun StickerPickerPanel(
     pendingDeletePack?.let { pack ->
         ConfirmDeleteStickerPackDialog(
             packTitle = pack.title,
+            isOwned = stickerRepo.isOwnedByUs(pack),
             onConfirm = {
-                pendingDeletePack = null
                 stickerRepo.launchUninstallPack(pack.packId)
                 if (selectedTab == pack.packId) selectedTab = TAB_RECENTS
             },
@@ -399,38 +397,6 @@ fun StickerPickerPanel(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            val activePack = if (search.isBlank()) packById[selectedTab] else null
-            if (activePack != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        activePack.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        tip = "Delete pack",
-                        onClick = { pendingDeletePack = activePack },
-                    ) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "Delete pack",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-
             // Grid or empty state.
             if (packs.isEmpty()) {
                 Column(
@@ -535,7 +501,6 @@ fun StickerPickerPanel(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StickerTabChip(
     selected: Boolean,
@@ -549,15 +514,10 @@ private fun StickerTabChip(
             .size(36.dp)
             .clip(MaterialTheme.shapes.small)
             .background(bg)
-            .let { mod ->
-                if (onSecondaryAction != null) {
-                    mod
-                        .onSecondaryClick(onSecondaryAction)
-                        .combinedClickable(onClick = onClick, onLongClick = onSecondaryAction)
-                } else {
-                    mod.clickable(onClick = onClick)
-                }
-            },
+            .combinedClickableWithSecondary(
+                onClick = onClick,
+                onLongClick = onSecondaryAction,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         content()
@@ -567,24 +527,20 @@ private fun StickerTabChip(
 @Composable
 internal fun ConfirmDeleteStickerPackDialog(
     packTitle: String,
+    isOwned: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Delete \"$packTitle\"?") },
-        text = {
-            Text(
-                "This removes the sticker pack from your library across your synced devices.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+    ConfirmDestructive(
+        title = "Delete \"$packTitle\"?",
+        text = if (isOwned) {
+            "This removes the sticker pack from your library across your synced devices. Uploaded files stay hosted and anyone who already installed it keeps their copy."
+        } else {
+            "This removes the sticker pack from your library across your synced devices."
         },
-        confirmButton = {
-            Button(onClick = onConfirm) { Text("Delete") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
+        confirm = "Delete",
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }
 
@@ -702,8 +658,6 @@ fun StickerModalHost(
         )
         StickerSheetTarget.Manager -> StickerManagerDialog(
             stickerRepo = stickerRepo,
-            chatRepo = chatRepo,
-            db = db,
             onDismiss = { onNavigate(null) },
             onOpenTarget = onNavigate,
         )
@@ -717,15 +671,15 @@ fun StickerModalHost(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StickerPackPreviewDialog(
+internal fun StickerPackPreviewDialog(
     manifestUrl: String?,
     fallbackTitle: String,
     fallbackStickerSrc: String?,
     stickerRepo: StickerRepo,
-    chatRepo: TlonChatRepo,
-    db: AppDatabase,
+    chatRepo: TlonChatRepo? = null,
+    db: AppDatabase? = null,
     onDismiss: () -> Unit,
-    onEdit: (String) -> Unit,
+    onEdit: (String) -> Unit = {},
 ) {
     val packs by stickerRepo.packs.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
@@ -755,14 +709,15 @@ private fun StickerPackPreviewDialog(
             ?: manifestUrl?.let { url -> packs.firstOrNull { it.manifestUrl == url } }
     }
     val hasUpdate = manifest != null && installed != null && manifest!!.version > installed.version
-    val isMine = manifest?.author != null && manifest?.author == chatRepo.ownShip
+    val isMine = installed?.let { stickerRepo.isOwnedByUs(it) }
+        ?: (manifest?.author != null && manifest?.author == chatRepo?.ownShip)
     var confirmDelete by remember { mutableStateOf(false) }
 
     if (confirmDelete && installed != null) {
         ConfirmDeleteStickerPackDialog(
             packTitle = manifest?.title ?: installed.title,
+            isOwned = isMine,
             onConfirm = {
-                confirmDelete = false
                 stickerRepo.launchUninstallPack(installed.packId)
                 onDismiss()
             },
@@ -770,7 +725,7 @@ private fun StickerPackPreviewDialog(
         )
     }
 
-    if (sharePickOpen && manifest != null && manifestUrl != null) {
+    if (sharePickOpen && manifest != null && manifestUrl != null && db != null && chatRepo != null) {
         val m = manifest!!
         val cover = m.stickers.firstOrNull { it.id == m.coverId } ?: m.stickers.first()
         PickConversationDialog(
@@ -911,8 +866,8 @@ private fun StickerPackPreviewDialog(
                                     }
                                 }
                                 if (installed != null) {
-                                    OutlinedButton(onClick = { confirmDelete = true }) {
-                                        Text("Delete pack", color = MaterialTheme.colorScheme.error)
+                                    DestructiveTextButton(onClick = { confirmDelete = true }) {
+                                        Text("Delete pack")
                                     }
                                 }
                             }
@@ -938,8 +893,8 @@ private fun StickerPackPreviewDialog(
                             .onFailure { error = it.message ?: "Update failed." }
                     }
                 }) { Text("Update pack") }
-                installed != null && m == null -> OutlinedButton(onClick = { confirmDelete = true }) {
-                    Text("Delete pack", color = MaterialTheme.colorScheme.error)
+                installed != null && m == null && !loading -> DestructiveTextButton(onClick = { confirmDelete = true }) {
+                    Text("Delete pack")
                 }
             }
         },
@@ -951,17 +906,14 @@ private fun StickerPackPreviewDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StickerManagerDialog(
+internal fun StickerManagerDialog(
     stickerRepo: StickerRepo,
-    chatRepo: TlonChatRepo,
-    db: AppDatabase,
     onDismiss: () -> Unit,
     onOpenTarget: (StickerSheetTarget?) -> Unit,
 ) {
     val packs by stickerRepo.packs.collectAsState(initial = emptyList())
     val stickersByPack by stickerRepo.stickersByPack.collectAsState(initial = emptyMap())
     val jobState by stickerRepo.jobState.collectAsState()
-    val scope = rememberCoroutineScope()
 
     var linkInput by remember { mutableStateOf("") }
     var linkError by remember { mutableStateOf<String?>(null) }
@@ -970,8 +922,8 @@ private fun StickerManagerDialog(
     pendingDeletePack?.let { pack ->
         ConfirmDeleteStickerPackDialog(
             packTitle = pack.title,
+            isOwned = stickerRepo.isOwnedByUs(pack),
             onConfirm = {
-                pendingDeletePack = null
                 stickerRepo.launchUninstallPack(pack.packId)
             },
             onDismiss = { pendingDeletePack = null },
@@ -1078,17 +1030,6 @@ private fun StickerManagerDialog(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    IconButton(
-                                        tip = "Delete pack",
-                                        onClick = { pendingDeletePack = pack },
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Delete,
-                                            contentDescription = "Delete pack",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1115,15 +1056,15 @@ private fun StickerManagerDialog(
                                             stickerRepo.launchReorderPacks(ids)
                                         },
                                     ) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down", modifier = Modifier.size(18.dp)) }
-                                    if (pack.author == chatRepo.ownShip) {
+                                    if (stickerRepo.isOwnedByUs(pack)) {
                                         TextButton(
                                             onClick = { onOpenTarget(StickerSheetTarget.Creator(editPackId = pack.packId)) },
                                         ) { Text("Edit") }
                                     }
                                     Spacer(Modifier.weight(1f))
-                                    TextButton(
+                                    DestructiveTextButton(
                                         onClick = { pendingDeletePack = pack },
-                                    ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                                    ) { Text("Delete") }
                                 }
                             }
                         }
@@ -1484,16 +1425,19 @@ internal fun StickerPackCreatorDialog(
                     if (confirmDelete) {
                         ConfirmDeleteStickerPackDialog(
                             packTitle = title.ifBlank { "this pack" },
+                            isOwned = true,
                             onConfirm = {
-                                confirmDelete = false
                                 stickerRepo.launchUninstallPack(editPackId)
                                 onDismiss()
                             },
                             onDismiss = { confirmDelete = false },
                         )
                     }
-                    TextButton(onClick = { confirmDelete = true }) {
-                        Text("Delete pack", color = MaterialTheme.colorScheme.error)
+                    DestructiveTextButton(
+                        enabled = jobState !is StickerJobState.Running,
+                        onClick = { confirmDelete = true },
+                    ) {
+                        Text("Delete pack")
                     }
                 }
                 TextButton(onClick = onDismiss) { Text("Cancel") }

@@ -144,6 +144,10 @@ class StickerRepo(
     val allStickers: Flow<List<StickerEntity>> = dao.streamAllStickers()
     val usage: Flow<List<StickerUsageEntity>> = dao.streamUsage()
 
+    /** True when this ship authored/published [pack]. */
+    fun isOwnedByUs(pack: StickerPackEntity): Boolean =
+        !pack.author.isNullOrBlank() && pack.author == ourPatp()
+
     val stickersByPack: Flow<Map<String, List<StickerEntity>>> =
         allStickers.map { list -> list.groupBy { it.packId } }
 

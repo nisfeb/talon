@@ -69,6 +69,7 @@ class SettingsScreenTest {
         pinCandidates: List<Pair<String, String>> = emptyList(),
         ai: FakeAiSettings = FakeAiSettings(),
         fontRepo: FontRepo? = null,
+        stickerRepo: io.nisfeb.talon.urbit.StickerRepo? = null,
         allGroups: (suspend (String) -> Int)? = null,
         startOnLocalShip: Boolean = false,
         // Never the app's own data dir: Remove empties this one.
@@ -78,6 +79,7 @@ class SettingsScreenTest {
         setContent {
             CompositionLocalProvider(
                 LocalFontRepo provides fontRepo,
+                io.nisfeb.talon.urbit.LocalStickerRepo provides stickerRepo,
                 LocalClipboardManager provides object : ClipboardManager {
                     override fun getText(): AnnotatedString? = null
                     override fun setText(annotatedString: AnnotatedString) { did += "copied ${annotatedString.text}" }
@@ -461,6 +463,47 @@ class SettingsScreenTest {
         tap("Notifications")
         assertTrue(shows("connected") && shows("2h ago") && shows("exempt") && shows("account registered"))
         for (fix in listOf("Fix ring", "Call log", "Fix battery", "App settings", "Force-reconnects")) assertTrue(!shows(fix), fix)
+    }
+
+    @Test
+    fun `Stickers section lists installed packs and deletes one after confirmation`() {
+        val dir = kotlin.io.path.createTempDirectory("talon-settings-stickers-").toFile()
+        val db = androidx.room.Room.databaseBuilder<io.nisfeb.talon.data.AppDatabase>(java.io.File(dir, "t.db").absolutePath)
+            .setDriver(androidx.sqlite.driver.bundled.BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        val http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { respond("", io.ktor.http.HttpStatusCode.NotFound) })
+        val repo = io.nisfeb.talon.urbit.StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
+        val pack = io.nisfeb.talon.data.StickerPackEntity(
+            packId = "cats", title = "Cool Cats", author = "~zod", source = "custom",
+            manifestUrl = "https://cdn.example.com/cats/pack.json", version = 1, sortOrder = 0,
+            coverUrl = "https://cdn.example.com/cats/s1.webp", installedAtMs = 1L, updatedAtMs = 1L,
+        )
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(
+                pack,
+                listOf(io.nisfeb.talon.data.StickerEntity("cats", "s1", 0, "🐱", 512, 512, "image/webp", false, "h1", "https://cdn.example.com/cats/s1.webp")),
+            )
+        }
+        try {
+            settings(stickerRepo = repo) {
+                waitUntil(timeoutMillis = 5_000) { shows("Cool Cats") }
+                onNodeWithText("Delete").performScrollTo().performClick()
+                onNodeWithText("Delete \"Cool Cats\"?").assertExists()
+                onNodeWithText("Cancel").performClick()
+                assertEquals(1, kotlinx.coroutines.runBlocking { db.stickers().allPacks().size })
+
+                onNodeWithText("Delete").performScrollTo().performClick()
+                onAllNodesWithText("Delete").onLast().performClick()
+                waitUntil(timeoutMillis = 5_000) { shows("No sticker packs installed yet.") }
+                assertEquals(0, kotlinx.coroutines.runBlocking { db.stickers().allPacks().size })
+            }
+        } finally {
+            scope.cancel()
+            io.nisfeb.talon.urbit.closeAfter(db)
+            dir.deleteRecursively()
+        }
     }
 
     // ─── About ─────────────────────────────────────────────────────
