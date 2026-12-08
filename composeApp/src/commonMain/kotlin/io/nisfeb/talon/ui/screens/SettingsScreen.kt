@@ -427,6 +427,8 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
             FontSection(uiSettings)
             Spacer(Modifier.height(8.dp))
+            StickersSection(uiSettings)
+            Spacer(Modifier.height(8.dp))
 
             }
             if (safeTab == SettingsTab.General) {
@@ -2739,4 +2741,113 @@ internal fun ShipNotificationsRow(config: RelayPanelConfig) {
         }
     }
 }
+
+/**
+ * Stickers settings: manage installed packs, import from Telegram, create a
+ * custom pack, toggle sticker animation, and optionally set a device-local
+ * Telegram Bot Token (used directly against api.telegram.org instead of the relay).
+ */
+@Composable
+private fun StickersSection(uiSettings: UiSettings) {
+    val stickerRepo = io.nisfeb.talon.urbit.LocalStickerRepo.current
+    val openSheet = io.nisfeb.talon.ui.LocalStickerSheetOpener.current
+    val animateStickers by uiSettings.animateStickers.collectAsState()
+    val savedToken by uiSettings.telegramBotToken.collectAsState()
+    var tokenInput by remember(savedToken) { mutableStateOf(savedToken) }
+    var showToken by remember { mutableStateOf(false) }
+    var showTokenField by remember(savedToken) { mutableStateOf(savedToken.isNotBlank()) }
+    val packs = if (stickerRepo != null) {
+        stickerRepo.packs.collectAsState(initial = emptyList()).value
+    } else emptyList()
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Stickers",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(
+            if (packs.isEmpty()) "No sticker packs installed yet."
+            else "${packs.size} ${if (packs.size == 1) "pack" else "packs"} installed (synced across your devices).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (stickerRepo != null) {
+            val job by stickerRepo.jobState.collectAsState()
+            io.nisfeb.talon.ui.StickerJobBanner(
+                state = job,
+                onDismiss = { stickerRepo.clearJobState() },
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                Button(onClick = { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.Manager) }) {
+                    Text("Manage packs")
+                }
+                OutlinedButton(onClick = { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.FromTelegramInput()) }) {
+                    Text("Import from Telegram")
+                }
+                OutlinedButton(onClick = { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.Creator()) }) {
+                    Text("Create pack")
+                }
+            }
+        }
+        FeatureToggleRow(
+            label = "Animate stickers in chat",
+            description = "Play animated GIF and WebP stickers automatically. Turn off to show the first frame only.",
+            enabled = animateStickers,
+            onChange = { uiSettings.setAnimateStickers(it) },
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                if (savedToken.isBlank()) "Telegram Bot Token (optional)" else "Telegram Bot Token (configured)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { showTokenField = !showTokenField }) {
+                Text(if (showTokenField) "Hide" else if (savedToken.isBlank()) "Use own token" else "Edit")
+            }
+        }
+        if (showTokenField) {
+            Text(
+                "Optional. Create a bot with @BotFather and paste its token here to import Telegram sticker packs directly without using the Groundwire relay. Kept only on this device and never synced.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = tokenInput,
+                onValueChange = { tokenInput = it },
+                label = { Text("Bot token") },
+                placeholder = { Text("123456:ABC-DEF...") },
+                singleLine = true,
+                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { uiSettings.setTelegramBotToken(tokenInput.trim()) },
+                    enabled = tokenInput.trim() != savedToken,
+                ) {
+                    Text("Save token")
+                }
+                OutlinedButton(onClick = { showToken = !showToken }) {
+                    Text(if (showToken) "Hide" else "Reveal")
+                }
+                if (savedToken.isNotBlank()) {
+                    TextButton(onClick = {
+                        tokenInput = ""
+                        uiSettings.setTelegramBotToken("")
+                    }) {
+                        Text("Clear")
+                    }
+                }
+            }
+        }
+    }
+}
+
 

@@ -58,6 +58,17 @@ fun main() {
         .readTimeout(0, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
+    val stickerHttp = httpClient.newBuilder()
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+    val telegramStickers = System.getenv("TELEGRAM_BOT_TOKEN")?.trim()?.takeIf { it.isNotBlank() }?.let { token ->
+        val cacheDir = java.io.File(System.getenv("TELEGRAM_STICKER_CACHE_DIR") ?: "sticker-cache")
+        log.info("Telegram sticker proxy enabled (cache=${cacheDir.path})")
+        TelegramStickerProxy(botToken = token, httpClient = stickerHttp, cacheDir = cacheDir)
+    } ?: run {
+        log.info("Telegram sticker proxy disabled (set TELEGRAM_BOT_TOKEN to enable)")
+        null
+    }
     val pool = ConnectionPool(db = db, push = push, masterSecret = masterSecret)
 
     log.info("starting relay on :$port (db=$dbPath, unifiedpush + apns=${apns != null})")
@@ -69,7 +80,14 @@ fun main() {
         install(CallLogging) {
             format { call -> "${call.response.status()}: ${call.request.httpMethod.value} - ${maskedPath(call.request.path())}" }
         }
-        installRoutes(db = db, pool = pool, masterSecret = masterSecret, httpClient = httpClient, gateway = gateway)
+        installRoutes(
+            db = db,
+            pool = pool,
+            masterSecret = masterSecret,
+            httpClient = httpClient,
+            gateway = gateway,
+            telegramStickers = telegramStickers,
+        )
     }
     Runtime.getRuntime().addShutdownHook(Thread {
         log.info("shutting down")

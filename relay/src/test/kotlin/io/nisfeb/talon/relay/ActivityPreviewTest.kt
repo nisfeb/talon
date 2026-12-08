@@ -23,6 +23,14 @@ class ActivityPreviewTest {
     }
 
     @Test
+    fun `a sticker post previews cleanly with or without an emoji`() {
+        val withEmoji = ev("""{"dm-post":{"key":{"id":"~zod/1"},"content":[{"block":{"image":{"src":"https://s3.test/a.webp","width":512,"height":512,"alt":"😀 [sticker|1|https://s3.test/pack.json|Cats|s1]"}}}]}}""")
+        assertEquals("😀 Sticker", ActivityPreview.of(withEmoji))
+        val noEmoji = ev("""{"dm-post":{"key":{"id":"~zod/2"},"content":[{"block":{"image":{"src":"https://s3.test/a.webp","width":512,"height":512,"alt":"[sticker|1|https://s3.test/pack.json|Cats|s1]"}}}]}}""")
+        assertEquals("Sticker", ActivityPreview.of(noEmoji))
+    }
+
+    @Test
     fun `ios endpoint splits into voip and alert tokens`() {
         assertEquals("aa", Push.iosVoipToken("aa|bb"))
         assertEquals("bb", Push.iosAlertToken("aa|bb"))

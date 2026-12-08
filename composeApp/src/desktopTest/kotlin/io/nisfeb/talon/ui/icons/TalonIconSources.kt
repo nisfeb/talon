@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -86,6 +87,7 @@ object TalonIconSources {
         "ContentPaste" to Icons.Filled.ContentPaste,
         "Download" to Icons.Filled.Download,
         "DragHandle" to Icons.Filled.DragHandle,
+        "EmojiEmotions" to Icons.Filled.EmojiEmotions,
         "ErrorOutline" to Icons.Filled.ErrorOutline,
         "ExpandLess" to Icons.Filled.ExpandLess,
         "ExpandMore" to Icons.Filled.ExpandMore,

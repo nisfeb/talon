@@ -508,6 +508,57 @@ fun ChatComposer(
     }
     val pickImage = rememberImagePicker()
     val pickAnyFile = io.nisfeb.talon.util.rememberAnyFilePicker()
+    val stickerRepo = io.nisfeb.talon.urbit.LocalStickerRepo.current
+    var stickerPickerOpen by remember(whom) { mutableStateOf(false) }
+    val sendSticker: (io.nisfeb.talon.data.StickerPackEntity, io.nisfeb.talon.data.StickerEntity, Boolean) -> Unit =
+        { pack, sticker, clearDraft ->
+            if (canSend) {
+                val quote = state.pendingQuote
+                val quoted = quote?.takeIf { strategy.supportsQuote }
+                val alt = io.nisfeb.talon.urbit.encodeStickerAlt(
+                    emoji = sticker.emojis.split(' ').firstOrNull { it.isNotBlank() }.orEmpty(),
+                    packRef = pack.manifestUrl,
+                    packTitle = pack.title,
+                    stickerId = sticker.stickerId,
+                )
+                stickerPickerOpen = false
+                if (clearDraft) {
+                    state.draft = TextFieldValue("")
+                    store.clear(whom)
+                }
+                state.sendError = null
+                onBeforeLocalEcho()
+                if (quote != null && state.pendingQuote?.id == quote.id) state.pendingQuote = null
+                scope.launch {
+                    repo.carry {
+                        io.nisfeb.talon.util.runSuspendCatching {
+                            if (quoted != null) {
+                                strategy.sendImageQuote(
+                                    src = sticker.hostedUrl,
+                                    width = sticker.width,
+                                    height = sticker.height,
+                                    alt = alt,
+                                    caption = "",
+                                    quoteWhom = quoted.whom,
+                                    quoteId = quoted.id,
+                                )
+                            } else {
+                                strategy.sendImage(
+                                    src = sticker.hostedUrl,
+                                    width = sticker.width,
+                                    height = sticker.height,
+                                    alt = alt,
+                                    caption = "",
+                                )
+                            }
+                            stickerRepo?.recordStickerSent(pack.packId, sticker.stickerId)
+                        }
+                    }.onFailure { err ->
+                        state.failed("sticker", err)
+                    }
+                }
+            }
+        }
 
     // Clean up an orphaned voice recording when the surface unmounts
     // (back nav, ship switch, conversation switch). The DM screen
@@ -958,6 +1009,28 @@ fun ChatComposer(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
+        if (stickerRepo != null && !stickerPickerOpen && canSend) {
+            val installedPacks by stickerRepo.packs.collectAsState(initial = emptyList())
+            val installedStickers by stickerRepo.stickersByPack.collectAsState(initial = emptyMap())
+            val emojiStickers = remember(state.draft.text, installedPacks, installedStickers) {
+                stickersMatchingComposerEmoji(state.draft.text, installedPacks, installedStickers)
+            }
+            if (emojiStickers.isNotEmpty()) {
+                EmojiStickerStrip(
+                    matches = emojiStickers,
+                    onPick = { pack, sticker -> sendSticker(pack, sticker, true) },
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+        if (stickerRepo != null && stickerPickerOpen && canSend) {
+            StickerPickerPanel(
+                stickerRepo = stickerRepo,
+                onSendSticker = { pack, sticker -> sendSticker(pack, sticker, false) },
+                onClose = { stickerPickerOpen = false },
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
 
         val doSend: () -> Boolean = doSend@{
             cancelDictation()
@@ -1039,6 +1112,14 @@ fun ChatComposer(
                 }
                 firstWord == "/file" -> {
                     onPickFile(); true
+                }
+                firstWord == "/sticker" -> {
+                    if (stickerRepo != null) {
+                        stickerPickerOpen = true
+                    } else {
+                        state.sendError = "Stickers aren't available here yet"
+                    }
+                    true
                 }
                 firstWord == "/call" -> {
                     if (onSlashCall != null) {
@@ -1282,6 +1363,21 @@ fun ChatComposer(
                         contentDescription = "Attach file",
                         modifier = Modifier.size(22.dp),
                     )
+                }
+                if (stickerRepo != null) {
+                    io.nisfeb.talon.ui.IconButton(
+                        tip = "Stickers",
+                        onClick = { stickerPickerOpen = !stickerPickerOpen },
+                        enabled = canSend && !state.uploading,
+                        modifier = Modifier.padding(bottom = BESIDE_FIELD).chatButton().size(36.dp),
+                    ) {
+                        Icon(
+                            TalonIcons.EmojiEmotions,
+                            contentDescription = "Stickers",
+                            tint = if (stickerPickerOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
                 if (voiceComposer != null) {
                     Box(Modifier.padding(bottom = BESIDE_FIELD).chatButton()) {

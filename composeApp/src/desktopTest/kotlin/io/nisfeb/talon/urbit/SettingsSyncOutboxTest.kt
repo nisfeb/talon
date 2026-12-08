@@ -620,19 +620,34 @@ class SettingsSyncOutboxTest {
         db.bookmarks().insertAll(listOf(BookmarkEntity("chat/~bus/garden", "170.1", 1_700_000_000_000)))
         db.bookmarkFolders().insertFolders(listOf(BookmarkFolderEntity(id = 9, name = "Recipes", sortOrder = 2)))
         db.bookmarkFolders().insertMembers(listOf(BookmarkFolderMemberEntity(9, "chat/~bus/garden", "170.1", ordinal = 1)))
+        db.stickers().upsertPack(
+            io.nisfeb.talon.data.StickerPackEntity(
+                packId = "cats",
+                title = "Cats",
+                author = "~zod",
+                source = "custom",
+                manifestUrl = "https://cdn.example.com/cats/pack.json",
+                version = 1,
+                sortOrder = 0,
+                coverUrl = null,
+                installedAtMs = 1L,
+                updatedAtMs = 1L,
+            ),
+        )
         suspend fun rows() = listOf(
             db.groupOrders().stream().first().size, db.folders().streamFolders().first().size,
             db.folders().streamMembers().first().size, db.notifyPrefs().streamAll().first().size,
             db.railItemPrefs().streamAll().first().size, db.bookmarks().streamAll().first().size,
             db.bookmarkFolders().streamFolders().first().size, db.bookmarkFolders().streamMembers().first().size,
+            db.stickers().streamPacks().first().size,
         )
         val marker = JsonPrimitive("""{"emptied":1784592399000}""")
-        assertEquals(8, SettingsSyncImpl.ROOM_BACKED_BUCKETS.size)
+        assertEquals(9, SettingsSyncImpl.ROOM_BACKED_BUCKETS.size)
         for (bucket in SettingsSyncImpl.ROOM_BACKED_BUCKETS) sync.applyEntry(bucket, SettingsSyncImpl.ENTRY_EMPTIED, marker)
-        assertEquals(List(8) { 1 }, rows(), "a live marker adds and takes nothing")
+        assertEquals(List(9) { 1 }, rows(), "a live marker adds and takes nothing")
         for (bucket in SettingsSyncImpl.ROOM_BACKED_BUCKETS) {
             sync.applyBucket(bucket, buildJsonObject { put(SettingsSyncImpl.ENTRY_EMPTIED, marker) })
         }
-        assertEquals(List(8) { 0 }, rows(), "a marked bucket is the ship's word: no rows")
+        assertEquals(List(9) { 0 }, rows(), "a marked bucket is the ship's word: no rows")
     }
 }

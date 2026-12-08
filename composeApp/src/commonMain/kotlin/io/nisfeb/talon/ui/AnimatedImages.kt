@@ -1,8 +1,15 @@
 package io.nisfeb.talon.ui
 
+import coil3.Extras
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.decode.Decoder
+
+/**
+ * Request extra controlling whether [animatedImageDecoder] animates GIF/WebP
+ * images (`true`, default) or falls through to Coil's static frame-0 decoder (`false`).
+ */
+val ANIMATE_IMAGE_EXTRA: Extras.Key<Boolean> = Extras.Key(default = true)
 
 /**
  * The decoder that makes a GIF move, where the platform has one: Coil's

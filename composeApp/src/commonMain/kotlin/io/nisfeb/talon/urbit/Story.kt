@@ -34,6 +34,23 @@ sealed interface StoryPart {
         val alt: String?,
     ) : StoryPart
 
+    /**
+     * A Talon sticker sent as a standard Tlon `block.image` with a
+     * `[sticker|1|<packRef>|<packTitle>|<stickerId>]` tag in `alt`.
+     * Tlon apps render it as an ordinary inline image; Talon renders it
+     * chromeless and opens the pack sheet on tap.
+     */
+    @androidx.compose.runtime.Immutable
+    data class Sticker(
+        val src: String,
+        val width: Int?,
+        val height: Int?,
+        val emoji: String,
+        val packRef: String?,
+        val packTitle: String,
+        val stickerId: String,
+    ) : StoryPart
+
     @androidx.compose.runtime.Immutable
     data class Code(val code: String) : StoryPart
 
@@ -245,6 +262,7 @@ object Story {
             when (part) {
                 is StoryPart.Text -> part.text.text
                 is StoryPart.Image -> part.alt?.takeIf { it.isNotBlank() } ?: "[image]"
+                is StoryPart.Sticker -> stickerPlainText(part.emoji)
                 is StoryPart.Code -> "```\n${part.code}\n```"
                 is StoryPart.Table -> (listOf(part.header) + part.rows)
                     .joinToString("\n") { row -> row.joinToString(" | ") { it.text } }
@@ -633,6 +651,18 @@ object Story {
             val width = image["width"].asLong()?.toInt()
             val height = image["height"].asLong()?.toInt()
             val alt = image["alt"].asStr()
+            val sticker = decodeStickerAlt(alt)
+            if (sticker != null) {
+                return StoryPart.Sticker(
+                    src = src,
+                    width = width,
+                    height = height,
+                    emoji = sticker.emoji,
+                    packRef = sticker.packRef,
+                    packTitle = sticker.packTitle,
+                    stickerId = sticker.stickerId,
+                )
+            }
             return StoryPart.Image(src = src, width = width, height = height, alt = alt)
         }
         (block["code"] as? JsonObject)?.let { code ->

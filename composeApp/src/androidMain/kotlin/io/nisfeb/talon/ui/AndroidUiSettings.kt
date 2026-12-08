@@ -257,6 +257,23 @@ class AndroidUiSettings(
     )
     override val railItemOrder: StateFlow<List<RailItem>> = _railItemOrder.asStateFlow()
 
+    private val _telegramBotToken = MutableStateFlow(prefs.getString(KEY_TELEGRAM_BOT_TOKEN, "") ?: "")
+    override val telegramBotToken: StateFlow<String> = _telegramBotToken.asStateFlow()
+    override fun setTelegramBotToken(token: String) {
+        val t = token.trim()
+        if (_telegramBotToken.value == t) return
+        prefs.edit().putString(KEY_TELEGRAM_BOT_TOKEN, t).apply()
+        _telegramBotToken.value = t
+    }
+
+    private val _animateStickers = MutableStateFlow(prefs.getBoolean(KEY_ANIMATE_STICKERS, true))
+    override val animateStickers: StateFlow<Boolean> = _animateStickers.asStateFlow()
+    override fun setAnimateStickers(animate: Boolean) {
+        if (_animateStickers.value == animate) return
+        prefs.edit().putBoolean(KEY_ANIMATE_STICKERS, animate).apply()
+        _animateStickers.value = animate
+    }
+
     // Tracks the active ship's [AppDatabase]. Updated by [rebindDb]
     // from TalonApplication.buildShipScoped on every ship switch so
     // [railVisibility] re-subscribes to the new ship's table.
@@ -499,6 +516,8 @@ private const val KEY_MIC_AGC = "mic_auto_gain"
         private const val KEY_RAIL_ITEM_ORDER = "rail_item_order"
         private const val KEY_NON_COMET_NAMES = "non_comet_names"
 private const val KEY_ALWAYS_PATP = "always_patp"
+        private const val KEY_TELEGRAM_BOT_TOKEN = "telegram_bot_token"
+        private const val KEY_ANIMATE_STICKERS = "animate_stickers"
     }
 }
 

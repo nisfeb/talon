@@ -2003,7 +2003,7 @@ private fun MessageRow(
                 } else body()
             }
             if (bubbles) {
-                io.nisfeb.talon.ui.MessageBubble(bubbleKind) {
+                io.nisfeb.talon.ui.MessageBubble(bubbleKind, chromeless = remember(parts) { io.nisfeb.talon.ui.isStickerOnly(parts) }) {
                     // Their name opens the first bubble of a run wherever
                     // more than one other person talks: a group's channel
                     // or a club. In a 1:1 DM, only when it says more than

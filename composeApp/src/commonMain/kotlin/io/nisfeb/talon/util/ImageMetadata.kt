@@ -19,17 +19,22 @@ package io.nisfeb.talon.util
  * frame of JPEG: it moved in the composer and stood still once sent (a
  * user's report, 2026-11-01).
  *
- * Anything else (WebP, HEIC) or a file that does not parse is decoded and
+ * WebP drops EXIF and XMP RIFF chunks and clears their VP8X flags while
+ * keeping VP8/VP8L pixels, alpha, ICC profile, and ANIM/ANMF animation
+ * frames intact (essential for transparent and animated stickers).
+ *
+ * Anything else (HEIC, BMP) or a file that does not parse is decoded and
  * re-encoded to a metadata-free JPEG by [reencodeStrippingMetadata], so an
- * attached raw HEIC or WebP photo cannot leak its GPS even though the
- * byte-level strip above does not understand those containers. Only a file
- * that cannot be decoded as an image at all goes as it came.
+ * attached raw HEIC photo cannot leak its GPS even though the byte-level
+ * strip above does not understand those containers. Only a file that
+ * cannot be decoded as an image at all goes as it came.
  */
 fun stripImageMetadata(bytes: ByteArray): ByteArray = runCatching {
     when {
         bytes.size > 4 && bytes[0] == FF && bytes[1] == 0xD8.toByte() && bytes[2] == FF -> stripJpeg(bytes)
         bytes.size > 8 && PNG_SIGNATURE.indices.all { bytes[it] == PNG_SIGNATURE[it] } -> stripPng(bytes)
         bytes.size > 13 && (bytes.has(0, "GIF87a") || bytes.has(0, "GIF89a")) -> stripGif(bytes)
+        bytes.size > 12 && bytes.has(0, "RIFF") && bytes.has(8, "WEBP") -> stripWebp(bytes)
         else -> null
     }
 }.getOrNull() ?: reencodeStrippingMetadata(bytes) ?: bytes
@@ -204,4 +209,66 @@ private fun stripGif(b: ByteArray): ByteArray? {
     out[n++] = 0x3B
     return out.copyOf(n)
 }
+
+private val WEBP_DROPPED = setOf("EXIF", "XMP ")
+
+/**
+ * A WebP RIFF container without its EXIF and XMP metadata chunks.
+ * Preserves VP8/VP8L image data, alpha (ALPH), ICC profile (ICCP), and
+ * animation frames (ANIM/ANMF), and clears the EXIF/XMP bits (0x08/0x04)
+ * in any VP8X extended header so strict decoders stay happy (RFC 9649).
+ */
+internal fun stripWebp(b: ByteArray): ByteArray? {
+    if (b.size < 12 || !b.has(0, "RIFF") || !b.has(8, "WEBP")) return null
+    fun le32(at: Int): Long =
+        u8(b, at).toLong() or
+            (u8(b, at + 1).toLong() shl 8) or
+            (u8(b, at + 2).toLong() shl 16) or
+            (u8(b, at + 3).toLong() shl 24)
+    val riffSize = le32(4)
+    val limit = (8L + riffSize).coerceAtMost(b.size.toLong()).toInt()
+    if (limit < 12) return null
+
+    val out = ByteArray(limit)
+    b.copyInto(out, 0, 0, 12)
+    var n = 12
+    var i = 12
+    var chunks = 0
+    while (i + 8 <= limit) {
+        val type = b.decodeToString(i, i + 4)
+        val len = le32(i + 4)
+        if (len < 0 || i + 8 + len > limit) return null
+        val padded = (len + (len and 1L)).toInt()
+        val end = (i + 8 + padded).coerceAtMost(limit)
+        if (type !in WEBP_DROPPED) {
+            b.copyInto(out, n, i, end)
+            // Clear EXIF (bit 3 = 0x08) and XMP (bit 2 = 0x04) flags in VP8X.
+            if (type == "VP8X" && len >= 10) {
+                out[n + 8] = (out[n + 8].toInt() and (0x08 or 0x04).inv()).toByte()
+            }
+            n += end - i
+            chunks++
+        }
+        i += 8 + padded
+    }
+    if (chunks == 0) return null
+    val newRiffSize = n - 8
+    out[4] = (newRiffSize and 0xff).toByte()
+    out[5] = ((newRiffSize ushr 8) and 0xff).toByte()
+    out[6] = ((newRiffSize ushr 16) and 0xff).toByte()
+    out[7] = ((newRiffSize ushr 24) and 0xff).toByte()
+    return out.copyOf(n)
+}
+
+/** True when [bytes] is an animated WebP (RIFF/WEBP with VP8X animation flag bit 0x02). */
+fun isAnimatedWebp(bytes: ByteArray): Boolean =
+    bytes.size >= 21 &&
+        bytes.has(0, "RIFF") &&
+        bytes.has(8, "WEBP") &&
+        bytes.has(12, "VP8X") &&
+        (u8(bytes, 20) and 0x02) != 0
+
+/** True when [bytes] is an animated image (GIF87a/GIF89a with >1 frame or animated WebP). */
+fun isAnimatedImage(bytes: ByteArray): Boolean =
+    isAnimatedWebp(bytes) || (bytes.size > 13 && (bytes.has(0, "GIF87a") || bytes.has(0, "GIF89a")))
 

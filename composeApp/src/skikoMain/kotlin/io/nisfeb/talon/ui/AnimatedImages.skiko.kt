@@ -25,8 +25,10 @@ import org.jetbrains.skia.Image
 actual fun animatedImageDecoder(): Decoder.Factory? = SkiaGifDecoder.Factory()
 
 /**
- * A GIF through Skia's codec, every frame decoded once. One frame, or more
- * frames than [FRAME_BUDGET_BYTES] holds, is a still of the first.
+ * A GIF or animated WebP through Skia's codec, every frame decoded once.
+ * One frame, or more frames than [FRAME_BUDGET_BYTES] holds, is a still
+ * of the first. Composites delta/blended frames against [requiredFrame]
+ * so transparent animated WebP stickers draw without flicker.
  * ponytail: all frames held decoded; decode each as it is due if large GIFs matter.
  */
 class SkiaGifDecoder(private val source: ImageSource) : Decoder {
@@ -36,17 +38,34 @@ class SkiaGifDecoder(private val source: ImageSource) : Decoder {
         val info = codec.imageInfo
         val frameBytes = info.width.toLong() * info.height * 4
         val count = if (codec.frameCount * frameBytes > FRAME_BUDGET_BYTES) 1 else codec.frameCount.coerceAtLeast(1)
-        val bitmaps = (0 until count).map { i -> Bitmap().also { b -> b.allocPixels(info); codec.readPixels(b, i) } }
+        val framesInfo = codec.framesInfo
+        val bitmaps = ArrayList<Bitmap>(count)
+        for (i in 0 until count) {
+            val b = Bitmap().also { it.allocPixels(info) }
+            val req = framesInfo.getOrNull(i)?.requiredFrame ?: -1
+            if (req in 0 until i) {
+                Canvas(b).drawImage(Image.makeFromBitmap(bitmaps[req]), 0f, 0f)
+                codec.readPixels(b, i, req)
+            } else {
+                codec.readPixels(b, i)
+            }
+            bitmaps += b
+        }
         if (count == 1) return DecodeResult(bitmaps.single().asImage(), isSampled = false)
-        val delays = IntArray(count) { i -> codec.framesInfo[i].duration.let { if (it <= 10) 100 else it } }
+        val delays = IntArray(count) { i -> framesInfo[i].duration.let { if (it <= 10) 100 else it } }
         return DecodeResult(AnimatedSkiaImage(bitmaps.map { Image.makeFromBitmap(it) }, delays, frameBytes * count), isSampled = false)
     }
 
-    /** GIFs only, by their header; every other picture goes to Coil's own decoder. */
+    /** GIFs and animated WebPs, by header; every other picture goes to Coil's own decoder. */
     class Factory : Decoder.Factory {
         override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
+            if (options.extras[ANIMATE_IMAGE_EXTRA] == false) return null
             val head = result.source.source().peek()
-            return if (head.rangeEquals(0, GIF87) || head.rangeEquals(0, GIF89)) SkiaGifDecoder(result.source) else null
+            val isGif = head.rangeEquals(0, GIF87) || head.rangeEquals(0, GIF89)
+            val isAnimWebp = head.rangeEquals(0, RIFF) && head.rangeEquals(8, WEBP) &&
+                head.rangeEquals(12, VP8X) && head.request(21) &&
+                (head.buffer[20].toInt() and 0x02) != 0
+            return if (isGif || isAnimWebp) SkiaGifDecoder(result.source) else null
         }
     }
 }
@@ -102,3 +121,6 @@ const val FRAME_BUDGET_BYTES = 64L * 1024 * 1024
 
 private val GIF87 = "GIF87a".encodeUtf8()
 private val GIF89 = "GIF89a".encodeUtf8()
+private val RIFF = "RIFF".encodeUtf8()
+private val WEBP = "WEBP".encodeUtf8()
+private val VP8X = "VP8X".encodeUtf8()

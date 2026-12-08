@@ -1,5 +1,6 @@
 package io.nisfeb.talon.relay
 
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -8,6 +9,7 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -83,6 +85,8 @@ fun Application.installRoutes(
     httpClient: OkHttpClient,
     /** Null without APNs configured: the gateway routes answer 503. */
     gateway: Gateway? = null,
+    /** Null without TELEGRAM_BOT_TOKEN configured: sticker proxy routes answer 503. */
+    telegramStickers: TelegramStickerProxy? = null,
 ) {
     val log = LoggerFactory.getLogger("Routes")
     install(ContentNegotiation) { json(RelayJson) }
@@ -200,6 +204,37 @@ fun Application.installRoutes(
             val id = call.parameters["deviceId"] ?: return@get call.respond(HttpStatusCode.BadRequest)
             val ships = db.shipsForDevice(id)
             call.respond(HealthResponse(ok = true, ships = ships.size))
+        }
+
+        // Optional read-only Telegram sticker pack proxy (enabled when TELEGRAM_BOT_TOKEN is set).
+        get("/stickers/telegram/{setName}") {
+            val proxy = telegramStickers ?: return@get call.respond(
+                HttpStatusCode.ServiceUnavailable,
+                mapOf("error" to "telegram sticker proxy not configured"),
+            )
+            val setName = call.parameters["setName"] ?: return@get call.respond(HttpStatusCode.BadRequest)
+            val clientIp = call.request.headers["X-Forwarded-For"]?.substringBefore(',')?.trim()
+                ?.takeIf { it.isNotBlank() } ?: call.request.local.remoteAddress
+            when (val res = proxy.getStickerSet(setName, clientIp)) {
+                is ProxyResult.Ok -> call.respond(res.value)
+                is ProxyResult.Error -> call.respond(HttpStatusCode.fromValue(res.status), mapOf("error" to res.message))
+            }
+        }
+
+        get("/stickers/telegram/file/{fileId}") {
+            val proxy = telegramStickers ?: return@get call.respond(
+                HttpStatusCode.ServiceUnavailable,
+                mapOf("error" to "telegram sticker proxy not configured"),
+            )
+            val fileId = call.parameters["fileId"] ?: return@get call.respond(HttpStatusCode.BadRequest)
+            val transcode = call.request.queryParameters["transcode"] == "1"
+            val kind = call.request.queryParameters["kind"]
+            val clientIp = call.request.headers["X-Forwarded-For"]?.substringBefore(',')?.trim()
+                ?.takeIf { it.isNotBlank() } ?: call.request.local.remoteAddress
+            when (val res = proxy.getStickerFile(fileId, transcode, kind, clientIp)) {
+                is ProxyResult.Ok -> call.respondBytes(res.value, ContentType.parse(res.contentType))
+                is ProxyResult.Error -> call.respond(HttpStatusCode.fromValue(res.status), mapOf("error" to res.message))
+            }
         }
     }
 }

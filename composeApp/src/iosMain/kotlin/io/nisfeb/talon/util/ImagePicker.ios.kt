@@ -53,6 +53,11 @@ actual fun rememberAnyFilePicker(): suspend () -> PickedImage? = remember {
     { pickDocument() }
 }
 
+@Composable
+actual fun rememberMultiImagePicker(): suspend () -> List<PickedImage> = remember {
+    { pickMultipleDocuments() }
+}
+
 @OptIn(ExperimentalForeignApi::class)
 actual fun decodeImageDimensions(bytes: ByteArray): Pair<Int, Int>? {
     val image = UIImage(data = bytes.toNSData()) ?: return null
@@ -214,6 +219,24 @@ private suspend fun pickDocument(): PickedImage? = suspendCancellableCoroutine {
     }
 }
 
+private suspend fun pickMultipleDocuments(): List<PickedImage> = suspendCancellableCoroutine { cont ->
+    var done = false
+    var cancelled = false
+    val delegate = MultiDocumentPickerDelegate { result ->
+        if (!done) { done = true; cont.resumeWith(result) }
+    }
+    activeDelegates.add(delegate)
+    val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeItem), asCopy = true)
+    picker.allowsMultipleSelection = true
+    picker.delegate = delegate
+    fullScreen(picker)
+    cont.invokeOnCancellation { cancelled = true; gone(picker, delegate) }
+    present(picker, wanted = { !cancelled }) {
+        activeDelegates.remove(delegate)
+        if (!done) { done = true; cont.resumeWith(Result.failure(IllegalStateException("The picker did not open. Try again."))) }
+    }
+}
+
 private class PhotoPickerDelegate(
     /** The photo, null when cancelled, or why it could not be read: said in the composer, not dropped. */
     private val onResult: (Result<PickedImage?>) -> Unit,
@@ -306,5 +329,39 @@ private class DocumentPickerDelegate(
         controller.dismissViewControllerAnimated(true, completion = null)
         activeDelegates.remove(this)
         onResult(Result.success(null))
+    }
+}
+
+private class MultiDocumentPickerDelegate(
+    private val onResult: (Result<List<PickedImage>>) -> Unit,
+) : NSObject(), UIDocumentPickerDelegateProtocol {
+
+    @OptIn(ExperimentalForeignApi::class)
+    override fun documentPicker(
+        controller: UIDocumentPickerViewController,
+        didPickDocumentsAtURLs: List<*>,
+    ) {
+        val picked = didPickDocumentsAtURLs.mapNotNull { raw ->
+            val u = raw as? NSURL ?: return@mapNotNull null
+            val scoped = u.startAccessingSecurityScopedResource()
+            val data = NSData.dataWithContentsOfURL(u)
+            if (scoped) u.stopAccessingSecurityScopedResource()
+            data?.let {
+                PickedImage(
+                    bytes = it.toByteArray(),
+                    mimeType = io.nisfeb.talon.ui.mimeForName(u.lastPathComponent ?: ""),
+                    displayName = u.lastPathComponent ?: "sticker",
+                )
+            }
+        }
+        controller.dismissViewControllerAnimated(true, completion = null)
+        activeDelegates.remove(this)
+        onResult(Result.success(picked))
+    }
+
+    override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) {
+        controller.dismissViewControllerAnimated(true, completion = null)
+        activeDelegates.remove(this)
+        onResult(Result.success(emptyList()))
     }
 }

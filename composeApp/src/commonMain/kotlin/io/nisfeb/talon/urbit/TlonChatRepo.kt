@@ -3414,6 +3414,34 @@ class TlonChatRepo(
         bytes: ByteArray,
         contentType: String,
         fileName: String,
+    ): String = uploadBytes(
+        bytes = bytes,
+        contentType = contentType,
+        fileName = fileName,
+        keyPrefix = "talon",
+        stripMetadata = true,
+        deduplicate = true,
+    )
+
+    /**
+     * Upload arbitrary bytes (images, stickers, sticker pack manifests)
+     * through Memex or `%storage` S3 with content-addressed deduplication:
+     *
+     * 1. Looks up `(sha256, storageFingerprint)` in local `upload_cache` so
+     *    re-sharing the same image or sticker across groups/DMs/threads does
+     *    zero uploads.
+     * 2. On self-hosted `%storage` S3, uses a deterministic per-ship HMAC
+     *    key (`<keyPrefix>/<hmac(salt, sha256)>.<ext>`) and checks
+     *    [S3Uploader.exists] (presigned `HEAD`) before `PUT`, so a second
+     *    device on the same ship also skips re-uploading.
+     */
+    suspend fun uploadBytes(
+        bytes: ByteArray,
+        contentType: String,
+        fileName: String,
+        keyPrefix: String = "talon",
+        stripMetadata: Boolean = true,
+        deduplicate: Boolean = true,
     ): String = withContext(ioDispatcher) {
         // Root guard for every upload path. ContentResolver reads of a
         // not-yet-downloaded cloud item return 0 bytes WITHOUT throwing,
@@ -3429,8 +3457,9 @@ class TlonChatRepo(
 
         // Neither route learns the file's name or what the photo knows
         // of where it was taken: the object is public at its URL.
-        val name = uploadName(fileName, contentType)
-        val clean = io.nisfeb.talon.util.stripImageMetadata(bytes)
+        val clean = if (stripMetadata) io.nisfeb.talon.util.stripImageMetadata(bytes) else bytes
+        val sha256 = contentSha256Hex(clean)
+        val dims = if (contentType.startsWith("image/")) io.nisfeb.talon.util.decodeImageDimensions(clean) else null
 
         // Tried first everywhere, the hosting was sent a self-hosted ship's
         // %genuine secret, and its refusal led every failure there, a Jars
@@ -3439,17 +3468,61 @@ class TlonChatRepo(
         // A cancelled upload goes on up as one: wrapped in the failure
         // below, it defeated every caller's cancellation check.
         val memexErr = if (!useHosting) null else io.nisfeb.talon.util.runSuspendCatching {
-            uploadViaMemex(ch, client, clean, contentType, name)
+            val fp = memexStorageFingerprint(ourPatp)
+            if (deduplicate) {
+                db.uploadCache().get(sha256, fp)?.let { return@withContext it.hostedUrl }
+            }
+            val name = uploadName(fileName, contentType)
+            val url = uploadViaMemex(ch, client, clean, contentType, name)
+            if (deduplicate) {
+                db.uploadCache().upsert(
+                    io.nisfeb.talon.data.UploadCacheEntity(
+                        sha256 = sha256,
+                        storageFingerprint = fp,
+                        hostedUrl = url,
+                        mimeType = contentType,
+                        width = dims?.first ?: 0,
+                        height = dims?.second ?: 0,
+                        sizeBytes = clean.size.toLong(),
+                        uploadedAtMs = nowMs(),
+                    ),
+                )
+            }
+            url
         }.onSuccess { return@withContext it }.exceptionOrNull()
 
         val storageErr = io.nisfeb.talon.util.runSuspendCatching {
-            uploadViaStorage(ch, client, clean, contentType, name)
+            uploadViaStorage(
+                ch = ch,
+                client = client,
+                bytes = clean,
+                sha256 = sha256,
+                contentType = contentType,
+                fileName = fileName,
+                keyPrefix = keyPrefix,
+                deduplicate = deduplicate,
+                width = dims?.first ?: 0,
+                height = dims?.second ?: 0,
+            )
         }.onSuccess { return@withContext it }.exceptionOrNull()
 
         throw UploadFailed(
             uploadFailureLine(memexErr, storageErr),
             IllegalStateException("image upload failed: " + listOfNotNull(memexErr?.let { "memex=${it.message}" }, "storage=${storageErr?.message}").joinToString("; ")),
         )
+    }
+
+    /** Evict a cached upload URL (e.g. if a bucket object was deleted externally and returned 404). */
+    suspend fun evictCachedUpload(hostedUrl: String) {
+        io.nisfeb.talon.util.runSuspendCatching { db.uploadCache().deleteByUrl(hostedUrl) }
+    }
+
+    private suspend fun ensureUploadSalt(): String {
+        db.uploadCache().getSalt()?.takeIf { it.isNotBlank() }?.let { return it }
+        val minted = newUploadSalt()
+        db.uploadCache().upsertSalt(io.nisfeb.talon.data.UploadSaltEntity(id = 0, salt = minted))
+        io.nisfeb.talon.util.runSuspendCatching { settingsSync?.pushUploadSalt(minted) }
+        return minted
     }
 
     /** Whether the ship's %storage holds a bucket of its own: S3 credentials, and not in Tlon's presigned-url mode. */
@@ -3520,8 +3593,13 @@ class TlonChatRepo(
         ch: UrbitChannel,
         client: HttpClient,
         bytes: ByteArray,
+        sha256: String,
         contentType: String,
         fileName: String,
+        keyPrefix: String,
+        deduplicate: Boolean,
+        width: Int,
+        height: Int,
     ): String {
         val credsElement = ch.scry("storage", "/credentials")
         val configElement = ch.scry("storage", "/configuration")
@@ -3549,24 +3627,53 @@ class TlonChatRepo(
             )
         }
 
-        val key = "talon/$fileName"
+        val fp = s3StorageFingerprint(creds, config)
+        if (deduplicate) {
+            db.uploadCache().get(sha256, fp)?.let { return it.hostedUrl }
+        }
 
-        return S3Uploader.put(
+        val s3Creds = S3Uploader.Credentials(
+            endpoint = creds.endpoint,
+            accessKeyId = creds.accessKeyId,
+            secretAccessKey = creds.secretAccessKey,
+        )
+        val s3Config = S3Uploader.Configuration(
+            bucket = config.bucket,
+            region = config.region.ifBlank { "us-east-1" },
+            publicUrlBase = config.publicUrlBase,
+        )
+
+        val objectName = if (deduplicate) {
+            deterministicUploadName(ensureUploadSalt(), sha256, fileName, contentType)
+        } else {
+            uploadName(fileName, contentType)
+        }
+        val key = "$keyPrefix/$objectName"
+
+        val existingUrl = if (deduplicate) S3Uploader.exists(client, s3Creds, s3Config, key) else null
+        val url = existingUrl ?: S3Uploader.put(
             http = client,
-            creds = S3Uploader.Credentials(
-                endpoint = creds.endpoint,
-                accessKeyId = creds.accessKeyId,
-                secretAccessKey = creds.secretAccessKey,
-            ),
-            config = S3Uploader.Configuration(
-                bucket = config.bucket,
-                region = config.region.ifBlank { "us-east-1" },
-                publicUrlBase = config.publicUrlBase,
-            ),
+            creds = s3Creds,
+            config = s3Config,
             key = key,
             bytes = bytes,
             contentType = contentType,
         )
+        if (deduplicate) {
+            db.uploadCache().upsert(
+                io.nisfeb.talon.data.UploadCacheEntity(
+                    sha256 = sha256,
+                    storageFingerprint = fp,
+                    hostedUrl = url,
+                    mimeType = contentType,
+                    width = width,
+                    height = height,
+                    sizeBytes = bytes.size.toLong(),
+                    uploadedAtMs = nowMs(),
+                ),
+            )
+        }
+        return url
     }
 
     /**

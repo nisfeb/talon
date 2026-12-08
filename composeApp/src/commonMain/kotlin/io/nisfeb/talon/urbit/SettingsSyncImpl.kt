@@ -135,6 +135,7 @@ class SettingsSyncImpl(
         const val BUCKET_BOOKMARKS = "bookmarks"
         const val BUCKET_BOOKMARK_FOLDERS = "bookmark-folders"
         const val BUCKET_BOOKMARK_FOLDER_MEMBERS = "bookmark-folder-members"
+        const val BUCKET_STICKER_PACKS = "sticker-packs"
         const val BUCKET_AI_SETTINGS = "ai-settings"
         const val BUCKET_STATUS_SEEN = "status-seen"
         // Cross-device UI preferences that don't warrant a Room table.
@@ -147,11 +148,13 @@ class SettingsSyncImpl(
         const val ENTRY_MNEMONYM_NAMES = "mnemonym-names"
         const val ENTRY_NON_COMET_NAMES = "non-comet-names"
         const val ENTRY_ALWAYS_PATP = "always-patp"
+        // Per-ship 128-bit salt for deterministic S3 upload keys (lives in Room upload_salt).
+        const val ENTRY_UPLOAD_SALT = "upload-salt"
 
         /** Entries this file applies by name; everything else in the
          *  bucket goes to the generic [applyUiPref]. */
         val HANDLED_UI_PREFS = setOf(
-            ENTRY_MNEMONYM_NAMES, ENTRY_ALWAYS_PATP, ENTRY_NON_COMET_NAMES,
+            ENTRY_MNEMONYM_NAMES, ENTRY_ALWAYS_PATP, ENTRY_NON_COMET_NAMES, ENTRY_UPLOAD_SALT,
         )
         // User-shaped UI preferences. Screen-shaped ones (density,
         // fontScale, chatPaneListFraction, activeRailTab) are absent on
@@ -200,6 +203,7 @@ class SettingsSyncImpl(
             BUCKET_GROUP_ORDERS, BUCKET_FOLDERS, BUCKET_FOLDER_MEMBERS,
             BUCKET_NOTIFY_PREFS, BUCKET_RAIL_ITEMS,
             BUCKET_BOOKMARKS, BUCKET_BOOKMARK_FOLDERS, BUCKET_BOOKMARK_FOLDER_MEMBERS,
+            BUCKET_STICKER_PACKS,
         )
 
         /**
@@ -553,6 +557,7 @@ class SettingsSyncImpl(
                 BUCKET_GROUP_ORDERS, BUCKET_FOLDERS, BUCKET_FOLDER_MEMBERS,
                 BUCKET_NOTIFY_PREFS, BUCKET_RAIL_ITEMS, BUCKET_BOOKMARKS,
                 BUCKET_BOOKMARK_FOLDERS, BUCKET_BOOKMARK_FOLDER_MEMBERS,
+                BUCKET_STICKER_PACKS,
                 // The switches and instructions follow the user; no key travels.
                 BUCKET_AI_SETTINGS,
                 // Pulled here too: a preference used to reach only a device
@@ -606,6 +611,13 @@ class SettingsSyncImpl(
                     val encoded = encodeFonts(f)
                     noteSyncedUiPref(ENTRY_FONTS, encoded)
                     runCatching { pokePutEntry(BUCKET_UI_PREFS, ENTRY_FONTS, encoded, keep = false) }
+                }
+            }
+            if ((deskMap[BUCKET_UI_PREFS] as? JsonObject)?.containsKey(ENTRY_UPLOAD_SALT) != true) {
+                db.uploadCache().getSalt()?.takeIf { it.isNotBlank() }?.let { salt ->
+                    runCatching {
+                        pokePutEntry(BUCKET_UI_PREFS, ENTRY_UPLOAD_SALT, buildJsonObject { put("salt", salt) }, keep = false)
+                    }
                 }
             }
         }
@@ -677,6 +689,7 @@ class SettingsSyncImpl(
         seedBookmarks()
         seedBookmarkFolders()
         seedBookmarkFolderMembers()
+        seedStickerPacks()
         // UI prefs live in the UiSettings flows + name-display
         // singletons, not Room.
         pushUiPrefsFromLocal()
@@ -694,6 +707,7 @@ class SettingsSyncImpl(
             BUCKET_BOOKMARKS -> seedBookmarks()
             BUCKET_BOOKMARK_FOLDERS -> seedBookmarkFolders()
             BUCKET_BOOKMARK_FOLDER_MEMBERS -> seedBookmarkFolderMembers()
+            BUCKET_STICKER_PACKS -> seedStickerPacks()
         }
     }
 
@@ -831,6 +845,32 @@ class SettingsSyncImpl(
             }
     }
 
+    private suspend fun seedStickerPacks() {
+        db.stickers().allPacks()
+            .takeIf { it.isNotEmpty() }?.let { packs ->
+                pokePutBucket(
+                    BUCKET_STICKER_PACKS,
+                    buildJsonObject {
+                        packs.forEach { p -> put(p.packId, encodeStickerPack(p)) }
+                    },
+                    keep = false,
+                )
+            }
+    }
+
+    private fun encodeStickerPack(p: io.nisfeb.talon.data.StickerPackEntity): JsonObject =
+        buildJsonObject {
+            put("manifestUrl", p.manifestUrl)
+            put("title", p.title)
+            p.author?.let { put("author", it) }
+            p.source?.let { put("source", it) }
+            put("version", p.version)
+            put("sortOrder", p.sortOrder)
+            p.coverUrl?.let { put("coverUrl", it) }
+            put("installedAt", p.installedAtMs)
+            put("updatedAt", p.updatedAtMs)
+        }
+
     /**
      * Push the current local UI preferences to %settings — the seed
      * counterpart of the attachUiSettings watchers, which only fire on
@@ -862,6 +902,9 @@ class SettingsSyncImpl(
         }
         push(ENTRY_ALWAYS_PATP, bool(io.nisfeb.talon.ui.ShipNames.alwaysPatp.value))
         push(ENTRY_NON_COMET_NAMES, bool(io.nisfeb.talon.ui.AzimuthNames.enabled.value))
+        db.uploadCache().getSalt()?.takeIf { it.isNotBlank() }?.let { salt ->
+            pokePutEntry(BUCKET_UI_PREFS, ENTRY_UPLOAD_SALT, buildJsonObject { put("salt", salt) }, keep = false)
+        }
     }
 
     /** Apply a %settings SSE fact to the right bucket. */
@@ -1309,6 +1352,26 @@ class SettingsSyncImpl(
         markIfEmptied(BUCKET_BOOKMARK_FOLDER_MEMBERS)
     }
 
+    override suspend fun pushUploadSalt(salt: String) {
+        if (salt.isBlank()) return
+        pokePutEntry(BUCKET_UI_PREFS, ENTRY_UPLOAD_SALT, buildJsonObject { put("salt", salt) })
+    }
+
+    override suspend fun pushStickerPack(pack: io.nisfeb.talon.data.StickerPackEntity) {
+        pokePutEntry(BUCKET_STICKER_PACKS, pack.packId, encodeStickerPack(pack))
+    }
+
+    override suspend fun deleteStickerPack(packId: String) {
+        pokeDelEntry(BUCKET_STICKER_PACKS, packId)
+        markIfEmptied(BUCKET_STICKER_PACKS)
+    }
+
+    override suspend fun pushStickerPackOrder(packs: List<io.nisfeb.talon.data.StickerPackEntity>) {
+        packs.forEach { p ->
+            pokePutEntry(BUCKET_STICKER_PACKS, p.packId, encodeStickerPack(p))
+        }
+    }
+
     /**
      * Told each level set here, to tell %activity too (TlonChatRepo.
      * mirrorLevel). Set by the repo; a level that arrives from another
@@ -1490,6 +1553,41 @@ class SettingsSyncImpl(
                     }
                 },
             ),
+            BUCKET_STICKER_PACKS to Rows(
+                decode = { key, obj ->
+                    val manifestUrl = obj["manifestUrl"].asStr()?.takeIf { it.startsWith("https://") }
+                    val title = obj["title"].asStr()?.takeIf { it.isNotBlank() }
+                    if (key == ENTRY_EMPTIED || manifestUrl == null || title == null) null
+                    else io.nisfeb.talon.data.StickerPackEntity(
+                        packId = key,
+                        title = title,
+                        author = obj["author"].asStr(),
+                        source = obj["source"].asStr(),
+                        manifestUrl = manifestUrl,
+                        version = obj["version"].asInt() ?: 1,
+                        sortOrder = obj["sortOrder"].asInt() ?: 0,
+                        coverUrl = obj["coverUrl"].asStr(),
+                        installedAtMs = obj["installedAt"].asLong() ?: 0L,
+                        updatedAtMs = obj["updatedAt"].asLong() ?: obj["installedAt"].asLong() ?: 0L,
+                    )
+                },
+                replaceAll = { incoming ->
+                    val existing = db.stickers().allPacks()
+                    val incomingIds = incoming.map { it.packId }.toSet()
+                    existing.filter { it.packId !in incomingIds }.forEach { removed ->
+                        db.stickers().deleteStickersForPack(removed.packId)
+                        db.stickers().deleteUsageForPack(removed.packId)
+                        db.stickers().deletePack(removed.packId)
+                    }
+                    if (incoming.isNotEmpty()) db.stickers().upsertPacks(incoming)
+                },
+                upsert = { db.stickers().upsertPack(it) },
+                remove = { packId ->
+                    db.stickers().deleteStickersForPack(packId)
+                    db.stickers().deleteUsageForPack(packId)
+                    db.stickers().deletePack(packId)
+                },
+            ),
         )
     }
 
@@ -1518,6 +1616,9 @@ class SettingsSyncImpl(
                     (unwrap(v) as? JsonObject)?.get("enabled").asBool()?.let {
                         io.nisfeb.talon.ui.AzimuthNames.setEnabled(it)
                     }
+                }
+                entries?.get(ENTRY_UPLOAD_SALT)?.let { v ->
+                    (unwrap(v) as? JsonObject)?.get("salt").asStr()?.let { applyUploadSalt(it) }
                 }
                 if (ui == null) {
                     pendingUiPrefs = entries
@@ -1600,6 +1701,8 @@ class SettingsSyncImpl(
                     ENTRY_NON_COMET_NAMES ->
                         (unwrapped as? JsonObject)?.get("enabled").asBool()
                             ?.let { io.nisfeb.talon.ui.AzimuthNames.setEnabled(it) }
+                    ENTRY_UPLOAD_SALT ->
+                        (unwrapped as? JsonObject)?.get("salt").asStr()?.let { applyUploadSalt(it) }
                     // Retired; a peer still sending it is ignored.
                     ENTRY_MNEMONYM_NAMES -> Unit
                     else -> applyUiPref(entry, unwrapped)
@@ -2009,6 +2112,7 @@ class SettingsSyncImpl(
             BUCKET_BOOKMARKS -> db.bookmarks().streamAll().first().isEmpty()
             BUCKET_BOOKMARK_FOLDERS -> db.bookmarkFolders().streamFolders().first().isEmpty()
             BUCKET_BOOKMARK_FOLDER_MEMBERS -> db.bookmarkFolders().streamMembers().first().isEmpty()
+            BUCKET_STICKER_PACKS -> db.stickers().allPacks().isEmpty()
             else -> false
         }
         if (empty) pokePutEntry(bucket, ENTRY_EMPTIED, emptiedMarker())
@@ -2073,6 +2177,19 @@ class SettingsSyncImpl(
     }
 
     // ───────── helpers ─────────
+
+    private suspend fun applyUploadSalt(remote: String) {
+        val local = db.uploadCache().getSalt()
+        val merged = mergeUploadSalt(local, remote) ?: return
+        if (merged != local) {
+            db.uploadCache().upsertSalt(io.nisfeb.talon.data.UploadSaltEntity(id = 0, salt = merged))
+        }
+        if (merged != remote) {
+            pushScope?.launch {
+                runCatching { pokePutEntry(BUCKET_UI_PREFS, ENTRY_UPLOAD_SALT, buildJsonObject { put("salt", merged) }, keep = false) }
+            }
+        }
+    }
 
     private fun folderMemberKey(folderId: Long, whom: String) = "$folderId:$whom"
     private fun parseFolderMemberKey(key: String): Pair<Long, String>? {

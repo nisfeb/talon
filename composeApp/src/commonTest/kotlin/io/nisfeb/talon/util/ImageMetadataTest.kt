@@ -129,4 +129,46 @@ class ImageMetadataTest {
         val old = "GIF87a".encodeToByteArray() + b(2, 0, 2, 0, 0, 0, 0) + gifFrame + b(0x3B)
         assertContentEquals(old, stripImageMetadata(old))
     }
+
+    private fun riffChunk(fourCc: String, payload: ByteArray): ByteArray {
+        val len = payload.size
+        val sizeLe = bytes(len and 0xff, (len shr 8) and 0xff, (len shr 16) and 0xff, (len shr 24) and 0xff)
+        val pad = if (len % 2 == 1) bytes(0) else ByteArray(0)
+        return ascii(fourCc) + sizeLe + payload + pad
+    }
+
+    private fun webpContainer(vararg chunks: ByteArray): ByteArray {
+        val body = chunks.fold(ascii("WEBP")) { acc, c -> acc + c }
+        val size = body.size
+        return ascii("RIFF") + bytes(size and 0xff, (size shr 8) and 0xff, (size shr 16) and 0xff, (size shr 24) and 0xff) + body
+    }
+
+    @Test
+    fun `a WebP drops EXIF and XMP, clears VP8X metadata flags, and keeps alpha and animation`() {
+        // VP8X flags: ICCP (0x20) | ALPHA (0x10) | EXIF (0x08) | XMP (0x04) | ANIM (0x02) = 0x3E
+        val vp8xIn = riffChunk("VP8X", bytes(0x3E, 0, 0, 0, 0xFF, 0x01, 0, 0xFF, 0x01, 0))
+        val vp8xExpected = riffChunk("VP8X", bytes(0x32, 0, 0, 0, 0xFF, 0x01, 0, 0xFF, 0x01, 0))
+        val iccp = riffChunk("ICCP", ascii("icc"))
+        val anim = riffChunk("ANIM", bytes(0, 0, 0, 0, 0, 0))
+        val anmf = riffChunk("ANMF", ByteArray(20) { 0x42 })
+        val exifChunk = riffChunk("EXIF", ascii("GPS 40.7N 74.0W"))
+        val xmpChunk = riffChunk("XMP ", ascii("<x:xmpmeta>secret</x:xmpmeta>"))
+
+        val dirty = webpContainer(vp8xIn, iccp, anim, anmf, exifChunk, xmpChunk)
+        kotlin.test.assertTrue(isAnimatedWebp(dirty))
+        kotlin.test.assertTrue(isAnimatedImage(dirty))
+
+        val cleaned = stripImageMetadata(dirty)
+        val expected = webpContainer(vp8xExpected, iccp, anim, anmf)
+        assertContentEquals(expected, cleaned)
+        kotlin.test.assertTrue(isAnimatedWebp(cleaned))
+    }
+
+    @Test
+    fun `a simple lossless WebP without metadata passes through untouched`() {
+        val vp8l = riffChunk("VP8L", bytes(0x2F, 0xFF, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33))
+        val simple = webpContainer(vp8l)
+        kotlin.test.assertFalse(isAnimatedWebp(simple))
+        assertContentEquals(simple, stripImageMetadata(simple))
+    }
 }
