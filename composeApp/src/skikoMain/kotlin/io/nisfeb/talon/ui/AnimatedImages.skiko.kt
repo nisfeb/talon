@@ -84,8 +84,13 @@ class SkiaGifDecoder(
                 if (req in 0 until i) {
                     val prev = fullCache[req]
                     if (prev != null) {
-                        Image.makeFromBitmap(prev).use { prevImg ->
-                            Canvas(full).use { it.drawImage(prevImg, 0f, 0f) }
+                        val prevImg = Image.makeFromBitmap(prev)
+                        val c = Canvas(full)
+                        try {
+                            c.drawImage(prevImg, 0f, 0f)
+                        } finally {
+                            c.close()
+                            prevImg.close()
                         }
                     }
                     codec.readPixels(full, i, req)
@@ -98,17 +103,20 @@ class SkiaGifDecoder(
                 } else {
                     val frameImg = if (scaled) {
                         val small = Bitmap().also { it.allocPixels(outInfo) }
-                        Image.makeFromBitmap(full).use { fullImg ->
-                            Canvas(small).use {
-                                it.drawImageRect(
-                                    image = fullImg,
-                                    src = Rect.makeWH(info.width.toFloat(), info.height.toFloat()),
-                                    dst = Rect.makeWH(outW.toFloat(), outH.toFloat()),
-                                    samplingMode = SamplingMode.LINEAR,
-                                    paint = null,
-                                    strict = true,
-                                )
-                            }
+                        val fullImg = Image.makeFromBitmap(full)
+                        val c = Canvas(small)
+                        try {
+                            c.drawImageRect(
+                                image = fullImg,
+                                src = Rect.makeWH(info.width.toFloat(), info.height.toFloat()),
+                                dst = Rect.makeWH(outW.toFloat(), outH.toFloat()),
+                                samplingMode = SamplingMode.LINEAR,
+                                paint = null,
+                                strict = true,
+                            )
+                        } finally {
+                            c.close()
+                            fullImg.close()
                         }
                         Image.makeFromBitmap(small).also { small.close() }
                     } else {
