@@ -37,7 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libcairo2 \
     libffi-dev \
     shared-mime-info \
-    && pip3 install --no-cache-dir lottie cairosvg pillow \
+    && pip3 install --no-cache-dir lottie cairosvg "pillow<12" \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 1000 relay
 WORKDIR /app
