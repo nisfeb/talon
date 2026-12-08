@@ -353,6 +353,28 @@ class TelegramStickerProxy(
 }
 
 private val transcodePermits = java.util.concurrent.Semaphore(2)
+private val transcodeLog = LoggerFactory.getLogger("TelegramStickerTranscode")
+
+internal fun stickerTranscodeCommand(kind: String, inPath: String, outPath: String): List<String>? =
+    when (kind) {
+        "video" -> listOf(
+            "ffmpeg", "-y", "-v", "error",
+            "-c:v", "libvpx-vp9", "-i", inPath,
+            "-an",
+            "-vf", "fps=20,scale=256:256:force_original_aspect_ratio=decrease",
+            "-c:v", "libwebp_anim", "-lossless", "0", "-q:v", "75", "-loop", "0",
+            outPath,
+        )
+        "animated" -> listOf(
+            "lottie_convert.py",
+            "--width", "256",
+            "--height", "256",
+            "--fps", "20",
+            inPath,
+            outPath,
+        )
+        else -> null
+    }
 
 /**
  * Best-effort server-side transcoder turning `.webm` (VP9+alpha) or `.tgs`
@@ -362,47 +384,64 @@ private val transcodePermits = java.util.concurrent.Semaphore(2)
  * timeout so the client falls back cleanly to Telegram's static `.webp` thumbnail.
  */
 internal fun defaultTranscodeToAnimatedWebp(bytes: ByteArray, kind: String): ByteArray? {
-    if (!transcodePermits.tryAcquire(5, TimeUnit.SECONDS)) return null
+    if (!transcodePermits.tryAcquire(5, TimeUnit.SECONDS)) {
+        transcodeLog.warn("sticker transcode ($kind) skipped: concurrency permits exhausted")
+        return null
+    }
     var tmpDir: File? = null
     return try {
         val dir = java.nio.file.Files.createTempDirectory("talon-sticker-").toFile().also { tmpDir = it }
-        val outFile = File(dir, "out.webp")
-        val cmd: List<String> = when (kind) {
-            "video" -> {
-                val inFile = File(dir, "in.webm").apply { writeBytes(bytes) }
-                listOf(
-                    "ffmpeg", "-y", "-v", "error",
-                    "-c:v", "libvpx-vp9", "-i", inFile.absolutePath,
-                    "-vf", "scale=512:512:force_original_aspect_ratio=decrease",
-                    "-c:v", "libwebp_anim", "-lossless", "0", "-q:v", "75", "-loop", "0",
-                    outFile.absolutePath,
-                )
-            }
-            "animated" -> {
-                val inFile = File(dir, "in.tgs").apply { writeBytes(bytes) }
-                listOf("lottie_convert.py", inFile.absolutePath, outFile.absolutePath)
-            }
+        val inExt = when (kind) {
+            "video" -> "webm"
+            "animated" -> "tgs"
             else -> return null
         }
+        val inFile = File(dir, "in.$inExt").apply { writeBytes(bytes) }
+        val outFile = File(dir, "out.webp")
+        val cmd = stickerTranscodeCommand(kind, inFile.absolutePath, outFile.absolutePath) ?: return null
         val proc = runCatching {
             ProcessBuilder(cmd).redirectErrorStream(true).start()
+        }.onFailure { err ->
+            transcodeLog.warn("sticker transcode ($kind) could not start ${cmd.first()}: ${err.message}")
         }.getOrNull() ?: return null
+        val outputBuf = java.io.ByteArrayOutputStream()
         val drainer = Thread({
-            runCatching { proc.inputStream.use { it.readBytes() } }
+            runCatching {
+                proc.inputStream.use { input ->
+                    val chunk = ByteArray(4096)
+                    while (true) {
+                        val n = input.read(chunk)
+                        if (n <= 0) break
+                        if (outputBuf.size() < 4096) {
+                            outputBuf.write(chunk, 0, n.coerceAtMost(4096 - outputBuf.size()))
+                        }
+                    }
+                }
+            }
         }, "sticker-transcode-drain").apply {
             isDaemon = true
             start()
         }
-        val finished = proc.waitFor(15, TimeUnit.SECONDS)
+        val finished = proc.waitFor(25, TimeUnit.SECONDS)
         if (!finished) {
             proc.destroyForcibly()
             drainer.join(500)
+            transcodeLog.warn("sticker transcode ($kind) timed out after 25s")
             return null
         }
         drainer.join(1_000)
-        if (proc.exitValue() != 0 || !outFile.isFile) return null
+        if (proc.exitValue() != 0 || !outFile.isFile) {
+            val detail = outputBuf.toString(Charsets.UTF_8).trim().replace('\n', ' ').take(300)
+            transcodeLog.warn("sticker transcode ($kind) failed (exit=${proc.exitValue()}): $detail")
+            return null
+        }
         val outBytes = outFile.readBytes()
-        if (outBytes.isEmpty() || outBytes.size > 1024 * 1024) null else outBytes
+        if (outBytes.isEmpty() || outBytes.size > 1024 * 1024) {
+            transcodeLog.warn("sticker transcode ($kind) output rejected (size=${outBytes.size})")
+            null
+        } else {
+            outBytes
+        }
     } finally {
         tmpDir?.deleteRecursively()
         transcodePermits.release()
