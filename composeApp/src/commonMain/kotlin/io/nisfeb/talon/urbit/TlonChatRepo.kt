@@ -3711,7 +3711,11 @@ class TlonChatRepo(
             if (before != null) db.reactions().upsert(before) else db.reactions().delete(whom, rowId, ourPatp)
             throw t
         }
-        runCatching { db.reactionUsage().bump(canonical) }
+        // Sticker reactions track recency in sticker_usage (not emoji reaction_usage)
+        // so the 6-slot quick emoji bar stays clean.
+        if (!isStickerReaction(canonical)) {
+            runCatching { db.reactionUsage().bump(canonical) }
+        }
         joinedThread(whom, parentId ?: postId)
     }
 
@@ -6442,7 +6446,7 @@ class TlonChatRepo(
                         // wire; the v4 down-conversion drops them.
                         "react", "dm-react" ->
                             eventObj["react"].asStr()
-                                ?.let { "Reacted ${ReactionPalette.display(it)}" }
+                                ?.let { "Reacted ${ReactionPalette.label(it)}" }
                                 ?: "Reacted"
                         "flag-post", "flag-reply" -> "Reported a post"
                         "group-kick" -> "Removed from group"

@@ -204,6 +204,8 @@ fun StickerPickerPanel(
     onSendSticker: (StickerPackEntity, StickerEntity) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    showCloseButton: Boolean = true,
+    embedded: Boolean = false,
 ) {
     val packs by stickerRepo.packs.collectAsState(initial = emptyList())
     val stickersByPack by stickerRepo.stickersByPack.collectAsState(initial = emptyMap())
@@ -264,15 +266,19 @@ fun StickerPickerPanel(
     }
 
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium),
+        modifier = if (embedded) {
+            modifier.fillMaxWidth()
+        } else {
+            modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+        },
         color = MaterialTheme.colorScheme.surface,
         shape = MaterialTheme.shapes.medium,
-        shadowElevation = 4.dp,
+        shadowElevation = if (embedded) 0.dp else 4.dp,
     ) {
         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // Top bar: search + manage + close.
+            // Top bar: search + manage + optional close.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -293,8 +299,10 @@ fun StickerPickerPanel(
                 ) {
                     Icon(Icons.Filled.Settings, contentDescription = "Manage sticker packs", modifier = Modifier.size(20.dp))
                 }
-                IconButton(tip = "Close stickers", onClick = onClose) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close stickers", modifier = Modifier.size(20.dp))
+                if (showCloseButton) {
+                    IconButton(tip = "Close stickers", onClick = onClose) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close stickers", modifier = Modifier.size(20.dp))
+                    }
                 }
             }
 

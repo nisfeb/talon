@@ -205,4 +205,60 @@ class StickerFormatTest {
         assertEquals("salt-a", mergeUploadSalt("salt-b", "salt-a"))
         assertEquals("salt-a", mergeUploadSalt("salt-a", "salt-b"))
     }
+
+    @Test
+    fun `Option B sticker reaction round-trips and satisfies Tlon getNativeEmoji fallback rules`() {
+        val encoded = encodeStickerReaction(
+            emoji = "🐱 😀",
+            src = "https://cdn.example.com/stickers/s1.webp",
+            packRef = "https://cdn.example.com/stickers/pack.json",
+            packTitle = "100% Cats | [Best]",
+            stickerId = "s|1]",
+        )
+        // Exact invariants from tlon-apps/packages/ui/src/components/Emoji/data.ts:
+        assertFalse(':' in encoded, "Tlon rejects reactions containing ':'")
+        val visibleInTlon = encoded.filterNot { it.code in 0xFE00..0xFE0F }
+        assertEquals("🐱", visibleInTlon)
+        // First VS char right after fallback emoji must be U+FE0F (emoji color presentation).
+        assertEquals('\uFE0F', encoded[visibleInTlon.length])
+
+        val decoded = assertNotNull(decodeStickerReaction(encoded))
+        assertEquals("🐱", decoded.emoji)
+        assertEquals("https://cdn.example.com/stickers/s1.webp", decoded.src)
+        assertEquals("https://cdn.example.com/stickers/pack.json", decoded.packRef)
+        assertEquals("100% Cats | [Best]", decoded.packTitle)
+        assertEquals("s|1]", decoded.stickerId)
+
+        // Blank / ASCII / long fallback sanitizes to ✨.
+        val fallbackEncoded = encodeStickerReaction(
+            emoji = "not-an-emoji",
+            src = "https://cdn.example.com/s2.webp",
+            packRef = "https://cdn.example.com/p.json",
+            packTitle = "P",
+            stickerId = "s2",
+        )
+        assertEquals("✨", fallbackEncoded.filterNot { it.code in 0xFE00..0xFE0F })
+        assertEquals("✨", assertNotNull(decodeStickerReaction(fallbackEncoded)).emoji)
+
+        // Ordinary emojis are never misclassified as sticker reactions.
+        assertNull(decodeStickerReaction("👍"))
+        assertNull(decodeStickerReaction("❤️"))
+        assertNull(decodeStickerReaction(":fire:"))
+        assertNull(decodeStickerReaction(""))
+
+        // SSRF guard rejects unsafe src URLs on reactions.
+        val unsafeSrc = encodeStickerReaction(
+            emoji = "🔥",
+            src = "http://127.0.0.1/evil.webp",
+            packRef = "https://cdn.example.com/p.json",
+            packTitle = "Bad",
+            stickerId = "s1",
+        )
+        assertNull(decodeStickerReaction(unsafeSrc))
+
+        // ReactionPalette.normalize preserves sticker reactions while normalizing normal emojis.
+        assertEquals(encoded, io.nisfeb.talon.ui.ReactionPalette.normalize(encoded))
+        assertEquals("❤", io.nisfeb.talon.ui.ReactionPalette.normalize("❤️"))
+        assertEquals("🐱 Sticker", io.nisfeb.talon.ui.ReactionPalette.label(encoded))
+    }
 }
