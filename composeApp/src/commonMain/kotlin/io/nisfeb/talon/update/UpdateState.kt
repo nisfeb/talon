@@ -2,11 +2,11 @@ package io.nisfeb.talon.update
 import io.nisfeb.talon.util.ioDispatcher
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.concurrent.Volatile
 
 /**
  * Pluggable installer hook so commonMain can drive both the Android
@@ -42,20 +42,52 @@ interface UpdateRuntime {
 }
 
 /**
- * Process-wide source of truth for the "is there an update?" banner.
+ * Process-wide source of truth for the "is there an update?" banner and
+ * the manual update controls in Settings → About.
  */
 class UpdateState(
     private val scope: CoroutineScope,
     private val runtime: UpdateRuntime,
     private val installer: UpdateInstallerHook,
+    private val checker: UpdateChecker? = null,
 ) {
+    /** True on builds wired with an [UpdateChecker] (desktop + Android sideload; false on iOS). */
+    val canCheck: Boolean get() = checker != null
+
     private val _status = MutableStateFlow<UpdateStatus>(UpdateStatus.Idle)
     val status: StateFlow<UpdateStatus> = _status.asStateFlow()
 
+    /**
+     * Newest eligible manifest seen in this process. Survives [dismiss]
+     * so Settings → About can still offer the update even after the user
+     * closes the top banner.
+     */
+    private val _latestManifest = MutableStateFlow<UpdateManifest?>(null)
+    val latestManifest: StateFlow<UpdateManifest?> = _latestManifest.asStateFlow()
+
+    private val _checkResult = MutableStateFlow<UpdateCheckResult>(UpdateCheckResult.Idle)
+    val checkResult: StateFlow<UpdateCheckResult> = _checkResult.asStateFlow()
+
+    @Volatile
+    private var dismissedVersionCode: Int? = null
+
     fun onManifest(manifest: UpdateManifest) {
+        applyManifest(manifest, forceBanner = false)
+    }
+
+    private fun applyManifest(manifest: UpdateManifest, forceBanner: Boolean) {
         val installed = runtime.installedVersionCode()
         if (manifest.versionCode <= installed) return
         if (manifest.minSdk > runtime.supportedSdk()) return
+        val prev = _latestManifest.value
+        if (prev == null || manifest.versionCode >= prev.versionCode) {
+            _latestManifest.value = manifest
+        }
+        if (forceBanner) {
+            dismissedVersionCode = null
+        } else if (dismissedVersionCode == manifest.versionCode) {
+            return
+        }
         when (val cur = _status.value) {
             is UpdateStatus.Downloading,
             is UpdateStatus.Ready -> return
@@ -68,7 +100,42 @@ class UpdateState(
         }
     }
 
+    /**
+     * Explicit user-initiated check from Settings → About. Bypasses the
+     * periodic check throttle and re-surfaces an eligible update even if
+     * the banner was previously dismissed.
+     */
+    fun checkNow() {
+        val c = checker ?: return
+        if (_checkResult.value is UpdateCheckResult.Checking) return
+        _checkResult.value = UpdateCheckResult.Checking
+        scope.launch(ioDispatcher) {
+            val manifest = try {
+                c.checkNow()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _checkResult.value = UpdateCheckResult.Idle
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (manifest == null) {
+                _checkResult.value = UpdateCheckResult.Failed
+                return@launch
+            }
+            val installed = runtime.installedVersionCode()
+            if (manifest.versionCode > installed && manifest.minSdk <= runtime.supportedSdk()) {
+                applyManifest(manifest, forceBanner = true)
+                _checkResult.value = UpdateCheckResult.Available(manifest)
+            } else {
+                _latestManifest.value = null
+                _checkResult.value = UpdateCheckResult.UpToDate
+            }
+        }
+    }
+
     fun startDownload(manifest: UpdateManifest) {
+        if (_status.value is UpdateStatus.Downloading) return
+        dismissedVersionCode = null
         _status.value = UpdateStatus.Downloading(manifest, 0)
         scope.launch(ioDispatcher) {
             installer.download(
@@ -91,9 +158,15 @@ class UpdateState(
     }
 
     fun dismiss() {
-        when (_status.value) {
-            is UpdateStatus.Available, is UpdateStatus.Failed ->
+        when (val cur = _status.value) {
+            is UpdateStatus.Available -> {
+                dismissedVersionCode = cur.manifest.versionCode
                 _status.value = UpdateStatus.Idle
+            }
+            is UpdateStatus.Failed -> {
+                cur.manifest?.let { dismissedVersionCode = it.versionCode }
+                _status.value = UpdateStatus.Idle
+            }
             else -> Unit
         }
     }

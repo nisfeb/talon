@@ -10,6 +10,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -58,5 +60,118 @@ class UpdateRecheckTest {
         clock += UPDATE_MIN_INTERVAL_MS
         assertTrue(checker.check() != null)
         assertEquals(2, requests)
+    }
+
+    @Test
+    fun cached_manifest_is_returned_within_throttle_window_and_checkNow_bypasses_throttle() = runTest {
+        var requests = 0
+        var clock = 10 * UPDATE_MIN_INTERVAL_MS
+        var last = 0L
+        var cached: String? = null
+        var servedCode = 441
+        val checker = HttpUpdateChecker(
+            http = HttpClient(MockEngine { requests++; respond(manifest(servedCode), HttpStatusCode.OK) }),
+            url = "https://example.test/latest.json",
+            now = { clock },
+            lastCheckedAtMs = { last },
+            recordCheckedAt = { last = it },
+            minIntervalMs = UPDATE_MIN_INTERVAL_MS,
+            readCachedManifest = { cached },
+            writeCachedManifest = { cached = it },
+        )
+        assertEquals(441, checker.check()?.versionCode)
+        assertEquals(1, requests)
+
+        // Within the 6-hour throttle window (e.g. after an app restart),
+        // check() serves the cached manifest without touching the network.
+        clock += UPDATE_RECHECK_MS
+        assertEquals(441, checker.check()?.versionCode)
+        assertEquals(1, requests)
+
+        // Manual checkNow() bypasses the throttle and refreshes the cache.
+        servedCode = 442
+        assertEquals(442, checker.checkNow()?.versionCode)
+        assertEquals(2, requests)
+        assertEquals(442, checker.check()?.versionCode)
+        assertEquals(2, requests)
+    }
+
+    @Test
+    fun dismiss_keeps_latestManifest_suppresses_same_version_and_allows_manual_recheck() = runTest {
+        val m1 = UpdateManifest.parse(manifest(450))!!
+        val m2 = UpdateManifest.parse(manifest(451))!!
+        var served: UpdateManifest? = m1
+        val checker = object : UpdateChecker {
+            override suspend fun check(): UpdateManifest? = served
+            override suspend fun checkNow(): UpdateManifest? = served
+        }
+        val state = UpdateState(
+            scope = this,
+            runtime = StaticUpdateRuntime(versionCode = 440),
+            installer = NoopUpdateInstallerHook(),
+            checker = checker,
+        )
+
+        state.onManifest(m1)
+        assertIs<UpdateStatus.Available>(state.status.value)
+        assertEquals(450, state.latestManifest.value?.versionCode)
+
+        // Dismissing hides the banner, keeps latestManifest for Settings → About,
+        // and suppresses repeated periodic prompts for the same version.
+        state.dismiss()
+        assertIs<UpdateStatus.Idle>(state.status.value)
+        assertEquals(450, state.latestManifest.value?.versionCode)
+        state.onManifest(m1)
+        assertIs<UpdateStatus.Idle>(state.status.value)
+
+        // Manual checkNow() re-surfaces even the previously dismissed version.
+        state.checkNow()
+        testScheduler.advanceUntilIdle()
+        // Wait briefly for Dispatchers.Default/ioDispatcher completion in real-clock runs
+        val deadline = kotlin.time.TimeSource.Monotonic.markNow() + kotlin.time.Duration.parse("5s")
+        while (state.checkResult.value is UpdateCheckResult.Checking && !deadline.hasPassedNow()) {
+            kotlinx.coroutines.yield()
+        }
+        assertIs<UpdateCheckResult.Available>(state.checkResult.value)
+        assertIs<UpdateStatus.Available>(state.status.value)
+
+        // Dismissing m1 still lets a strictly newer release (m2) pop the banner.
+        state.dismiss()
+        assertIs<UpdateStatus.Idle>(state.status.value)
+        state.onManifest(m2)
+        val avail = assertIs<UpdateStatus.Available>(state.status.value)
+        assertEquals(451, avail.manifest.versionCode)
+    }
+
+    @Test
+    fun checkNow_reports_up_to_date_and_failure() = runTest {
+        val current = UpdateManifest.parse(manifest(440))!!
+        var served: UpdateManifest? = current
+        val checker = object : UpdateChecker {
+            override suspend fun check(): UpdateManifest? = served
+            override suspend fun checkNow(): UpdateManifest? = served
+        }
+        val state = UpdateState(
+            scope = this,
+            runtime = StaticUpdateRuntime(versionCode = 440),
+            installer = NoopUpdateInstallerHook(),
+            checker = checker,
+        )
+
+        state.checkNow()
+        val d1 = kotlin.time.TimeSource.Monotonic.markNow() + kotlin.time.Duration.parse("5s")
+        while (state.checkResult.value is UpdateCheckResult.Checking && !d1.hasPassedNow()) {
+            kotlinx.coroutines.yield()
+        }
+        assertIs<UpdateCheckResult.UpToDate>(state.checkResult.value)
+        assertNull(state.latestManifest.value)
+
+        served = null
+        state.checkNow()
+        val d2 = kotlin.time.TimeSource.Monotonic.markNow() + kotlin.time.Duration.parse("5s")
+        while (state.checkResult.value is UpdateCheckResult.Checking && !d2.hasPassedNow()) {
+            kotlinx.coroutines.yield()
+        }
+        assertIs<UpdateCheckResult.Failed>(state.checkResult.value)
     }
 }

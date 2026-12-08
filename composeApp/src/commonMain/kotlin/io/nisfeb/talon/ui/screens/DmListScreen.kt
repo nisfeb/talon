@@ -1224,6 +1224,26 @@ fun DmListScreen(
             )
         }
         batteryBanner?.invoke()
+        // Keep UpdateBanner above the All-only Groups/DMs tab strip so
+        // switching between All and a custom folder never shifts the
+        // banner vertically under the user's pointer.
+        UpdateBanner(
+            status = updateStatus,
+            onTap = {
+                when (val s = updateStatus) {
+                    is UpdateStatus.Available ->
+                        updateState.startDownload(s.manifest)
+                    is UpdateStatus.Ready ->
+                        updateState.launchInstaller(s.apkPath)
+                    is UpdateStatus.Failed -> {
+                        val m = s.manifest ?: return@UpdateBanner
+                        updateState.startDownload(m)
+                    }
+                    else -> Unit
+                }
+            },
+            onDismiss = { updateState.dismiss() },
+        )
         if (selectedFolderId == null && selectedSpecial == SpecialTab.All) {
             // Groups and DMs always, then Party lines and Threads where a
             // caller supplies them (the latter only when a thread is followed).
@@ -1253,23 +1273,6 @@ fun DmListScreen(
             )
         }
         HorizontalDivider()
-        UpdateBanner(
-            status = updateStatus,
-            onTap = {
-                when (val s = updateStatus) {
-                    is UpdateStatus.Available ->
-                        updateState.startDownload(s.manifest)
-                    is UpdateStatus.Ready ->
-                        updateState.launchInstaller(s.apkPath)
-                    is UpdateStatus.Failed -> {
-                        val m = s.manifest ?: return@UpdateBanner
-                        updateState.startDownload(m)
-                    }
-                    else -> Unit
-                }
-            },
-            onDismiss = { updateState.dismiss() },
-        )
         io.nisfeb.talon.ui.PermitsBanner(repo.shipHttp, repo.shipBaseUrl)
         // Mentions-tab list: drive off the unreads table directly, not
         // the messages-derived `rows`. A whom can carry notifyCount > 0

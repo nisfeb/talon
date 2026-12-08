@@ -134,30 +134,13 @@ private class DesktopAppGraph {
         )
     }
 
-    val updateState: UpdateState = UpdateState(
-        scope = updateScope,
-        // Use the real packaged versionCode so the banner only fires
-        // when the manifest is genuinely newer than what's running.
-        // supportedSdk stays MAX_VALUE — Android SDK gating is
-        // meaningless on desktop builds.
-        runtime = object : UpdateRuntime {
-            override fun installedVersionCode(): Int = io.nisfeb.talon.TalonBuild.versionCode
-            override fun supportedSdk(): Int = Int.MAX_VALUE
-        },
-        installer = DesktopUpdateInstaller(
-            http = ktorHttp,
-            updatesDir = File(AppDirs.userData, "updates"),
-            quit = { ExitPolicy.exitAfterShutdown { shutdown() } },
-        ),
-    )
-
-    init {
+    private val updateChecker: HttpUpdateChecker = run {
         // Update checks: at launch and every hour while Talon runs, the
-        // network asked at most every six hours (the timestamp persists
-        // in AppDirs/update.properties, so relaunching does not re-ask
-        // GitHub). Asked only at launch, a Talon left in the tray never
-        // saw a release that came out after it started.
+        // network asked at most every six hours (the timestamp and last
+        // manifest persist in AppDirs, so relaunching does not re-ask
+        // GitHub while still re-offering an already-known update).
         val updatePrefs = File(AppDirs.userData, "update.properties")
+        val updateManifestCache = File(AppDirs.userData, "update-manifest.json")
         val readLastChecked: () -> Long = {
             runCatching {
                 if (updatePrefs.exists()) {
@@ -175,16 +158,50 @@ private class DesktopAppGraph {
                 updatePrefs.outputStream().use { p.store(it, "Talon update check timestamp") }
             }.onFailure { Log.w("UpdateChecker", "couldn't persist last-check ts: ${it.message}") }
         }
-        val checker = HttpUpdateChecker(
+        val readCachedManifest: () -> String? = {
+            runCatching {
+                if (updateManifestCache.exists()) updateManifestCache.readText() else null
+            }.getOrNull()
+        }
+        val writeCachedManifest: (String) -> Unit = { body ->
+            runCatching {
+                updateManifestCache.parentFile?.mkdirs()
+                updateManifestCache.writeText(body)
+            }.onFailure { Log.w("UpdateChecker", "couldn't persist update manifest: ${it.message}") }
+        }
+        HttpUpdateChecker(
             http = ktorHttp,
             url = "https://github.com/nisfeb/talon/releases/latest/download/latest.json",
             now = { System.currentTimeMillis() },
             lastCheckedAtMs = readLastChecked,
             recordCheckedAt = writeLastChecked,
             minIntervalMs = io.nisfeb.talon.update.UPDATE_MIN_INTERVAL_MS,
+            readCachedManifest = readCachedManifest,
+            writeCachedManifest = writeCachedManifest,
         )
+    }
+
+    val updateState: UpdateState = UpdateState(
+        scope = updateScope,
+        // Use the real packaged versionCode so the banner only fires
+        // when the manifest is genuinely newer than what's running.
+        // supportedSdk stays MAX_VALUE — Android SDK gating is
+        // meaningless on desktop builds.
+        runtime = object : UpdateRuntime {
+            override fun installedVersionCode(): Int = io.nisfeb.talon.TalonBuild.versionCode
+            override fun supportedSdk(): Int = Int.MAX_VALUE
+        },
+        installer = DesktopUpdateInstaller(
+            http = ktorHttp,
+            updatesDir = File(AppDirs.userData, "updates"),
+            quit = { ExitPolicy.exitAfterShutdown { shutdown() } },
+        ),
+        checker = updateChecker,
+    )
+
+    init {
         updateScope.launch {
-            io.nisfeb.talon.update.keepCheckingForUpdates(checker, io.nisfeb.talon.update.UPDATE_RECHECK_MS, updateState::onManifest)
+            io.nisfeb.talon.update.keepCheckingForUpdates(updateChecker, io.nisfeb.talon.update.UPDATE_RECHECK_MS, updateState::onManifest)
         }
     }
 

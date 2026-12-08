@@ -228,6 +228,17 @@ class TalonApplication : Application() {
         ai = AiFeatures(aiClient)
         embedder = io.nisfeb.talon.ai.Embedder(this)
         Notifications.ensureChannel(this)
+        val updatePrefs = getSharedPreferences("update_state", MODE_PRIVATE)
+        val httpChecker = HttpUpdateChecker(
+            http = ktorHttp,
+            url = "https://github.com/nisfeb/talon/releases/latest/download/latest.json",
+            now = { System.currentTimeMillis() },
+            lastCheckedAtMs = { updatePrefs.getLong("last_http_check_ms", 0L) },
+            recordCheckedAt = { updatePrefs.edit().putLong("last_http_check_ms", it).apply() },
+            minIntervalMs = io.nisfeb.talon.update.UPDATE_MIN_INTERVAL_MS,
+            readCachedManifest = { updatePrefs.getString("last_manifest_json", null) },
+            writeCachedManifest = { updatePrefs.edit().putString("last_manifest_json", it).apply() },
+        )
         updateState = UpdateState(
             scope = appScope,
             runtime = object : io.nisfeb.talon.update.UpdateRuntime {
@@ -238,15 +249,7 @@ class TalonApplication : Application() {
                 override fun supportedSdk(): Int = android.os.Build.VERSION.SDK_INT
             },
             installer = UpdateInstaller(this),
-        )
-        val updatePrefs = getSharedPreferences("update_state", MODE_PRIVATE)
-        val httpChecker = HttpUpdateChecker(
-            http = ktorHttp,
-            url = "https://github.com/nisfeb/talon/releases/latest/download/latest.json",
-            now = { System.currentTimeMillis() },
-            lastCheckedAtMs = { updatePrefs.getLong("last_http_check_ms", 0L) },
-            recordCheckedAt = { updatePrefs.edit().putLong("last_http_check_ms", it).apply() },
-            minIntervalMs = io.nisfeb.talon.update.UPDATE_MIN_INTERVAL_MS,
+            checker = httpChecker,
         )
         // Re-check on every app-foreground (cold launch AND warm
         // resume), not just process onCreate. HttpUpdateChecker has
