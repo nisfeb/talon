@@ -29,6 +29,13 @@ expect fun rememberImagePicker(): suspend () -> PickedImage?
 expect fun rememberAnyFilePicker(): suspend () -> PickedImage?
 
 /**
+ * Multi-image picker for custom sticker pack creation. Returns an empty
+ * list when the user cancels; throws on read failure.
+ */
+@Composable
+expect fun rememberMultiImagePicker(): suspend () -> List<PickedImage>
+
+/**
  * Decode width + height from image bytes. Returns null on unsupported
  * format or decode error. Android uses BitmapFactory's bounds-only
  * decode (cheap, doesn't allocate the bitmap); desktop uses ImageIO.

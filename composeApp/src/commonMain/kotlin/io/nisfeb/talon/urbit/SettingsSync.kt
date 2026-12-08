@@ -165,6 +165,20 @@ interface SettingsSync : io.nisfeb.talon.ai.LoopWriteCoordinator {
     suspend fun addBookmarkToFolder(folderId: Long, whom: String, postId: String) {}
     suspend fun removeBookmarkFromFolder(folderId: Long, whom: String, postId: String) {}
 
+    // ───────── upload dedup salt & sticker packs ─────────
+
+    /** Sync the per-ship deterministic S3 key salt (`ui-prefs / upload-salt`). */
+    suspend fun pushUploadSalt(salt: String) {}
+
+    /** Upsert an installed sticker pack to `%settings` (`sticker-packs`). */
+    suspend fun pushStickerPack(pack: io.nisfeb.talon.data.StickerPackEntity) {}
+
+    /** Remove an uninstalled sticker pack from `%settings` (`sticker-packs`). */
+    suspend fun deleteStickerPack(packId: String) {}
+
+    /** Push updated `sortOrder` for installed sticker packs. */
+    suspend fun pushStickerPackOrder(packs: List<io.nisfeb.talon.data.StickerPackEntity>) {}
+
     companion object {
         const val DESK = "talon"
     }

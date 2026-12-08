@@ -929,7 +929,7 @@ private fun ThreadMessage(
                 } else body()
             }
             if (bubbles) {
-                io.nisfeb.talon.ui.MessageBubble(bubbleKind) {
+                io.nisfeb.talon.ui.MessageBubble(bubbleKind, chromeless = remember(parts) { io.nisfeb.talon.ui.isStickerOnly(parts) }) {
                     val quiet = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.72f)
                     // A thread is many people's: each run of theirs is named.
                     if (showHeader && bubbleKind != io.nisfeb.talon.ui.BubbleKind.Mine) {

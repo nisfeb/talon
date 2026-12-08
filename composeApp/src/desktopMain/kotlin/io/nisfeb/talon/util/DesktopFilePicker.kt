@@ -3,6 +3,7 @@ package io.nisfeb.talon.util
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.dialogs.FileKitDialogParent
 import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
+import io.github.vinceglb.filekit.dialogs.FileKitMode
 import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.openFilePicker
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,20 @@ class DesktopFilePicker : FilePicker {
             runCatching { java.nio.file.Files.probeContentType(file.toPath()) }.getOrNull()
         }
         return read(file, probed ?: io.nisfeb.talon.ui.mimeForName(file.name))
+    }
+
+    suspend fun pickMultipleImages(): List<PickedImage> {
+        val files = mutex.withLock {
+            FileKit.openFilePicker(
+                type = FileKitType.File(IMAGE_EXTENSIONS),
+                mode = FileKitMode.Multiple(),
+                dialogSettings = FileKitDialogSettings(
+                    title = "Pick sticker images",
+                    parent = appFrame()?.let(FileKitDialogParent::awt),
+                ),
+            )
+        } ?: return emptyList()
+        return files.map { pf -> read(pf.file, io.nisfeb.talon.ui.mimeForName(pf.file.name)) }
     }
 
     private suspend fun pick(type: FileKitType, title: String): File? = mutex.withLock {

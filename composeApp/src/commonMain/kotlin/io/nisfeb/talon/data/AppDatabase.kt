@@ -69,8 +69,13 @@ import androidx.sqlite.execSQL
         SettingsOutboxEntity::class,
         MarkEntity::class,
         LatticeKeyEntity::class,
+        UploadCacheEntity::class,
+        UploadSaltEntity::class,
+        StickerPackEntity::class,
+        StickerEntity::class,
+        StickerUsageEntity::class,
     ],
-    version = 59,
+    version = 60,
     exportSchema = false,
 )
 @ConstructedBy(AppDatabaseConstructor::class)
@@ -111,6 +116,8 @@ expect abstract class AppDatabase : RoomDatabase {
     abstract fun settingsOutbox(): SettingsOutboxDao
     abstract fun marks(): MarkDao
     abstract fun latticeKeys(): LatticeKeyDao
+    abstract fun uploadCache(): UploadCacheDao
+    abstract fun stickers(): StickerDao
 }
 
 /**
@@ -167,5 +174,5 @@ val SHARED_MIGRATIONS = arrayOf(
     COMET_DOMES_MIGRATION, ORRERY_HANDOFF_MIGRATION, ORRERY_SHIP_WORK_MIGRATION, MESSAGE_SEARCH_TEXT_MIGRATION,
     URB_UNFURLS_MIGRATION, MESSAGE_STATUS_INDEX_MIGRATION, WATCHWORDS_DROP_MIGRATION, ASSISTANT_LOG_MIGRATION,
     FOLLOWED_THREADS_MIGRATION, ORRERY_CACHE_MIGRATION, NOTICE_MIGRATION, SYNC_STATE_MIGRATION,
-    LOOP_HOLD_MIGRATION, LATTICE_KEYS_MIGRATION,
+    LOOP_HOLD_MIGRATION, LATTICE_KEYS_MIGRATION, STICKERS_MIGRATION,
 )

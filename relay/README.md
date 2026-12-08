@@ -96,6 +96,9 @@ curl -s http://127.0.0.1:8090/    # the root route answers when it's up
 |---|---|---|
 | `RELAY_PORT` | `8080` | HTTP port. |
 | `RELAY_DB` | `./relay.db` | SQLite file path. |
+| `RELAY_TRUST_PROXY` | `false` | Set `true` only behind a reverse proxy that appends client IPs to `X-Forwarded-For`. |
+| `TELEGRAM_BOT_TOKEN` | — | Optional read-only Telegram Bot API token enabling `GET /stickers/telegram/*` one-time sticker pack imports (returns `503` when unset). |
+| `TELEGRAM_STICKER_CACHE_DIR` | `/data/sticker-cache` (if `/data` exists) or `./sticker-cache` | Bounded LRU disk cache (256 MB) for Telegram sticker files. |
 
 ## APNs VoIP (iOS native call ringing)
 

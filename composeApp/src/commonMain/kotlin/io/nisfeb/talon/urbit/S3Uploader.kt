@@ -2,6 +2,7 @@ package io.nisfeb.talon.urbit
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
@@ -55,6 +56,36 @@ object S3Uploader {
     )
 
     /**
+     * Check whether [key] already exists in the configured bucket via a
+     * SigV4 presigned HEAD request. Returns the object's public URL on
+     * HTTP 200, or null on 404 / 403 / any error so write-only IAM
+     * policies and transient errors fall back cleanly to [put].
+     */
+    suspend fun exists(
+        http: HttpClient,
+        creds: Credentials,
+        config: Configuration,
+        key: String,
+    ): String? = withContext(ioDispatcher) {
+        val endpoint = prefixEndpoint(creds.endpoint).trimEnd('/')
+        val baseUrl = "$endpoint/${config.bucket}/${encodePath(key)}"
+        val presignedUrl = presign(
+            method = "HEAD",
+            baseUrl = baseUrl,
+            creds = creds,
+            region = config.region,
+            extraHeaders = emptyMap(),
+        )
+        val ok = runCatching {
+            val resp = http.head(presignedUrl) {
+                timeout { requestTimeoutMillis = 5_000 }
+            }
+            resp.status.value == 200
+        }.getOrDefault(false)
+        if (ok) publicUrl(config, endpoint, key) else null
+    }
+
+    /**
      * PUT `bytes` to the configured bucket at `key`, return the public URL
      * to reference the object (either publicUrlBase/key or endpoint/bucket/key).
      */
@@ -70,10 +101,6 @@ object S3Uploader {
         val baseUrl = "$endpoint/${config.bucket}/${encodePath(key)}"
         val host = baseUrl.toHttpHost()
 
-        val now = Clock.System.now().toLocalDateTime(TimeZone.UTC)
-        val amzDate = AMZ_DATE_FMT.format(now)
-        val dateStamp = DATE_STAMP_FMT.format(now)
-
         // DigitalOcean Spaces requires `Cache-Control` / `Content-Type` /
         // `x-amz-acl: public-read` on the wire and in the signed-headers
         // set; without them, the put silently uploads as private. The
@@ -88,9 +115,49 @@ object S3Uploader {
             "x-amz-acl" to "public-read",
         ) else emptyMap()
 
+        val presignedUrl = presign(
+            method = "PUT",
+            baseUrl = baseUrl,
+            creds = creds,
+            region = config.region,
+            extraHeaders = extraHeaders,
+        )
+
+        // Cap the PUT at 60s — the shared client uses no read timeout to
+        // hold the SSE channel open, so without an explicit cap an
+        // unresponsive S3 endpoint freezes the upload indefinitely.
+        val resp = http.put(presignedUrl) {
+            contentType(ContentType.parse(contentType))
+            // Only echo headers on the wire for DigitalOcean. Auth is in
+            // the query string; no Authorization header anywhere. Skip
+            // content-type here — it's already set from the body above.
+            extraHeaders.forEach { (k, v) -> if (k != "content-type") header(k, v) }
+            setBody(bytes)
+            timeout { requestTimeoutMillis = 60_000 }
+        }
+        if (!resp.status.isSuccess()) {
+            val body = resp.bodyAsText()
+            error("S3 PUT failed: HTTP ${resp.status.value}${if (body.isNotBlank()) " — $body" else ""}")
+        }
+
+        publicUrl(config, endpoint, key)
+    }
+
+    private fun presign(
+        method: String,
+        baseUrl: String,
+        creds: Credentials,
+        region: String,
+        extraHeaders: Map<String, String>,
+    ): String {
+        val host = baseUrl.toHttpHost()
+        val now = Clock.System.now().toLocalDateTime(TimeZone.UTC)
+        val amzDate = AMZ_DATE_FMT.format(now)
+        val dateStamp = DATE_STAMP_FMT.format(now)
+
         val signedHeaderNames = (listOf("host") + extraHeaders.keys).sorted()
         val signedHeaders = signedHeaderNames.joinToString(";")
-        val credentialScope = "$dateStamp/${config.region}/s3/aws4_request"
+        val credentialScope = "$dateStamp/$region/s3/aws4_request"
         val credential = "${creds.accessKeyId}/$credentialScope"
 
         // Canonical query: each key/value URI-encoded (RFC 3986
@@ -123,7 +190,7 @@ object S3Uploader {
         // both is what keeps them from drifting apart again.
         val canonicalUri = canonicalPathOf(baseUrl)
         val canonicalRequest = buildString {
-            append("PUT\n")
+            append("$method\n")
             append("$canonicalUri\n")
             append("$canonicalQuery\n")
             append(canonicalHeaders)
@@ -139,29 +206,10 @@ object S3Uploader {
             append(sha256Hex(canonicalRequest.encodeToByteArray()))
         }
 
-        val signingKey = deriveSigningKey(creds.secretAccessKey, dateStamp, config.region, "s3")
+        val signingKey = deriveSigningKey(creds.secretAccessKey, dateStamp, region, "s3")
         val signature = hmacSha256Hex(signingKey, stringToSign)
 
-        val presignedUrl = "$baseUrl?$canonicalQuery&X-Amz-Signature=$signature"
-
-        // Cap the PUT at 60s — the shared client uses no read timeout to
-        // hold the SSE channel open, so without an explicit cap an
-        // unresponsive S3 endpoint freezes the upload indefinitely.
-        val resp = http.put(presignedUrl) {
-            contentType(ContentType.parse(contentType))
-            // Only echo headers on the wire for DigitalOcean. Auth is in
-            // the query string; no Authorization header anywhere. Skip
-            // content-type here — it's already set from the body above.
-            extraHeaders.forEach { (k, v) -> if (k != "content-type") header(k, v) }
-            setBody(bytes)
-            timeout { requestTimeoutMillis = 60_000 }
-        }
-        if (!resp.status.isSuccess()) {
-            val body = resp.bodyAsText()
-            error("S3 PUT failed: HTTP ${resp.status.value}${if (body.isNotBlank()) " — $body" else ""}")
-        }
-
-        publicUrl(config, endpoint, key)
+        return "$baseUrl?$canonicalQuery&X-Amz-Signature=$signature"
     }
 
     private fun publicUrl(config: Configuration, endpoint: String, key: String): String {

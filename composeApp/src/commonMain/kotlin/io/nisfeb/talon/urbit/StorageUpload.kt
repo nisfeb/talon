@@ -2,6 +2,8 @@ package io.nisfeb.talon.urbit
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 
 /**
  * Parsing + the upload-mode decision for the %storage agent's S3 config.
@@ -90,11 +92,66 @@ internal fun storageS3Ready(creds: StorageCreds, config: StorageConfig): Boolean
  */
 @OptIn(kotlin.uuid.ExperimentalUuidApi::class)
 internal fun uploadName(fileName: String, contentType: String): String {
-    fun ext(s: String) = s.lowercase().takeIf { it.length in 1..8 && it.all { c -> c in 'a'..'z' || c in '0'..'9' } }
-    val ext = ext(fileName.substringAfterLast('.', "")) ?: ext(contentType.substringAfter('/', ""))
+    val ext = uploadExtension(fileName, contentType)
     val id = kotlin.uuid.Uuid.random().toHexString()
     return if (ext == null) id else "$id.$ext"
 }
+
+/** Validated lowercase file extension from [fileName] or [contentType], or null. */
+internal fun uploadExtension(fileName: String, contentType: String): String? {
+    fun ext(s: String) = s.lowercase().takeIf { it.length in 1..8 && it.all { c -> c in 'a'..'z' || c in '0'..'9' } }
+    return ext(fileName.substringAfterLast('.', "")) ?: ext(contentType.substringAfter('/', "").substringBefore('+').substringBefore(';'))
+}
+
+/** Lowercase hex SHA-256 of [bytes]. */
+internal fun contentSha256Hex(bytes: ByteArray): String =
+    bytes.toByteString().sha256().hex()
+
+/** Random 128-bit hex salt for per-ship deterministic S3 object keys. */
+@OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+internal fun newUploadSalt(): String = kotlin.uuid.Uuid.random().toHexString()
+
+/**
+ * Deterministic tie-breaker when two devices on the same ship mint a salt
+ * offline before `%settings` syncs: the lexicographically smaller salt wins
+ * on both sides so both converge without oscillation.
+ */
+internal fun mergeUploadSalt(local: String?, remote: String?): String? {
+    val l = local?.takeIf { it.isNotBlank() }
+    val r = remote?.takeIf { it.isNotBlank() }
+    return when {
+        l == null -> r
+        r == null -> l
+        else -> minOf(l, r)
+    }
+}
+
+/**
+ * Deterministic, unguessable filename derived from a per-ship [salt] and the
+ * normalized content's [sha256Hex]. Same content on any device of the same
+ * ship produces the exact same S3 key, while outsiders without [salt] cannot
+ * guess or correlate keys.
+ */
+internal fun deterministicUploadName(
+    salt: String,
+    sha256Hex: String,
+    fileName: String,
+    contentType: String,
+): String {
+    val digest = sha256Hex.encodeUtf8().hmacSha256(salt.encodeUtf8()).hex().take(32)
+    val ext = uploadExtension(fileName, contentType)
+    return if (ext == null) digest else "$digest.$ext"
+}
+
+/** Fingerprint of a self-hosted S3 destination for keying [io.nisfeb.talon.data.UploadCacheEntity]. */
+internal fun s3StorageFingerprint(creds: StorageCreds, config: StorageConfig): String {
+    val raw = "s3|${creds.endpoint.trim().trimEnd('/').lowercase()}|${config.bucket.trim()}|${config.publicUrlBase.orEmpty().trim().trimEnd('/')}"
+    return "s3:" + raw.encodeUtf8().sha256().hex().take(16)
+}
+
+/** Fingerprint of Tlon Memex hosting for keying [io.nisfeb.talon.data.UploadCacheEntity]. */
+internal fun memexStorageFingerprint(ourPatp: String): String =
+    "memex:${ourPatp.removePrefix("~").lowercase()}"
 
 /**
  * An upload neither route took. [message] is a sentence for the person

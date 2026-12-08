@@ -107,6 +107,13 @@ val LocalGuardedContent = staticCompositionLocalOf { false }
 
 val LocalCitationOpen = compositionLocalOf<(StoryPart.Citation) -> Unit> { {} }
 
+/** What a tap on a rendered sticker does: opens the sticker pack sheet. Provided at the app root. */
+val LocalStickerTap = compositionLocalOf<(StoryPart.Sticker) -> Unit> { {} }
+
+/** True when a message consists solely of a sticker (drawn chromeless, without a coloured bubble). */
+fun isStickerOnly(parts: List<StoryPart>): Boolean =
+    parts.size == 1 && parts[0] is StoryPart.Sticker
+
 /** Names a channel nest the way the lists do ("Group · Channel"). Null
  *  keeps the parser's raw "#nest" label. */
 val LocalPlaceName = compositionLocalOf<(String) -> String?> { { null } }
@@ -408,6 +415,42 @@ fun StoryRenderer(
                     )
                 }
 
+                is StoryPart.Sticker -> if (LocalGuardedContent.current) {
+                    GuardedSticker()
+                } else {
+                    val onStickerTap = LocalStickerTap.current
+                    val uiSettings = LocalUiSettings.current
+                    val animateStickers = if (uiSettings != null) {
+                        uiSettings.animateStickers.collectAsState().value
+                    } else true
+                    val platformContext = coil3.compose.LocalPlatformContext.current
+                    val model = remember(part.src, animateStickers, platformContext) {
+                        if (animateStickers) part.src
+                        else coil3.request.ImageRequest.Builder(platformContext)
+                            .data(part.src)
+                            .memoryCacheKey("${part.src}#static")
+                            .apply { extras[ANIMATE_IMAGE_EXTRA] = false }
+                            .build()
+                    }
+                    val aspect = if (part.width != null && part.height != null &&
+                        part.width > 0 && part.height > 0
+                    ) {
+                        (part.width.toFloat() / part.height.toFloat()).coerceIn(0.4f, 2.5f)
+                    } else 1f
+                    AsyncImage(
+                        model = model,
+                        contentDescription = io.nisfeb.talon.urbit.stickerPlainText(part.emoji),
+                        contentScale = ContentScale.Fit,
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                        error = rememberVectorPainter(TalonIcons.BrokenImage),
+                        modifier = Modifier
+                            .widthIn(min = 96.dp, max = 168.dp)
+                            .heightIn(min = 96.dp, max = 168.dp)
+                            .aspectRatio(aspect, matchHeightConstraintsFirst = aspect < 1f)
+                            .clickable { onStickerTap(part) },
+                    )
+                }
+
                 // A code block reads as one: its own panel with an edge (on
                 // the dark theme the panel alone was the chat's colour, so
                 // code looked like loose monospace lines), and long lines
@@ -605,6 +648,20 @@ internal fun FallbackInlineMediaRow(url: String, kind: MediaKind) {
 private fun GuardedPicture() {
     Text(
         "Picture hidden until you accept",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    )
+}
+
+/** Where a request's sticker would be: said, not fetched ([LocalGuardedContent]). */
+@Composable
+private fun GuardedSticker() {
+    Text(
+        "Sticker hidden until you accept",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier

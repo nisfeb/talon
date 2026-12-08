@@ -45,7 +45,8 @@ class VideoFrameChurnTest {
         val f = frame(1920, 1080, 128, 128, 128)
         try {
             repeat(5) { holder.put(converter.toImage(f)) }
-            val tid = Thread.currentThread().threadId()
+            @Suppress("DEPRECATION")
+            val tid = Thread.currentThread().id
             val before = mx.getThreadAllocatedBytes(tid)
             repeat(30) { holder.put(converter.toImage(f)) }
             val perFrame = (mx.getThreadAllocatedBytes(tid) - before) / 30

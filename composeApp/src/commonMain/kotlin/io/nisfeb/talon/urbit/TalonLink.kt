@@ -22,6 +22,8 @@ sealed interface TalonLink {
     data class Group(val flag: String) : TalonLink
     /** A ship asking to be invited to a group. */
     data class InviteMe(val ship: String) : TalonLink
+    /** A sticker pack manifest URL (`talon://sticker?manifest=<https-url>`). */
+    data class StickerPack(val manifestUrl: String) : TalonLink
 
     companion object {
         const val SCHEME = "talon://"
@@ -44,6 +46,9 @@ sealed interface TalonLink {
         fun forGroup(flag: String): String = "${SCHEME}group/${flag.encodeURLParameter()}"
 
         fun forInviteMe(ship: String): String = "${SCHEME}invite/${ship.encodeURLParameter()}"
+
+        fun forStickerPack(manifestUrl: String): String =
+            "${SCHEME}sticker?manifest=${manifestUrl.encodeURLParameter()}"
 
         /**
          * Tlon's reference to a group, `/1/group/~host/name` (its
@@ -115,6 +120,9 @@ sealed interface TalonLink {
                 path.startsWith("mail/") -> path.removePrefix("mail/").decodeURLPart().takeIf { it.isNotBlank() }?.let { Mail(it) }
                 path.startsWith("group/") -> path.removePrefix("group/").decodeURLPart().takeIf { FLAG.matches(it) }?.let { Group(it) }
                 path.startsWith("invite/") -> path.removePrefix("invite/").decodeURLPart().takeIf { SHIP.matches(it) }?.let { InviteMe(it) }
+                path == "sticker" || path == "sticker/" -> query["manifest"]
+                    ?.takeIf { isSafeRemoteHttpsUrl(it) }
+                    ?.let { StickerPack(it) }
                 else -> null
             }
         }

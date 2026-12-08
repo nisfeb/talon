@@ -112,6 +112,54 @@ actual fun rememberAnyFilePicker(): suspend () -> PickedImage? {
     }
 }
 
+@Composable
+actual fun rememberMultiImagePicker(): suspend () -> List<PickedImage> {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pending = remember { mutableListOf<CompletableDeferred<List<PickedImage>>>() }
+    val launcher = rememberLauncherForActivityResult(
+        // No-arg PickMultipleVisualMedia() respects MediaStore.getPickImagesMaxLimit()
+        // (100 by default on Android 13+); passing 120 throws IllegalArgumentException.
+        contract = ActivityResultContracts.PickMultipleVisualMedia(),
+    ) { uris ->
+        val deferred = pending.removeFirstOrNull() ?: return@rememberLauncherForActivityResult
+        if (uris.isEmpty()) {
+            deferred.complete(emptyList())
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = context.contentResolver
+                    uris.mapNotNull { uri ->
+                        val mime = resolver.getType(uri) ?: "image/png"
+                        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "sticker"
+                        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@mapNotNull null
+                        if (bytes.isEmpty()) return@mapNotNull null
+                        val (b, m, n) = transcodeHeicToJpeg(bytes, mime, name)
+                        PickedImage(b, m, n)
+                    }
+                }
+            }
+            result.onSuccess { deferred.complete(it) }
+                .onFailure { deferred.completeExceptionally(it) }
+        }
+    }
+    return remember(launcher) {
+        suspend {
+            val deferred = CompletableDeferred<List<PickedImage>>()
+            pending += deferred
+            try {
+                launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            } catch (t: Throwable) {
+                pending.remove(deferred)
+                throw t
+            }
+            deferred.await()
+        }
+    }
+}
+
 /**
  * Samsung / iPhone cameras default to HEIC/HEIF, which many upload
  * targets and non-Android viewers can't render. Transcode to JPEG so

@@ -100,6 +100,11 @@ val SLASH_COMMANDS: List<SlashCommandSpec> = listOf(
         description = "Quick inline poll; react with 1️⃣ 2️⃣ … to vote",
     ),
     SlashCommandSpec(
+        name = "sticker",
+        synopsis = "/sticker",
+        description = "Open the sticker picker",
+    ),
+    SlashCommandSpec(
         name = "talk",
         synopsis = "/talk",
         description = "Drop a fresh Brave Talk voice/video room into the chat",

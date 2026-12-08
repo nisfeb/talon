@@ -1814,6 +1814,24 @@ fun App(
             cookie = { sessionStore.active()?.let { "${it.cookieName}=${it.cookieValue}" } },
             scope = repo.pushScope,
         )
+        val stickerRepo = remember(db, http, repo, settingsSync, uiSettings, relaySettings) {
+            io.nisfeb.talon.urbit.StickerRepo(
+                db = db,
+                http = http,
+                chatRepo = repo,
+                settingsSync = settingsSync,
+                relayEndpoint = { relaySettings.endpoint.value },
+                telegramBotToken = { uiSettings.telegramBotToken.value },
+                scope = repo.pushScope,
+            )
+        }
+        val syncedStickerPacks by stickerRepo.packs.collectAsState(initial = emptyList())
+        LaunchedEffect(stickerRepo, syncedStickerPacks) {
+            if (syncedStickerPacks.any { it.hydratedManifestUrl != it.manifestUrl }) {
+                runCatching { stickerRepo.syncMissingManifests() }
+            }
+        }
+        var stickerSheet by remember { mutableStateOf<io.nisfeb.talon.ui.StickerSheetTarget?>(null) }
         TalonTheme(
             darkTheme = darkTheme, accentOverride = accentOverride, customTheme = themeSettings.active,
             fontFamily = io.nisfeb.talon.ui.rememberAppFontFamily(uiSettings, fontRepo.files),
@@ -1863,6 +1881,10 @@ fun App(
                   }
                   is io.nisfeb.talon.urbit.TalonLink.InviteMe -> {
                       inviteShipFromCode = link.ship
+                      true
+                  }
+                  is io.nisfeb.talon.urbit.TalonLink.StickerPack -> {
+                      stickerSheet = io.nisfeb.talon.ui.StickerSheetTarget.FromManifestUrl(link.manifestUrl)
                       true
                   }
                   null -> {
@@ -1999,8 +2021,22 @@ fun App(
               io.nisfeb.talon.ui.LocalCitationOpen provides openCitation,
               io.nisfeb.talon.ui.LocalDisplayName provides citeDisplayName,
               io.nisfeb.talon.ui.LocalPlaceName provides citePlaceName,
+              io.nisfeb.talon.urbit.LocalStickerRepo provides stickerRepo,
+              io.nisfeb.talon.ui.LocalStickerTap provides { part ->
+                  stickerSheet = io.nisfeb.talon.ui.StickerSheetTarget.FromSticker(part)
+              },
+              io.nisfeb.talon.ui.LocalStickerSheetOpener provides { target ->
+                  stickerSheet = target
+              },
           ) {
             io.nisfeb.talon.ui.ShareBackOffer()
+            io.nisfeb.talon.ui.StickerModalHost(
+                target = stickerSheet,
+                stickerRepo = stickerRepo,
+                chatRepo = repo,
+                db = db,
+                onNavigate = { stickerSheet = it },
+            )
             outsideCite?.let { cite ->
                 io.nisfeb.talon.ui.ReferencedPostDialog(
                     cite = cite,

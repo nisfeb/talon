@@ -277,6 +277,18 @@ interface UiSettings {
      */
     val favouritesSizeDp: StateFlow<Float>
     fun setFavouritesSizeDp(dp: Float)
+
+    /**
+     * Optional user-supplied Telegram Bot API token (from @BotFather) for
+     * importing Telegram sticker packs directly without touching the relay.
+     * Device-local secret — never synced via `%settings`.
+     */
+    val telegramBotToken: StateFlow<String> get() = EmptyStringFlow
+    fun setTelegramBotToken(token: String) {}
+
+    /** Whether animated stickers play in chat (off draws frame 0). Per-device. */
+    val animateStickers: StateFlow<Boolean> get() = DefaultTrueFlow
+    fun setAnimateStickers(animate: Boolean) {}
 }
 
 const val FONT_SCALE_MIN = 0.7f
@@ -535,7 +547,22 @@ class InMemoryUiSettings(
     override fun setFavouritesSizeDp(dp: Float) {
         _favouritesSizeDp.value = normalizeFavouritesSizeDp(dp)
     }
+
+    private val _telegramBotToken = MutableStateFlow("")
+    override val telegramBotToken: StateFlow<String> = _telegramBotToken.asStateFlow()
+    override fun setTelegramBotToken(token: String) {
+        _telegramBotToken.value = token.trim()
+    }
+
+    private val _animateStickers = MutableStateFlow(true)
+    override val animateStickers: StateFlow<Boolean> = _animateStickers.asStateFlow()
+    override fun setAnimateStickers(animate: Boolean) {
+        _animateStickers.value = animate
+    }
 }
+
+private val EmptyStringFlow: StateFlow<String> = MutableStateFlow("").asStateFlow()
+private val DefaultTrueFlow: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
 
 /** [UiSettings.keybinds] where a host keeps none: the defaults alone. */
 private val NoKeybinds: StateFlow<Map<String, KeyCombo?>> = MutableStateFlow<Map<String, KeyCombo?>>(emptyMap()).asStateFlow()
