@@ -55,6 +55,28 @@ class AnimatedGifTest {
         assertNull(decoded("still.png"), "not a GIF: Coil's own decoder takes it")
     }
 
+    @Test
+    fun `animations exceeding the frame budget scale down instead of freezing on frame zero`() {
+        // 512x512 @ 180 frames (3s 60fps Telegram sticker) = 180 MB > 64 MB budget.
+        val (w, h) = fitAnimatedDimensions(512, 512, 180, FRAME_BUDGET_BYTES)
+        kotlin.test.assertTrue(w in 1 until 512 && h in 1 until 512, "expected scaled dims, got ${w}x$h")
+        kotlin.test.assertTrue(180L * w * h * 4L <= FRAME_BUDGET_BYTES)
+
+        // End-to-end SkiaGifDecoder decode under a tight budget (2 KB vs 9.6 KB native)
+        // still produces an AnimatedSkiaImage instead of collapsing to BitmapImage.
+        val tinyBudget = 2_000L
+        val r = fetched("two-frames.gif")
+        val result = runBlocking {
+            SkiaGifDecoder.Factory(budgetBytes = tinyBudget)
+                .create(r, Options(PlatformContext.INSTANCE), loader)!!
+                .decode()!!
+        }
+        val image = assertIs<AnimatedSkiaImage>(result.image)
+        kotlin.test.assertTrue(result.isSampled)
+        kotlin.test.assertTrue(image.width < 40 && image.height < 30, "expected downsampled dims, got ${image.width}x${image.height}")
+        kotlin.test.assertTrue(image.size <= tinyBudget, "decoded size ${image.size} exceeded $tinyBudget")
+    }
+
     // The whole way: Coil fetches the GIF over HTTP and the viewer shows it
     // moving, red, then blue, then red again, as the frames come round.
     @Test

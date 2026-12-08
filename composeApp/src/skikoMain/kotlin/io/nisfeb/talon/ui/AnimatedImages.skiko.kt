@@ -21,43 +21,129 @@ import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
+import kotlin.math.sqrt
 
 actual fun animatedImageDecoder(): Decoder.Factory? = SkiaGifDecoder.Factory()
 
 /**
- * A GIF or animated WebP through Skia's codec, every frame decoded once.
- * One frame, or more frames than [FRAME_BUDGET_BYTES] holds, is a still
- * of the first. Composites delta/blended frames against [requiredFrame]
- * so transparent animated WebP stickers draw without flicker.
- * ponytail: all frames held decoded; decode each as it is due if large GIFs matter.
+ * Compute output frame dimensions that keep all [frameCount] decoded RGBA
+ * frames within [budgetBytes] instead of collapsing long/large animations
+ * (e.g. 512×512 Telegram stickers at 30–60 fps) to a static frame 0.
  */
-class SkiaGifDecoder(private val source: ImageSource) : Decoder {
+internal fun fitAnimatedDimensions(
+    width: Int,
+    height: Int,
+    frameCount: Int,
+    budgetBytes: Long = FRAME_BUDGET_BYTES,
+): Pair<Int, Int> {
+    if (width <= 0 || height <= 0 || frameCount <= 1) return width to height
+    val total = frameCount.toLong() * width * height * 4L
+    if (total <= budgetBytes) return width to height
+    val scale = sqrt(budgetBytes.toDouble() / total.toDouble())
+    val outW = (width * scale).toInt().coerceIn(1, width)
+    val outH = (height * scale).toInt().coerceIn(1, height)
+    return outW to outH
+}
+
+/**
+ * A GIF or animated WebP through Skia's codec, every frame decoded once.
+ * One frame is a still; animations whose full-resolution frames exceed
+ * [budgetBytes] are scaled down proportionally so they still animate smoothly
+ * within memory bounds. Composites delta/blended frames against [requiredFrame]
+ * at native resolution before scaling so transparent animated WebP stickers
+ * draw without flicker.
+ */
+class SkiaGifDecoder(
+    private val source: ImageSource,
+    private val budgetBytes: Long = FRAME_BUDGET_BYTES,
+) : Decoder {
     override suspend fun decode(): DecodeResult {
         val bytes = source.source().use { it.readByteArray() }
         val codec = Codec.makeFromData(Data.makeFromBytes(bytes))
         val info = codec.imageInfo
-        val frameBytes = info.width.toLong() * info.height * 4
-        val count = if (codec.frameCount * frameBytes > FRAME_BUDGET_BYTES) 1 else codec.frameCount.coerceAtLeast(1)
+        val count = codec.frameCount.coerceAtLeast(1)
+        val (outW, outH) = fitAnimatedDimensions(info.width, info.height, count, budgetBytes)
+        val scaled = outW != info.width || outH != info.height
+        val outInfo = if (scaled) info.withWidthHeight(outW, outH) else info
         val framesInfo = codec.framesInfo
-        val bitmaps = ArrayList<Bitmap>(count)
+        val lastNeededBy = IntArray(count) { -1 }
         for (i in 0 until count) {
-            val b = Bitmap().also { it.allocPixels(info) }
             val req = framesInfo.getOrNull(i)?.requiredFrame ?: -1
-            if (req in 0 until i) {
-                Canvas(b).drawImage(Image.makeFromBitmap(bitmaps[req]), 0f, 0f)
-                codec.readPixels(b, i, req)
-            } else {
-                codec.readPixels(b, i)
-            }
-            bitmaps += b
+            if (req in 0 until i && i > lastNeededBy[req]) lastNeededBy[req] = i
         }
-        if (count == 1) return DecodeResult(bitmaps.single().asImage(), isSampled = false)
+
+        val fullCache = HashMap<Int, Bitmap>()
+        val frames = ArrayList<Image>(count)
+        var singleBitmap: Bitmap? = null
+        try {
+            for (i in 0 until count) {
+                val full = Bitmap().also { it.allocPixels(info) }
+                val req = framesInfo.getOrNull(i)?.requiredFrame ?: -1
+                if (req in 0 until i) {
+                    val prev = fullCache[req]
+                    if (prev != null) {
+                        Image.makeFromBitmap(prev).use { prevImg ->
+                            Canvas(full).use { it.drawImage(prevImg, 0f, 0f) }
+                        }
+                    }
+                    codec.readPixels(full, i, req)
+                } else {
+                    codec.readPixels(full, i)
+                }
+
+                if (count == 1) {
+                    singleBitmap = full
+                } else {
+                    val frameImg = if (scaled) {
+                        val small = Bitmap().also { it.allocPixels(outInfo) }
+                        Image.makeFromBitmap(full).use { fullImg ->
+                            Canvas(small).use {
+                                it.drawImageRect(
+                                    image = fullImg,
+                                    src = Rect.makeWH(info.width.toFloat(), info.height.toFloat()),
+                                    dst = Rect.makeWH(outW.toFloat(), outH.toFloat()),
+                                    samplingMode = SamplingMode.LINEAR,
+                                    paint = null,
+                                    strict = true,
+                                )
+                            }
+                        }
+                        Image.makeFromBitmap(small).also { small.close() }
+                    } else {
+                        Image.makeFromBitmap(full)
+                    }
+                    frames += frameImg
+                    if (lastNeededBy[i] > i) {
+                        fullCache[i] = full
+                    } else {
+                        full.close()
+                    }
+                    val iter = fullCache.entries.iterator()
+                    while (iter.hasNext()) {
+                        val entry = iter.next()
+                        if (lastNeededBy[entry.key] <= i) {
+                            entry.value.close()
+                            iter.remove()
+                        }
+                    }
+                }
+            }
+        } finally {
+            fullCache.values.forEach { it.close() }
+            fullCache.clear()
+            codec.close()
+        }
+
+        if (count == 1) return DecodeResult(singleBitmap!!.asImage(), isSampled = false)
+        val outFrameBytes = outW.toLong() * outH * 4L
         val delays = IntArray(count) { i -> framesInfo[i].duration.let { if (it <= 10) 100 else it } }
-        return DecodeResult(AnimatedSkiaImage(bitmaps.map { Image.makeFromBitmap(it) }, delays, frameBytes * count), isSampled = false)
+        return DecodeResult(AnimatedSkiaImage(frames, delays, outFrameBytes * count), isSampled = scaled)
     }
 
     /** GIFs and animated WebPs, by header; every other picture goes to Coil's own decoder. */
-    class Factory : Decoder.Factory {
+    class Factory(private val budgetBytes: Long = FRAME_BUDGET_BYTES) : Decoder.Factory {
         override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
             if (options.extras[ANIMATE_IMAGE_EXTRA] == false) return null
             val head = result.source.source().peek()
@@ -65,7 +151,7 @@ class SkiaGifDecoder(private val source: ImageSource) : Decoder {
             val isAnimWebp = head.rangeEquals(0, RIFF) && head.rangeEquals(8, WEBP) &&
                 head.rangeEquals(12, VP8X) && head.request(21) &&
                 (head.buffer[20].toInt() and 0x02) != 0
-            return if (isGif || isAnimWebp) SkiaGifDecoder(result.source) else null
+            return if (isGif || isAnimWebp) SkiaGifDecoder(result.source, budgetBytes) else null
         }
     }
 }

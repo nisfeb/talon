@@ -220,4 +220,20 @@ class TelegramStickerProxyTest {
         clock.addAndGet(2_000L)
         assertIs<ProxyResult.Ok<*>>(proxy.getStickerSet("PackB", "2.2.2.2"))
     }
+
+    @Test
+    fun `transcode command targets 256px 20fps animated webp for both video and lottie`() {
+        val videoCmd = stickerTranscodeCommand("video", "/tmp/in.webm", "/tmp/out.webp")!!
+        assertEquals("ffmpeg", videoCmd.first())
+        assertTrue("libvpx-vp9" in videoCmd)
+        assertTrue("libwebp_anim" in videoCmd)
+        assertTrue(videoCmd.any { "fps=20" in it && "scale=256:256" in it })
+
+        val animCmd = stickerTranscodeCommand("animated", "/tmp/in.tgs", "/tmp/out.webp")!!
+        assertEquals("lottie_convert.py", animCmd.first())
+        assertTrue("--width" in animCmd && "256" in animCmd)
+        assertTrue("--fps" in animCmd && "20" in animCmd)
+
+        assertEquals(null, stickerTranscodeCommand("static", "/tmp/in.webp", "/tmp/out.webp"))
+    }
 }
