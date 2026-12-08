@@ -258,4 +258,91 @@ class StickersUiTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `StickerPickerPanel lets the user delete the selected pack with confirmation`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-sticker-del-picker-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(samplePack, sampleStickers)
+        }
+        try {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    StickerPickerPanel(
+                        stickerRepo = repo,
+                        onSendSticker = { _, _ -> },
+                        onClose = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodes(androidx.compose.ui.test.hasContentDescription("Delete pack")).fetchSemanticsNodes().isNotEmpty()
+            }
+            // Cancel preserves the pack.
+            onNodeWithContentDescription("Delete pack").performClick()
+            onNodeWithText("Delete \"Cool Cats\"?").assertExists()
+            onNodeWithText("Cancel").performClick()
+            assertEquals(1, kotlinx.coroutines.runBlocking { db.stickers().allPacks().size })
+
+            // Confirm uninstalls the pack and returns to the empty state.
+            onNodeWithContentDescription("Delete pack").performClick()
+            onNodeWithText("Delete").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodes(androidx.compose.ui.test.hasText("No sticker packs yet")).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(0, kotlinx.coroutines.runBlocking { db.stickers().allPacks().size })
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `StickerPackCreatorDialog in edit mode offers Delete pack with confirmation`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-sticker-del-edit-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(samplePack, sampleStickers)
+        }
+        try {
+            var dismissed = false
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    StickerPackCreatorDialog(
+                        editPackId = samplePack.packId,
+                        stickerRepo = repo,
+                        onDismiss = { dismissed = true },
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodes(androidx.compose.ui.test.hasText("Delete pack")).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Delete pack").performClick()
+            onNodeWithText("Delete \"Cool Cats\"?").assertExists()
+            onNodeWithText("Delete").performClick()
+            waitUntil(timeoutMillis = 5_000) { dismissed }
+            waitUntil(timeoutMillis = 5_000) {
+                kotlinx.coroutines.runBlocking { db.stickers().allPacks().isEmpty() }
+            }
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
 }

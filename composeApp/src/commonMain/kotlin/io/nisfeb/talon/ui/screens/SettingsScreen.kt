@@ -2820,6 +2820,21 @@ private fun StickersSection(uiSettings: UiSettings) {
     val packs = if (stickerRepo != null) {
         stickerRepo.packs.collectAsState(initial = emptyList()).value
     } else emptyList()
+    val stickersByPack = if (stickerRepo != null) {
+        stickerRepo.stickersByPack.collectAsState(initial = emptyMap()).value
+    } else emptyMap()
+    var pendingDeletePack by remember { mutableStateOf<io.nisfeb.talon.data.StickerPackEntity?>(null) }
+
+    pendingDeletePack?.let { pack ->
+        io.nisfeb.talon.ui.ConfirmDeleteStickerPackDialog(
+            packTitle = pack.title,
+            onConfirm = {
+                pendingDeletePack = null
+                stickerRepo?.launchUninstallPack(pack.packId)
+            },
+            onDismiss = { pendingDeletePack = null },
+        )
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -2850,6 +2865,45 @@ private fun StickersSection(uiSettings: UiSettings) {
                 }
                 OutlinedButton(onClick = { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.Creator()) }) {
                     Text("Create pack")
+                }
+            }
+            if (packs.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    packs.forEach { pack ->
+                        val count = stickersByPack[pack.packId]?.size ?: 0
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.FromManifestUrl(pack.manifestUrl)) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            coil3.compose.AsyncImage(
+                                model = pack.coverUrl,
+                                contentDescription = pack.title,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    pack.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "$count sticker${if (count == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { pendingDeletePack = pack }) {
+                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
                 }
             }
         }
