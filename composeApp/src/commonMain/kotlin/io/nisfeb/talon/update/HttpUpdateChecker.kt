@@ -31,12 +31,27 @@ class HttpUpdateChecker(
     private val lastCheckedAtMs: () -> Long,
     private val recordCheckedAt: (Long) -> Unit,
     private val minIntervalMs: Long,
+    /**
+     * Optional cache of the last fetched manifest JSON so a cold restart
+     * within [minIntervalMs] still surfaces a known update without
+     * hitting the network again. Defaults to no cache.
+     */
+    private val readCachedManifest: () -> String? = { null },
+    private val writeCachedManifest: (String) -> Unit = {},
 ) : UpdateChecker {
 
-    override suspend fun check(): UpdateManifest? = withContext(ioDispatcher) {
+    override suspend fun check(): UpdateManifest? = fetch(ignoreThrottle = false)
+
+    override suspend fun checkNow(): UpdateManifest? = fetch(ignoreThrottle = true)
+
+    private suspend fun fetch(ignoreThrottle: Boolean): UpdateManifest? = withContext(ioDispatcher) {
         val nowMs = now()
-        val last = lastCheckedAtMs()
-        if (nowMs - last < minIntervalMs) return@withContext null
+        if (!ignoreThrottle) {
+            val last = lastCheckedAtMs()
+            if (nowMs - last < minIntervalMs) {
+                return@withContext readCachedManifest()?.let(UpdateManifest::parse)
+            }
+        }
         runCatching {
             val resp = http.get(url) {
                 header("User-Agent", "Talon-UpdateChecker")
@@ -46,6 +61,7 @@ class HttpUpdateChecker(
             val body = resp.bodyAsText()
             val m = UpdateManifest.parse(body) ?: return@runCatching null
             recordCheckedAt(nowMs)
+            writeCachedManifest(body)
             m
         }.onFailure {
             // Don't swallow cancellation — let the parent scope's

@@ -7,6 +7,9 @@ package io.nisfeb.talon.update
  */
 interface UpdateChecker {
     suspend fun check(): UpdateManifest?
+
+    /** Check immediately, bypassing any rate-limit throttle (manual "Check for updates"). */
+    suspend fun checkNow(): UpdateManifest? = check()
 }
 
 /**
@@ -44,4 +47,17 @@ sealed interface UpdateStatus {
     data class Downloading(val manifest: UpdateManifest, val progress: Int) : UpdateStatus
     data class Ready(val manifest: UpdateManifest, val apkPath: String, val hint: String) : UpdateStatus
     data class Failed(val manifest: UpdateManifest?, val message: String) : UpdateStatus
+}
+
+/**
+ * Feedback for an explicit user-triggered "Check for updates" in
+ * Settings → About. Separate from [UpdateStatus] so checking does not
+ * disturb an ongoing download or already-ready installer.
+ */
+sealed interface UpdateCheckResult {
+    data object Idle : UpdateCheckResult
+    data object Checking : UpdateCheckResult
+    data class Available(val manifest: UpdateManifest) : UpdateCheckResult
+    data object UpToDate : UpdateCheckResult
+    data object Failed : UpdateCheckResult
 }

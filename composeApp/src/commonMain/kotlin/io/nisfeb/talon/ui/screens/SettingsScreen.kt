@@ -95,6 +95,8 @@ fun SettingsScreen(
     armillary: io.nisfeb.talon.armillary.ArmillaryRepo? = null,
     /** The ship's Auspex mail, which About's Report a bug sends through; null where no ship is known. */
     mailRepo: io.nisfeb.talon.mail.MailRepo? = null,
+    /** Process-wide update state so About can check for updates and install even after the banner was dismissed. */
+    updateState: io.nisfeb.talon.update.UpdateState? = null,
     /** Whether the user is logged into 2+ ships. Drives the
      *  accent-color section's auto-default — multi-ship users land
      *  with the toggle on so they don't lose the per-ship pip / send
@@ -1038,7 +1040,7 @@ fun SettingsScreen(
             if (safeTab == SettingsTab.About) {
             // First section of its tab: no leading divider.
             Spacer(Modifier.height(8.dp))
-            AboutSection(callController, mailRepo)
+            AboutSection(callController, mailRepo, updateState)
             }
             }
         }
@@ -1064,6 +1066,7 @@ fun SettingsScreen(
 private fun AboutSection(
     callController: io.nisfeb.talon.call.CallController? = null,
     mailRepo: io.nisfeb.talon.mail.MailRepo? = null,
+    updateState: io.nisfeb.talon.update.UpdateState? = null,
 ) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Text(
@@ -1117,6 +1120,64 @@ private fun AboutSection(
     }
 
     Spacer(Modifier.height(8.dp))
+    if (updateState != null) {
+        val updateStatus by updateState.status.collectAsState()
+        val latestManifest by updateState.latestManifest.collectAsState()
+        val checkResult by updateState.checkResult.collectAsState()
+        val effectiveStatus = when {
+            updateStatus !is io.nisfeb.talon.update.UpdateStatus.Idle -> updateStatus
+            latestManifest != null -> io.nisfeb.talon.update.UpdateStatus.Available(latestManifest!!)
+            else -> io.nisfeb.talon.update.UpdateStatus.Idle
+        }
+        if (effectiveStatus !is io.nisfeb.talon.update.UpdateStatus.Idle) {
+            io.nisfeb.talon.ui.UpdateBanner(
+                status = effectiveStatus,
+                onTap = {
+                    when (effectiveStatus) {
+                        is io.nisfeb.talon.update.UpdateStatus.Available ->
+                            updateState.startDownload(effectiveStatus.manifest)
+                        is io.nisfeb.talon.update.UpdateStatus.Ready ->
+                            updateState.launchInstaller(effectiveStatus.apkPath)
+                        is io.nisfeb.talon.update.UpdateStatus.Failed -> {
+                            val m = effectiveStatus.manifest ?: return@UpdateBanner
+                            updateState.startDownload(m)
+                        }
+                        else -> Unit
+                    }
+                },
+                onDismiss = {},
+                dismissible = false,
+                horizontalPadding = 0.dp,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+        if (updateState.canCheck &&
+            effectiveStatus !is io.nisfeb.talon.update.UpdateStatus.Downloading &&
+            effectiveStatus !is io.nisfeb.talon.update.UpdateStatus.Ready
+        ) {
+            val checking = checkResult is io.nisfeb.talon.update.UpdateCheckResult.Checking
+            OutlinedButton(
+                onClick = { updateState.checkNow() },
+                enabled = !checking,
+            ) {
+                Text(if (checking) "Checking for updates…" else "Check for updates")
+            }
+            val note = when (checkResult) {
+                is io.nisfeb.talon.update.UpdateCheckResult.UpToDate ->
+                    "You're on the latest version."
+                is io.nisfeb.talon.update.UpdateCheckResult.Failed ->
+                    "Couldn't check for updates — try again."
+                else -> null
+            }
+            if (note != null) {
+                Text(
+                    note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
     OutlinedButton(
         onClick = {
             clipboard.setText(

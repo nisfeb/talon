@@ -2591,6 +2591,7 @@ fun TalonApp(
                     orrery = orreryRepo,
                     armillary = armillaryRepo,
                     mailRepo = mailRepo,
+                    updateState = app.updateState,
                     // None were passed, so Android could pin nobody.
                     homePinCandidates = remember(homeStatuses, homeLayout, contactMap) {
                         io.nisfeb.talon.ui.screens.homePinCandidates(

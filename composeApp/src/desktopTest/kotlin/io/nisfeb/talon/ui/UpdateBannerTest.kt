@@ -76,4 +76,22 @@ class UpdateBannerTest {
     fun `with nothing to say there is no banner`() = banner(UpdateStatus.Idle) {
         assertTrue(!shows("Groundwire") && !shows("Click"))
     }
+
+    @Test
+    fun `a non-dismissible banner hides the close button`() = runComposeUiTest {
+        setContent {
+            TalonTheme(darkTheme = false) {
+                UpdateBanner(
+                    UpdateStatus.Available(manifest),
+                    onTap = { did += "tap" },
+                    onDismiss = { did += "dismiss" },
+                    dismissible = false,
+                )
+            }
+        }
+        assertTrue(shows("Groundwire 1.9.0 available"))
+        assertTrue(onAllNodesWithContentDescription("Dismiss").fetchSemanticsNodes().isEmpty())
+        onNodeWithText("Groundwire 1.9.0 available").performClick()
+        assertEquals(listOf("tap"), did.toList())
+    }
 }
