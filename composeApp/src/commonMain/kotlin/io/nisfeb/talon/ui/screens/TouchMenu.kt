@@ -90,7 +90,9 @@ internal fun group(label: String, items: List<MenuAct>): List<TouchEntry> =
  */
 internal fun suggestedReactions(used: List<String>, count: Int): List<String> {
     val seen = mutableSetOf<String>()
-    return (used + ReactionPalette.picker.map { it.first }).filter { seen.add(ReactionPalette.normalize(it)) }.take(count)
+    return (used.filterNot { io.nisfeb.talon.urbit.isStickerReaction(it) } + ReactionPalette.picker.map { it.first })
+        .filter { seen.add(ReactionPalette.normalize(it)) }
+        .take(count)
 }
 
 @Composable

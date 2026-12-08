@@ -2204,6 +2204,8 @@ internal fun ReactionChip(
         MaterialTheme.colorScheme.primaryContainer
     else
         MaterialTheme.colorScheme.surfaceVariant
+    val sticker = remember(emoji) { io.nisfeb.talon.urbit.decodeStickerReaction(emoji) }
+    val guarded = io.nisfeb.talon.ui.LocalGuardedContent.current
     // Names on hover where there is a pointer; a phone keeps the long press.
     io.nisfeb.talon.ui.HoverTip(reactors) { Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -2214,13 +2216,40 @@ internal fun ReactionChip(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(
+                horizontal = if (sticker != null) 8.dp else 10.dp,
+                vertical = if (sticker != null) 3.dp else 4.dp,
+            ),
     ) {
-        Text(
-            ReactionPalette.display(emoji),
-            fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        if (sticker != null && !guarded) {
+            val uiSettings = io.nisfeb.talon.ui.LocalUiSettings.current
+            val animateStickers = if (uiSettings != null) {
+                uiSettings.animateStickers.collectAsState().value
+            } else true
+            val platformContext = coil3.compose.LocalPlatformContext.current
+            val model = remember(sticker.src, animateStickers, platformContext) {
+                if (animateStickers) sticker.src
+                else coil3.request.ImageRequest.Builder(platformContext)
+                    .data(sticker.src)
+                    .memoryCacheKey("${sticker.src}#static")
+                    .apply { extras[io.nisfeb.talon.ui.ANIMATE_IMAGE_EXTRA] = false }
+                    .build()
+            }
+            coil3.compose.AsyncImage(
+                model = model,
+                contentDescription = io.nisfeb.talon.urbit.stickerPlainText(sticker.emoji),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                error = androidx.compose.ui.graphics.vector.rememberVectorPainter(io.nisfeb.talon.ui.icons.TalonIcons.BrokenImage),
+                modifier = Modifier.size(24.dp),
+            )
+        } else {
+            Text(
+                sticker?.emoji ?: ReactionPalette.display(emoji),
+                fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         if (count > 1) {
             Text(
                 " $count",

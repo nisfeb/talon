@@ -678,4 +678,46 @@ class StickerRepoAndDedupTest {
         assertEquals("Own Pack Moved", db.stickers().getPack(own.packId)?.title)
         scope.cancel()
     }
+
+    @Test
+    fun `reacting with a sticker sends exact Option B cord, persists unstripped in Room, and skips emoji usage`() = runBlocking {
+        val ship = FakeShip("~zod")
+        val events = ship.channel.events().launchIn(this)
+        try {
+            val db = newDb()
+            val repo = TlonChatRepo(db).also {
+                repos += it
+                it.attachForTest(ship.channel, "~zod", http = ship.http, base = "https://my.ship")
+            }
+            val cord = encodeStickerReaction(
+                emoji = "🔥",
+                src = "https://cdn.example.com/s1.webp",
+                packRef = "https://cdn.example.com/pack.json",
+                packTitle = "Fire Pack",
+                stickerId = "s1",
+            )
+            repo.react("~bus", "~zod/170.141.184.507.798.784.072.828.803.249.555.025.920", cord)
+
+            // Wire poke carries the exact Option B cord verbatim.
+            val poke = ship.pokes.first { it.app == "chat" }
+            val sentReact = poke.json.jsonObject["diff"]!!.jsonObject["delta"]!!.jsonObject["add-react"]!!
+                .jsonObject["react"]!!.jsonPrimitive.content
+            assertEquals(cord, sentReact)
+
+            // Local Room reaction preserves the full Option B cord (not stripped of VS chars).
+            val stored = db.reactions().get("~bus", "~zod/170141184507798784072828803249555025920", "~zod")
+            assertNotNull(stored)
+            assertEquals(cord, stored.emoji)
+            assertNotNull(decodeStickerReaction(stored.emoji))
+
+            // Sticker reactions must NOT pollute the emoji quick-bar usage table.
+            assertTrue(io.nisfeb.talon.ui.screens.suggestedReactions(listOf(cord), 6).none(::isStickerReaction))
+
+            // Unreacting removes it cleanly.
+            repo.unreact("~bus", "~zod/170.141.184.507.798.784.072.828.803.249.555.025.920")
+            assertEquals(null, db.reactions().get("~bus", "~zod/170141184507798784072828803249555025920", "~zod"))
+        } finally {
+            events.cancel()
+        }
+    }
 }

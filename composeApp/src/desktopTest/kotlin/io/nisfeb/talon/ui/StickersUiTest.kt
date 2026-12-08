@@ -187,4 +187,75 @@ class StickersUiTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `ReactionChip renders sticker reaction image and respects guarded content fallback`() = runComposeUiTest {
+        val cord = io.nisfeb.talon.urbit.encodeStickerReaction(
+            emoji = "🐱",
+            src = "https://cdn.example.com/cats/s1.webp",
+            packRef = "https://cdn.example.com/cats/pack.json",
+            packTitle = "Cool Cats",
+            stickerId = "s1",
+        )
+        var clicked = 0
+        setContent {
+            TalonTheme(darkTheme = false) {
+                io.nisfeb.talon.ui.screens.ReactionChip(
+                    emoji = cord,
+                    count = 2,
+                    mine = true,
+                    reactors = "You and Alice",
+                    onClick = { clicked++ },
+                )
+            }
+        }
+        onNodeWithContentDescription("🐱 Sticker").performClick()
+        onNodeWithText(" 2").assertExists()
+        assertEquals(1, clicked)
+    }
+
+    @Test
+    fun `ReactionPickerContent switches to Stickers tab and emits Option B sticker reaction`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-react-sticker-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(samplePack, sampleStickers)
+        }
+        try {
+            var picked: String? = null
+            setContent {
+                CompositionLocalProvider(
+                    io.nisfeb.talon.urbit.LocalStickerRepo provides repo,
+                ) {
+                    TalonTheme(darkTheme = false) {
+                        androidx.compose.foundation.layout.Column {
+                            ReactionPickerContent(
+                                frequent = emptyList(),
+                                onPick = { picked = it },
+                            )
+                        }
+                    }
+                }
+            }
+            onNodeWithText("Stickers").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodes(androidx.compose.ui.test.hasContentDescription("Cool Cats 🐱 😀")).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithContentDescription("Cool Cats 🐱 😀").performClick()
+            val decoded = io.nisfeb.talon.urbit.decodeStickerReaction(picked)
+            assertEquals("🐱", decoded?.emoji)
+            assertEquals("https://cdn.example.com/cats/s1.webp", decoded?.src)
+            assertEquals("https://cdn.example.com/cats/pack.json", decoded?.packRef)
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
 }

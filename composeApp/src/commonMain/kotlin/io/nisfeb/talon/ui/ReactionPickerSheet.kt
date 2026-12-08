@@ -1,7 +1,9 @@
 package io.nisfeb.talon.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -14,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -73,6 +76,7 @@ private fun frequentEntries(frequent: List<String>): List<EmojiCatalog.Entry> {
     val seen = mutableSetOf<String>()
     val out = mutableListOf<EmojiCatalog.Entry>()
     for (code in frequent) {
+        if (io.nisfeb.talon.urbit.isStickerReaction(code)) continue
         if (seen.add(ReactionPalette.normalize(code))) {
             out.add(EmojiCatalog.Entry(code, ReactionPalette.display(code), emptyList()))
         }
@@ -100,7 +104,51 @@ fun ReactionPickerContent(
     frequent: List<String>,
     onPick: (String) -> Unit,
 ) {
-        var query by remember { mutableStateOf("") }
+    val stickerRepo = io.nisfeb.talon.urbit.LocalStickerRepo.current
+    var showStickers by remember { mutableStateOf(false) }
+
+    if (stickerRepo != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = !showStickers,
+                onClick = { showStickers = false },
+                label = { Text("Emoji") },
+            )
+            FilterChip(
+                selected = showStickers,
+                onClick = { showStickers = true },
+                label = { Text("Stickers") },
+            )
+        }
+    }
+
+    if (showStickers && stickerRepo != null) {
+        StickerPickerPanel(
+            stickerRepo = stickerRepo,
+            onSendSticker = { pack, sticker ->
+                stickerRepo.launchAction { stickerRepo.recordStickerSent(pack.packId, sticker.stickerId) }
+                onPick(
+                    io.nisfeb.talon.urbit.encodeStickerReaction(
+                        emoji = sticker.emojis,
+                        src = sticker.hostedUrl,
+                        packRef = pack.manifestUrl,
+                        packTitle = pack.title,
+                        stickerId = sticker.stickerId,
+                    ),
+                )
+            },
+            onClose = { showStickers = false },
+            showCloseButton = false,
+            embedded = true,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
+        return
+    }
+
+    var query by remember { mutableStateOf("") }
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },

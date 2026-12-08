@@ -257,3 +257,138 @@ data class StickerPackManifest(
         }
     }
 }
+
+// ───────── Sticker Reactions (Option B: Fallback Emoji + Invisible VS Payload) ─────────
+
+/**
+ * Decoded sticker reaction carried inside a standard Urbit `%channels` / `%chat`
+ * `react` cord.
+ *
+ * Wire shape: `<fallbackEmoji><VS-encoded magic [0xF1, 0x53] + UTF-8 payload>`
+ * where each byte is encoded as two Unicode Variation Selectors (`U+FE00`..`U+FE0F`).
+ *
+ * Why this encoding:
+ * - Tlon web/mobile's `getNativeEmoji()` strips `U+FE00..U+FE0F`, rejects `:` and
+ *   strings longer than 4 codepoints, and returns the original string when valid.
+ * - Putting `0xF1` first ensures the very first selector after `<fallbackEmoji>` is
+ *   `U+FE0F` (color emoji presentation), so Tlon renders the fallback emoji cleanly
+ *   and Tlon users clicking the chip `+1` the exact same sticker reaction cord!
+ * - Talon decodes the payload and renders the sticker image chip + "View pack".
+ */
+data class StickerReaction(
+    val emoji: String,
+    /** Validated public `https://` image URL for the sticker. */
+    val src: String,
+    /** Validated public `https://` `pack.json` URL, or null if absent/untrusted. */
+    val packRef: String?,
+    val packTitle: String,
+    val stickerId: String,
+)
+
+private const val VS_BASE = 0xFE00
+private const val VS_END = 0xFE0F
+private const val STICKER_REACT_MAGIC_0 = 0xF1
+private const val STICKER_REACT_MAGIC_1 = 0x53 // 'S'
+private const val MAX_STICKER_REACTION_PAYLOAD_BYTES = 1024
+private val ASCII_SHORTCODE_RE = Regex("""^[A-Za-z0-9_+-]+$""")
+
+private fun unicodeCodePointCount(s: String): Int {
+    var count = 0
+    var i = 0
+    while (i < s.length) {
+        val c = s[i]
+        i += if (c.isHighSurrogate() && i + 1 < s.length && s[i + 1].isLowSurrogate()) 2 else 1
+        count++
+    }
+    return count
+}
+
+/** Pick a Tlon-compatible fallback emoji (`<= 4` codepoints, no `:`, non-ASCII). */
+internal fun sanitizeReactionFallbackEmoji(raw: String?): String {
+    val first = raw.orEmpty().trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        .filterNot { it.code in VS_BASE..VS_END }
+    if (first.isEmpty()) return "✨"
+    if (':' in first || ASCII_SHORTCODE_RE.matches(first)) return "✨"
+    if (unicodeCodePointCount(first) > 4) return "✨"
+    return first
+}
+
+/** Encode a sticker as a Tlon-compatible reaction cord (Option B). */
+fun encodeStickerReaction(
+    emoji: String?,
+    src: String,
+    packRef: String,
+    packTitle: String,
+    stickerId: String,
+): String {
+    val fallback = sanitizeReactionFallbackEmoji(emoji)
+    val payload = "${escTag(src)}|${escTag(packRef)}|${escTag(packTitle.take(32))}|${escTag(stickerId.take(64))}"
+    val bytes = payload.encodeToByteArray()
+    require(bytes.size <= MAX_STICKER_REACTION_PAYLOAD_BYTES) {
+        "Sticker reaction metadata is too long."
+    }
+    val sb = StringBuilder(fallback.length + (bytes.size + 2) * 2)
+    sb.append(fallback)
+    fun appendByte(b: Int) {
+        sb.append((VS_BASE + ((b ushr 4) and 0x0F)).toChar())
+        sb.append((VS_BASE + (b and 0x0F)).toChar())
+    }
+    appendByte(STICKER_REACT_MAGIC_0)
+    appendByte(STICKER_REACT_MAGIC_1)
+    for (b in bytes) appendByte(b.toInt() and 0xFF)
+    return sb.toString()
+}
+
+/** True when [raw] carries a valid Option B sticker reaction payload. */
+fun isStickerReaction(raw: String?): Boolean = decodeStickerReaction(raw) != null
+
+/** Decode an Option B sticker reaction cord, or return null for ordinary emoji reactions. */
+fun decodeStickerReaction(raw: String?): StickerReaction? {
+    if (raw.isNullOrEmpty() || raw.length < 6) return null
+    val vsStart = raw.indexOfFirst { it.code in VS_BASE..VS_END }
+    if (vsStart <= 0) return null
+    val vsLen = raw.length - vsStart
+    if (vsLen < 6 || vsLen % 2 != 0) return null
+    val byteCount = vsLen / 2
+    if (byteCount - 2 > MAX_STICKER_REACTION_PAYLOAD_BYTES) return null
+
+    // Fast magic check before allocating the payload byte array.
+    fun nibble(idx: Int): Int {
+        val code = raw[idx].code
+        return if (code in VS_BASE..VS_END) code - VS_BASE else -1
+    }
+    val m0h = nibble(vsStart)
+    val m0l = nibble(vsStart + 1)
+    val m1h = nibble(vsStart + 2)
+    val m1l = nibble(vsStart + 3)
+    if (m0h < 0 || m0l < 0 || m1h < 0 || m1l < 0) return null
+    if (((m0h shl 4) or m0l) != STICKER_REACT_MAGIC_0) return null
+    if (((m1h shl 4) or m1l) != STICKER_REACT_MAGIC_1) return null
+
+    val out = ByteArray(byteCount - 2)
+    var p = vsStart + 4
+    for (i in out.indices) {
+        val hi = nibble(p++)
+        val lo = nibble(p++)
+        if (hi < 0 || lo < 0) return null
+        out[i] = ((hi shl 4) or lo).toByte()
+    }
+    val payload = runCatching { out.decodeToString() }.getOrNull() ?: return null
+    val parts = payload.split('|')
+    if (parts.size != 4) return null
+    val src = unescTag(parts[0]).trim()
+    if (!isSafeRemoteHttpsUrl(src)) return null
+    val packRef = unescTag(parts[1]).trim().takeIf(::isSafeRemoteHttpsUrl)
+    val packTitle = unescTag(parts[2]).trim()
+    val stickerId = unescTag(parts[3]).trim()
+    if (stickerId.isEmpty()) return null
+    val fallback = raw.substring(0, vsStart).trim().ifEmpty { "✨" }
+    return StickerReaction(
+        emoji = fallback,
+        src = src,
+        packRef = packRef,
+        packTitle = packTitle,
+        stickerId = stickerId,
+    )
+}
+
