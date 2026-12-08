@@ -193,6 +193,30 @@ interface StickerDao {
     }
 
     @androidx.room.Transaction
+    suspend fun hydratePackIfUnchanged(
+        packId: String,
+        expectedManifestUrl: String,
+        title: String,
+        version: Int,
+        coverUrl: String?,
+        rows: List<StickerEntity>,
+    ): Boolean {
+        val latest = getPack(packId) ?: return false
+        if (latest.manifestUrl != expectedManifestUrl) return false
+        upsertPack(
+            latest.copy(
+                title = title,
+                version = maxOf(latest.version, version),
+                coverUrl = coverUrl ?: latest.coverUrl,
+                hydratedManifestUrl = expectedManifestUrl,
+            ),
+        )
+        deleteStickersForPack(packId)
+        upsertStickers(rows)
+        return true
+    }
+
+    @androidx.room.Transaction
     suspend fun deletePackCascade(packId: String) {
         deleteStickersForPack(packId)
         deleteUsageForPack(packId)

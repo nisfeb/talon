@@ -621,30 +621,61 @@ class StickerRepoAndDedupTest {
     }
 
     @Test
-    fun `installFromManifest rejects cross-host pack ID spoofing`() = runBlocking {
+    fun `installFromManifest rejects cross-host and cross-author spoofing while allowing own-pack storage host changes`() = runBlocking {
         val db = newDb()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
-        val repo = StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
-
-        val legit = StickerPackManifest(
-            schema = 1,
-            id = "my-pack",
-            version = 1,
-            title = "Legit",
-            author = "~zod",
-            stickers = listOf(StickerManifestItem("s1", "https://good.example.com/s1.webp", 512, 512, "image/webp")),
+        var hostBase = "https://memex.example.com"
+        val repo = StickerRepo(
+            db = db,
+            http = http,
+            upload = { _, _, fileName, prefix, _, _ -> "$hostBase/$prefix/$fileName" },
+            ourPatp = { "~zod" },
+            settingsSync = null,
+            scope = scope,
         )
-        repo.installFromManifest("https://good.example.com/my-pack.json", legit).getOrThrow()
 
-        val spoof = legit.copy(
+        val own = repo.publishCustomPack(
+            title = "Own Pack",
+            items = listOf(CustomStickerDraft("s1", "a.webp", "image/webp", rawBytes = sampleWebp(1))),
+        ).getOrThrow()
+
+        // Cross-host spoof with same pack ID is rejected.
+        val crossHostSpoof = StickerPackManifest(
+            schema = 1,
+            id = own.packId,
             version = 99,
             title = "Hijacked",
+            author = "~zod",
             stickers = listOf(StickerManifestItem("s1", "https://evil.example.com/s1.webp", 512, 512, "image/webp")),
         )
-        val res = repo.installFromManifest("https://evil.example.com/my-pack.json", spoof)
-        assertTrue(res.isFailure, "cross-host pack ID overwrite must be rejected")
-        assertEquals("Legit", db.stickers().getPack("my-pack")?.title)
+        assertTrue(repo.installFromManifest("https://evil.example.com/p.json", crossHostSpoof).isFailure)
+
+        // Same shared-CDN host spoof from a different author is ALSO rejected.
+        val sameHostSpoof = crossHostSpoof.copy(author = "~nec")
+        assertTrue(repo.installFromManifest("https://memex.example.com/nec/p.json", sameHostSpoof).isFailure)
+
+        // Editing own pack after switching storage host (e.g. Memex -> own S3) succeeds!
+        hostBase = "https://own-s3.example.com"
+        val moved = repo.publishCustomPack(
+            title = "Own Pack Moved",
+            items = listOf(CustomStickerDraft("s1", "a.webp", "image/webp", rawBytes = sampleWebp(1))),
+            existingPackId = own.packId,
+        ).getOrThrow()
+        assertEquals(2, moved.version)
+        assertTrue(moved.manifestUrl.startsWith("https://own-s3.example.com/"))
+
+        // hydratePackIfUnchanged skips clobbering if manifestUrl advanced concurrently.
+        val staleApplied = db.stickers().hydratePackIfUnchanged(
+            packId = own.packId,
+            expectedManifestUrl = own.manifestUrl, // stale v1 URL
+            title = "Stale Title",
+            version = 1,
+            coverUrl = null,
+            rows = emptyList(),
+        )
+        assertTrue(!staleApplied)
+        assertEquals("Own Pack Moved", db.stickers().getPack(own.packId)?.title)
         scope.cancel()
     }
 }

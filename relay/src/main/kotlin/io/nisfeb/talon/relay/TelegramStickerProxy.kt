@@ -363,12 +363,13 @@ private val transcodePermits = java.util.concurrent.Semaphore(2)
  */
 internal fun defaultTranscodeToAnimatedWebp(bytes: ByteArray, kind: String): ByteArray? {
     if (!transcodePermits.tryAcquire(5, TimeUnit.SECONDS)) return null
-    val tmpDir = java.nio.file.Files.createTempDirectory("talon-sticker-").toFile()
+    var tmpDir: File? = null
     return try {
-        val outFile = File(tmpDir, "out.webp")
+        val dir = java.nio.file.Files.createTempDirectory("talon-sticker-").toFile().also { tmpDir = it }
+        val outFile = File(dir, "out.webp")
         val cmd: List<String> = when (kind) {
             "video" -> {
-                val inFile = File(tmpDir, "in.webm").apply { writeBytes(bytes) }
+                val inFile = File(dir, "in.webm").apply { writeBytes(bytes) }
                 listOf(
                     "ffmpeg", "-y", "-v", "error",
                     "-c:v", "libvpx-vp9", "-i", inFile.absolutePath,
@@ -378,7 +379,7 @@ internal fun defaultTranscodeToAnimatedWebp(bytes: ByteArray, kind: String): Byt
                 )
             }
             "animated" -> {
-                val inFile = File(tmpDir, "in.tgs").apply { writeBytes(bytes) }
+                val inFile = File(dir, "in.tgs").apply { writeBytes(bytes) }
                 listOf("lottie_convert.py", inFile.absolutePath, outFile.absolutePath)
             }
             else -> return null
@@ -403,7 +404,7 @@ internal fun defaultTranscodeToAnimatedWebp(bytes: ByteArray, kind: String): Byt
         val outBytes = outFile.readBytes()
         if (outBytes.isEmpty() || outBytes.size > 1024 * 1024) null else outBytes
     } finally {
-        tmpDir.deleteRecursively()
+        tmpDir?.deleteRecursively()
         transcodePermits.release()
     }
 }

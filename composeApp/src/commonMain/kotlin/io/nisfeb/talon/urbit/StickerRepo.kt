@@ -242,14 +242,19 @@ class StickerRepo(
     suspend fun installFromManifest(
         manifestUrl: String,
         manifest: StickerPackManifest,
+        trustedLocalPublish: Boolean = false,
     ): Result<StickerPackEntity> = withContext(scope.coroutineContext + ioDispatcher) {
         runSuspendCatching {
             val cleanUrl = manifestUrl.trim()
             val existing = dao.getPack(manifest.id)
-            if (existing != null && existing.manifestUrl != cleanUrl && enforceHttpsForRemote) {
-                val existingHost = urlHost(existing.manifestUrl)
-                val incomingHost = urlHost(cleanUrl)
-                require(existingHost != null && existingHost == incomingHost) {
+            if (!trustedLocalPublish && existing != null && existing.manifestUrl != cleanUrl) {
+                val authorConflict = !existing.author.isNullOrBlank() && manifest.author != existing.author
+                val hostConflict = enforceHttpsForRemote && run {
+                    val existingHost = urlHost(existing.manifestUrl)
+                    val incomingHost = urlHost(cleanUrl)
+                    existingHost == null || existingHost != incomingHost
+                }
+                require(!authorConflict && !hostConflict) {
                     "A different sticker pack already uses this ID."
                 }
             }
@@ -371,16 +376,15 @@ class StickerRepo(
                         hostedUrl = s.src,
                     )
                 }
-                dao.replacePackAndStickers(
-                    pack.copy(
-                        title = manifest.title,
-                        version = maxOf(pack.version, manifest.version),
-                        coverUrl = manifest.coverSrc() ?: pack.coverUrl,
-                        hydratedManifestUrl = pack.manifestUrl,
-                    ),
-                    rows,
+                val applied = dao.hydratePackIfUnchanged(
+                    packId = pack.packId,
+                    expectedManifestUrl = pack.manifestUrl,
+                    title = manifest.title,
+                    version = manifest.version,
+                    coverUrl = manifest.coverSrc(),
+                    rows = rows,
                 )
-                hydrated++
+                if (applied) hydrated++
             }.onFailure { err ->
                 Log.w(TAG, "could not hydrate synced sticker pack ${pack.packId}", err)
             }
@@ -513,7 +517,7 @@ class StickerRepo(
                 false,
                 true,
             )
-            val installed = installFromManifest(manifestUrl, manifest).getOrThrow()
+            val installed = installFromManifest(manifestUrl, manifest, trustedLocalPublish = true).getOrThrow()
             _jobState.value = StickerJobState.Done(cleanTitle, note)
             installed
         }.onFailure { err ->
