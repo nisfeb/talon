@@ -118,7 +118,9 @@ actual fun rememberMultiImagePicker(): suspend () -> List<PickedImage> {
     val scope = rememberCoroutineScope()
     val pending = remember { mutableListOf<CompletableDeferred<List<PickedImage>>>() }
     val launcher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(120),
+        // No-arg PickMultipleVisualMedia() respects MediaStore.getPickImagesMaxLimit()
+        // (100 by default on Android 13+); passing 120 throws IllegalArgumentException.
+        contract = ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris ->
         val deferred = pending.removeFirstOrNull() ?: return@rememberLauncherForActivityResult
         if (uris.isEmpty()) {
@@ -147,7 +149,12 @@ actual fun rememberMultiImagePicker(): suspend () -> List<PickedImage> {
         suspend {
             val deferred = CompletableDeferred<List<PickedImage>>()
             pending += deferred
-            launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            try {
+                launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            } catch (t: Throwable) {
+                pending.remove(deferred)
+                throw t
+            }
             deferred.await()
         }
     }

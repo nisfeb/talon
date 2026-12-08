@@ -653,14 +653,15 @@ private fun StickerPackPreviewDialog(
             onDismiss = { sharePickOpen = false },
             onPick = { whom ->
                 sharePickOpen = false
-                scope.launch {
-                    val alt = encodeStickerAlt(
-                        emoji = cover.emojis.firstOrNull().orEmpty(),
-                        packRef = manifestUrl,
-                        packTitle = m.title,
-                        stickerId = cover.id,
-                    )
-                    runCatching {
+                statusLine = "Sharing to $whom…"
+                val alt = encodeStickerAlt(
+                    emoji = cover.emojis.firstOrNull().orEmpty(),
+                    packRef = manifestUrl,
+                    packTitle = m.title,
+                    stickerId = cover.id,
+                )
+                stickerRepo.launchAction {
+                    io.nisfeb.talon.util.runSuspendCatching {
                         chatRepo.sendImage(
                             whom = whom,
                             src = cover.src,
@@ -773,8 +774,8 @@ private fun StickerPackPreviewDialog(
                                 }
                                 if (installed != null && !isMine) {
                                     OutlinedButton(onClick = {
-                                        scope.launch {
-                                            statusLine = "Mirroring to your storage…"
+                                        statusLine = "Mirroring to your storage…"
+                                        stickerRepo.launchAction {
                                             stickerRepo.mirrorPeerPack(installed.packId)
                                                 .onSuccess { statusLine = "Mirrored to your storage." }
                                                 .onFailure { statusLine = it.message ?: "Mirror failed." }
@@ -794,24 +795,22 @@ private fun StickerPackPreviewDialog(
             if (m != null && manifestUrl != null) {
                 when {
                     installed == null -> Button(onClick = {
-                        scope.launch {
+                        stickerRepo.launchAction {
                             stickerRepo.installFromManifest(manifestUrl, m)
                                 .onSuccess { onDismiss() }
                                 .onFailure { error = it.message ?: "Install failed." }
                         }
                     }) { Text("Install pack") }
                     hasUpdate -> Button(onClick = {
-                        scope.launch {
+                        stickerRepo.launchAction {
                             stickerRepo.installFromManifest(manifestUrl, m)
                                 .onSuccess { onDismiss() }
                                 .onFailure { error = it.message ?: "Update failed." }
                         }
                     }) { Text("Update pack") }
                     else -> OutlinedButton(onClick = {
-                        scope.launch {
-                            stickerRepo.uninstallPack(installed.packId)
-                            onDismiss()
-                        }
+                        stickerRepo.launchUninstallPack(installed.packId)
+                        onDismiss()
                     }) { Text("Remove pack") }
                 }
             }
@@ -940,7 +939,7 @@ private fun StickerManagerDialog(
                                         val ids = packs.map { it.packId }.toMutableList()
                                         val moved = ids.removeAt(idx)
                                         ids.add(idx - 1, moved)
-                                        scope.launch { stickerRepo.reorderPacks(ids) }
+                                        stickerRepo.launchReorderPacks(ids)
                                     },
                                 ) { Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up", modifier = Modifier.size(18.dp)) }
                                 IconButton(
@@ -950,7 +949,7 @@ private fun StickerManagerDialog(
                                         val ids = packs.map { it.packId }.toMutableList()
                                         val moved = ids.removeAt(idx)
                                         ids.add(idx + 1, moved)
-                                        scope.launch { stickerRepo.reorderPacks(ids) }
+                                        stickerRepo.launchReorderPacks(ids)
                                     },
                                 ) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down", modifier = Modifier.size(18.dp)) }
                                 if (pack.author == chatRepo.ownShip) {
@@ -961,7 +960,7 @@ private fun StickerManagerDialog(
                                 }
                                 IconButton(
                                     tip = "Remove pack",
-                                    onClick = { scope.launch { stickerRepo.uninstallPack(pack.packId) } },
+                                    onClick = { stickerRepo.launchUninstallPack(pack.packId) },
                                 ) { Icon(Icons.Filled.Delete, contentDescription = "Remove pack", modifier = Modifier.size(18.dp)) }
                             }
                         }
@@ -1107,7 +1106,7 @@ private fun TelegramImportDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StickerPackCreatorDialog(
+internal fun StickerPackCreatorDialog(
     editPackId: String?,
     stickerRepo: StickerRepo,
     onDismiss: () -> Unit,
@@ -1115,39 +1114,55 @@ private fun StickerPackCreatorDialog(
     val scope = rememberCoroutineScope()
     val pickImages = rememberMultiImagePicker()
     val pickFile = rememberAnyFilePicker()
-    val packs by stickerRepo.packs.collectAsState(initial = emptyList())
-    val stickersByPack by stickerRepo.stickersByPack.collectAsState(initial = emptyMap())
     val jobState by stickerRepo.jobState.collectAsState()
 
-    val existingPack = remember(editPackId, packs) { editPackId?.let { id -> packs.firstOrNull { it.packId == id } } }
-
-    var title by remember(editPackId) { mutableStateOf(existingPack?.title.orEmpty()) }
-    var drafts by remember(editPackId) {
-        mutableStateOf(
-            if (editPackId != null) {
-                stickersByPack[editPackId].orEmpty().map { s ->
-                    CustomStickerDraft(
-                        id = s.stickerId,
-                        fileName = "${s.stickerId}.webp",
-                        mimeType = s.mimeType,
-                        hostedUrl = s.hostedUrl,
-                        width = s.width,
-                        height = s.height,
-                        animated = s.animated,
-                        sha256 = s.sha256,
-                        emojis = s.emojis.split(' ').filter { it.isNotBlank() },
-                    )
-                }
-            } else emptyList(),
-        )
-    }
+    var seeded by remember(editPackId) { mutableStateOf(editPackId == null) }
+    var title by remember(editPackId) { mutableStateOf("") }
+    var drafts by remember(editPackId) { mutableStateOf<List<CustomStickerDraft>>(emptyList()) }
+    // Keep raw text per draft id so trailing spaces aren't eaten while typing multiple emoji tags.
+    var emojiTextById by remember(editPackId) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var error by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
+
+    // Direct suspend DAO load so editing never races Room's Flow initial empty emission.
+    LaunchedEffect(editPackId) {
+        if (editPackId == null) {
+            seeded = true
+            return@LaunchedEffect
+        }
+        val loaded = stickerRepo.loadPackForEdit(editPackId)
+        if (loaded != null) {
+            val (pack, rows) = loaded
+            title = pack.title
+            drafts = rows.map { s ->
+                CustomStickerDraft(
+                    id = s.stickerId,
+                    fileName = "${s.stickerId}.webp",
+                    mimeType = s.mimeType,
+                    hostedUrl = s.hostedUrl,
+                    width = s.width,
+                    height = s.height,
+                    animated = s.animated,
+                    sha256 = s.sha256,
+                    emojis = s.emojis.split(' ').filter { it.isNotBlank() },
+                )
+            }
+            emojiTextById = drafts.associate { it.id to it.emojis.joinToString(" ") }
+        } else {
+            error = "Sticker pack could not be loaded."
+        }
+        seeded = true
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (editPackId != null) "Edit sticker pack" else "Create sticker pack") },
         text = {
+            if (!seeded) {
+                Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1247,8 +1262,9 @@ private fun StickerPackCreatorDialog(
                                     modifier = Modifier.size(44.dp),
                                 )
                                 OutlinedTextField(
-                                    value = d.emojis.joinToString(" "),
+                                    value = emojiTextById[d.id] ?: d.emojis.joinToString(" "),
                                     onValueChange = { raw ->
+                                        emojiTextById = emojiTextById + (d.id to raw)
                                         val tags = raw.split(Regex("\\s+")).filter { it.isNotBlank() }.take(8)
                                         drafts = drafts.toMutableList().also { list ->
                                             list[idx] = d.copy(emojis = tags)
@@ -1271,17 +1287,21 @@ private fun StickerPackCreatorDialog(
                                 ) { Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up", modifier = Modifier.size(18.dp)) }
                                 IconButton(
                                     tip = "Remove",
-                                    onClick = { drafts = drafts.filterIndexed { i, _ -> i != idx } },
+                                    onClick = {
+                                        drafts = drafts.filterIndexed { i, _ -> i != idx }
+                                        emojiTextById = emojiTextById - d.id
+                                    },
                                 ) { Icon(Icons.Filled.Delete, contentDescription = "Remove", modifier = Modifier.size(18.dp)) }
                             }
                         }
                     }
                 }
             }
+            }
         },
         confirmButton = {
             Button(
-                enabled = title.isNotBlank() && drafts.isNotEmpty() && jobState !is StickerJobState.Running,
+                enabled = seeded && title.isNotBlank() && drafts.isNotEmpty() && jobState !is StickerJobState.Running,
                 onClick = {
                     stickerRepo.launchPublishCustomPack(
                         title = title,

@@ -3517,12 +3517,14 @@ class TlonChatRepo(
         io.nisfeb.talon.util.runSuspendCatching { db.uploadCache().deleteByUrl(hostedUrl) }
     }
 
-    private suspend fun ensureUploadSalt(): String {
-        db.uploadCache().getSalt()?.takeIf { it.isNotBlank() }?.let { return it }
+    private val uploadSaltMutex = Mutex()
+
+    private suspend fun ensureUploadSalt(): String = uploadSaltMutex.withLock {
+        db.uploadCache().getSalt()?.takeIf { it.isNotBlank() }?.let { return@withLock it }
         val minted = newUploadSalt()
         db.uploadCache().upsertSalt(io.nisfeb.talon.data.UploadSaltEntity(id = 0, salt = minted))
         io.nisfeb.talon.util.runSuspendCatching { settingsSync?.pushUploadSalt(minted) }
-        return minted
+        minted
     }
 
     /** Whether the ship's %storage holds a bucket of its own: S3 credentials, and not in Tlon's presigned-url mode. */

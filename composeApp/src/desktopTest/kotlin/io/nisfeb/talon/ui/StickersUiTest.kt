@@ -151,4 +151,40 @@ class StickersUiTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `StickerPackCreatorDialog loads existing pack asynchronously for editing without wiping`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-sticker-edit-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(samplePack, sampleStickers)
+        }
+        try {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    StickerPackCreatorDialog(
+                        editPackId = samplePack.packId,
+                        stickerRepo = repo,
+                        onDismiss = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodes(androidx.compose.ui.test.hasText("Cool Cats")).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Cool Cats").assertExists()
+            onNodeWithText("2 / 120 stickers", substring = true).assertExists()
+            onNodeWithText("Save & upload").assertExists()
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
 }

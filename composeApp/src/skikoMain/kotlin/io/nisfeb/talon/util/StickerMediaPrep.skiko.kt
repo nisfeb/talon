@@ -10,12 +10,14 @@ actual fun resizeStaticStickerImage(
     bytes: ByteArray,
     mimeType: String,
     maxDim: Int,
+    forceReencode: Boolean,
 ): Pair<ByteArray, String>? = runCatching {
     val src = Image.makeFromEncoded(bytes)
     val w = src.width
     val h = src.height
-    if (w <= 0 || h <= 0 || (w <= maxDim && h <= maxDim)) return null
-    val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
+    if (w <= 0 || h <= 0) return null
+    if (!forceReencode && w <= maxDim && h <= maxDim) return null
+    val scale = if (w > maxDim || h > maxDim) maxDim.toFloat() / maxOf(w, h).toFloat() else 1f
     val nw = (w * scale).toInt().coerceAtLeast(1)
     val nh = (h * scale).toInt().coerceAtLeast(1)
     val surface = Surface.makeRasterN32Premul(nw, nh)
@@ -27,7 +29,7 @@ actual fun resizeStaticStickerImage(
         paint = null,
         strict = true,
     )
-    val encoded = surface.makeImageSnapshot().encodeToData(EncodedImageFormat.WEBP, 88)?.bytes
+    val encoded = surface.makeImageSnapshot().encodeToData(EncodedImageFormat.WEBP, 85)?.bytes
         ?: surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG, 100)?.bytes
         ?: return null
     val outMime = if (encoded.size >= 12 && encoded[0] == 'R'.code.toByte()) "image/webp" else "image/png"

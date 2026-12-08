@@ -87,6 +87,8 @@ fun Application.installRoutes(
     gateway: Gateway? = null,
     /** Null without TELEGRAM_BOT_TOKEN configured: sticker proxy routes answer 503. */
     telegramStickers: TelegramStickerProxy? = null,
+    /** Set true only when behind a reverse proxy that appends client IPs to X-Forwarded-For. */
+    trustProxy: Boolean = false,
 ) {
     val log = LoggerFactory.getLogger("Routes")
     install(ContentNegotiation) { json(RelayJson) }
@@ -207,14 +209,26 @@ fun Application.installRoutes(
         }
 
         // Optional read-only Telegram sticker pack proxy (enabled when TELEGRAM_BOT_TOKEN is set).
+        // Only trust X-Forwarded-For when RELAY_TRUST_PROXY=true, and take the rightmost
+        // hop appended by the reverse proxy rather than the client-spoofable first entry.
+        fun clientIpForRateLimit(call: io.ktor.server.application.ApplicationCall): String {
+            if (trustProxy) {
+                val xff = call.request.headers["X-Forwarded-For"]
+                    ?.split(',')
+                    ?.map { it.trim() }
+                    ?.lastOrNull { it.isNotEmpty() }
+                if (xff != null) return xff
+            }
+            return call.request.local.remoteAddress
+        }
+
         get("/stickers/telegram/{setName}") {
             val proxy = telegramStickers ?: return@get call.respond(
                 HttpStatusCode.ServiceUnavailable,
                 mapOf("error" to "telegram sticker proxy not configured"),
             )
             val setName = call.parameters["setName"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val clientIp = call.request.headers["X-Forwarded-For"]?.substringBefore(',')?.trim()
-                ?.takeIf { it.isNotBlank() } ?: call.request.local.remoteAddress
+            val clientIp = clientIpForRateLimit(call)
             when (val res = proxy.getStickerSet(setName, clientIp)) {
                 is ProxyResult.Ok -> call.respond(res.value)
                 is ProxyResult.Error -> call.respond(HttpStatusCode.fromValue(res.status), mapOf("error" to res.message))
@@ -229,8 +243,7 @@ fun Application.installRoutes(
             val fileId = call.parameters["fileId"] ?: return@get call.respond(HttpStatusCode.BadRequest)
             val transcode = call.request.queryParameters["transcode"] == "1"
             val kind = call.request.queryParameters["kind"]
-            val clientIp = call.request.headers["X-Forwarded-For"]?.substringBefore(',')?.trim()
-                ?.takeIf { it.isNotBlank() } ?: call.request.local.remoteAddress
+            val clientIp = clientIpForRateLimit(call)
             when (val res = proxy.getStickerFile(fileId, transcode, kind, clientIp)) {
                 is ProxyResult.Ok -> call.respondBytes(res.value, ContentType.parse(res.contentType))
                 is ProxyResult.Error -> call.respond(HttpStatusCode.fromValue(res.status), mapOf("error" to res.message))

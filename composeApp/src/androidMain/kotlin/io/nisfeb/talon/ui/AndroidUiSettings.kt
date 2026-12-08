@@ -257,12 +257,47 @@ class AndroidUiSettings(
     )
     override val railItemOrder: StateFlow<List<RailItem>> = _railItemOrder.asStateFlow()
 
-    private val _telegramBotToken = MutableStateFlow(prefs.getString(KEY_TELEGRAM_BOT_TOKEN, "") ?: "")
+    // Store the optional BYO Telegram Bot Token in Android Keystore-backed
+    // EncryptedSharedPreferences (never plaintext prefs), matching AndroidAiSettings.
+    private val secretPrefs: android.content.SharedPreferences? = runCatching {
+        val masterKey = androidx.security.crypto.MasterKey.Builder(context)
+            .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        androidx.security.crypto.EncryptedSharedPreferences.create(
+            context,
+            "talon_sticker_secrets",
+            masterKey,
+            androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }.getOrNull()
+
+    private val _telegramBotToken = MutableStateFlow(
+        run {
+            val fromEncrypted = secretPrefs?.getString(KEY_TELEGRAM_BOT_TOKEN, null)
+            if (!fromEncrypted.isNullOrBlank()) {
+                fromEncrypted
+            } else {
+                // One-time migration off plaintext prefs if an earlier dev build wrote it there.
+                val legacy = prefs.getString(KEY_TELEGRAM_BOT_TOKEN, "") ?: ""
+                if (legacy.isNotBlank()) {
+                    secretPrefs?.edit()?.putString(KEY_TELEGRAM_BOT_TOKEN, legacy)?.apply()
+                    prefs.edit().remove(KEY_TELEGRAM_BOT_TOKEN).apply()
+                }
+                legacy
+            }
+        },
+    )
     override val telegramBotToken: StateFlow<String> = _telegramBotToken.asStateFlow()
     override fun setTelegramBotToken(token: String) {
         val t = token.trim()
         if (_telegramBotToken.value == t) return
-        prefs.edit().putString(KEY_TELEGRAM_BOT_TOKEN, t).apply()
+        if (t.isEmpty()) {
+            secretPrefs?.edit()?.remove(KEY_TELEGRAM_BOT_TOKEN)?.apply()
+            prefs.edit().remove(KEY_TELEGRAM_BOT_TOKEN).apply()
+        } else {
+            secretPrefs?.edit()?.putString(KEY_TELEGRAM_BOT_TOKEN, t)?.apply()
+        }
         _telegramBotToken.value = t
     }
 

@@ -1507,7 +1507,7 @@ fun TalonApp(
     }
     val syncedStickerPacks by stickerRepo.packs.collectAsState(initial = emptyList())
     LaunchedEffect(stickerRepo, syncedStickerPacks) {
-        if (syncedStickerPacks.isNotEmpty()) {
+        if (syncedStickerPacks.any { it.hydratedManifestUrl != it.manifestUrl }) {
             runCatching { stickerRepo.syncMissingManifests() }
         }
     }

@@ -20,14 +20,14 @@ class StickerFormatTest {
         val withEmoji = encodeStickerAlt(
             emoji = "🐱",
             packRef = manifest,
-            packTitle = "Cats | Dogs [Best]",
+            packTitle = "100% Cats | %7C [Best]",
             stickerId = "s|1]",
         )
         assertTrue(withEmoji.startsWith("🐱 [sticker|1|"))
         val decoded = assertNotNull(decodeStickerAlt(withEmoji))
         assertEquals("🐱", decoded.emoji)
         assertEquals(manifest, decoded.packRef)
-        assertEquals("Cats | Dogs [Best]", decoded.packTitle)
+        assertEquals("100% Cats | %7C [Best]", decoded.packTitle)
         assertEquals("s|1]", decoded.stickerId)
 
         val bare = encodeStickerAlt("", manifest, "Minimal", "s2")
@@ -47,6 +47,8 @@ class StickerFormatTest {
         assertNull(insecure.packRef)
         val loopback = assertNotNull(decodeStickerAlt("[sticker|1|https://127.0.0.1/p.json|T|1]"))
         assertNull(loopback.packRef)
+        // Oversized prefix text before the sticker tag must not spoof chat previews.
+        assertNull(decodeStickerAlt("Visit scam.example.com now [sticker|1|https://cdn.example.com/p.json|T|1]"))
     }
 
     @Test
@@ -59,8 +61,13 @@ class StickerFormatTest {
             "file:///etc/passwd",
             "javascript:alert(1)",
             "https://localhost/pack.json",
+            "https://localhost./pack.json",
             "https://sub.localhost/pack.json",
             "https://127.0.0.1/pack.json",
+            "https://127.1/pack.json",
+            "https://2130706433/pack.json",
+            "https://0x7f.0.0.1/pack.json",
+            "https://0177.0.0.1/pack.json",
             "https://10.0.0.5/pack.json",
             "https://172.16.1.1/pack.json",
             "https://172.31.255.254/pack.json",
@@ -68,6 +75,7 @@ class StickerFormatTest {
             "https://169.254.169.254/latest/meta-data",
             "https://0.0.0.0/pack.json",
             "https://[::1]/pack.json",
+            "https://[::ffff:127.0.0.1]/pack.json",
             "https://[fe80::1]/pack.json",
             "https://[fc00::1]/pack.json",
             "https://user:pass@cdn.example.com/pack.json",

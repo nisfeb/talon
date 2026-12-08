@@ -64,6 +64,8 @@ data class StickerPackEntity(
     val coverUrl: String?,
     val installedAtMs: Long,
     val updatedAtMs: Long,
+    /** Manifest URL last hydrated into the local `stickers` table; `""` until fetched. */
+    val hydratedManifestUrl: String = "",
 )
 
 /**
@@ -182,6 +184,20 @@ interface StickerDao {
 
     @Query("DELETE FROM sticker_usage WHERE packId = :packId")
     suspend fun deleteUsageForPack(packId: String)
+
+    @androidx.room.Transaction
+    suspend fun replacePackAndStickers(pack: StickerPackEntity, rows: List<StickerEntity>) {
+        upsertPack(pack)
+        deleteStickersForPack(pack.packId)
+        upsertStickers(rows)
+    }
+
+    @androidx.room.Transaction
+    suspend fun deletePackCascade(packId: String) {
+        deleteStickersForPack(packId)
+        deleteUsageForPack(packId)
+        deletePack(packId)
+    }
 }
 
 internal val STICKERS_AND_UPLOAD_CACHE_SQL = listOf(
@@ -191,7 +207,8 @@ internal val STICKERS_AND_UPLOAD_CACHE_SQL = listOf(
     "CREATE TABLE IF NOT EXISTS `upload_salt` (`id` INTEGER NOT NULL, `salt` TEXT NOT NULL, PRIMARY KEY(`id`))",
     "CREATE TABLE IF NOT EXISTS `sticker_packs` (`packId` TEXT NOT NULL, `title` TEXT NOT NULL, `author` TEXT, " +
         "`source` TEXT, `manifestUrl` TEXT NOT NULL, `version` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, " +
-        "`coverUrl` TEXT, `installedAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`packId`))",
+        "`coverUrl` TEXT, `installedAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, " +
+        "`hydratedManifestUrl` TEXT NOT NULL DEFAULT '', PRIMARY KEY(`packId`))",
     "CREATE TABLE IF NOT EXISTS `stickers` (`packId` TEXT NOT NULL, `stickerId` TEXT NOT NULL, " +
         "`position` INTEGER NOT NULL, `emojis` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, " +
         "`mimeType` TEXT NOT NULL, `animated` INTEGER NOT NULL, `sha256` TEXT, `hostedUrl` TEXT NOT NULL, " +

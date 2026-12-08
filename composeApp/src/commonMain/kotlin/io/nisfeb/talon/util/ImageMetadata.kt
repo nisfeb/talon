@@ -268,7 +268,49 @@ fun isAnimatedWebp(bytes: ByteArray): Boolean =
         bytes.has(12, "VP8X") &&
         (u8(bytes, 20) and 0x02) != 0
 
+/** True when [bytes] is a GIF87a/GIF89a containing more than one image frame. */
+fun isAnimatedGif(bytes: ByteArray): Boolean {
+    if (bytes.size <= 13 || (!bytes.has(0, "GIF87a") && !bytes.has(0, "GIF89a"))) return false
+    var i = 13
+    val packed = u8(bytes, 10)
+    if (packed and 0x80 != 0) i += 3 shl ((packed and 0x07) + 1)
+    var frames = 0
+    while (i < bytes.size) {
+        when (u8(bytes, i)) {
+            0x3B -> return false
+            0x2C -> {
+                frames++
+                if (frames > 1) return true
+                if (i + 10 >= bytes.size) return false
+                val ip = u8(bytes, i + 9)
+                i += 10
+                if (ip and 0x80 != 0) i += 3 shl ((ip and 0x07) + 1)
+                if (i >= bytes.size) return false
+                i++ // LZW minimum code size
+                while (i < bytes.size) {
+                    val sub = u8(bytes, i)
+                    i++
+                    if (sub == 0) break
+                    i += sub
+                }
+            }
+            0x21 -> {
+                if (i + 2 >= bytes.size) return false
+                i += 2
+                while (i < bytes.size) {
+                    val sub = u8(bytes, i)
+                    i++
+                    if (sub == 0) break
+                    i += sub
+                }
+            }
+            else -> return false
+        }
+    }
+    return false
+}
+
 /** True when [bytes] is an animated image (GIF87a/GIF89a with >1 frame or animated WebP). */
 fun isAnimatedImage(bytes: ByteArray): Boolean =
-    isAnimatedWebp(bytes) || (bytes.size > 13 && (bytes.has(0, "GIF87a") || bytes.has(0, "GIF89a")))
+    isAnimatedWebp(bytes) || isAnimatedGif(bytes)
 

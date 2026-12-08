@@ -11,15 +11,33 @@ actual fun resizeStaticStickerImage(
     bytes: ByteArray,
     mimeType: String,
     maxDim: Int,
+    forceReencode: Boolean,
 ): Pair<ByteArray, String>? = runCatching {
-    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    // Pass 1: inspect dimensions without allocating full 12MP+ pixel buffers.
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val srcW = bounds.outWidth
+    val srcH = bounds.outHeight
+    if (srcW <= 0 || srcH <= 0) return null
+    if (!forceReencode && srcW <= maxDim && srcH <= maxDim) return null
+
+    var sample = 1
+    while (maxOf(srcW / (sample * 2), srcH / (sample * 2)) >= maxDim) {
+        sample *= 2
+    }
+    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
     val w = bmp.width
     val h = bmp.height
-    if (w <= 0 || h <= 0 || (w <= maxDim && h <= maxDim)) return null
-    val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
-    val nw = (w * scale).toInt().coerceAtLeast(1)
-    val nh = (h * scale).toInt().coerceAtLeast(1)
-    val scaled = Bitmap.createScaledBitmap(bmp, nw, nh, true)
+    if (w <= 0 || h <= 0) return null
+    val scaled = if (w > maxDim || h > maxDim) {
+        val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
+        val nw = (w * scale).toInt().coerceAtLeast(1)
+        val nh = (h * scale).toInt().coerceAtLeast(1)
+        Bitmap.createScaledBitmap(bmp, nw, nh, true).also { if (it !== bmp) bmp.recycle() }
+    } else {
+        bmp
+    }
     val out = ByteArrayOutputStream()
     val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Bitmap.CompressFormat.WEBP_LOSSY
@@ -27,7 +45,9 @@ actual fun resizeStaticStickerImage(
         @Suppress("DEPRECATION")
         Bitmap.CompressFormat.WEBP
     }
-    if (!scaled.compress(fmt, 88, out)) return null
+    val ok = scaled.compress(fmt, 85, out)
+    scaled.recycle()
+    if (!ok) return null
     out.toByteArray() to "image/webp"
 }.getOrNull()
 
@@ -35,11 +55,15 @@ actual fun extractZipEntries(
     bytes: ByteArray,
     maxEntries: Int,
     maxEntryBytes: Int,
+    maxTotalBytes: Int,
 ): List<Pair<String, ByteArray>> {
     val out = mutableListOf<Pair<String, ByteArray>>()
+    var examined = 0
+    var cumulative = 0
     ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
         var entry = zis.nextEntry
-        while (entry != null && out.size < maxEntries) {
+        while (entry != null && examined < maxEntries && cumulative < maxTotalBytes) {
+            examined++
             if (!entry.isDirectory) {
                 val name = entry.name.substringAfterLast('/')
                 if (name.isNotBlank() && !name.startsWith("._") && !entry.name.startsWith("__MACOSX/")) {
@@ -51,13 +75,16 @@ actual fun extractZipEntries(
                         val n = zis.read(chunk)
                         if (n <= 0) break
                         total += n
-                        if (total > maxEntryBytes) {
+                        if (total > maxEntryBytes || cumulative + total > maxTotalBytes) {
                             oversized = true
                             break
                         }
                         buf.write(chunk, 0, n)
                     }
-                    if (!oversized && total > 0) out += name to buf.toByteArray()
+                    if (!oversized && total > 0) {
+                        cumulative += total
+                        out += name to buf.toByteArray()
+                    }
                 }
             }
             zis.closeEntry()

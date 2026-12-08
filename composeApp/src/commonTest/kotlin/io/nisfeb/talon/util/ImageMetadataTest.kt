@@ -171,4 +171,14 @@ class ImageMetadataTest {
         kotlin.test.assertFalse(isAnimatedWebp(simple))
         assertContentEquals(simple, stripImageMetadata(simple))
     }
+
+    @Test
+    fun `isAnimatedImage distinguishes single-frame GIFs from multi-frame GIFs`() {
+        val singleFrameGif = gifHead + gifTiming + gifFrame + b(0x3B)
+        val multiFrameGif = gifHead + gifLoop + gifTiming + gifFrame + gifTiming + gifFrame + b(0x3B)
+        kotlin.test.assertFalse(isAnimatedGif(singleFrameGif))
+        kotlin.test.assertFalse(isAnimatedImage(singleFrameGif))
+        kotlin.test.assertTrue(isAnimatedGif(multiFrameGif))
+        kotlin.test.assertTrue(isAnimatedImage(multiFrameGif))
+    }
 }

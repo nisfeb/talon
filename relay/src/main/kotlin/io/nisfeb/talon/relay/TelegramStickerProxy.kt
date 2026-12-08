@@ -48,17 +48,31 @@ internal class SlidingWindowLimiter(
     private val buckets = HashMap<String, ArrayDeque<Long>>()
 
     @Synchronized
-    fun allow(key: String): Boolean {
+    fun hasCapacity(key: String): Boolean {
+        val now = nowMs()
+        val cutoff = now - windowMs
+        val q = buckets[key] ?: return maxRequests > 0
+        while (q.isNotEmpty() && q.first() <= cutoff) q.removeFirst()
+        return q.size < maxRequests
+    }
+
+    @Synchronized
+    fun record(key: String) {
         val now = nowMs()
         val cutoff = now - windowMs
         val q = buckets.getOrPut(key) { ArrayDeque() }
         while (q.isNotEmpty() && q.first() <= cutoff) q.removeFirst()
-        if (q.size >= maxRequests) return false
         q.addLast(now)
         // Opportunistic prune so long-running processes never leak IP keys.
         if (buckets.size > 4_096) {
             buckets.entries.removeIf { (_, deque) -> deque.isEmpty() || deque.last() <= cutoff }
         }
+    }
+
+    @Synchronized
+    fun allow(key: String): Boolean {
+        if (!hasCapacity(key)) return false
+        record(key)
         return true
     }
 }
@@ -77,23 +91,47 @@ class TelegramStickerProxy(
     private val cacheDir: File? = null,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val transcoder: (ByteArray, String) -> ByteArray? = ::defaultTranscodeToAnimatedWebp,
-    globalPerSecond: Int = 5,
-    globalPerHour: Int = 300,
-    perIpSetsPerHour: Int = 10,
-    perIpFilesPerHour: Int = 300,
+    globalPerSecond: Int = 20,
+    globalPerHour: Int = 1_200,
+    perIpSetsPerHour: Int = 15,
+    perIpFilesPerHour: Int = 400,
 ) {
     private val log = LoggerFactory.getLogger("TelegramStickerProxy")
+    private val rateLock = Any()
     private val globalSec = SlidingWindowLimiter(globalPerSecond, 1_000L, nowMs)
     private val globalHour = SlidingWindowLimiter(globalPerHour, 3_600_000L, nowMs)
     private val ipSetsHour = SlidingWindowLimiter(perIpSetsPerHour, 3_600_000L, nowMs)
     private val ipFilesHour = SlidingWindowLimiter(perIpFilesPerHour, 3_600_000L, nowMs)
 
+    private fun checkAndConsume(perIp: SlidingWindowLimiter, clientIp: String): Boolean = synchronized(rateLock) {
+        if (!globalSec.hasCapacity("g") || !globalHour.hasCapacity("g") || !perIp.hasCapacity(clientIp)) {
+            return false
+        }
+        globalSec.record("g")
+        globalHour.record("g")
+        perIp.record(clientIp)
+        true
+    }
+
     private data class CachedSet(val dto: TelegramStickerSetDto, val storedAtMs: Long)
     private val setCache = object : LinkedHashMap<String, CachedSet>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedSet>): Boolean = size > MAX_CACHED_SETS
     }
-    private val memFileCache = object : LinkedHashMap<String, Pair<ByteArray, String>>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<ByteArray, String>>): Boolean = size > MAX_MEM_FILES
+    private val memFileCache = LinkedHashMap<String, Pair<ByteArray, String>>(64, 0.75f, true)
+    private var memCacheBytes = 0L
+
+    private fun putMemCache(key: String, bytes: ByteArray, mime: String) {
+        synchronized(memFileCache) {
+            memFileCache.remove(key)?.let { memCacheBytes -= it.first.size }
+            memFileCache[key] = bytes to mime
+            memCacheBytes += bytes.size
+            val it = memFileCache.entries.iterator()
+            while ((memFileCache.size > MAX_MEM_FILES || memCacheBytes > MAX_MEM_CACHE_BYTES) && it.hasNext()) {
+                val eldest = it.next()
+                memCacheBytes -= eldest.value.first.size
+                it.remove()
+            }
+        }
     }
 
     fun getStickerSet(setName: String, clientIp: String): ProxyResult<TelegramStickerSetDto> {
@@ -106,7 +144,7 @@ class TelegramStickerProxy(
                 return ProxyResult.Ok(it.dto)
             }
         }
-        if (!ipSetsHour.allow(clientIp) || !globalSec.allow("g") || !globalHour.allow("g")) {
+        if (!checkAndConsume(ipSetsHour, clientIp)) {
             return ProxyResult.Error(429, "rate limit exceeded")
         }
 
@@ -151,7 +189,7 @@ class TelegramStickerProxy(
         readCachedFile(cacheKey)?.let { (bytes, mime) ->
             return ProxyResult.Ok(bytes, contentType = mime)
         }
-        if (!ipFilesHour.allow(clientIp) || !globalSec.allow("g") || !globalHour.allow("g")) {
+        if (!checkAndConsume(ipFilesHour, clientIp)) {
             return ProxyResult.Error(429, "rate limit exceeded")
         }
 
@@ -262,13 +300,13 @@ class TelegramStickerProxy(
             data.setLastModified(nowMs())
             val bytes = data.readBytes()
             val mime = meta.readText().trim().ifBlank { "image/webp" }
-            synchronized(memFileCache) { memFileCache[key] = bytes to mime }
+            putMemCache(key, bytes, mime)
             bytes to mime
         }.getOrNull()
     }
 
     private fun writeCachedFile(key: String, bytes: ByteArray, mime: String) {
-        synchronized(memFileCache) { memFileCache[key] = bytes to mime }
+        putMemCache(key, bytes, mime)
         val dir = cacheDir ?: return
         runCatching {
             dir.mkdirs()
@@ -308,18 +346,23 @@ class TelegramStickerProxy(
         private const val SET_CACHE_TTL_MS = 24L * 60 * 60 * 1000
         private const val MAX_CACHED_SETS = 500
         private const val MAX_MEM_FILES = 128
+        private const val MAX_MEM_CACHE_BYTES = 32L * 1024 * 1024
         private const val MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
         private const val MAX_DISK_CACHE_BYTES = 256L * 1024 * 1024
     }
 }
 
+private val transcodePermits = java.util.concurrent.Semaphore(2)
+
 /**
  * Best-effort server-side transcoder turning `.webm` (VP9+alpha) or `.tgs`
  * (gzipped Lottie) into animated `.webp` using system `ffmpeg` / `lottie_convert.py`
- * when installed on the relay host. Returns null if unavailable or on timeout so
- * the client falls back cleanly to Telegram's static `.webp` thumbnail.
+ * when installed on the relay host. Drains child output to avoid pipe deadlocks
+ * and bounds concurrency to 2 processes. Returns null if unavailable or on
+ * timeout so the client falls back cleanly to Telegram's static `.webp` thumbnail.
  */
 internal fun defaultTranscodeToAnimatedWebp(bytes: ByteArray, kind: String): ByteArray? {
+    if (!transcodePermits.tryAcquire(5, TimeUnit.SECONDS)) return null
     val tmpDir = java.nio.file.Files.createTempDirectory("talon-sticker-").toFile()
     return try {
         val outFile = File(tmpDir, "out.webp")
@@ -343,15 +386,24 @@ internal fun defaultTranscodeToAnimatedWebp(bytes: ByteArray, kind: String): Byt
         val proc = runCatching {
             ProcessBuilder(cmd).redirectErrorStream(true).start()
         }.getOrNull() ?: return null
+        val drainer = Thread({
+            runCatching { proc.inputStream.use { it.readBytes() } }
+        }, "sticker-transcode-drain").apply {
+            isDaemon = true
+            start()
+        }
         val finished = proc.waitFor(15, TimeUnit.SECONDS)
         if (!finished) {
             proc.destroyForcibly()
+            drainer.join(500)
             return null
         }
+        drainer.join(1_000)
         if (proc.exitValue() != 0 || !outFile.isFile) return null
         val outBytes = outFile.readBytes()
         if (outBytes.isEmpty() || outBytes.size > 1024 * 1024) null else outBytes
     } finally {
         tmpDir.deleteRecursively()
+        transcodePermits.release()
     }
 }

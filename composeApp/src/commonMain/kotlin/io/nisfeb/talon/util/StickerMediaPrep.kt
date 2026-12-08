@@ -21,23 +21,26 @@ data class PreparedSticker(
 /**
  * Resize a static image down to fit inside [maxDim]×[maxDim] while preserving
  * aspect ratio and alpha transparency. Returns `(resizedBytes, mimeType)` or
- * null if the image already fits or cannot be decoded/resized on this platform.
+ * null if the image already fits (unless [forceReencode] is true) or cannot
+ * be decoded/resized on this platform.
  */
 expect fun resizeStaticStickerImage(
     bytes: ByteArray,
     mimeType: String,
     maxDim: Int = MAX_STICKER_DIM,
+    forceReencode: Boolean = false,
 ): Pair<ByteArray, String>?
 
 /**
  * Extract all regular file entries from a ZIP (`.zip` / `.wastickers`) byte
- * array, returning `(entryName, bytes)` pairs. Enforces entry count and
- * per-entry size caps to guard against zip bombs.
+ * array, returning `(entryName, bytes)` pairs. Enforces total examined entry
+ * count, per-entry size, and cumulative total-bytes caps to guard against zip bombs.
  */
 expect fun extractZipEntries(
     bytes: ByteArray,
     maxEntries: Int = 200,
     maxEntryBytes: Int = 4 * 1024 * 1024,
+    maxTotalBytes: Int = 32 * 1024 * 1024,
 ): List<Pair<String, ByteArray>>
 
 /**
@@ -114,9 +117,18 @@ fun prepareStickerBytes(
     val (workingBytes, workingMime) = if (animated) {
         stripImageMetadata(rawBytes) to detectedMime
     } else {
-        val resized = resizeStaticStickerImage(rawBytes, detectedMime, MAX_STICKER_DIM)
-        val candidate = resized?.first ?: rawBytes
-        val candidateMime = resized?.second ?: detectedMime
+        val resized = resizeStaticStickerImage(rawBytes, detectedMime, MAX_STICKER_DIM, forceReencode = false)
+        var candidate = resized?.first ?: rawBytes
+        var candidateMime = resized?.second ?: detectedMime
+        // An ordinary <=512px PNG screenshot can exceed 512 KB; re-encode to
+        // compact WebP (preserving alpha) before rejecting on file size.
+        if (candidate.size > MAX_STATIC_STICKER_BYTES) {
+            val reencoded = resizeStaticStickerImage(candidate, candidateMime, MAX_STICKER_DIM, forceReencode = true)
+            if (reencoded != null && reencoded.first.size < candidate.size) {
+                candidate = reencoded.first
+                candidateMime = reencoded.second
+            }
+        }
         stripImageMetadata(candidate) to sniffStickerMime(candidate, candidateMime, fileName)
     }
     val maxBytes = if (animated) MAX_ANIMATED_STICKER_BYTES else MAX_STATIC_STICKER_BYTES

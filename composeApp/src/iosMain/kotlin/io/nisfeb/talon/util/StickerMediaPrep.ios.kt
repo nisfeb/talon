@@ -23,6 +23,7 @@ actual fun extractZipEntries(
     bytes: ByteArray,
     maxEntries: Int,
     maxEntryBytes: Int,
+    maxTotalBytes: Int,
 ): List<Pair<String, ByteArray>> {
     fun u16(at: Int): Int = (bytes[at].toInt() and 0xff) or ((bytes[at + 1].toInt() and 0xff) shl 8)
     fun u32(at: Int): Long = u16(at).toLong() or (u16(at + 2).toLong() shl 16)
@@ -44,9 +45,12 @@ actual fun extractZipEntries(
     if (cdOffset < 0 || cdSize < 0 || cdOffset + cdSize > bytes.size) return emptyList()
 
     val out = mutableListOf<Pair<String, ByteArray>>()
+    var examined = 0
+    var cumulative = 0
     var p = cdOffset
     val cdEnd = cdOffset + cdSize
-    while (p + 46 <= cdEnd && out.size < maxEntries) {
+    while (p + 46 <= cdEnd && examined < maxEntries && cumulative < maxTotalBytes) {
+        examined++
         if (bytes[p] != 0x50.toByte() || bytes[p + 1] != 0x4B.toByte() ||
             bytes[p + 2] != 0x01.toByte() || bytes[p + 3] != 0x02.toByte()
         ) break
@@ -63,18 +67,23 @@ actual fun extractZipEntries(
         if (fullName.endsWith("/") || fullName.startsWith("__MACOSX/")) continue
         val shortName = fullName.substringAfterLast('/')
         if (shortName.isBlank() || shortName.startsWith("._")) continue
-        if (compSize <= 0 || uncompSize <= 0 || uncompSize > maxEntryBytes) continue
+        val remaining = maxTotalBytes - cumulative
+        val cap = minOf(maxEntryBytes, remaining)
+        if (compSize <= 0 || uncompSize <= 0 || uncompSize > cap) continue
         if (localOffset < 0 || localOffset + 30 > bytes.size) continue
         val lhNameLen = u16(localOffset + 26)
         val lhExtraLen = u16(localOffset + 28)
         val dataStart = localOffset + 30 + lhNameLen + lhExtraLen
         if (dataStart + compSize > bytes.size) continue
         val extracted = when (method) {
-            0 -> bytes.copyOfRange(dataStart, dataStart + compSize)
-            8 -> inflateRaw(bytes, dataStart, compSize, uncompSize, maxEntryBytes)
+            0 -> if (compSize <= cap) bytes.copyOfRange(dataStart, dataStart + compSize) else null
+            8 -> inflateRaw(bytes, dataStart, compSize, uncompSize, cap)
             else -> null
         }
-        if (extracted != null && extracted.isNotEmpty()) out += shortName to extracted
+        if (extracted != null && extracted.isNotEmpty()) {
+            cumulative += extracted.size
+            out += shortName to extracted
+        }
     }
     return out
 }

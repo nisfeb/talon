@@ -195,4 +195,29 @@ class TelegramStickerProxyTest {
         // Different IP is still allowed.
         assertIs<ProxyResult.Ok<*>>(proxy.getStickerSet("Pack3", "8.8.8.8"))
     }
+
+    @Test
+    fun `global rate limit rejection does not consume the caller per-IP quota`() {
+        val clock = AtomicLong(10_000L)
+        val base = startUpstream { _, _ ->
+            200 to """{"ok":true,"result":{"name":"A","title":"A","stickers":[]}}""".encodeToByteArray()
+        }
+        val proxy = TelegramStickerProxy(
+            botToken = secretToken,
+            httpClient = OkHttpClient(),
+            apiBase = base,
+            nowMs = { clock.get() },
+            globalPerSecond = 1,
+            globalPerHour = 100,
+            perIpSetsPerHour = 1,
+        )
+        // IP A consumes the 1/sec global slot.
+        assertIs<ProxyResult.Ok<*>>(proxy.getStickerSet("PackA", "1.1.1.1"))
+        // IP B hits the global 1/sec cap, so its own per-IP quota must remain intact.
+        val limited = assertIs<ProxyResult.Error>(proxy.getStickerSet("PackB", "2.2.2.2"))
+        assertEquals(429, limited.status)
+        // 2 seconds later, IP B succeeds on its still-unused per-IP slot.
+        clock.addAndGet(2_000L)
+        assertIs<ProxyResult.Ok<*>>(proxy.getStickerSet("PackB", "2.2.2.2"))
+    }
 }

@@ -302,6 +302,46 @@ class StickerRepoAndDedupTest {
         assertEquals(2, stickersB.size)
         assertEquals("😀", stickersB[0].emojis)
 
+        // Edit pack on Device A -> v2 with 3 stickers; Device B must rehydrate v2's stickers.
+        val edited = stickerRepoA.publishCustomPack(
+            title = "My Pack v2",
+            items = drafts + CustomStickerDraft(id = "s3", fileName = "three.webp", mimeType = "image/webp", rawBytes = sampleWebp(3), emojis = listOf("🚀")),
+            existingPackId = pack.packId,
+        ).getOrThrow()
+        assertEquals(2, edited.version)
+        val bucketV2 = buildJsonObject {
+            put(edited.packId, buildJsonObject {
+                put("schemaVersion", 1)
+                put("manifestUrl", edited.manifestUrl)
+                put("title", edited.title)
+                put("version", edited.version)
+                put("sortOrder", edited.sortOrder)
+                edited.author?.let { put("author", it) }
+                put("updatedAt", edited.updatedAtMs)
+            })
+        }
+        syncB.applyBucket(SettingsSyncImpl.BUCKET_STICKER_PACKS, bucketV2)
+        val rehydrated = stickerRepoB.syncMissingManifests()
+        assertEquals(1, rehydrated, "Device B must rehydrate when manifestUrl/version advances")
+        assertEquals(3, dbB.stickers().stickersForPack(pack.packId).size)
+
+        // A stale v1 reorder from a behind device must NOT roll back v2's manifestUrl/version on Device B.
+        syncB.applyEntry(
+            SettingsSyncImpl.BUCKET_STICKER_PACKS,
+            pack.packId,
+            buildJsonObject {
+                put("manifestUrl", pack.manifestUrl)
+                put("title", pack.title)
+                put("version", 1)
+                put("sortOrder", 5)
+                put("updatedAt", pack.updatedAtMs)
+            },
+        )
+        val afterStaleReorder = assertNotNull(dbB.stickers().getPack(pack.packId))
+        assertEquals(2, afterStaleReorder.version)
+        assertEquals(edited.manifestUrl, afterStaleReorder.manifestUrl)
+        assertEquals(5, afterStaleReorder.sortOrder)
+
         // Uninstalling the pack on A removes it and applying the emptied tombstone wipes B.
         stickerRepoA.uninstallPack(pack.packId)
         assertEquals(0, dbA.stickers().allPacks().size)
@@ -314,7 +354,7 @@ class StickerRepoAndDedupTest {
     }
 
     @Test
-    fun `extractArchiveDrafts reads zip and wastickers with title and stickers`() {
+    fun `extractArchiveDrafts reads zip and wastickers with unique draft ids across repeated imports`() = runBlocking {
         val db = newDb()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
@@ -336,10 +376,15 @@ class StickerRepoAndDedupTest {
             zos.closeEntry()
         }
 
-        val (title, drafts) = repo.extractArchiveDrafts(baos.toByteArray()).getOrThrow()
+        val (title, drafts1) = repo.extractArchiveDrafts(baos.toByteArray()).getOrThrow()
+        val (_, drafts2) = repo.extractArchiveDrafts(baos.toByteArray()).getOrThrow()
         assertEquals("Cool Archive Pack", title)
-        assertEquals(2, drafts.size)
-        assertEquals("image/webp", drafts[0].mimeType)
+        assertEquals(2, drafts1.size)
+        assertEquals("image/webp", drafts1[0].mimeType)
+        assertTrue(
+            (drafts1.map { it.id }.toSet() intersect drafts2.map { it.id }.toSet()).isEmpty(),
+            "repeated archive imports must produce distinct LazyColumn keys",
+        )
         scope.cancel()
     }
 
@@ -438,6 +483,168 @@ class StickerRepoAndDedupTest {
         val res = repo.previewTelegramPack("CatsPack")
         assertTrue(res.isFailure)
         assertTrue("enabled" in (res.exceptionOrNull()?.message ?: "").lowercase())
+        scope.cancel()
+    }
+
+    @Test
+    fun `failing sticker during publish, mirror, or import transitions jobState to Failed instead of wedging Running`() = runBlocking {
+        val db = newDb()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("boom", HttpStatusCode.InternalServerError) })
+        var uploadCall = 0
+        val repo = StickerRepo(
+            db = db,
+            http = http,
+            upload = { _, _, _, _, _, _ ->
+                if (++uploadCall == 2) error("S3 upload refused")
+                "https://cdn.example.com/s1.webp"
+            },
+            ourPatp = { "~zod" },
+            settingsSync = null,
+            scope = scope,
+        )
+
+        // Publish failure inside concurrent async fan-out: must return Result.failure and set Failed.
+        val drafts = listOf(
+            CustomStickerDraft("s1", "a.webp", "image/webp", rawBytes = sampleWebp(1)),
+            CustomStickerDraft("s2", "b.webp", "image/webp", rawBytes = sampleWebp(2)),
+        )
+        val pubRes = repo.publishCustomPack("Broken Pack", drafts)
+        assertTrue(pubRes.isFailure)
+        val pubFailed = assertIs<StickerJobState.Failed>(repo.jobState.value)
+        assertTrue("refused" in pubFailed.message, pubFailed.message)
+        repo.clearJobState()
+        assertEquals(StickerJobState.Idle, repo.jobState.value)
+
+        // Import failure inside concurrent async fan-out: must return Result.failure and set Failed.
+        val impRes = repo.importTelegramPack(
+            TelegramPackPreview(
+                name = "FailPack",
+                title = "Fail Pack",
+                stickers = listOf(TelegramStickerItem("file_11111111", "u1", kind = "static")),
+            ),
+        )
+        assertTrue(impRes.isFailure)
+        assertIs<StickerJobState.Failed>(repo.jobState.value)
+        repo.clearJobState()
+
+        // Mirror failure inside concurrent async fan-out: must return Result.failure and set Failed.
+        val manifest = StickerPackManifest(
+            schema = 1,
+            id = "peer-1",
+            version = 1,
+            title = "Peer",
+            author = "~bus",
+            stickers = listOf(StickerManifestItem("s1", "https://peer.example.com/s1.webp", 512, 512, "image/webp")),
+        )
+        repo.installFromManifest("https://peer.example.com/pack.json", manifest).getOrThrow()
+        val mirrorRes = repo.mirrorPeerPack("peer-1")
+        assertTrue(mirrorRes.isFailure)
+        assertIs<StickerJobState.Failed>(repo.jobState.value)
+        scope.cancel()
+    }
+
+    @Test
+    fun `Telegram relay 429 triggers retry with backoff and succeeds`() = runBlocking {
+        val db = newDb()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val fileAttempts = AtomicInteger(0)
+        val http = HttpClient(MockEngine { req ->
+            when (req.url.encodedPath) {
+                "/stickers/telegram/file/f_retry_111" -> {
+                    if (fileAttempts.incrementAndGet() <= 2) {
+                        respond("rate limited", HttpStatusCode.TooManyRequests)
+                    } else {
+                        respond(sampleWebp(1), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/webp"))
+                    }
+                }
+                else -> respond("not found", HttpStatusCode.NotFound)
+            }
+        })
+        val repo = StickerRepo(
+            db = db,
+            http = http,
+            upload = { _, _, fileName, prefix, _, _ -> "https://cdn.example.com/$prefix/$fileName" },
+            ourPatp = { "~zod" },
+            settingsSync = null,
+            relayEndpoint = { "https://relay.example.com" },
+            scope = scope,
+        )
+        val pack = repo.importTelegramPack(
+            TelegramPackPreview(
+                name = "RetryPack",
+                title = "Retry Pack",
+                stickers = listOf(TelegramStickerItem("f_retry_111", "u1", kind = "static")),
+            ),
+        ).getOrThrow()
+        assertEquals("Retry Pack", pack.title)
+        assertEquals(3, fileAttempts.get())
+        scope.cancel()
+    }
+
+    @Test
+    fun `BYO bot token never leaks into error messages or job details on network timeout`() = runBlocking {
+        val db = newDb()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val secret = "987654:SECRET_USER_BOT_TOKEN_DO_NOT_LEAK"
+        val http = HttpClient(MockEngine { req ->
+            throw RuntimeException("Request timeout has expired [url=${req.url}]")
+        })
+        val repo = StickerRepo(
+            db = db,
+            http = http,
+            upload = { _, _, _, _, _, _ -> "" },
+            ourPatp = { "~zod" },
+            settingsSync = null,
+            telegramBotToken = { secret },
+            scope = scope,
+        )
+
+        val previewErr = repo.previewTelegramPack("CatsPack").exceptionOrNull()
+        assertNotNull(previewErr)
+        assertTrue(secret !in (previewErr.message ?: ""), "token leaked in preview error: ${previewErr.message}")
+
+        val importErr = repo.importTelegramPack(
+            TelegramPackPreview(
+                name = "CatsPack",
+                title = "Cats",
+                stickers = listOf(TelegramStickerItem("f1", "u1", kind = "static")),
+                viaDirectBot = true,
+            ),
+        ).exceptionOrNull()
+        assertNotNull(importErr)
+        assertTrue(secret !in (importErr.message ?: ""), "token leaked in import error: ${importErr.message}")
+        val failed = assertIs<StickerJobState.Failed>(repo.jobState.value)
+        assertTrue(secret !in failed.message, "token leaked in jobState.message: ${failed.message}")
+        assertTrue(secret !in (failed.details ?: ""), "token leaked in jobState.details: ${failed.details}")
+        scope.cancel()
+    }
+
+    @Test
+    fun `installFromManifest rejects cross-host pack ID spoofing`() = runBlocking {
+        val db = newDb()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
+
+        val legit = StickerPackManifest(
+            schema = 1,
+            id = "my-pack",
+            version = 1,
+            title = "Legit",
+            author = "~zod",
+            stickers = listOf(StickerManifestItem("s1", "https://good.example.com/s1.webp", 512, 512, "image/webp")),
+        )
+        repo.installFromManifest("https://good.example.com/my-pack.json", legit).getOrThrow()
+
+        val spoof = legit.copy(
+            version = 99,
+            title = "Hijacked",
+            stickers = listOf(StickerManifestItem("s1", "https://evil.example.com/s1.webp", 512, 512, "image/webp")),
+        )
+        val res = repo.installFromManifest("https://evil.example.com/my-pack.json", spoof)
+        assertTrue(res.isFailure, "cross-host pack ID overwrite must be rejected")
+        assertEquals("Legit", db.stickers().getPack("my-pack")?.title)
         scope.cancel()
     }
 }

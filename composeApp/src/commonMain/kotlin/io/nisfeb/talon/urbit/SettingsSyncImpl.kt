@@ -860,6 +860,7 @@ class SettingsSyncImpl(
 
     private fun encodeStickerPack(p: io.nisfeb.talon.data.StickerPackEntity): JsonObject =
         buildJsonObject {
+            put("schemaVersion", 1)
             put("manifestUrl", p.manifestUrl)
             put("title", p.title)
             p.author?.let { put("author", it) }
@@ -870,6 +871,22 @@ class SettingsSyncImpl(
             put("installedAt", p.installedAtMs)
             put("updatedAt", p.updatedAtMs)
         }
+
+    private fun mergeIncomingStickerPack(
+        existing: io.nisfeb.talon.data.StickerPackEntity?,
+        incoming: io.nisfeb.talon.data.StickerPackEntity,
+    ): io.nisfeb.talon.data.StickerPackEntity {
+        if (existing == null) return incoming
+        // Keep the newer pack version (tie-break by updatedAtMs) so a stale
+        // reorder from a behind device cannot roll back manifestUrl/version.
+        val incomingWinsContent = incoming.version > existing.version ||
+            (incoming.version == existing.version && incoming.updatedAtMs >= existing.updatedAtMs)
+        return if (incomingWinsContent) {
+            incoming.copy(hydratedManifestUrl = existing.hydratedManifestUrl)
+        } else {
+            existing.copy(sortOrder = incoming.sortOrder)
+        }
+    }
 
     /**
      * Push the current local UI preferences to %settings — the seed
@@ -1572,20 +1589,23 @@ class SettingsSyncImpl(
                     )
                 },
                 replaceAll = { incoming ->
-                    val existing = db.stickers().allPacks()
+                    val existingList = db.stickers().allPacks()
+                    val existingById = existingList.associateBy { it.packId }
                     val incomingIds = incoming.map { it.packId }.toSet()
-                    existing.filter { it.packId !in incomingIds }.forEach { removed ->
-                        db.stickers().deleteStickersForPack(removed.packId)
-                        db.stickers().deleteUsageForPack(removed.packId)
-                        db.stickers().deletePack(removed.packId)
+                    existingList.filter { it.packId !in incomingIds }.forEach { removed ->
+                        db.stickers().deletePackCascade(removed.packId)
                     }
-                    if (incoming.isNotEmpty()) db.stickers().upsertPacks(incoming)
+                    if (incoming.isNotEmpty()) {
+                        val merged = incoming.map { mergeIncomingStickerPack(existingById[it.packId], it) }
+                        db.stickers().upsertPacks(merged)
+                    }
                 },
-                upsert = { db.stickers().upsertPack(it) },
+                upsert = { incoming ->
+                    val existing = db.stickers().getPack(incoming.packId)
+                    db.stickers().upsertPack(mergeIncomingStickerPack(existing, incoming))
+                },
                 remove = { packId ->
-                    db.stickers().deleteStickersForPack(packId)
-                    db.stickers().deleteUsageForPack(packId)
-                    db.stickers().deletePack(packId)
+                    db.stickers().deletePackCascade(packId)
                 },
             ),
         )

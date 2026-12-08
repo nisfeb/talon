@@ -36,8 +36,11 @@ private val TELEGRAM_SCHEME_RE = Regex(
     RegexOption.IGNORE_CASE,
 )
 
-private fun escTag(s: String): String = s.replace("|", "%7C").replace("]", "%5D").replace("\n", " ").trim()
-private fun unescTag(s: String): String = s.replace("%7C", "|").replace("%5D", "]")
+private fun escTag(s: String): String =
+    s.replace("%", "%25").replace("|", "%7C").replace("]", "%5D").replace("\n", " ").trim()
+
+private fun unescTag(s: String): String =
+    s.replace("%5D", "]").replace("%7C", "|").replace("%25", "%")
 
 /** Build the `block.image.alt` cord for a sticker message. */
 fun encodeStickerAlt(
@@ -56,6 +59,7 @@ fun decodeStickerAlt(alt: String?): StickerTag? {
     if (alt.isNullOrBlank() || "[sticker|1|" !in alt) return null
     val m = STICKER_ALT_RE.matchEntire(alt.trim()) ?: return null
     val emoji = m.groupValues[1].trim()
+    if (emoji.length > 16) return null
     val rawRef = unescTag(m.groupValues[2]).trim()
     val packTitle = unescTag(m.groupValues[3]).trim()
     val stickerId = unescTag(m.groupValues[4]).trim()
@@ -76,9 +80,12 @@ fun stickerPlainText(emoji: String?): String {
 }
 
 /**
- * True only for public `https://` URLs with no loopback, link-local, or
- * RFC-1918 literal host — guards remote manifest and sticker fetches against
- * SSRF when a user taps a sticker from an untrusted peer.
+ * Syntactic URL guard for remote sticker manifests and media: allows only
+ * public `https://` URLs and rejects credentials, localhost/local TLDs,
+ * IPv4/IPv6 loopback/link-local/RFC-1918/CGNAT literals, shorthand/decimal
+ * IPv4 forms (`127.1`, `2130706433`), and IPv4-mapped IPv6 (`::ffff:...`).
+ * Note: does not perform DNS resolution; callers should also disable
+ * cross-host redirects and cap response body sizes.
  */
 fun isSafeRemoteHttpsUrl(url: String): Boolean {
     val trimmed = url.trim()
@@ -86,23 +93,56 @@ fun isSafeRemoteHttpsUrl(url: String): Boolean {
     if (trimmed.any { it.isWhitespace() || it.code < 0x20 }) return false
     val authority = trimmed.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
     if (authority.isEmpty() || '@' in authority) return false
-    val host = if (authority.startsWith('[')) {
+    val rawHost = if (authority.startsWith('[')) {
         authority.substringAfter('[').substringBefore(']')
     } else {
         authority.substringBefore(':')
     }.lowercase()
-    if (host.isEmpty() || '.' !in host && ':' !in host) return false
+    val host = rawHost.trimEnd('.')
+    if (host.isEmpty() || ('.' !in host && ':' !in host)) return false
     if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false
-    if (host == "::1" || host == "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) return false
-    if (isPrivateOrLoopbackIpv4(host)) return false
+    if (':' in host) {
+        // IPv6 literal: block loopback, unspecified, link-local, unique-local, and IPv4-mapped forms.
+        if (host == "::1" || host == "::" || host.startsWith("fe80:") ||
+            host.startsWith("fc") || host.startsWith("fd") ||
+            host.startsWith("::ffff:") || host.startsWith("0:0:0:0:0:ffff:")
+        ) return false
+        return true
+    }
+    // Reject shorthand/numeric/octal/hex IPv4 literals (e.g. 127.1, 0x7f000001, 2130706433)
+    // as well as standard dotted-quad private/loopback ranges.
+    if (isSuspiciousOrPrivateIpv4(host)) return false
     return true
 }
 
-private fun isPrivateOrLoopbackIpv4(host: String): Boolean {
+/** Extracts normalized lowercase host from an `https://` URL, or null if malformed. */
+internal fun urlHost(url: String): String? {
+    val trimmed = url.trim()
+    if (!trimmed.startsWith("https://", ignoreCase = true)) return null
+    val authority = trimmed.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
+    if (authority.isEmpty() || '@' in authority) return null
+    val raw = if (authority.startsWith('[')) {
+        authority.substringAfter('[').substringBefore(']')
+    } else {
+        authority.substringBefore(':')
+    }.lowercase().trimEnd('.')
+    return raw.takeIf { it.isNotEmpty() }
+}
+
+private fun isSuspiciousOrPrivateIpv4(host: String): Boolean {
     val parts = host.split('.')
-    if (parts.size != 4) return false
-    val octets = parts.map { it.toIntOrNull() ?: return false }
-    if (octets.any { it !in 0..255 }) return false
+    val allNumeric = parts.all { p ->
+        p.isNotEmpty() && (
+            p.all { it in '0'..'9' } ||
+                (p.startsWith("0x") && p.length > 2 && p.drop(2).all { it in '0'..'9' || it in 'a'..'f' })
+            )
+    }
+    if (!allNumeric) return false
+    // Any non-4-part numeric host (e.g. 127.1, 0x7f.1) or leading-zero octal is rejected outright.
+    if (parts.size != 4) return true
+    if (parts.any { it.startsWith("0x") || (it.length > 1 && it.startsWith("0")) }) return true
+    val octets = parts.map { it.toIntOrNull() ?: return true }
+    if (octets.any { it !in 0..255 }) return true
     val a = octets[0]
     val b = octets[1]
     return a == 0 ||
