@@ -5,12 +5,14 @@ import androidx.compose.runtime.mutableStateOf
 import coil3.ImageLoader
 import coil3.asImage
 import coil3.decode.DecodeResult
+import coil3.decode.DecodeUtils
 import coil3.decode.Decoder
 import coil3.decode.ImageSource
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
-import coil3.size.Dimension
+import coil3.size.Scale
 import coil3.size.Size
+import coil3.size.pxOrElse
 import io.nisfeb.talon.util.ioDispatcher
 import io.nisfeb.talon.util.nowMs
 import kotlinx.coroutines.CancellationException
@@ -32,28 +34,36 @@ import org.jetbrains.skia.SamplingMode
 
 actual fun animatedImageDecoder(): Decoder.Factory? = SkiaGifDecoder.Factory()
 
+internal data class AnimatedTargetSize(
+    val width: Int,
+    val height: Int,
+    /** True only when shrunk for the caller's requested [Size] (not solely for [MAX_ANIMATED_DIM]). */
+    val isSampled: Boolean,
+)
+
 /**
- * Compute output frame dimensions capped to the Coil request's target pixel
- * size (never upscaling) and [maxDim]. Decoding a 24dp reaction chip at 72px
- * instead of 256px cuts per-frame pixel work and memory by >12x while looking
- * identical on screen.
+ * Compute output frame dimensions respecting Coil's [scale] (so `ContentScale.Crop`
+ * / [Scale.FILL] covers its slot instead of shrinking and stretching) and capped
+ * at [maxDim], never upscaling.
  */
 internal fun targetAnimatedDimensions(
     width: Int,
     height: Int,
     requested: Size,
+    scale: Scale = Scale.FIT,
     maxDim: Int = MAX_ANIMATED_DIM,
-): Pair<Int, Int> {
-    if (width <= 0 || height <= 0) return width to height
-    val reqW = (requested.width as? Dimension.Pixels)?.px
-    val reqH = (requested.height as? Dimension.Pixels)?.px
-    val boundW = (reqW ?: maxDim).coerceAtMost(maxDim)
-    val boundH = (reqH ?: maxDim).coerceAtMost(maxDim)
-    if (width <= boundW && height <= boundH) return width to height
-    val scale = minOf(boundW.toDouble() / width.toDouble(), boundH.toDouble() / height.toDouble())
-    val outW = (width * scale).toInt().coerceIn(1, width)
-    val outH = (height * scale).toInt().coerceIn(1, height)
-    return outW to outH
+): AnimatedTargetSize {
+    if (width <= 0 || height <= 0) return AnimatedTargetSize(width, height, isSampled = false)
+    val dstW = requested.width.pxOrElse { width }
+    val dstH = requested.height.pxOrElse { height }
+    val reqMult = DecodeUtils.computeSizeMultiplier(width, height, dstW, dstH, scale).coerceAtMost(1.0)
+    val capMult = minOf(1.0, maxDim.toDouble() / width.toDouble(), maxDim.toDouble() / height.toDouble())
+    val mult = minOf(reqMult, capMult)
+    if (mult >= 1.0) return AnimatedTargetSize(width, height, isSampled = false)
+    val outW = (width * mult).toInt().coerceIn(1, width)
+    val outH = (height * mult).toInt().coerceIn(1, height)
+    val shrunkForRequest = reqMult < 1.0 && (outW < width || outH < height)
+    return AnimatedTargetSize(outW, outH, isSampled = shrunkForRequest)
 }
 
 /**
@@ -66,15 +76,19 @@ internal fun targetAnimatedDimensions(
 class SkiaGifDecoder(
     private val source: ImageSource,
     private val requestedSize: Size = Size.ORIGINAL,
+    private val scale: Scale = Scale.FIT,
     private val maxDim: Int = MAX_ANIMATED_DIM,
 ) : Decoder {
     override suspend fun decode(): DecodeResult {
         val bytes = source.source().use { it.readByteArray() }
-        val codec = Codec.makeFromData(Data.makeFromBytes(bytes))
+        val data = Data.makeFromBytes(bytes)
+        val codec = Codec.makeFromData(data)
         try {
             val info = codec.imageInfo
             val count = codec.frameCount.coerceAtLeast(1)
-            val (outW, outH) = targetAnimatedDimensions(info.width, info.height, requestedSize, maxDim)
+            val target = targetAnimatedDimensions(info.width, info.height, requestedSize, scale, maxDim)
+            val outW = target.width
+            val outH = target.height
             val scaled = outW != info.width || outH != info.height
             val outInfo = if (scaled) info.withWidthHeight(outW, outH) else info
 
@@ -82,22 +96,18 @@ class SkiaGifDecoder(
             var closeFrame0 = true
             try {
                 codec.readPixels(frame0Full, 0)
+                frame0Full.setImmutable()
                 if (count == 1) {
                     val bmp = if (scaled) {
-                        scaleBitmap(frame0Full, info.width, info.height, outInfo, outW, outH)
+                        scaleBitmap(frame0Full, info.width, info.height, outInfo, outW, outH).also { it.setImmutable() }
                     } else {
                         closeFrame0 = false
                         frame0Full
                     }
-                    return DecodeResult(bmp.asImage(), isSampled = scaled)
+                    return DecodeResult(bmp.asImage(), isSampled = target.isSampled)
                 }
                 val frame0Image = if (scaled) {
-                    val small = scaleBitmap(frame0Full, info.width, info.height, outInfo, outW, outH)
-                    try {
-                        Image.makeFromBitmap(small)
-                    } finally {
-                        small.close()
-                    }
+                    scaleBitmapToImage(frame0Full, info.width, info.height, outInfo, outW, outH)
                 } else {
                     Image.makeFromBitmap(frame0Full)
                 }
@@ -113,13 +123,14 @@ class SkiaGifDecoder(
                         outWidth = outW,
                         outHeight = outH,
                     ),
-                    isSampled = scaled,
+                    isSampled = target.isSampled,
                 )
             } finally {
                 if (closeFrame0) frame0Full.close()
             }
         } finally {
             codec.close()
+            data.close()
         }
     }
 
@@ -132,7 +143,7 @@ class SkiaGifDecoder(
             val isAnimWebp = head.rangeEquals(0, RIFF) && head.rangeEquals(8, WEBP) &&
                 head.rangeEquals(12, VP8X) && head.request(21) &&
                 (head.buffer[20].toInt() and 0x02) != 0
-            return if (isGif || isAnimWebp) SkiaGifDecoder(result.source, options.size, maxDim) else null
+            return if (isGif || isAnimWebp) SkiaGifDecoder(result.source, options.size, options.scale, maxDim) else null
         }
     }
 }
@@ -164,6 +175,23 @@ private fun scaleBitmap(
     return small
 }
 
+private fun scaleBitmapToImage(
+    src: Bitmap,
+    srcW: Int,
+    srcH: Int,
+    dstInfo: org.jetbrains.skia.ImageInfo,
+    dstW: Int,
+    dstH: Int,
+): Image {
+    val small = scaleBitmap(src, srcW, srcH, dstInfo, dstW, dstH)
+    small.setImmutable()
+    return try {
+        Image.makeFromBitmap(small)
+    } finally {
+        small.close()
+    }
+}
+
 /**
  * Streaming GIF / animated WebP drawn by Coil's painter: keeps only the
  * compressed bytes and the currently displayed frame (plus 1-2 scratch bitmaps
@@ -189,6 +217,7 @@ class AnimatedSkiaImage(
     /** Compressed payload + at most 2 active decoded output frames. */
     override val size: Long = encodedBytes.size.toLong() + outWidth.toLong() * outHeight * 4L * 2L
 
+    private val drawRect = Rect.makeWH(outWidth.toFloat(), outHeight.toFloat())
     private val currentImage = mutableStateOf(frame0)
     private val frame = mutableIntStateOf(0)
 
@@ -196,11 +225,19 @@ class AnimatedSkiaImage(
     val frameIndex: Int get() = frame.intValue
     private var lastDrawMs = 0L
     private var ticking = false
+    private var broken = false
 
     override fun draw(canvas: Canvas) {
         lastDrawMs = nowMs()
-        if (!ticking) tick()
-        canvas.drawImage(currentImage.value, 0f, 0f)
+        if (!ticking && !broken) tick()
+        canvas.drawImageRect(
+            image = currentImage.value,
+            src = drawRect,
+            dst = drawRect,
+            samplingMode = SamplingMode.LINEAR,
+            paint = null,
+            strict = true,
+        )
     }
 
     // On the main thread, as drawing is: the flags need no lock.
@@ -236,7 +273,7 @@ class AnimatedSkiaImage(
                         }
                         frame0
                     } else {
-                        withContext(ioDispatcher) { session.decodeFrame(next) } ?: break
+                        withContext(ioDispatcher) { session.decodeFrame(next) }
                     }
 
                     val outgoing = prevDisplayed
@@ -250,7 +287,8 @@ class AnimatedSkiaImage(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                // Corrupt frame or codec failure: leave current frame visible.
+                // Latch so a corrupt stream doesn't respawn Codec on every redraw.
+                broken = true
             } finally {
                 prevDisplayed?.close()
                 session?.close()
@@ -270,14 +308,15 @@ class AnimatedSkiaImage(
  * All methods are invoked sequentially on [ioDispatcher] from one [AnimatedSkiaImage.tick]
  * coroutine, then closed immediately when playback pauses.
  */
-private class FrameStreamSession(
+internal class FrameStreamSession(
     encodedBytes: ByteArray,
     private val outW: Int,
     private val outH: Int,
     private val requiredFrames: IntArray,
     private val lastNeededBy: IntArray,
 ) {
-    private val codec = Codec.makeFromData(Data.makeFromBytes(encodedBytes))
+    private val data = Data.makeFromBytes(encodedBytes)
+    private val codec = Codec.makeFromData(data)
     private val info = codec.imageInfo
     private val scaled = outW != info.width || outH != info.height
     private val outInfo = if (scaled) info.withWidthHeight(outW, outH) else info
@@ -287,6 +326,7 @@ private class FrameStreamSession(
         if (0 in fullCache) return
         val full = Bitmap().also { it.allocPixels(info) }
         codec.readPixels(full, 0)
+        full.setImmutable()
         fullCache[0] = full
     }
 
@@ -295,7 +335,7 @@ private class FrameStreamSession(
         fullCache.clear()
     }
 
-    fun decodeFrame(index: Int): Image? {
+    fun decodeFrame(index: Int): Image {
         val full = Bitmap().also { it.allocPixels(info) }
         val req = requiredFrames[index]
         if (req in 0 until index) {
@@ -314,14 +354,10 @@ private class FrameStreamSession(
         } else {
             codec.readPixels(full, index)
         }
+        full.setImmutable()
 
         val outImg = if (scaled) {
-            val small = scaleBitmap(full, info.width, info.height, outInfo, outW, outH)
-            try {
-                Image.makeFromBitmap(small)
-            } finally {
-                small.close()
-            }
+            scaleBitmapToImage(full, info.width, info.height, outInfo, outW, outH)
         } else {
             Image.makeFromBitmap(full)
         }
@@ -345,6 +381,7 @@ private class FrameStreamSession(
     fun close() {
         resetLoop()
         codec.close()
+        data.close()
     }
 }
 
