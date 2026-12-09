@@ -277,11 +277,7 @@ private fun runPoll(args: List<String>): CommandResult {
     val raw = args.joinToString(" ").trim()
     return when (val r = parsePollInput(raw)) {
         is PollParseResult.Err -> CommandResult.Error("/poll: ${r.error}")
-        is PollParseResult.Ok -> {
-            val lines = r.poll.options.mapIndexed { i, o -> "${VOTE_EMOJIS[i]} $o" }
-            val body = "📊 ${r.poll.question}\n${lines.joinToString("\n")}\n${encodePollTag(r.poll)}"
-            CommandResult.Send(body)
-        }
+        is PollParseResult.Ok -> CommandResult.Send(formatPollMessage(r.poll))
     }
 }
 

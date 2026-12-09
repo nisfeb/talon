@@ -84,6 +84,12 @@ fun encodePollTag(poll: Poll): String {
     return "[poll|$segs]"
 }
 
+/** Formats [poll] into the exact chat message body posted by both `/poll` and the poll composer dialog. */
+fun formatPollMessage(poll: Poll): String {
+    val lines = poll.options.mapIndexed { i, o -> "${VOTE_EMOJIS[i]} $o" }
+    return "📊 ${poll.question}\n${lines.joinToString("\n")}\n${encodePollTag(poll)}"
+}
+
 val POLL_TAG_RE: Regex = Regex("\\[poll\\|([^\\]]+)\\]")
 
 fun decodePollTag(text: String): Poll? {

@@ -394,8 +394,8 @@ class DmChatScreenTest {
         val send = onNodeWithContentDescription("Send").fetchSemanticsNode().boundsInRoot
         assertTrue(attach.left >= field.right - 1f, "Attach paperclip sits to the right of the text field")
         assertTrue(send.left >= attach.right - 1f, "Circular Send button sits to the right of Attach")
-        assertEquals(40f * density.density, send.width, 1.5f)
-        assertEquals(40f * density.density, send.height, 1.5f)
+        assertEquals(48f * density.density, send.width, 1.5f)
+        assertEquals(48f * density.density, send.height, 1.5f)
     }
 
     @Test

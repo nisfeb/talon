@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -490,6 +491,7 @@ fun ChatComposer(
     voiceComposer: (@Composable (
         enabled: Boolean,
         onRecorded: (path: String, durationMs: Long) -> Unit,
+        onRecordingChange: (Boolean) -> Unit,
     ) -> Unit)? = null,
     voicePlayer: (@Composable (path: String, sending: Boolean) -> Unit)? = null,
     /** Triggered when `/mic` is sent. Android starts the recorder;
@@ -543,22 +545,31 @@ fun ChatComposer(
     val pickImage = rememberImagePicker()
     val pickAnyFile = io.nisfeb.talon.util.rememberAnyFilePicker()
     val stickerRepo = io.nisfeb.talon.urbit.LocalStickerRepo.current
-    val installedPacks by remember(stickerRepo) {
-        stickerRepo?.packs ?: kotlinx.coroutines.flow.flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
+    val installedPacks by (stickerRepo?.packs ?: EMPTY_STICKER_PACKS).collectAsState()
     val liveLocation = LocalLiveLocation.current
     var stickerPickerOpen by remember(whom) { mutableStateOf(false) }
     var attachmentPaneOpen by remember(whom) { mutableStateOf(false) }
     var liveLocationDialogOpen by remember(whom) { mutableStateOf(false) }
     var pollDialogOpen by remember(whom) { mutableStateOf(false) }
+    var pendingLocationConfirm by remember(whom) { mutableStateOf<Pair<Double, Double>?>(null) }
     var fetchingLocation by remember(whom) { mutableStateOf(false) }
+    var voiceRecording by remember(whom) { mutableStateOf(false) }
     var pendingSlashMic by remember(whom) { mutableStateOf(false) }
     var fieldFocused by remember { mutableStateOf(false) }
-    LaunchedEffect(hideComposerButtons, canSend) {
+    LaunchedEffect(hideComposerButtons, canSend, voiceComposer) {
         if (hideComposerButtons || !canSend) {
             attachmentPaneOpen = false
             stickerPickerOpen = false
+            pendingSlashMic = false
         }
+        if (voiceComposer == null) {
+            pendingSlashMic = false
+            voiceRecording = false
+        }
+    }
+    PlatformBackHandler(enabled = attachmentPaneOpen || stickerPickerOpen) {
+        attachmentPaneOpen = false
+        stickerPickerOpen = false
     }
     val sendSticker: (io.nisfeb.talon.data.StickerPackEntity, io.nisfeb.talon.data.StickerEntity, Boolean) -> Unit =
         { pack, sticker, clearDraft ->
@@ -1072,6 +1083,26 @@ fun ChatComposer(
                 )
             }
         }
+        val sendTextOrQuote: (String, String) -> Unit = { body, what ->
+            if (canSend) {
+                val quote = state.pendingQuote
+                state.sendError = null
+                onBeforeLocalEcho()
+                if (quote != null && state.pendingQuote?.id == quote.id) state.pendingQuote = null
+                scope.launch {
+                    runCatching {
+                        if (quote != null && strategy.supportsQuote) {
+                            strategy.sendQuote(body, quote.whom, quote.id)
+                        } else {
+                            strategy.sendText(body)
+                        }
+                    }.onFailure { err ->
+                        Log.e("ChatComposer", "$what send failed", err)
+                        state.failed(what, err)
+                    }
+                }
+            }
+        }
         val shareLocationNow: () -> Unit = {
             val provider = locationProvider
             if (provider != null && canSend && !fetchingLocation) {
@@ -1081,22 +1112,9 @@ fun ChatComposer(
                     try {
                         val result = provider()
                         result.fold(
-                            onSuccess = { (lat, lng) ->
-                                val body = formatLocationShare(lat, lng)
-                                val quote = state.pendingQuote
+                            onSuccess = { coords ->
                                 state.sendError = null
-                                onBeforeLocalEcho()
-                                if (quote != null && state.pendingQuote?.id == quote.id) state.pendingQuote = null
-                                runCatching {
-                                    if (quote != null && strategy.supportsQuote) {
-                                        strategy.sendQuote(body, quote.whom, quote.id)
-                                    } else {
-                                        strategy.sendText(body)
-                                    }
-                                }.onFailure { err ->
-                                    Log.e("ChatComposer", "location send failed", err)
-                                    state.failed("location", err)
-                                }
+                                pendingLocationConfirm = coords
                             },
                             onFailure = { err ->
                                 val why = io.nisfeb.talon.util.readableReason(err.message?.removePrefix("/loc: "))
@@ -1179,31 +1197,23 @@ fun ChatComposer(
                 onDone = { liveLocationDialogOpen = false },
             )
         }
+        pendingLocationConfirm?.let { (lat, lng) ->
+            LocationConfirmDialog(
+                lat = lat,
+                lng = lng,
+                onDismiss = { pendingLocationConfirm = null },
+                onConfirm = {
+                    pendingLocationConfirm = null
+                    sendTextOrQuote(formatLocationShare(lat, lng), "location")
+                },
+            )
+        }
         if (pollDialogOpen) {
             PollComposerDialog(
                 onDismiss = { pollDialogOpen = false },
                 onSendPoll = { poll ->
                     pollDialogOpen = false
-                    if (canSend) {
-                        val lines = poll.options.mapIndexed { i, o -> "${VOTE_EMOJIS[i]} $o" }
-                        val body = "📊 ${poll.question}\n${lines.joinToString("\n")}\n${encodePollTag(poll)}"
-                        val quote = state.pendingQuote
-                        state.sendError = null
-                        onBeforeLocalEcho()
-                        if (quote != null && state.pendingQuote?.id == quote.id) state.pendingQuote = null
-                        scope.launch {
-                            runCatching {
-                                if (quote != null && strategy.supportsQuote) {
-                                    strategy.sendQuote(body, quote.whom, quote.id)
-                                } else {
-                                    strategy.sendText(body)
-                                }
-                            }.onFailure { err ->
-                                Log.e("ChatComposer", "poll send failed", err)
-                                state.failed("poll", err)
-                            }
-                        }
-                    }
+                    sendTextOrQuote(formatPollMessage(poll), "poll")
                 },
             )
         }
@@ -1253,6 +1263,9 @@ fun ChatComposer(
             // runCommand's `Handled` fallthrough. Quoted sends
             // bypass — a quote is structured, not text the command
             // runner is meant to interpret.
+            // Clear any prior error BEFORE UI-dispatched commands run so errors
+            // set by /mic, /call, /party, or /sticker aren't immediately wiped.
+            state.sendError = null
             val firstWord = body.lowercase().substringBefore(' ')
             val handledInUi = when {
                 // A staged quote turns the send into a quoted message,
@@ -1307,13 +1320,19 @@ fun ChatComposer(
                     true
                 }
                 firstWord == "/mic" -> {
-                    if (onSlashMic != null) {
-                        // Defer until the draft clears and VoiceRecordButton mounts
-                        // in the far-right slot so the SharedFlow trigger isn't dropped.
-                        pendingSlashMic = true
-                    } else {
-                        state.sendError =
-                            "/mic: ${io.nisfeb.talon.ui.tapWord.lowercase()} the mic button instead."
+                    when {
+                        onSlashMic == null || voiceComposer == null -> {
+                            state.sendError =
+                                "/mic: ${io.nisfeb.talon.ui.tapWord.lowercase()} the mic button instead."
+                        }
+                        hideComposerButtons -> {
+                            state.sendError = "/mic: composer buttons are hidden in Settings."
+                        }
+                        else -> {
+                            // Defer until the draft clears and VoiceRecordButton mounts
+                            // in the far-right slot so the SharedFlow trigger isn't dropped.
+                            pendingSlashMic = true
+                        }
                     }
                     true
                 }
@@ -1329,7 +1348,6 @@ fun ChatComposer(
             }
             state.draft = TextFieldValue("")
             store.clear(whom)
-            state.sendError = null
             onBeforeLocalEcho()
             state.pendingQuote = null
             if (!handledInUi) scope.launch {
@@ -1474,16 +1492,16 @@ fun ChatComposer(
             (state.draft.text.isNotBlank() || state.pendingQuote != null ||
                 (state.pendingAttachment != null && !state.uploading))
         val farRightAction = when {
+            // Never unmount VoiceRecordButton mid-recording (typing, quoting,
+            // or pasting must not silently cancel an active recording).
+            voiceRecording && voiceComposer != null -> FarRightAction.VoiceMic
+            // Keep Stop dictation steadily in the far-right slot on desktop so it
+            // never jumps inline the moment the first dictated word arrives.
+            dictation != null && dictating != null && dictState.active && voiceComposer == null -> FarRightAction.DictateMic
             hasSendContent || hideComposerButtons -> FarRightAction.Send
             voiceComposer != null -> FarRightAction.VoiceMic
             dictation != null && canSend && !state.uploading -> FarRightAction.DictateMic
             else -> FarRightAction.Send
-        }
-        LaunchedEffect(pendingSlashMic, farRightAction) {
-            if (pendingSlashMic && farRightAction == FarRightAction.VoiceMic) {
-                pendingSlashMic = false
-                onSlashMic?.invoke()
-            }
         }
 
         val showLeftStickerButton = !hideComposerButtons && stickerRepo != null && installedPacks.isNotEmpty()
@@ -1510,15 +1528,15 @@ fun ChatComposer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 52.dp)
                     .clip(pillShape)
                     .background(pillColor, pillShape)
                     .border(1.dp, pillBorderColor, pillShape)
                     .padding(
                         start = if (showLeftStickerButton) 4.dp else 16.dp,
-                        end = 4.dp,
-                        top = 4.dp,
-                        bottom = 4.dp,
+                        end = 2.dp,
+                        top = 2.dp,
+                        bottom = 2.dp,
                     ),
                 // Buttons stay pinned to the bottom line as the text field grows.
                 verticalAlignment = Alignment.Bottom,
@@ -1532,7 +1550,7 @@ fun ChatComposer(
                             stickerPickerOpen = !stickerPickerOpen
                         },
                         enabled = canSend && !state.uploading,
-                        modifier = Modifier.size(PILL_ACTION),
+                        modifier = Modifier.padding(vertical = 4.dp).size(PILL_ACTION),
                     ) {
                         Icon(
                             StickerIcon,
@@ -1557,8 +1575,8 @@ fun ChatComposer(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = PILL_ACTION)
-                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                                .heightIn(min = PILL_ACTION_TOUCH)
+                                .padding(horizontal = 4.dp, vertical = 10.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             if (state.draft.text.isEmpty()) {
@@ -1767,7 +1785,7 @@ fun ChatComposer(
                         io.nisfeb.talon.ui.IconButton(
                             tip = "Paste image",
                             onClick = { takePaste(clipboardPaste()) },
-                            modifier = Modifier.size(PILL_ACTION),
+                            modifier = Modifier.padding(vertical = 4.dp).size(PILL_ACTION),
                         ) {
                             Icon(
                                 TalonIcons.ContentPaste,
@@ -1779,15 +1797,14 @@ fun ChatComposer(
                     }
                 }
 
-                // While dictating after text has appeared (or on mobile alongside voice
-                // messages), surface a direct Stop/Cancel button so the user never has
-                // to reopen the attachment pane to finish dictation.
+                // On mobile where voice messages own the far-right mic slot, surface a
+                // direct Stop/Cancel button inline whenever dictation is active.
                 if (dictation != null && dictating != null && dictState.active && farRightAction != FarRightAction.DictateMic) {
                     val listening = dictState is DictationState.Listening
                     io.nisfeb.talon.ui.IconButton(
                         tip = if (listening) "Stop dictation" else "Cancel dictation",
                         onClick = ::toggleDictation,
-                        modifier = Modifier.size(PILL_ACTION),
+                        modifier = Modifier.padding(vertical = 4.dp).size(PILL_ACTION),
                     ) {
                         Icon(
                             imageVector = if (listening) TalonIcons.Stop else TalonIcons.Mic,
@@ -1806,7 +1823,7 @@ fun ChatComposer(
                             attachmentPaneOpen = !attachmentPaneOpen
                         },
                         enabled = canSend && !state.uploading,
-                        modifier = Modifier.size(PILL_ACTION),
+                        modifier = Modifier.padding(vertical = 4.dp).size(PILL_ACTION),
                     ) {
                         if (state.uploading || fetchingLocation) {
                             CircularProgressIndicator(
@@ -1834,8 +1851,22 @@ fun ChatComposer(
                 ) { action ->
                     when (action) {
                         FarRightAction.VoiceMic -> {
-                            voiceComposer?.invoke(canSend && !state.uploading) { path, durationMs ->
-                                state.pendingVoice = PendingVoice(path, durationMs)
+                            voiceComposer?.invoke(
+                                canSend && !state.uploading,
+                                { path, durationMs ->
+                                    state.pendingVoice = PendingVoice(path, durationMs)
+                                },
+                                { active -> voiceRecording = active },
+                            )
+                            // Placed AFTER voiceComposer so VoiceRecordButton's LaunchedEffect
+                            // subscribes to externalTrigger first; waiting one frame guarantees
+                            // its collector is active before onSlashMic emits to the SharedFlow.
+                            LaunchedEffect(pendingSlashMic) {
+                                if (pendingSlashMic) {
+                                    androidx.compose.runtime.withFrameNanos { }
+                                    pendingSlashMic = false
+                                    onSlashMic?.invoke()
+                                }
                             }
                         }
                         FarRightAction.DictateMic -> {
@@ -1862,16 +1893,22 @@ fun ChatComposer(
                                 tip = tip,
                                 onClick = ::toggleDictation,
                                 enabled = enabled,
-                                modifier = Modifier
-                                    .background(circleBg, CircleShape)
-                                    .size(PILL_ACTION),
+                                modifier = Modifier.size(PILL_ACTION_TOUCH),
                             ) {
-                                Icon(
-                                    imageVector = if (listening) TalonIcons.Stop else TalonIcons.Mic,
-                                    contentDescription = tip,
-                                    tint = iconTint,
-                                    modifier = Modifier.size(22.dp),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(PILL_ACTION)
+                                        .clip(CircleShape)
+                                        .background(circleBg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (listening) TalonIcons.Stop else TalonIcons.Mic,
+                                        contentDescription = tip,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
                             }
                         }
                         FarRightAction.Send -> {
@@ -1889,19 +1926,26 @@ fun ChatComposer(
                                 tip = if (isEditing) "Save edit" else "Send",
                                 onClick = { doSend() },
                                 enabled = sendable,
-                                modifier = Modifier
-                                    .background(circleBg, CircleShape)
-                                    .size(PILL_ACTION),
+                                modifier = Modifier.size(PILL_ACTION_TOUCH),
                             ) {
-                                // A tick, not a paper plane. Editing and sending are
-                                // different acts and the button is the only thing that
-                                // says which one is about to happen.
-                                Icon(
-                                    if (isEditing) Icons.Filled.Check else Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = if (isEditing) "Save edit" else "Send",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = iconTint,
-                                )
+                                // 48 dp touch target around the 40 dp circular accent disc.
+                                Box(
+                                    modifier = Modifier
+                                        .size(PILL_ACTION)
+                                        .clip(CircleShape)
+                                        .background(circleBg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    // A tick, not a paper plane. Editing and sending are
+                                    // different acts and the button is the only thing that
+                                    // says which one is about to happen.
+                                    Icon(
+                                        if (isEditing) Icons.Filled.Check else Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = if (isEditing) "Save edit" else "Send",
+                                        modifier = Modifier.size(20.dp),
+                                        tint = iconTint,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1913,8 +1957,13 @@ fun ChatComposer(
 
 private enum class FarRightAction { VoiceMic, DictateMic, Send }
 
-/** Diameter of the buttons seated inside the Telegram-style composer pill. */
+private val EMPTY_STICKER_PACKS = kotlinx.coroutines.flow.MutableStateFlow<List<io.nisfeb.talon.data.StickerPackEntity>>(emptyList())
+
+/** Visual diameter of the icon buttons and circular accent disc inside the composer pill. */
 private val PILL_ACTION = 40.dp
+
+/** Touch target size for the far-right Send / Mic button. */
+private val PILL_ACTION_TOUCH = 48.dp
 
 /** Peeled-corner rounded-square smiley sticker icon matching Telegram's composer entry bar. */
 internal val StickerIcon: ImageVector by lazy {
@@ -2144,11 +2193,44 @@ private fun AttachmentPane(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun LocationConfirmDialog(
+    lat: Double,
+    lng: Double,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Share location?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Send your current coordinates to this chat:",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    formatLocationShare(lat, lng),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm) { Text("Send location") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

@@ -2733,12 +2733,13 @@ fun TalonApp(
                     onBack = { openThread = null },
                     onOpenConversation = openConversation,
                     onOpenImage = { viewerImageUrl = it },
-                    voiceComposer = { enabled, onRecorded ->
+                    voiceComposer = { enabled, onRecorded, onRecordingChange ->
                         VoiceRecordButton(
                             enabled = enabled,
                             onRecorded = onRecorded,
                             modifier = Modifier,
                             externalTrigger = threadMicTrigger,
+                            onRecordingChange = onRecordingChange,
                         )
                     },
                     onSlashMic = { threadMicTrigger.tryEmit(Unit) },
@@ -3084,12 +3085,13 @@ fun TalonApp(
                     // Android-only platform widgets — desktop hosts pass null
                     // and the screen degrades gracefully. Wired via
                     // composable slots so commonMain has no Android deps.
-                    voiceComposer = { enabled, onRecorded ->
+                    voiceComposer = { enabled, onRecorded, onRecordingChange ->
                         VoiceRecordButton(
                             enabled = enabled,
                             onRecorded = onRecorded,
                             modifier = Modifier,
                             externalTrigger = micTrigger,
+                            onRecordingChange = onRecordingChange,
                         )
                     },
                     onSlashMic = {

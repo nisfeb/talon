@@ -185,6 +185,7 @@ fun DmChatScreen(
     voiceComposer: (@Composable (
         enabled: Boolean,
         onRecorded: (path: String, durationMs: Long) -> Unit,
+        onRecordingChange: (Boolean) -> Unit,
     ) -> Unit)? = null,
     locationProvider: io.nisfeb.talon.ui.LocationProvider? = null,
     /** The calendar, where this ship has one: what lets a message

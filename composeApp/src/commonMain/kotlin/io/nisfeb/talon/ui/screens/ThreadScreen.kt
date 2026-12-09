@@ -48,6 +48,7 @@ fun ThreadScreen(
     voiceComposer: (@Composable (
         enabled: Boolean,
         onRecorded: (path: String, durationMs: Long) -> Unit,
+        onRecordingChange: (Boolean) -> Unit,
     ) -> Unit)? = null,
     voicePlayer: (@Composable (path: String, sending: Boolean) -> Unit)? = null,
     locationProvider: LocationProvider? = null,

@@ -121,13 +121,22 @@ actual fun VoiceRecordButton(
      *  same code path as a tap. Used by the `/mic` slash command
      *  so typing `/mic` and pressing send begins a recording. */
     externalTrigger: kotlinx.coroutines.flow.Flow<Unit>?,
+    onRecordingChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val recorder = remember { AndroidVoiceRecorder(context) }
     var recording by remember { mutableStateOf(false) }
+    val currentOnRecordingChange = androidx.compose.runtime.rememberUpdatedState(onRecordingChange)
+
+    androidx.compose.runtime.LaunchedEffect(recording) {
+        currentOnRecordingChange.value(recording)
+    }
 
     DisposableEffect(Unit) {
-        onDispose { recorder.cancel() }
+        onDispose {
+            recorder.cancel()
+            currentOnRecordingChange.value(false)
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -179,35 +188,44 @@ actual fun VoiceRecordButton(
         }
     }
 
+    val currentToggle = androidx.compose.runtime.rememberUpdatedState(toggle)
     if (externalTrigger != null) {
         androidx.compose.runtime.LaunchedEffect(externalTrigger) {
-            externalTrigger.collect { toggle() }
+            externalTrigger.collect { currentToggle.value() }
         }
     }
 
+    // 48 dp touch target with the 40 dp circular accent disc centered inside.
     Box(
         modifier = modifier
-            .size(40.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(
-                when {
-                    recording -> MaterialTheme.colorScheme.error
-                    enabled -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                },
-            )
-            .clickable(enabled = enabled) { toggle() },
+            .clickable(enabled = enabled || recording) { toggle() },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = if (recording) TalonIcons.Stop else TalonIcons.Mic,
-            contentDescription = if (recording) "Stop recording" else "Record voice",
-            tint = when {
-                recording -> MaterialTheme.colorScheme.onError
-                enabled -> MaterialTheme.colorScheme.onPrimary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            },
-            modifier = Modifier.size(22.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(
+                    when {
+                        recording -> MaterialTheme.colorScheme.error
+                        enabled -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (recording) TalonIcons.Stop else TalonIcons.Mic,
+                contentDescription = if (recording) "Stop recording" else "Record voice",
+                tint = when {
+                    recording -> MaterialTheme.colorScheme.onError
+                    enabled -> MaterialTheme.colorScheme.onPrimary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                },
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }

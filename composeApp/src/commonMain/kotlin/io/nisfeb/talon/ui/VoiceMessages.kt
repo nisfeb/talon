@@ -21,6 +21,7 @@ expect fun VoiceRecordButton(
     onRecorded: (path: String, durationMs: Long) -> Unit,
     modifier: Modifier = Modifier,
     externalTrigger: Flow<Unit>? = null,
+    onRecordingChange: (Boolean) -> Unit = {},
 )
 
 /** Play/pause for the recording being previewed before it is sent. */

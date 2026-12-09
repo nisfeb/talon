@@ -1163,9 +1163,7 @@ fun App(
         // note on the class about what leaves the machine.
         val placeLookup = remember(http) { io.nisfeb.talon.ui.OpenMeteoPlaces(http).asLookup() }
         val deviceLocation = io.nisfeb.talon.ui.rememberDeviceLocation()
-        val chatLocationProvider: io.nisfeb.talon.ui.LocationProvider? = remember(deviceLocation) {
-            deviceLocation?.let { dl -> { dl().map { it.lat to it.lon } } }
-        }
+        val chatLocationProvider = io.nisfeb.talon.ui.rememberChatLocationProvider()
         val weatherFor = remember(http) { io.nisfeb.talon.ui.OpenMeteoWeather(http).asLookup() }
         val homeFahrenheit by uiSettings.homeFahrenheit.collectAsState()
         val homeLayoutRaw by uiSettings.homeLayout.collectAsState()
@@ -4254,9 +4252,14 @@ fun App(
 }
 
 /** The mic button slot, where the platform records; null elsewhere. */
-private fun voiceComposerFor(trigger: kotlinx.coroutines.flow.Flow<Unit>): (@Composable (enabled: Boolean, onRecorded: (String, Long) -> Unit) -> Unit)? =
-    if (!io.nisfeb.talon.ui.isVoiceMessagesSupported) null else { enabled, onRecorded ->
-        io.nisfeb.talon.ui.VoiceRecordButton(enabled = enabled, onRecorded = onRecorded, externalTrigger = trigger)
+private fun voiceComposerFor(trigger: kotlinx.coroutines.flow.Flow<Unit>): (@Composable (enabled: Boolean, onRecorded: (String, Long) -> Unit, onRecordingChange: (Boolean) -> Unit) -> Unit)? =
+    if (!io.nisfeb.talon.ui.isVoiceMessagesSupported) null else { enabled, onRecorded, onRecordingChange ->
+        io.nisfeb.talon.ui.VoiceRecordButton(
+            enabled = enabled,
+            onRecorded = onRecorded,
+            externalTrigger = trigger,
+            onRecordingChange = onRecordingChange,
+        )
     }
 
 private val voicePreviewPlayer: (@Composable (path: String, sending: Boolean) -> Unit)? =

@@ -71,3 +71,6 @@ actual fun rememberDeviceLocation(): DeviceLocation? {
         }
     }
 }
+
+@Composable
+actual fun rememberChatLocationProvider(): LocationProvider? = rememberLocationProvider()
