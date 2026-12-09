@@ -28,6 +28,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import io.nisfeb.talon.ui.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -826,8 +828,44 @@ private fun AdminBody(
 
         // ───────── Banned ─────────
         if (group.bannedShips.isNotEmpty()) {
-            SectionHeader("Banned · ${group.bannedShips.size}")
-            for (ship in group.bannedShips.sorted()) {
+            var bannedQuery by remember(group.flag) { mutableStateOf("") }
+            val sortedBanned = remember(group.bannedShips) { group.bannedShips.sorted() }
+            val filteredBanned = remember(sortedBanned, contactMap, bannedQuery) {
+                io.nisfeb.talon.ui.filterShips(sortedBanned, bannedQuery, contactMap)
+            }
+            val filteringBanned = bannedQuery.trim().trimStart('~', '.').isNotEmpty()
+            SectionHeader(
+                if (filteringBanned) "Banned · ${filteredBanned.size} of ${group.bannedShips.size}"
+                else "Banned · ${group.bannedShips.size}",
+            )
+            if (group.bannedShips.size > BANNED_FILTER_THRESHOLD || bannedQuery.isNotEmpty()) {
+                OutlinedTextField(
+                    value = bannedQuery,
+                    onValueChange = { bannedQuery = it },
+                    placeholder = { Text("Filter banned") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = if (bannedQuery.isNotEmpty()) {
+                        {
+                            io.nisfeb.talon.ui.IconButton(tip = "Clear banned filter", onClick = { bannedQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear banned filter")
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            var shownBanned by remember(group.flag, bannedQuery) { mutableStateOf(MEMBER_PAGE) }
+            val visibleBanned = filteredBanned.take(shownBanned)
+            if (filteredBanned.isEmpty() && filteringBanned) {
+                Text(
+                    "No banned members match \"$bannedQuery\".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+            }
+            for (ship in visibleBanned) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -860,6 +898,21 @@ private fun AdminBody(
                     OutlinedButton(onClick = { onUnban(ship) }) { Text("Unban") }
                 }
             }
+            val remainingBanned = filteredBanned.size - visibleBanned.size
+            if (remainingBanned > 0) {
+                TextButton(
+                    onClick = { shownBanned += MEMBER_PAGE },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    Text(
+                        if (remainingBanned > MEMBER_PAGE) {
+                            "Show $MEMBER_PAGE more · $remainingBanned remaining"
+                        } else {
+                            "Show $remainingBanned more"
+                        },
+                    )
+                }
+            }
             HorizontalDivider()
         }
 
@@ -885,10 +938,45 @@ private fun AdminBody(
         // verticalScroll Column, and a LazyColumn nested in that has
         // no bounded height to work with. A `for` over every member
         // composed the entire roster up front, which is what made big
-        // groups crawl.
-        SectionHeader("Members · ${group.members.size}")
-        var shownMembers by remember(group.flag) { mutableStateOf(MEMBER_PAGE) }
-        val visible = group.members.take(shownMembers)
+        // groups crawl. Filtering runs over the full roster before
+        // paging, so finding one ship in a 2,000-member group never
+        // requires tapping "Show more".
+        var memberQuery by remember(group.flag) { mutableStateOf("") }
+        val filteredMembers = remember(group.members, contactMap, memberQuery) {
+            io.nisfeb.talon.ui.filterGroupMembers(group.members, memberQuery, contactMap)
+        }
+        val filteringMembers = memberQuery.trim().trimStart('~', '.').isNotEmpty()
+        SectionHeader(
+            if (filteringMembers) "Members · ${filteredMembers.size} of ${group.members.size}"
+            else "Members · ${group.members.size}",
+        )
+        if (group.members.size > 1 || memberQuery.isNotEmpty()) {
+            OutlinedTextField(
+                value = memberQuery,
+                onValueChange = { memberQuery = it },
+                placeholder = { Text("Filter members") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (memberQuery.isNotEmpty()) {
+                    {
+                        io.nisfeb.talon.ui.IconButton(tip = "Clear filter", onClick = { memberQuery = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear filter")
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        var shownMembers by remember(group.flag, memberQuery) { mutableStateOf(MEMBER_PAGE) }
+        val visible = filteredMembers.take(shownMembers)
+        if (filteredMembers.isEmpty() && filteringMembers) {
+            Text(
+                "No members match \"$memberQuery\".",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
+        }
         for (m in visible) {
             MemberRow(
                 member = m,
@@ -898,7 +986,7 @@ private fun AdminBody(
                 onManage = if (mayAdminister) ({ onMemberLongPress(m) }) else null,
             )
         }
-        val remaining = group.members.size - visible.size
+        val remaining = filteredMembers.size - visible.size
         if (remaining > 0) {
             TextButton(
                 onClick = { shownMembers += MEMBER_PAGE },
@@ -919,6 +1007,9 @@ private fun AdminBody(
 /** How many members to add per page. Big enough that small groups
  *  never see the button, small enough that one page is cheap. */
 private const val MEMBER_PAGE = 50
+
+/** Only show a banned-list filter box once the banned list is long enough to scroll. */
+private const val BANNED_FILTER_THRESHOLD = 10
 
 /**
  * Whether this group has a voice room, and on whose terms.
