@@ -1163,6 +1163,9 @@ fun App(
         // note on the class about what leaves the machine.
         val placeLookup = remember(http) { io.nisfeb.talon.ui.OpenMeteoPlaces(http).asLookup() }
         val deviceLocation = io.nisfeb.talon.ui.rememberDeviceLocation()
+        val chatLocationProvider: io.nisfeb.talon.ui.LocationProvider? = remember(deviceLocation) {
+            deviceLocation?.let { dl -> { dl().map { it.lat to it.lon } } }
+        }
         val weatherFor = remember(http) { io.nisfeb.talon.ui.OpenMeteoWeather(http).asLookup() }
         val homeFahrenheit by uiSettings.homeFahrenheit.collectAsState()
         val homeLayoutRaw by uiSettings.homeLayout.collectAsState()
@@ -3147,6 +3150,7 @@ fun App(
                             onOpenImage = { url -> viewerImageUrl = url },
                             voiceComposer = voiceComposerFor(threadMicTrigger),
                             onSlashMic = if (io.nisfeb.talon.ui.isVoiceMessagesSupported) { { threadMicTrigger.tryEmit(Unit) } } else null,
+                            locationProvider = chatLocationProvider,
                             voicePlayer = voicePreviewPlayer,
                             powerFeaturesEnabled = powerFeaturesEnabled,
                             hideComposerButtons = hideComposerButtons,
@@ -3401,6 +3405,7 @@ fun App(
                                     onPartyLine = partyHere.join,
                                     voiceComposer = voiceComposerFor(micTrigger),
                                     onSlashMic = if (io.nisfeb.talon.ui.isVoiceMessagesSupported) { { micTrigger.tryEmit(Unit) } } else null,
+                                    locationProvider = chatLocationProvider,
                                     voicePlayer = voicePreviewPlayer,
                                     partyPresent = partyShown,
                                     partyStatus = partyStatus,
@@ -4174,6 +4179,7 @@ fun App(
                                         },
                                         voiceComposer = voiceComposerFor(paneMicTrigger),
                                         onSlashMic = if (io.nisfeb.talon.ui.isVoiceMessagesSupported) { { paneMicTrigger.tryEmit(Unit) } } else null,
+                                        locationProvider = chatLocationProvider,
                                         voicePlayer = voicePreviewPlayer,
                                         onOpenMembers = { whom ->
                                             // Resolve channel-nest → group-flag

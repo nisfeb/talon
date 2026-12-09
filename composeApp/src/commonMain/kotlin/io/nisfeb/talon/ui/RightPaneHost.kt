@@ -53,6 +53,7 @@ fun RightPaneHost(
     voiceComposer: (@Composable (enabled: Boolean, onRecorded: (path: String, durationMs: Long) -> Unit) -> Unit)? = null,
     voicePlayer: (@Composable (path: String, sending: Boolean) -> Unit)? = null,
     onSlashMic: (() -> Unit)? = null,
+    locationProvider: LocationProvider? = null,
     powerFeaturesEnabled: Boolean = false,
     hideComposerButtons: Boolean = false,
     modifier: Modifier = Modifier,
@@ -97,6 +98,7 @@ fun RightPaneHost(
                     voiceComposer = voiceComposer,
                     voicePlayer = voicePlayer,
                     onSlashMic = onSlashMic,
+                    locationProvider = locationProvider,
                     powerFeaturesEnabled = powerFeaturesEnabled,
                     hideComposerButtons = hideComposerButtons,
                 )

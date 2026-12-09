@@ -362,42 +362,40 @@ class DmChatScreenTest {
             }
             assertNear(c.tertiary.copy(alpha = 0.22f).compositeOver(c.surface), beside("from a contact"), "the bubble, solid on the page")
             assertNear(c.surface.copy(alpha = 0.9f).compositeOver(red), beside("Today"), "the day's pill")
-            // sneagan, 2026-11-06: the picture runs on under the composer,
-            // which has no bar of its own, and Send is on a disc of the
-            // accent once there is something to send.
+            // The picture runs on under the composer pill, which sits on a
+            // translucent surface so its controls read on any wallpaper, and
+            // Send is on a circular disc of the accent once there is text.
             val root = onRoot().fetchSemanticsNode().boundsInRoot
             assertEquals(red, pixels[2, (root.bottom - 3).toInt()], "the picture, under the composer")
-            // A bare button sits on a disc of the page, so it shows: 15 dp
-            // from its middle, inside its 36 dp, past its 22 dp icon.
-            val attach = onNodeWithContentDescription("Attach image").fetchSemanticsNode().boundsInRoot.center
-            assertNear(c.surface.copy(alpha = 0.9f).compositeOver(red), pixels[(attach.x - 15 * density.density).toInt(), attach.y.toInt()], "Attach, on its disc")
+            val attach = onNodeWithContentDescription("Attach").fetchSemanticsNode().boundsInRoot.center
+            assertNear(
+                c.surface.copy(alpha = 0.92f).compositeOver(red),
+                pixels[(attach.x - 16 * density.density).toInt(), attach.y.toInt()],
+                "Attach, inside the translucent composer pill",
+            )
             onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("hi")
             waitForIdle()
             val send = onNodeWithContentDescription("Send").fetchSemanticsNode().boundsInRoot
-            // sneagan, 2026-11-06: Send is 48 dp, as its disc first was,
-            // and the disc stays inside it: 20 dp from the middle is disc,
-            // 27 dp is past it.
             val now = onRoot().captureToImage().toPixelMap()
             val mid = send.center
             fun at(dx: Float) = now[(mid.x + dx * density.density).toInt(), mid.y.toInt()]
-            assertNear(c.primary, at(20f), "inside Send's 48 dp")
-            assertEquals(red, at(27f), "past Send's 48 dp, the picture")
-            val pick = onNodeWithContentDescription("Attach image").fetchSemanticsNode().boundsInRoot.center
-            assertEquals(red, now[(pick.x - 21 * density.density).toInt(), pick.y.toInt()], "past Attach's 36 dp, the picture")
+            assertNear(c.primary, at(15f), "inside Send's 40 dp accent disc")
+            assertEquals(red, now[(root.right - 3).toInt(), mid.y.toInt()], "past the composer pill, the picture")
         }
     }
 
-    // sneagan, 2026-11-06: the field was too wide on a phone, and the
-    // send button too small. Send has its own 48 dp, 8 dp clear of the field.
     @Test
-    fun `the send button has its own 48 dp, clear of the text field`() = chat(
+    fun `the telegram pill places attach and circular send to the right of the text field`() = chat(
         seed = { messages().upsert(msg("~bus/170141184501", "~bus", "from them", 1_000)) },
     ) { _, _ ->
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("from them").fetchSemanticsNodes().isNotEmpty() }
         val field = onNode(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-        val send = onNodeWithContentDescription("Send").fetchSemanticsNode().boundsInRoot.center
-        val gap = (send.x - 24 * density.density) - field.right
-        assertEquals(8f * density.density, gap, 1f)
+        val attach = onNodeWithContentDescription("Attach").fetchSemanticsNode().boundsInRoot
+        val send = onNodeWithContentDescription("Send").fetchSemanticsNode().boundsInRoot
+        assertTrue(attach.left >= field.right - 1f, "Attach paperclip sits to the right of the text field")
+        assertTrue(send.left >= attach.right - 1f, "Circular Send button sits to the right of Attach")
+        assertEquals(40f * density.density, send.width, 1.5f)
+        assertEquals(40f * density.density, send.height, 1.5f)
     }
 
     @Test

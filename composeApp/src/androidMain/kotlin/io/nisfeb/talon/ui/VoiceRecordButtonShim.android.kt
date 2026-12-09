@@ -187,10 +187,14 @@ actual fun VoiceRecordButton(
 
     Box(
         modifier = modifier
-            .size(36.dp)
+            .size(40.dp)
             .clip(CircleShape)
             .background(
-                if (recording) MaterialTheme.colorScheme.errorContainer else Color.Transparent
+                when {
+                    recording -> MaterialTheme.colorScheme.error
+                    enabled -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                },
             )
             .clickable(enabled = enabled) { toggle() },
         contentAlignment = Alignment.Center,
@@ -198,8 +202,11 @@ actual fun VoiceRecordButton(
         Icon(
             imageVector = if (recording) TalonIcons.Stop else TalonIcons.Mic,
             contentDescription = if (recording) "Stop recording" else "Record voice",
-            tint = if (recording) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = when {
+                recording -> MaterialTheme.colorScheme.onError
+                enabled -> MaterialTheme.colorScheme.onPrimary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            },
             modifier = Modifier.size(22.dp),
         )
     }
