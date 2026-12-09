@@ -41,6 +41,8 @@ class DictationAgent(
     private val locked: () -> Boolean = { false },
     /** The fingerprint while [locked] ([unlockingReads]): true once the phone is unlocked. */
     private val unlock: suspend () -> Boolean = { false },
+    /** Extra tool names (e.g. Voice-opted MCP tools) that also require phone unlock when locked. */
+    private val extraUnlockNames: Set<String> = emptySet(),
     /** The words as the model gets them: what memory recalls put before them ([LatticeMind.ask]). */
     private val ask: suspend (String) -> String = { it },
 ) {
@@ -54,7 +56,7 @@ class DictationAgent(
         if (text.isEmpty()) return ""
         // A follow-up goes on from what was asked and answered before it.
         val prior = earlier.flatMap { listOf(AgentMessage.User(it.words), AgentMessage.Assistant(it.line, emptyList())) }
-        val gated = tools.askingToSend(name, ownerSends).unlockingReads(locked, unlock)
+        val gated = tools.askingToSend(name, ownerSends).unlockingReads(locked, unlock, extraUnlockNames)
         return AgentLoop(completer, gated, systemPrompt, maxSteps)
             .run(question = ask(text), priorTurns = prior, confirm = { _, _ -> true }, finish = ::plainly)
     }
@@ -127,10 +129,11 @@ class DictationAgent(
 
         /**
          * [all] and [orrery]'s tools as a question may use them: the reads
-         * of [toolsFor]. Not orrery's guide, which is rules for writing.
+         * of [toolsFor], plus any read-only [mcpTools] opted into Voice.
+         * Not orrery's guide, which is rules for writing.
          */
-        fun readsFor(all: List<Tool>, orrery: OrreryTap? = null): List<Tool> =
-            toolsFor(all + orrery?.let { orreryTools(it) }.orEmpty(), locked = false)
+        fun readsFor(all: List<Tool>, orrery: OrreryTap? = null, mcpTools: List<Tool> = emptyList()): List<Tool> =
+            toolsFor(all + orrery?.let { orreryTools(it) }.orEmpty(), locked = false, mcpTools = mcpTools)
                 .filterNot { it.write || it.spec.name == "orrery_guide" || it.spec.name in LatticeMemory.WRITES }
 
         /**
@@ -221,9 +224,16 @@ class DictationAgent(
             }
         }
 
-        /** [all] as a dictation may use them: [TOOLS] only, and while [locked], only [LOCKED_WRITES] among the writes. */
-        fun toolsFor(all: List<Tool>, locked: Boolean): List<Tool> =
-            whileLocked(all.dedupToolNames().filter { it.spec.name in TOOLS }, locked)
+        /**
+         * [all] as a dictation may use them: [TOOLS] plus any Voice-opted
+         * [mcpTools] (non-destructive), and while [locked], only [LOCKED_WRITES]
+         * among the writes.
+         */
+        fun toolsFor(all: List<Tool>, locked: Boolean, mcpTools: List<Tool> = emptyList()): List<Tool> {
+            val base = all.dedupToolNames().filter { it.spec.name in TOOLS }
+            val combined = if (mcpTools.isEmpty()) base else (base + mcpTools.filterNot { it.destructive }).dedupToolNames()
+            return whileLocked(combined, locked)
+        }
 
         /**
          * [tools] less the writes [LOCKED_WRITES] leaves out, while [locked].
@@ -292,11 +302,20 @@ fun List<Tool>.askingToSend(name: (String) -> String, ask: suspend (CardProposal
  * locked, so nothing private is said or drawn. One refusal stands for
  * these tools' run while the phone stays locked, so it is asked once.
  */
-fun List<Tool>.unlockingReads(locked: () -> Boolean, unlock: suspend () -> Boolean): List<Tool> {
+fun List<Tool>.unlockingReads(
+    locked: () -> Boolean,
+    unlock: suspend () -> Boolean,
+): List<Tool> = unlockingReads(locked, unlock, emptySet())
+
+fun List<Tool>.unlockingReads(
+    locked: () -> Boolean,
+    unlock: suspend () -> Boolean,
+    extraUnlockNames: Set<String>,
+): List<Tool> {
     var refused = false
     return map { t ->
-        if (t.spec.name !in DictationAgent.PRIVATE_READS) t
-        else Tool(t.spec, t.write) { args ->
+        if (t.spec.name !in DictationAgent.PRIVATE_READS && t.spec.name !in extraUnlockNames) t
+        else Tool(t.spec, t.write, t.destructive) { args ->
             if (locked() && (refused || !unlock())) {
                 refused = true
                 DictationAgent.UNLOCK_TO_READ

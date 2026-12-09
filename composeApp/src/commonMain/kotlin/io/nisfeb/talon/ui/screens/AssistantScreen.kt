@@ -341,55 +341,70 @@ fun AssistantScreen(
 
     val agentClient = remember(aiSettings) { AgentClient(io.nisfeb.talon.ai.AiFeature.Assistant) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant) } }
 
-    // MCP: if the user opted in (and is in Act mode) and the ship exposes
-    // an /mcp endpoint, discover its tools and hand them to the agent.
-    // MCP is part of the assistant now (no separate opt-in) — being in this
-    // screen means the assistant is on. Read tools run free; pokes are
-    // confirm-gated; eval/install stay hidden (see McpTools). Discovery
-    // doubles as the gate — a ship with no MCP server just yields no tools.
+    // Multi-server MCP discovery (built-in ship /mcp + external Streamable HTTP
+    // + Desktop local stdio), cached in McpHub with explicit Refresh and
+    // per-tool toggles via the in-Assistant Tools Inspector.
+    val uiSettings = io.nisfeb.talon.ui.LocalUiSettings.current
+    val configuredMcp by (uiSettings?.mcpServers ?: remember { kotlinx.coroutines.flow.MutableStateFlow<List<io.nisfeb.talon.ai.McpServerConfig>>(emptyList()) }).collectAsState()
+    var mcpServers by remember { mutableStateOf<List<io.nisfeb.talon.ai.ConnectedMcpServer>>(emptyList()) }
     var mcpTools by remember { mutableStateOf<List<Tool>>(emptyList()) }
-    // Surfaced in the UI + logged, so a failed connect is distinguishable
-    // from "no server" (it used to silently collapse to an empty list).
     var mcpStatus by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(repo) {
+    var mcpRefreshing by remember { mutableStateOf(false) }
+    var mcpRefreshTick by remember { mutableStateOf(0) }
+    var showMcpInspector by remember { mutableStateOf(false) }
+    // The key goes with no cookie, or lattice would take it for the owner;
+    // also reused for external HTTP MCP servers.
+    val bareHttp = http ?: remember { io.nisfeb.talon.util.createAppHttpClient() }
+    LaunchedEffect(repo, configuredMcp, mcpRefreshTick) {
         val shipHttp = repo?.shipHttp
         val shipBase = repo?.shipBaseUrl
-        if (shipHttp == null || shipBase == null) {
+        val forceRefresh = mcpRefreshTick > 0
+        val effective = io.nisfeb.talon.ai.McpServerConfig.withShipDefault(configuredMcp)
+        val hasAnyTarget = effective.any { cfg ->
+            cfg.enabled && cfg.supportedHere && io.nisfeb.talon.ai.McpSurface.Assistant in cfg.surfaces &&
+                (cfg.transport != io.nisfeb.talon.ai.McpTransportKind.ShipEyre || (shipHttp != null && !shipBase.isNullOrBlank()))
+        }
+        if (!hasAnyTarget) {
+            mcpServers = emptyList()
             mcpTools = emptyList()
             mcpStatus = null
             return@LaunchedEffect
         }
-        fun publish(c: McpClient, defs: List<McpToolDef>) {
-            val tools = mcpAgentTools(c, defs)
-            mcpTools = tools
-            val hidden = defs.size - tools.size
-            mcpStatus = "Node tools: ${tools.size} available" +
-                if (hidden > 0) " · $hidden hidden" else ""
-        }
-        // Reuse the ship's already-handshaked client + tool list. This screen
-        // is discarded on close, so without the cache every reopen re-ran
-        // initialize + tools/list against the ship. Keyed on the session's
-        // http identity so a sign-out/re-login (new session, new cookie jar)
-        // misses and re-handshakes instead of reusing a dead client. The
-        // McpClient is only built on a miss — a hit uses the cached one.
-        val cacheKey = shipBase.toString()
-        McpSessions.cached(shipHttp, cacheKey)?.let { hit ->
-            publish(hit.first, hit.second)
-            return@LaunchedEffect
-        }
-        mcpStatus = "Connecting to node tools…"
-        val client = McpClient(shipHttp, shipBase)
-        runCatching {
-            client.initialize()
-            client.listTools()
-        }.onSuccess { defs ->
-            McpSessions.put(shipHttp, cacheKey, client, defs)
-            publish(client, defs)
-        }.onFailure { e ->
-            mcpTools = emptyList()
-            // In words: the exception's own text read as a stack trace.
-            mcpStatus = io.nisfeb.talon.util.problemOf("Node tools unavailable", e).line
-            Log.w("AssistantScreen", "MCP tool load failed", e)
+        mcpRefreshing = true
+        if (mcpStatus == null) mcpStatus = "Connecting to MCP tools…"
+        val connected = io.nisfeb.talon.ai.McpHub.connectAll(
+            configs = configuredMcp,
+            surface = io.nisfeb.talon.ai.McpSurface.Assistant,
+            shipHttp = shipHttp,
+            shipBaseUrl = shipBase,
+            bareHttp = bareHttp,
+            forceRefresh = forceRefresh,
+        )
+        mcpServers = connected
+        val allTools = io.nisfeb.talon.ai.McpHub.allTools(connected)
+        mcpTools = allTools
+        mcpRefreshing = false
+        val okServers = connected.count { it.ok }
+        val failed = connected.firstOrNull { it.error != null }
+        val resourceCount = connected.sumOf { it.resources.size }
+        val promptCount = connected.sumOf { it.prompts.size }
+        mcpStatus = when {
+            okServers == 0 && failed != null -> failed.error
+            connected.size == 1 && connected.single().config.id == io.nisfeb.talon.ai.McpServerConfig.SHIP_SERVER_ID -> {
+                val defs = connected.single().tools.size
+                val hidden = (defs - connected.single().agentTools().size).coerceAtLeast(0)
+                buildString {
+                    append("Node tools: ${allTools.size} available")
+                    if (hidden > 0) append(" · $hidden hidden")
+                    if (resourceCount > 0) append(" · $resourceCount resources")
+                    if (promptCount > 0) append(" · $promptCount prompts")
+                }
+            }
+            else -> buildString {
+                append("MCP: $okServers/${connected.size} servers · ${allTools.size} tools")
+                if (resourceCount > 0) append(" · $resourceCount resources")
+                if (promptCount > 0) append(" · $promptCount prompts")
+            }
         }
     }
 
@@ -398,8 +413,6 @@ fun AssistantScreen(
     // prompt and a recall of each question. None where the ship has no
     // Lattice, and the prompt says nothing of one.
     var memory by remember { mutableStateOf(io.nisfeb.talon.ai.LatticeMind.NONE) }
-    // The key goes with no cookie, or lattice would take it for the owner.
-    val bareHttp = http ?: remember { io.nisfeb.talon.util.createAppHttpClient() }
     // Again once the ship is connected: before, the repo has no client to mint with.
     val booting = repo?.bootstrapping?.collectAsState()?.value
     LaunchedEffect(repo, db, booting) {
@@ -956,13 +969,59 @@ fun AssistantScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-            // Ship-tools (MCP) connection status — shown whenever the ship
-            // exposes a server (MCP is part of the assistant now).
-            mcpStatus?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // Clickable MCP Tools status bar — opens the Tools & MCP Inspector
+            // (with per-tool toggles, resources/prompts, and Refresh).
+            mcpStatus?.let { status ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showMcpInspector = true }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "Inspect",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (showMcpInspector) {
+                io.nisfeb.talon.ui.McpToolsInspectorDialog(
+                    servers = mcpServers,
+                    configured = configuredMcp,
+                    refreshing = mcpRefreshing,
+                    onRefresh = { mcpRefreshTick++ },
+                    onToggleTool = { serverId, toolName, on ->
+                        val settings = uiSettings ?: return@McpToolsInspectorDialog
+                        val base = io.nisfeb.talon.ai.McpServerConfig.withShipDefault(configuredMcp)
+                        settings.setMcpServers(
+                            base.map { if (it.id == serverId) it.withToolEnabled(toolName, on) else it },
+                        )
+                    },
+                    onRunPrompt = { srv, prompt ->
+                        showMcpInspector = false
+                        val conn = srv.connection ?: return@McpToolsInspectorDialog
+                        scope.launch {
+                            runCatching { conn.getPrompt(prompt.name) }
+                                .onSuccess { text ->
+                                    if (text.isNotBlank()) {
+                                        questionField = TextFieldValue(text, TextRange(text.length))
+                                    }
+                                }
+                                .onFailure { e ->
+                                    error = io.nisfeb.talon.util.problemOf("Prompt failed", e)
+                                }
+                        }
+                    },
+                    onDismiss = { showMcpInspector = false },
                 )
             }
 
@@ -1324,7 +1383,7 @@ fun AssistantScreen(
                 ConfirmCard(
                     summary = describe(p.call, contactMap, calendar),
                     onAllow = { p.gate.complete(true) },
-                    onAllowAll = if (p.call.name in io.nisfeb.talon.ai.ALLOW_ALL_TOOLS) {
+                    onAllowAll = if (!p.tool.destructive && p.call.name in io.nisfeb.talon.ai.ALLOW_ALL_TOOLS) {
                         { session.allowAll = true; p.gate.complete(true) }
                     } else null,
                     onDeny = { p.gate.complete(false) },

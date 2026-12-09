@@ -123,6 +123,19 @@ class AndroidUiSettings(
             .apply()
         _micProcessing.value = value
     }
+    private val _mcpServers = MutableStateFlow(loadMcpServers())
+    override val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> = _mcpServers.asStateFlow()
+    override fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {
+        if (_mcpServers.value == servers) return
+        val encoded = runCatching { MCP_JSON.encodeToString(servers) }.getOrNull() ?: return
+        prefs.edit().putString(KEY_MCP_SERVERS, encoded).apply()
+        _mcpServers.value = servers
+    }
+    private fun loadMcpServers(): List<io.nisfeb.talon.ai.McpServerConfig> {
+        val raw = prefs.getString(KEY_MCP_SERVERS, null) ?: return emptyList()
+        return runCatching { MCP_JSON.decodeFromString<List<io.nisfeb.talon.ai.McpServerConfig>>(raw) }
+            .getOrDefault(emptyList())
+    }
 
     private val _groupChannelOrder = MutableStateFlow(loadGroupOrder())
     override val groupChannelOrder: StateFlow<GroupChannelOrder> =
@@ -553,6 +566,8 @@ private const val KEY_MIC_AGC = "mic_auto_gain"
 private const val KEY_ALWAYS_PATP = "always_patp"
         private const val KEY_TELEGRAM_BOT_TOKEN = "telegram_bot_token"
         private const val KEY_ANIMATE_STICKERS = "animate_stickers"
+        private const val KEY_MCP_SERVERS = "mcp_servers"
+        private val MCP_JSON = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
     }
 }
 

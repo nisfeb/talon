@@ -60,6 +60,8 @@ class LoopRunner(
     // devices don't all run the same write automation.
     private val coordinator: LoopWriteCoordinator = LoopWriteCoordinator.Noop,
     private val now: () -> Long = { nowMs() },
+    /** Dynamic extra tools loaded per run (e.g. Loops-opted MCP servers & Lattice reads). */
+    private val extraTools: suspend () -> List<Tool> = { emptyList() },
 ) {
 
     /** Run one loop now and record the result. Both the run-now button and
@@ -82,7 +84,10 @@ class LoopRunner(
         // for EVERY loop: an unattended run auto-confirms, so nothing
         // irreversible may be within the model's reach here. A loop that
         // asks first has its shares held instead ([holding]).
-        val active = tools.filter { it.spec.name !in DESTRUCTIVE_TOOLS && (loop.writesAuthorized || !it.write) }
+        val dynamic = runCatching { extraTools() }.getOrDefault(emptyList())
+        val allTools = if (dynamic.isEmpty()) tools else (tools + dynamic).dedupToolNames()
+        val active = allTools
+            .filter { !it.destructive && it.spec.name !in DESTRUCTIVE_TOOLS && (loop.writesAuthorized || !it.write) }
             .map { if (loop.askBeforeSharing && it.spec.name in ASK_FIRST_TOOLS) holding(loop, it, held) else it }
         // Stamp the run with the current local date/day/time so the agent
         // can reason about "now" (e.g. "what happened today?") — a headless

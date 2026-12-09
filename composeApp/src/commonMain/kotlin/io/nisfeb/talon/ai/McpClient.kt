@@ -1,9 +1,9 @@
 package io.nisfeb.talon.ai
-import io.nisfeb.talon.util.ioDispatcher
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -13,6 +13,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.nisfeb.talon.util.ioDispatcher
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -29,49 +30,64 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
- * Minimal client for the ship's MCP server (Gall agent `%mcp-server`,
- * see ~/software/groundwire/urbit-mcp-server). It's served through Eyre
- * at `/mcp` on the ship's normal HTTP host, authenticated by the same
- * Eyre session cookie Talon already holds — so we reuse the session's
- * HTTP client + base URL and add no new auth.
- *
- * Transport note: despite advertising SSE, every JSON-RPC method on this
- * server replies as a single JSON body on the POST's own connection
- * (deferred ops like `tools/call` just hold the connection open until the
- * khan thread finishes, then reply on the same connection — confirmed in
- * the agent's `+send-event` = `give-simple-payload`). So this is plain
- * request/response: no SSE stream, no session id, no out-of-order
- * correlation. The GET SSE endpoint exists only for server-pushed
- * `list_changed` notifications, which we don't need.
+ * Spec-compliant Model Context Protocol (MCP 2025-11-25) connection contract
+ * shared by both Streamable HTTP ([McpClient]) and Desktop local `stdio`
+ * ([createStdioMcpConnection]) transports.
  */
+interface McpConnection {
+    val toolsChanged: Boolean get() = false
+    suspend fun initialize()
+    suspend fun listTools(): List<McpToolDef>
+    suspend fun callTool(name: String, arguments: JsonObject): String
+    suspend fun listResources(): List<McpResourceDef> = emptyList()
+    suspend fun readResource(uri: String): String = ""
+    suspend fun listPrompts(): List<McpPromptDef> = emptyList()
+    suspend fun getPrompt(name: String, arguments: Map<String, String> = emptyMap()): String = ""
+    suspend fun close() {}
+}
+
 class McpException(val code: Int, message: String) : RuntimeException(message)
+
+/** Optional MCP tool behavior hints (MCP 2025-11-25 `ToolAnnotations`). */
+data class McpToolAnnotations(
+    val title: String? = null,
+    val readOnlyHint: Boolean? = null,
+    val destructiveHint: Boolean? = null,
+    val idempotentHint: Boolean? = null,
+    val openWorldHint: Boolean? = null,
+)
 
 data class McpToolDef(
     val name: String,
     val description: String,
     val inputSchema: JsonObject,
+    val annotations: McpToolAnnotations? = null,
+)
+
+data class McpResourceDef(
+    val uri: String,
+    val name: String,
+    val description: String = "",
+    val mimeType: String? = null,
+)
+
+data class McpPromptArg(
+    val name: String,
+    val description: String = "",
+    val required: Boolean = false,
+)
+
+data class McpPromptDef(
+    val name: String,
+    val description: String = "",
+    val arguments: List<McpPromptArg> = emptyList(),
 )
 
 /**
- * Session-lifetime cache of the MCP handshake. The assistant screen is
- * unmounted whenever it's closed, which used to discard its remembered
- * client and re-run initialize + tools/list (two ship round-trips, plus a
- * "Connecting to ship tools…" flash) on every reopen.
- *
- * Keyed on the session's HTTP-client identity, not just the ship URL: the
- * McpClient shares the session's cookie jar, and sign-out clears that jar
- * while re-login mints a NEW session + jar. A URL-only key kept serving
- * the dead client — tools advertised, every call unauthenticated — until
- * relaunch. New session ⇒ new http instance ⇒ cache miss ⇒ fresh
- * handshake. Single entry, so stale sessions drop out on their own.
- *
- * ponytail: a ship that starts exposing new MCP tools mid-session won't
- * see them until reconnect. Add an explicit refresh if that ever bites.
+ * Session-lifetime cache of the ship's built-in MCP handshake (kept for backward
+ * compatibility; multi-server caching & explicit refresh live in [McpHub]).
  */
 object McpSessions {
-    // The HttpClient reference IS the identity (no equals override) —
-    // collision-proof where an identityHashCode Int is not, and the entry
-    // already transitively retains the pool/jar, so no new leak.
     private var key: Pair<HttpClient, String>? = null
     private var entry: Pair<McpClient, List<McpToolDef>>? = null
 
@@ -82,23 +98,50 @@ object McpSessions {
         key = http to baseUrl
         entry = client to defs
     }
+
+    fun clear() {
+        key = null
+        entry = null
+    }
 }
 
+/**
+ * Streamable HTTP (MCP 2025-11-25) client supporting both:
+ *  - the ship's Eyre `/mcp` endpoint (reusing the session cookie jar), and
+ *  - arbitrary external HTTPS MCP servers with Bearer / API-key / custom headers.
+ *
+ * Implements `Mcp-Session-Id` lifecycle + `DELETE` teardown, `application/json`
+ * and `text/event-stream` (SSE) responses, `nextCursor` pagination, Grubbery
+ * `/mcp/api/tools` registry expansion, `resources` (list/read), and `prompts` (list/get).
+ */
 class McpClient(
     private val http: HttpClient,
     baseUrl: String,
-) {
-    private val endpoint: String = baseUrl.trimEnd('/') + "/mcp"
+    /** When true, [baseUrl] is already the full MCP endpoint URL (external server); otherwise `/mcp` is appended (ship). */
+    fullEndpointUrl: Boolean = false,
+    /** Extra HTTP headers (e.g. `Authorization: Bearer ...`, API keys). */
+    private val extraHeaders: Map<String, String> = emptyMap(),
+) : McpConnection {
+    private val endpoint: String = if (fullEndpointUrl) baseUrl.trimEnd('/') else baseUrl.trimEnd('/') + "/mcp"
     private val endpointUrl: Url = Url(endpoint)
     private val nextId = atomic(1)
-
     private val initialized = atomic(false)
+    private val sessionId = atomic<String?>(null)
+    private val listChanged = atomic(false)
 
-    // tools/call can be slow (a khan thread on the ship). The session's
-    // client carries no read timeout for SSE; bound our calls per-request.
-    private fun HttpRequestBuilder.mcpPost(payload: JsonObject) {
-        header("Accept", "application/json")
+    override val toolsChanged: Boolean get() = listChanged.value
+
+    internal val currentSessionId: String? get() = sessionId.value
+
+    private fun HttpRequestBuilder.mcpHeaders() {
+        header("Accept", "application/json, text/event-stream")
         header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+        sessionId.value?.let { header("Mcp-Session-Id", it) }
+        extraHeaders.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
+    }
+
+    private fun HttpRequestBuilder.mcpPost(payload: JsonObject) {
+        mcpHeaders()
         contentType(ContentType.Application.Json)
         setBody(payload.toString())
         timeout {
@@ -107,20 +150,27 @@ class McpClient(
         }
     }
 
-    /** Issue one JSON-RPC call and return its `result`, throwing
-     *  [McpException] on a JSON-RPC error frame. */
+    /** Issue one JSON-RPC call and return its `result`, throwing [McpException] on JSON-RPC errors. */
     private suspend fun rpc(method: String, params: JsonObject): JsonElement =
         withContext(ioDispatcher) {
+            val id = nextId.getAndIncrement()
             val payload = buildJsonObject {
                 put("jsonrpc", "2.0")
-                put("id", nextId.getAndIncrement())
+                put("id", id)
                 put("method", method)
                 put("params", params)
             }
             val resp = http.post(endpoint) { mcpPost(payload) }
+            resp.headers["Mcp-Session-Id"]?.takeIf { it.isNotBlank() }?.let { sessionId.value = it }
             val body = resp.bodyAsText()
-            val obj = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
-                ?: error(diagnoseFailure(method, resp.status.value, body))
+            val isSse = resp.headers["Content-Type"]?.contains("text/event-stream", ignoreCase = true) == true
+            val obj = if (isSse) {
+                val parsed = parseSseJsonRpc(body, expectedId = id)
+                if (parsed.toolsListChanged) listChanged.value = true
+                parsed.response
+            } else {
+                runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+            } ?: error(diagnoseFailure(method, resp.status.value, body))
             obj["error"]?.jsonObject?.let { err ->
                 throw McpException(
                     err["code"]?.jsonPrimitive?.intOrNull ?: -1,
@@ -130,11 +180,6 @@ class McpClient(
             obj["result"] ?: JsonObject(emptyMap())
         }
 
-    /** Turn an unparseable HTTP response into an actionable message.
-     *  The ship's MCP server rejects requests it can't confirm are secure
-     *  with a *bodyless* 400 (a cleartext/rebinding guard, before auth or
-     *  body parsing — see mcp-server.hoon), which otherwise surfaces as a
-     *  baffling "non-JSON body". Name the likely cause when we can. */
     private fun diagnoseFailure(method: String, code: Int, body: String): String {
         val detail = body.trim().take(200)
         if (code == 400 && detail.isEmpty()) {
@@ -150,7 +195,6 @@ class McpClient(
         return "mcp $method: HTTP $code — ${detail.ifBlank { "(empty response body)" }}"
     }
 
-    /** Fire a notification (no id, no response body expected). */
     private suspend fun notify(method: String) {
         withContext(ioDispatcher) {
             val payload = buildJsonObject {
@@ -161,8 +205,7 @@ class McpClient(
         }
     }
 
-    /** MCP handshake. Idempotent — safe to call before each session. */
-    suspend fun initialize() {
+    override suspend fun initialize() {
         if (initialized.value) return
         rpc(
             "initialize",
@@ -188,7 +231,8 @@ class McpClient(
      * `list_tools`, `echo`), automatically expand via [registry] so the model
      * sees the full tool schemas directly.
      */
-    suspend fun listTools(): List<McpToolDef> {
+    override suspend fun listTools(): List<McpToolDef> {
+        listChanged.value = false
         val all = mutableListOf<McpToolDef>()
         var cursor: String? = null
         val seen = mutableSetOf<String>()
@@ -206,15 +250,10 @@ class McpClient(
         return all
     }
 
-    /**
-     * grubbery's whole tool registry. Its tools/list names only a
-     * dispatcher (call_tool, echo, list_tools), yet every tool it holds
-     * answers a tools/call by its own name; the full definitions, in
-     * tools/list's own shape, are what its UI reads at `<mcp>/api/tools`.
-     */
     suspend fun registry(): List<McpToolDef> = withContext(ioDispatcher) {
         val resp = http.get("$endpoint/api/tools") {
             header("Accept", "application/json")
+            extraHeaders.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
             timeout { requestTimeoutMillis = 30_000 }
         }
         if (!resp.status.isSuccess()) error("mcp registry: HTTP ${resp.status.value}")
@@ -222,7 +261,7 @@ class McpClient(
         toolDefs(Json.parseToJsonElement(body).jsonObject["result"] as? JsonObject ?: JsonObject(emptyMap()))
     }
 
-    suspend fun callTool(name: String, arguments: JsonObject): String {
+    override suspend fun callTool(name: String, arguments: JsonObject): String {
         val result = rpc(
             "tools/call",
             buildJsonObject {
@@ -233,6 +272,69 @@ class McpClient(
         return extractToolText(result)
     }
 
+    override suspend fun listResources(): List<McpResourceDef> {
+        val all = mutableListOf<McpResourceDef>()
+        var cursor: String? = null
+        val seen = mutableSetOf<String>()
+        do {
+            val params = if (cursor == null) buildJsonObject {} else buildJsonObject { put("cursor", cursor) }
+            val result = runCatching { rpc("resources/list", params).jsonObject }.getOrNull() ?: return all
+            all += resourceDefs(result)
+            val next = result["nextCursor"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            cursor = if (next != null && seen.add(next)) next else null
+        } while (cursor != null)
+        return all
+    }
+
+    override suspend fun readResource(uri: String): String {
+        val result = rpc("resources/read", buildJsonObject { put("uri", uri) }).jsonObject
+        return extractResourceText(result)
+    }
+
+    override suspend fun listPrompts(): List<McpPromptDef> {
+        val all = mutableListOf<McpPromptDef>()
+        var cursor: String? = null
+        val seen = mutableSetOf<String>()
+        do {
+            val params = if (cursor == null) buildJsonObject {} else buildJsonObject { put("cursor", cursor) }
+            val result = runCatching { rpc("prompts/list", params).jsonObject }.getOrNull() ?: return all
+            all += promptDefs(result)
+            val next = result["nextCursor"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            cursor = if (next != null && seen.add(next)) next else null
+        } while (cursor != null)
+        return all
+    }
+
+    override suspend fun getPrompt(name: String, arguments: Map<String, String>): String {
+        val result = rpc(
+            "prompts/get",
+            buildJsonObject {
+                put("name", name)
+                if (arguments.isNotEmpty()) {
+                    put("arguments", buildJsonObject { arguments.forEach { (k, v) -> put(k, v) } })
+                }
+            },
+        ).jsonObject
+        return extractPromptText(result)
+    }
+
+    override suspend fun close() {
+        val sid = sessionId.getAndSet(null) ?: return
+        initialized.value = false
+        withContext(ioDispatcher) {
+            runCatching {
+                http.delete(endpoint) {
+                    header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+                    header("Mcp-Session-Id", sid)
+                    extraHeaders.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
+                    timeout { requestTimeoutMillis = 5_000 }
+                }
+            }
+        }
+    }
+
+    internal data class SseParseResult(val response: JsonObject?, val toolsListChanged: Boolean)
+
     companion object {
         const val MCP_PROTOCOL_VERSION = "2025-11-25"
 
@@ -241,14 +343,66 @@ class McpClient(
         internal fun isGrubberyDispatcher(defs: List<McpToolDef>): Boolean =
             defs.isNotEmpty() && defs.any { it.name == "call_tool" } && defs.all { it.name in GRUBBERY_DISPATCHER }
 
-        /** Loopback host per the ship's own loopback-authority check, so
-         *  Talon's diagnostic matches when the server's HTTPS gate fires. */
         internal fun isLoopbackHost(host: String): Boolean {
-            val h = host.removePrefix("[").removeSuffix("]") // strip IPv6 brackets
+            val h = host.removePrefix("[").removeSuffix("]")
             return h == "localhost" || h == "::1" || h.startsWith("127.")
         }
 
-        /** A tools/list result's tool entries. */
+        /**
+         * Parse an SSE (`text/event-stream`) HTTP body returned by a Streamable
+         * HTTP MCP server, extracting the JSON-RPC response frame matching
+         * [expectedId] (or the final response frame with `result`/`error`) and
+         * recording any `notifications/tools/list_changed` frames seen along the way.
+         */
+        internal fun parseSseJsonRpc(body: String, expectedId: Int? = null): SseParseResult {
+            var matched: JsonObject? = null
+            var fallback: JsonObject? = null
+            var changed = false
+            val dataLines = StringBuilder()
+
+            fun flushEvent() {
+                val raw = dataLines.toString().trim()
+                dataLines.setLength(0)
+                if (raw.isEmpty()) return
+                val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+                val method = obj["method"]?.jsonPrimitive?.contentOrNull
+                if (method == "notifications/tools/list_changed") {
+                    changed = true
+                    return
+                }
+                if ("result" in obj || "error" in obj) {
+                    val respId = obj["id"]?.jsonPrimitive?.intOrNull
+                    if (expectedId != null && respId == expectedId) matched = obj
+                    fallback = obj
+                }
+            }
+
+            for (line in body.replace("\r\n", "\n").split('\n')) {
+                when {
+                    line.isEmpty() -> flushEvent()
+                    line.startsWith("data:") -> {
+                        if (dataLines.isNotEmpty()) dataLines.append('\n')
+                        dataLines.append(line.removePrefix("data:").removePrefix(" "))
+                    }
+                }
+            }
+            flushEvent()
+            return SseParseResult(matched ?: fallback, changed)
+        }
+
+        internal fun parseAnnotations(obj: JsonObject?): McpToolAnnotations? {
+            if (obj == null) return null
+            val ann = McpToolAnnotations(
+                title = obj["title"]?.jsonPrimitive?.contentOrNull,
+                readOnlyHint = obj["readOnlyHint"]?.jsonPrimitive?.booleanOrNull,
+                destructiveHint = obj["destructiveHint"]?.jsonPrimitive?.booleanOrNull,
+                idempotentHint = obj["idempotentHint"]?.jsonPrimitive?.booleanOrNull,
+                openWorldHint = obj["openWorldHint"]?.jsonPrimitive?.booleanOrNull,
+            )
+            return if (ann == McpToolAnnotations()) null else ann
+        }
+
+        /** A tools/list result's tool entries (including optional MCP annotations). */
         internal fun toolDefs(result: JsonObject): List<McpToolDef> =
             (result["tools"] as? JsonArray).orEmpty().mapNotNull { el ->
                 val o = el as? JsonObject ?: return@mapNotNull null
@@ -257,16 +411,65 @@ class McpClient(
                     name = name,
                     description = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     inputSchema = o["inputSchema"] as? JsonObject ?: JsonObject(emptyMap()),
+                    annotations = parseAnnotations(o["annotations"] as? JsonObject),
                 )
             }
 
-        /** Flatten an MCP `tools/call` result to plain text for the model.
-         *  Pure. Handles all three shapes the ship's server emits:
-         *   - unstructured `content` blocks (`%text`, and `%resource` whose
-         *     text is nested under `resource.text`);
-         *   - structured tools (e.g. get-our-id) that send `structuredContent`
-         *     with NO text block — without this they read as "(no output)";
-         *   - `isError` flagged failures. */
+        internal fun resourceDefs(result: JsonObject): List<McpResourceDef> =
+            (result["resources"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val uri = o["uri"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                McpResourceDef(
+                    uri = uri,
+                    name = o["name"]?.jsonPrimitive?.contentOrNull ?: uri,
+                    description = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    mimeType = o["mimeType"]?.jsonPrimitive?.contentOrNull,
+                )
+            }
+
+        internal fun promptDefs(result: JsonObject): List<McpPromptDef> =
+            (result["prompts"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val name = o["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val args = (o["arguments"] as? JsonArray).orEmpty().mapNotNull { a ->
+                    val ao = a as? JsonObject ?: return@mapNotNull null
+                    val aName = ao["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    McpPromptArg(
+                        name = aName,
+                        description = ao["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        required = ao["required"]?.jsonPrimitive?.booleanOrNull == true,
+                    )
+                }
+                McpPromptDef(
+                    name = name,
+                    description = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    arguments = args,
+                )
+            }
+
+        internal fun extractResourceText(result: JsonObject): String {
+            val contents = (result["contents"] as? JsonArray).orEmpty()
+            val text = contents.mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                o["text"]?.jsonPrimitive?.contentOrNull
+                    ?: o["blob"]?.jsonPrimitive?.contentOrNull?.let { "[binary ${o["mimeType"]?.jsonPrimitive?.contentOrNull ?: "data"}, ${it.length} base64 chars]" }
+            }.joinToString("\n\n")
+            return text.ifBlank { "(empty resource)" }
+        }
+
+        internal fun extractPromptText(result: JsonObject): String {
+            val messages = (result["messages"] as? JsonArray).orEmpty()
+            return messages.mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val content = o["content"]
+                when (content) {
+                    is JsonObject -> content["text"]?.jsonPrimitive?.contentOrNull
+                        ?: (content["resource"] as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull
+                    else -> content?.jsonPrimitive?.contentOrNull
+                }
+            }.joinToString("\n\n").trim()
+        }
+
         internal fun extractToolText(result: JsonObject): String {
             val blocks = (result["content"] as? JsonArray) ?: JsonArray(emptyList())
             val text = blocks

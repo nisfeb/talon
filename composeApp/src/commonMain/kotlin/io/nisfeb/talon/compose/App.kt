@@ -1362,6 +1362,34 @@ fun App(
                         "loop-result", title, body, "loop:$loopId",
                     )
                 },
+                extraTools = {
+                    val bareHttp = io.nisfeb.talon.util.createAppHttpClient()
+                    val mcp = runCatching {
+                        io.nisfeb.talon.ai.McpHub.allTools(
+                            io.nisfeb.talon.ai.McpHub.connectAll(
+                                uiSettings.mcpServers.value,
+                                io.nisfeb.talon.ai.McpSurface.Loops,
+                                repo.shipHttp,
+                                repo.shipBaseUrl,
+                                bareHttp,
+                            ),
+                        )
+                    }.getOrDefault(emptyList())
+                    val ship = repo.ownShip
+                    val shipHttp = repo.shipHttp
+                    val shipBase = repo.shipBaseUrl
+                    val memory = if (!ship.isNullOrBlank() && shipHttp != null && !shipBase.isNullOrBlank()) {
+                        runCatching {
+                            io.nisfeb.talon.ai.LatticeKeys(
+                                db.latticeKeys(),
+                                ship,
+                                io.nisfeb.talon.ai.LatticeApi(shipHttp, bareHttp, shipBase),
+                                io.nisfeb.talon.ui.platformLabel,
+                            ).mind().tools
+                        }.getOrDefault(emptyList())
+                    } else emptyList()
+                    memory + mcp
+                },
             )
         }
         // Which calendars this device keeps off survives a restart.

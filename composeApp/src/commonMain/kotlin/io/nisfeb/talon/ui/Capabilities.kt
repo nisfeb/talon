@@ -456,3 +456,10 @@ expect val isShipNoticeSupported: Boolean
  * form, so the card shows nothing to copy into it.
  */
 expect val isBraveLeoSupported: Boolean
+
+/**
+ * Whether local `stdio` MCP servers (child processes speaking newline-delimited
+ * JSON-RPC over stdin/stdout) can run on this platform. Desktop: true;
+ * Android and iOS: false (sandboxed mobile OSes cannot spawn arbitrary CLI servers).
+ */
+expect val isLocalMcpSupported: Boolean

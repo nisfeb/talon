@@ -14,12 +14,14 @@ import kotlinx.serialization.json.putJsonArray
 
 /**
  * A tool the agent can call: its advertised [spec], whether it mutates
- * state ([write] → must be confirmed by the user, see [AgentLoop]), and
- * the [execute] that runs it.
+ * state ([write] → must be confirmed by the user, see [AgentLoop]), whether
+ * it is irreversible ([destructive] → never eligible for Allow all or
+ * unattended loops), and the [execute] that runs it.
  */
 class Tool(
     val spec: ToolSpec,
     val write: Boolean,
+    val destructive: Boolean = false,
     val execute: suspend (JsonObject) -> String,
 )
 

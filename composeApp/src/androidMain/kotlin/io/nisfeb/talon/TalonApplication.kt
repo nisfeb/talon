@@ -342,6 +342,7 @@ class TalonApplication : Application() {
             // uses it to start the repo headless so write loops can reach
             // the ship on a cold alarm fire.
             getSession = { session },
+            getMcpServers = { uiSettings.mcpServers.value },
         )
 
         // AI settings push hook. Originally meant to ride on a
