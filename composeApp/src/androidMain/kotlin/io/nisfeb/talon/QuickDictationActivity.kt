@@ -154,7 +154,8 @@ class QuickDictationActivity : ComponentActivity() {
     private fun start() {
         val app = application as TalonApplication
         val cfg = app.aiSettings.state.value
-        problem.value = DictationRun.blocker(cfg, app.sessionStore.activeShip() != null)
+        val hasLocalSpeech = io.nisfeb.talon.ui.BuiltInSpeech.forContext(this).present
+        problem.value = DictationRun.blocker(cfg, app.sessionStore.activeShip() != null, hasLocalSpeech = hasLocalSpeech)
             // A conversation is the model's throughout, orrery or not.
             ?: DictationRun.NO_MODEL_FOR_QUESTIONS.takeIf { converse && !cfg.loopsCanRun() }
         if (problem.value != null) return

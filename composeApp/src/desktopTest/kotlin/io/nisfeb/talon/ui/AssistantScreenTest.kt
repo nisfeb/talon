@@ -235,7 +235,17 @@ class AssistantScreenTest {
         """{"answers":{"calendar_only":{"noul":$calendarOnly},"days":{"choice":"$days","probabilities":{"$days":0.9}}},"usage":{"input_tokens":400,"cost":0.0001}}"""
 
     /** With [decisions], the vendor's decision model is on and answers so, and the assistant's model is the vendor's row. */
-    private fun assistant(withCalendar: Boolean = false, withMail: Boolean = false, withOrrery: Boolean = false, decisions: String? = null, withLattice: Boolean = false, seed: suspend AppDatabase.() -> Unit = {}, block: ComposeUiTest.(AppDatabase) -> Unit) {
+    private fun assistant(
+        withCalendar: Boolean = false,
+        withMail: Boolean = false,
+        withOrrery: Boolean = false,
+        decisions: String? = null,
+        withLattice: Boolean = false,
+        dictation: Dictation? = null,
+        listenOnOpen: Boolean = false,
+        seed: suspend AppDatabase.() -> Unit = {},
+        block: ComposeUiTest.(AppDatabase) -> Unit,
+    ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/v1/chat/completions") { ex ->
             asked += ex.requestBody.readBytes().decodeToString()
@@ -291,11 +301,15 @@ class AssistantScreenTest {
             runComposeUiTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
-                        if (showing.value) AssistantScreen(
-                            db = db, aiSettings = ai, embedder = null, onOpenMessage = { _, _, _ -> }, repo = repo,
-                            session = session, forceExpanded = true, calendar = calendar, mail = mail, orrery = orrery,
-                            onOpenChat = { opened += "chat $it" }, onOpenCalendar = { opened += "calendar" }, http = decisionHttp ?: latticeBare.takeIf { withLattice },
-                        )
+                        androidx.compose.runtime.CompositionLocalProvider(LocalDictation provides dictation) {
+                            if (showing.value) AssistantScreen(
+                                db = db, aiSettings = ai, embedder = null, onOpenMessage = { _, _, _ -> }, repo = repo,
+                                session = session, forceExpanded = true, calendar = calendar, mail = mail, orrery = orrery,
+                                onOpenChat = { opened += "chat $it" }, onOpenCalendar = { opened += "calendar" },
+                                http = decisionHttp ?: latticeBare.takeIf { withLattice },
+                                listenOnOpen = listenOnOpen,
+                            )
+                        }
                     }
                 }
                 waitForIdle()
@@ -1048,6 +1062,38 @@ class AssistantScreenTest {
         onNode(hasSetTextAction()).assertTextContains("when is the book club?")
         assertTrue(!shows("Working…"), "the box is free")
         assertTrue(runBlocking { db.assistantConversations().mostRecent() } == null)
+    }
+
+    @Test
+    fun `dictation in assistant keeps typed draft and does not auto-submit on manual tap`() {
+        val state = kotlinx.coroutines.flow.MutableStateFlow<DictationState>(DictationState.Idle)
+        var partialCb: ((String) -> Unit)? = null
+        var finalCb: ((String) -> Unit)? = null
+        val fake = object : Dictation {
+            override val available = true
+            override val state = state
+            override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+                partialCb = onPartial
+                finalCb = onFinal
+                state.value = DictationState.Listening
+            }
+            override fun stop() { state.value = DictationState.Working }
+            override fun cancel() { partialCb = null; finalCb = null; state.value = DictationState.Idle }
+        }
+        assistant(dictation = fake) {
+            onNode(hasSetTextAction()).performTextInput("Check on ")
+            onNode(androidx.compose.ui.test.hasContentDescription("Speak to your assistant")).performClick()
+            waitForIdle()
+            partialCb?.invoke("flight")
+            waitForIdle()
+            onNode(hasSetTextAction()).assertTextContains("Check on flight", substring = true)
+            finalCb?.invoke("flight status")
+            state.value = DictationState.Idle
+            waitForIdle()
+            onNode(hasSetTextAction()).assertTextContains("Check on flight status", substring = true)
+            // Must NOT auto-submit on manual mic tap.
+            assertEquals(0, asked.size, "manual dictation should keep draft for review, not auto-submit")
+        }
     }
 }
 

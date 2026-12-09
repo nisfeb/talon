@@ -1027,13 +1027,21 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                io.nisfeb.talon.ai.DictationRun.blocker(aiState, hasShip = true)?.let {
+                val hasLocalSpeech = io.nisfeb.talon.ui.LocalDictation.current?.available == true
+                io.nisfeb.talon.ai.DictationRun.blocker(aiState, hasShip = true, hasLocalSpeech = hasLocalSpeech)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 // Bought speech to text: where the owner has no key of their own and the vendor offers it.
-                (io.nisfeb.talon.ai.DictationRun.hearing(aiState) as? io.nisfeb.talon.ai.Hearing)?.let {
+                val hearing = io.nisfeb.talon.ai.DictationRun.hearing(aiState)
+                if (hearing != null) {
                     Text(
-                        "Speech to text comes from Armillary, on ${it.model}.",
+                        "Speech to text comes from Armillary, on ${hearing.model}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (hasLocalSpeech) {
+                    Text(
+                        "Speech to text runs on-device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

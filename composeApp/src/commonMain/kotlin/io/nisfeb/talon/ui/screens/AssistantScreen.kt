@@ -515,7 +515,7 @@ fun AssistantScreen(
                             },
                             answer = { id, ok -> o.setAction(id, if (ok) "approved" else "dismissed").getOrThrow() },
                         ))
-                    }.orEmpty() + mcpTools + memory.tools).dedupToolNames(),
+                    }.orEmpty() + memory.tools + mcpTools).dedupToolNames(),
                 systemPrompt = systemPrompt,
             )
         } else null
@@ -942,38 +942,76 @@ fun AssistantScreen(
             }
 
             val ready = agentLoop != null
-            // A spoken instruction streams into the field and submits when
-            // finished, so it reads back in the transcript like a typed one.
+            // Dictation inserts at the caret without wiping existing text
+            // (same DictationDraft contract as ChatComposer). Auto-submits
+            // only when launched specifically via listenOnOpen on an empty box.
             val dictation = (io.nisfeb.talon.ui.LocalDictation.current ?: io.nisfeb.talon.ui.rememberDictationEngine())
                 ?.takeIf { it.available }
             val dictState = dictation?.state?.collectAsState()?.value ?: io.nisfeb.talon.ui.DictationState.Idle
-            var dictating by remember { mutableStateOf(false) }
+            var dictating by remember { mutableStateOf<io.nisfeb.talon.ui.DictationDraft?>(null) }
+            var dictOwned by remember { mutableStateOf(false) }
+            var dictAutoSend by remember { mutableStateOf(false) }
+            fun cancelDictation() {
+                if (dictating == null) return
+                dictating = null
+                dictOwned = false
+                dictAutoSend = false
+                dictation?.cancel()
+            }
             LaunchedEffect(dictState) {
-                if (!dictState.active) dictating = false
+                if (!dictState.active) {
+                    dictating = null
+                    dictAutoSend = false
+                }
+                val err = (dictState as? io.nisfeb.talon.ui.DictationState.Error)?.text
+                if (err != null && dictOwned) {
+                    error = io.nisfeb.talon.util.Problem(err)
+                    dictOwned = false
+                }
             }
             DisposableEffect(dictation) {
-                onDispose { if (dictating) dictation?.cancel() }
+                onDispose {
+                    if (dictating != null) {
+                        dictating = null
+                        dictOwned = false
+                        dictAutoSend = false
+                        dictation?.cancel()
+                    }
+                }
             }
-            fun toggleDictate() {
+            fun applyDictated(d: io.nisfeb.talon.ui.DictationDraft) {
+                dictating = d
+                questionField = TextFieldValue(d.text, TextRange(d.cursor))
+            }
+            fun toggleDictate(autoSend: Boolean = false) {
                 val engine = dictation ?: return
                 when {
-                    dictating && dictState is io.nisfeb.talon.ui.DictationState.Listening -> { engine.stop(); return }
-                    dictating && dictState.active -> { dictating = false; engine.cancel(); return }
+                    dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Starting -> { cancelDictation(); return }
+                    dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Listening -> { engine.stop(); return }
+                    dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Working -> { cancelDictation(); return }
                     dictState.active -> return
                 }
-                dictating = true
+                error = null
+                dictOwned = true
+                dictAutoSend = autoSend && questionField.text.isBlank()
+                dictating = io.nisfeb.talon.ui.dictationInto(
+                    questionField.text,
+                    questionField.selection.min,
+                    questionField.selection.max,
+                )
                 engine.start(
                     onPartial = { spoken ->
-                        scope.launch {
-                            if (dictating) questionField = TextFieldValue(spoken, TextRange(spoken.length))
-                        }
+                        scope.launch { dictating?.let { applyDictated(it.heard(spoken)) } }
                     },
                     onFinal = { spoken ->
                         scope.launch {
-                            if (!dictating) return@launch
-                            dictating = false
-                            questionField = TextFieldValue(spoken, TextRange(spoken.length))
-                            submit()
+                            val into = dictating ?: return@launch
+                            val shouldSubmit = dictAutoSend
+                            applyDictated(into.heard(spoken))
+                            dictating = null
+                            dictOwned = false
+                            dictAutoSend = false
+                            if (shouldSubmit && questionField.text.isNotBlank()) submit()
                         }
                     },
                 )
@@ -986,7 +1024,7 @@ fun AssistantScreen(
                 if (!ready) return@LaunchedEffect
                 if (wantListen && dictation != null && io.nisfeb.talon.ui.isDictationSupported) {
                     wantListen = false
-                    toggleDictate()
+                    toggleDictate(autoSend = true)
                 } else if (wantListen || !io.nisfeb.talon.ui.hasSoftKeyboard) {
                     wantListen = false
                     runCatching { fieldFocus.requestFocus() }
@@ -994,23 +1032,30 @@ fun AssistantScreen(
             }
             OutlinedTextField(
                 value = questionField,
-                onValueChange = { questionField = it },
+                onValueChange = { typed ->
+                    if (typed.text != questionField.text && dictState.active) {
+                        dictating?.let { d ->
+                            d.edited(typed.text)?.also { dictating = it } ?: cancelDictation()
+                        }
+                    }
+                    questionField = typed
+                },
                 modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
                 label = { Text("Ask or tell your assistant…") },
                 enabled = ready && !busy,
                 trailingIcon = if (dictation != null && io.nisfeb.talon.ui.isDictationSupported) {
                     {
-                        val listening = dictating && dictState is io.nisfeb.talon.ui.DictationState.Listening
+                        val listening = dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Listening
                         io.nisfeb.talon.ui.IconButton(
                             tip = if (listening) "Stop dictation" else "Speak to your assistant",
-                            onClick = ::toggleDictate,
-                            enabled = ready && !busy && (dictating || !dictState.active),
+                            onClick = { toggleDictate() },
+                            enabled = ready && !busy && (dictating != null || !dictState.active),
                         ) {
                             androidx.compose.material3.Icon(
                                 if (listening) TalonIcons.Stop else TalonIcons.Mic,
                                 contentDescription = if (listening) "Stop dictation" else "Speak to your assistant",
                                 tint = if (listening) MaterialTheme.colorScheme.error
-                                else if (dictating) MaterialTheme.colorScheme.primary
+                                else if (dictating != null) MaterialTheme.colorScheme.primary
                                 else androidx.compose.material3.LocalContentColor.current,
                             )
                         }

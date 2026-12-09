@@ -133,6 +133,13 @@ class DictationRunTest {
         assertEquals(DictationRun.NO_MODEL, DictationRun.blocker(cfg(agent = false), hasShip = true))
         assertEquals(DictationRun.NO_ARMILLARY, DictationRun.blocker(paidSettings(key = ""), hasShip = true))
         assertEquals(DictationRun.NO_SPEECH_TO_TEXT, DictationRun.blocker(cfg(speech = false), hasShip = true))
+        // Local offline STT (Kroko) lifts NO_SPEECH_TO_TEXT when Armillary offers no speech model.
+        assertNull(DictationRun.blocker(cfg(speech = false), hasShip = true, hasLocalSpeech = true))
+        // Still requires a model or Orrery to act on the words.
+        assertEquals(DictationRun.NO_MODEL, DictationRun.blocker(cfg(speech = false, agent = false), hasShip = true, hasLocalSpeech = true))
+        // With Orrery on + local STT, dictating notes does not require an Armillary key.
+        val orreryNoKey = paidSettings(key = "").let { it.copy(savedProfile = it.savedProfile!!.copy(orrery = true)) }
+        assertNull(DictationRun.blocker(orreryNoKey, hasShip = true, hasLocalSpeech = true))
     }
 
     // ─── a transcription the owner waits on (B2-11) ───────────────

@@ -2,6 +2,11 @@ package io.nisfeb.talon.ai
 
 import io.nisfeb.talon.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.TimeSource
 
 /**
@@ -82,6 +87,8 @@ class AgentLoop(
          */
         finish: (List<Pair<ToolCall, ToolResult>>) -> String? = { null },
     ): String {
+        val eventLock = Mutex()
+        suspend fun emit(ev: Event) = eventLock.withLock { onEvent(ev) }
         val history = mutableListOf<AgentMessage>()
         history.addAll(priorTurns)
         history.add(AgentMessage.User(question))
@@ -98,25 +105,23 @@ class AgentLoop(
                         Log.w(TAG, "step $step: the model returned nothing (${ms}ms)" + if (nudged) ", after a nudge" else "")
                         if (nudged) throw EmptyAnswer()
                         nudged = true
-                        onEvent(Event.Thinking("The model returned nothing; asking it once more."))
+                        emit(Event.Thinking("The model returned nothing; asking it once more."))
                         history.add(AgentMessage.User(NUDGE))
                         continue
                     }
                     Log.i(TAG, "step $step: answer, ${turn.text.length} chars (${ms}ms)")
-                    onEvent(Event.Answer(turn.text))
+                    emit(Event.Answer(turn.text))
                     return turn.text
                 }
                 is AgentTurn.Calls -> {
                     Log.i(TAG, "step $step: ${turn.calls.size} tool call(s) ${turn.calls.joinToString { it.name }} (${ms}ms)")
-                    turn.text?.let { onEvent(Event.Thinking(it)) }
+                    turn.text?.let { emit(Event.Thinking(it)) }
                     history.add(AgentMessage.Assistant(turn.text, turn.calls))
-                    val results = turn.calls.map { call ->
-                        runOne(call, confirm, onEvent)
-                    }
+                    val results = executeTurn(turn.calls, confirm, ::emit)
                     history.add(AgentMessage.ToolResults(results))
                     finish(turn.calls.zip(results))?.let {
                         Log.i(TAG, "step $step: finished from the results, no model call")
-                        onEvent(Event.Answer(it))
+                        emit(Event.Answer(it))
                         return it
                     }
                 }
@@ -134,23 +139,71 @@ class AgentLoop(
             is AgentTurn.Calls -> last.text?.takeIf { it.isNotBlank() }
             null -> null
         } ?: "I ran out of steps ($maxSteps) before finishing. Ask me to carry on and I will pick up from here."
-        onEvent(Event.Answer(msg))
+        emit(Event.Answer(msg))
         return msg
+    }
+
+    /**
+     * Execute one model turn's tool calls in order, running contiguous batches
+     * of read-only tools concurrently while keeping write tools as sequential
+     * barriers so confirmation dialogs never race and causal order is kept.
+     */
+    private suspend fun executeTurn(
+        calls: List<ToolCall>,
+        confirm: suspend (ToolCall, Tool) -> Boolean,
+        emit: suspend (Event) -> Unit,
+    ): List<ToolResult> {
+        if (calls.size <= 1) return calls.map { runOne(it, confirm, emit) }
+        val out = mutableListOf<ToolResult>()
+        var i = 0
+        while (i < calls.size) {
+            val call = calls[i]
+            val tool = byName[call.name]
+            if (tool != null && !tool.write && call.argError == null) {
+                val batch = mutableListOf<ToolCall>()
+                while (i < calls.size) {
+                    val next = calls[i]
+                    val nextTool = byName[next.name]
+                    if (nextTool != null && !nextTool.write && next.argError == null) {
+                        batch += next
+                        i++
+                    } else break
+                }
+                if (batch.size == 1) {
+                    out += runOne(batch.single(), confirm, emit)
+                } else {
+                    out += coroutineScope {
+                        batch.map { c -> async { runOne(c, confirm, emit) } }.awaitAll()
+                    }
+                }
+            } else {
+                out += runOne(call, confirm, emit)
+                i++
+            }
+        }
+        return out
     }
 
     private suspend fun runOne(
         call: ToolCall,
         confirm: suspend (ToolCall, Tool) -> Boolean,
-        onEvent: (Event) -> Unit,
+        emit: suspend (Event) -> Unit,
     ): ToolResult {
         val tool = byName[call.name]
             ?: return ToolResult(call.id, call.name, "Error: unknown tool '${call.name}'.").also {
                 Log.w(TAG, "tool ${call.name}: unknown")
             }
-        onEvent(Event.ToolStarted(call, tool.write))
+        call.argError?.let { err ->
+            val msg = "Error: $err. Please fix the JSON arguments and retry '${call.name}'."
+            Log.w(TAG, "tool ${call.name}: invalid args — $err")
+            emit(Event.ToolStarted(call, tool.write))
+            emit(Event.ToolFinished(call, msg, 0))
+            return ToolResult(call.id, call.name, msg)
+        }
+        emit(Event.ToolStarted(call, tool.write))
         if (tool.write && !confirm(call, tool)) {
             Log.i(TAG, "tool ${call.name}: declined")
-            onEvent(Event.Declined(call))
+            emit(Event.Declined(call))
             return ToolResult(call.id, call.name, "The user declined this action.")
         }
         val started = TimeSource.Monotonic.markNow()
@@ -165,7 +218,7 @@ class AgentLoop(
         val ms = started.elapsedNow().inWholeMilliseconds
         Log.i(TAG, "tool ${call.name}: args ${call.args.toString().length} chars, result ${content.length} chars, ${ms}ms" +
             if (content.startsWith("Error:")) " — ${content.take(200)}" else "")
-        onEvent(Event.ToolFinished(call, content, ms))
+        emit(Event.ToolFinished(call, content, ms))
         return ToolResult(call.id, call.name, content)
     }
 
