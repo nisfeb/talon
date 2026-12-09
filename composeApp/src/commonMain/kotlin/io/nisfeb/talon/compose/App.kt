@@ -2022,11 +2022,11 @@ fun App(
               io.nisfeb.talon.ui.LocalDisplayName provides citeDisplayName,
               io.nisfeb.talon.ui.LocalPlaceName provides citePlaceName,
               io.nisfeb.talon.urbit.LocalStickerRepo provides stickerRepo,
-              io.nisfeb.talon.ui.LocalStickerTap provides { part ->
-                  stickerSheet = io.nisfeb.talon.ui.StickerSheetTarget.FromSticker(part)
+              io.nisfeb.talon.ui.LocalStickerTap provides remember {
+                  { part -> stickerSheet = io.nisfeb.talon.ui.StickerSheetTarget.FromSticker(part) }
               },
-              io.nisfeb.talon.ui.LocalStickerSheetOpener provides { target ->
-                  stickerSheet = target
+              io.nisfeb.talon.ui.LocalStickerSheetOpener provides remember {
+                  { target -> stickerSheet = target }
               },
           ) {
             io.nisfeb.talon.ui.ShareBackOffer()
