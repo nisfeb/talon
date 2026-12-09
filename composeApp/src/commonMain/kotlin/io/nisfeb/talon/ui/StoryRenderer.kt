@@ -441,7 +441,7 @@ fun StoryRenderer(
                         model = model,
                         contentDescription = io.nisfeb.talon.urbit.stickerPlainText(part.emoji),
                         contentScale = ContentScale.Fit,
-                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                         error = rememberVectorPainter(TalonIcons.BrokenImage),
                         modifier = Modifier
                             .widthIn(min = 96.dp, max = 168.dp)

@@ -2239,7 +2239,7 @@ internal fun ReactionChip(
                 model = model,
                 contentDescription = io.nisfeb.talon.urbit.stickerPlainText(sticker.emoji),
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                 error = androidx.compose.ui.graphics.vector.rememberVectorPainter(io.nisfeb.talon.ui.icons.TalonIcons.BrokenImage),
                 modifier = Modifier.size(24.dp),
             )

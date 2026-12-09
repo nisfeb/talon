@@ -43,38 +43,42 @@ class AnimatedGifTest {
 
     @Test
     fun `a GIF with frames decodes to its frames, at its size`() {
+        val raw = bytes("two-frames.gif")
         val image = assertIs<AnimatedSkiaImage>(decoded("two-frames.gif"))
         assertEquals(40, image.width)
         assertEquals(30, image.height)
-        assertEquals(2L * 40 * 30 * 4, image.size)
+        assertEquals(raw.size.toLong() + 2L * 40 * 30 * 4, image.size)
     }
 
     @Test
     fun `a GIF of one frame is a still, and anything else is left to Coil`() {
-        assertIs<BitmapImage>(decoded("one-frame.gif"))
+        val still = assertIs<BitmapImage>(decoded("one-frame.gif"))
+        kotlin.test.assertFalse(still.bitmap.isClosed)
         assertNull(decoded("still.png"), "not a GIF: Coil's own decoder takes it")
     }
 
     @Test
-    fun `animations exceeding the frame budget scale down instead of freezing on frame zero`() {
-        // 512x512 @ 180 frames (3s 60fps Telegram sticker) = 180 MB > 64 MB budget.
-        val (w, h) = fitAnimatedDimensions(512, 512, 180, FRAME_BUDGET_BYTES)
-        kotlin.test.assertTrue(w in 1 until 512 && h in 1 until 512, "expected scaled dims, got ${w}x$h")
-        kotlin.test.assertTrue(180L * w * h * 4L <= FRAME_BUDGET_BYTES)
+    fun `animations scale down to requested target size without upscaling`() {
+        // 256x256 sticker rendered in a 24dp reaction chip at 3x density (72x72px).
+        assertEquals(72 to 72, targetAnimatedDimensions(256, 256, coil3.size.Size(72, 72)))
+        // Never upscales when target is larger than source.
+        assertEquals(256 to 256, targetAnimatedDimensions(256, 256, coil3.size.Size(512, 512)))
+        // Caps oversized animations under Size.ORIGINAL to MAX_ANIMATED_DIM.
+        assertEquals(1024 to 768, targetAnimatedDimensions(2048, 1536, coil3.size.Size.ORIGINAL))
 
-        // End-to-end SkiaGifDecoder decode under a tight budget (2 KB vs 9.6 KB native)
-        // still produces an AnimatedSkiaImage instead of collapsing to BitmapImage.
-        val tinyBudget = 2_000L
+        // End-to-end SkiaGifDecoder decode under a smaller target size returns a
+        // sampled AnimatedSkiaImage at the target dimensions.
         val r = fetched("two-frames.gif")
+        val opts = Options(PlatformContext.INSTANCE, size = coil3.size.Size(20, 15))
         val result = runBlocking {
-            SkiaGifDecoder.Factory(budgetBytes = tinyBudget)
-                .create(r, Options(PlatformContext.INSTANCE), loader)!!
+            SkiaGifDecoder.Factory()
+                .create(r, opts, loader)!!
                 .decode()!!
         }
         val image = assertIs<AnimatedSkiaImage>(result.image)
         kotlin.test.assertTrue(result.isSampled)
-        kotlin.test.assertTrue(image.width < 40 && image.height < 30, "expected downsampled dims, got ${image.width}x${image.height}")
-        kotlin.test.assertTrue(image.size <= tinyBudget, "decoded size ${image.size} exceeded $tinyBudget")
+        assertEquals(20, image.width)
+        assertEquals(15, image.height)
     }
 
     // The whole way: Coil fetches the GIF over HTTP and the viewer shows it
