@@ -36,10 +36,12 @@ class VoiceConversation(
      */
     private val locked: () -> Boolean = { false },
     /**
-     * The fingerprint before a locked phone reads messages or mail
-     * ([unlockingReads]): true once unlocked. Asked again on a later turn.
+     * The fingerprint before a locked phone reads messages, mail, or
+     * Voice-opted MCP tools ([unlockingReads]): true once unlocked.
      */
     private val unlock: suspend () -> Boolean = { false },
+    /** Extra tool names (e.g. Voice-opted MCP tools) that also require phone unlock when locked. */
+    private val extraUnlockNames: Set<String> = emptySet(),
     /** The owner's lattice ([LatticeMind]): the index and a recall each turn, neither while the phone is locked. */
     private val memory: LatticeMind = LatticeMind.NONE,
     /** The week's review from orrery (Sunday 18:00), null before the first; null with Orrery off. */
@@ -83,7 +85,8 @@ class VoiceConversation(
     /** The tools a turn may call now, for a test and the log. */
     val toolNames: List<String> get() = turnTools().map { it.spec.name }
 
-    private fun turnTools(): List<Tool> = DictationAgent.whileLocked(offered, locked()).unlockingReads(locked, unlock)
+    private fun turnTools(): List<Tool> =
+        DictationAgent.whileLocked(offered, locked()).unlockingReads(locked, unlock, extraUnlockNames)
 
     /**
      * The rest of the opener, written from [digest] ([Briefing.openerDigest])

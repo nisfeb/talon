@@ -72,6 +72,14 @@ interface UiSettings {
     val keybinds: StateFlow<Map<String, KeyCombo?>> get() = NoKeybinds
     fun setKeybinds(binds: Map<String, KeyCombo?>) {}
 
+    /**
+     * Configured MCP servers (ship preset overrides, external Streamable HTTP,
+     * and Desktop local stdio). Stored locally per-device so bearer tokens and
+     * local command paths never leak into ship sync logs.
+     */
+    val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> get() = NoMcpServers
+    fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {}
+
     /** Microphone processing for calls. Per device: it depends on the mic, not the person. */
     val micProcessing: StateFlow<io.nisfeb.talon.call.MicProcessing>
     fun setMicProcessing(value: io.nisfeb.talon.call.MicProcessing)
@@ -416,6 +424,11 @@ class InMemoryUiSettings(
     override fun setKeybinds(binds: Map<String, KeyCombo?>) {
         _keybinds.value = binds
     }
+    private val _mcpServers = MutableStateFlow<List<io.nisfeb.talon.ai.McpServerConfig>>(emptyList())
+    override val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> = _mcpServers.asStateFlow()
+    override fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {
+        _mcpServers.value = servers
+    }
     override fun setThemeSettings(settings: io.nisfeb.talon.ui.theme.ThemeSettings) {
         _themeSettings.value = settings
     }
@@ -566,6 +579,7 @@ private val DefaultTrueFlow: StateFlow<Boolean> = MutableStateFlow(true).asState
 
 /** [UiSettings.keybinds] where a host keeps none: the defaults alone. */
 private val NoKeybinds: StateFlow<Map<String, KeyCombo?>> = MutableStateFlow<Map<String, KeyCombo?>>(emptyMap()).asStateFlow()
+private val NoMcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> = MutableStateFlow<List<io.nisfeb.talon.ai.McpServerConfig>>(emptyList()).asStateFlow()
 
 /** The shell's [UiSettings], for a sheet with no path to them otherwise: a profile's favourite star. Null in a tree with none. */
 val LocalUiSettings = androidx.compose.runtime.staticCompositionLocalOf<UiSettings?> { null }

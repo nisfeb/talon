@@ -982,6 +982,9 @@ fun SettingsScreen(
 
             }
             if (safeTab == SettingsTab.Ai) {
+            if (isAssistantSupported) {
+                io.nisfeb.talon.ui.McpServersSettingsSection(uiSettings = uiSettings)
+            }
             // Loops — scheduled agent prompts. Needs a cloud key (it runs
             // the agent) and a platform that can fire it, so it's gated on
             // isLoopsSupported (Android via AlarmManager; desktop via the

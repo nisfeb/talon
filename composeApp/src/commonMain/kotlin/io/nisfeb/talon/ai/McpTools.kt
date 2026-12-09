@@ -1,36 +1,36 @@
 package io.nisfeb.talon.ai
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
 /**
- * Bridges MCP server tools into the agent's [ToolCatalog]. An MCP tool's
- * `inputSchema` is already a JSON-Schema object, so it drops straight
- * into [ToolSpec.parameters] and the model sees it like any native tool.
+ * Bridges MCP server tools & resources into the agent's [ToolCatalog].
  *
- * Trust posture (user-chosen: "read + gated pokes"):
- *  - `eval-thread-builder` / `install-mcp-feature` — the arbitrary-code
- *    and desk-install paths — are HIDDEN from the model entirely.
- *  - `scry-agent` (and anything named `scry*`) is a read: no confirmation.
- *  - everything else is exposed but marked `write = true`, so the agent
- *    loop's confirm gate fires before it runs. Unknown tools default to
- *    write (safe — worst case is an extra confirmation tap).
- *
- * To loosen later (e.g. allow eval), add an explicit allowlist checked
- * BEFORE the word-prefix rule in [mcpToolVisibility] — the rule hides
- * anything eval/install-shaped, so there is no per-name knob to remove.
+ * Trust posture:
+ *  - `eval*` / `install*` tools are ALWAYS hidden (defence-in-depth, even if
+ *    annotations claim otherwise).
+ *  - `annotations.destructiveHint == true` → [McpVisibility.Destructive]
+ *    (`write = true, destructive = true`: always confirms, never eligible for
+ *    Allow all or unattended loops).
+ *  - `annotations.readOnlyHint == true` → [McpVisibility.Read] (`write = false`,
+ *    auto-runs without confirmation spam).
+ *  - Without annotations: `scry-agent` / `scry*` are [McpVisibility.Read];
+ *    everything else defaults conservatively to [McpVisibility.Write].
+ *  - External or `openWorldHint = true` servers wrap non-error outputs in
+ *    [LatticeMemory.quoted] so prompt injections inside fetched external data
+ *    cannot coerce write tools.
  */
 
-/** Known read-only tools — exposed without the confirm gate. */
+/** Known read-only ship tools when annotations are absent. */
 internal val MCP_READ_TOOLS = setOf("scry-agent")
 
-internal enum class McpVisibility { Hidden, Read, Write }
+internal enum class McpVisibility { Hidden, Read, Write, Destructive }
 
 internal fun mcpToolVisibility(name: String): McpVisibility {
     val short = name.substringAfterLast('/')
-    // The arbitrary-code / install surface stays hidden even if a tool is
-    // renamed or namespaced differently. Match on word PREFIX: any word
-    // starting with "eval"/"install" hides the tool (`eval-thread-builder`,
-    // `evaluate-code`, `hoon-evaluator`, `run-eval-now`), while
-    // `retrieval-search` — "eval" mid-word — stays visible. When in doubt
-    // this errs toward hiding.
     val words = short.split('-', '_', '.', ':')
     if (words.any { it.startsWith("eval") || it.startsWith("install") }) {
         return McpVisibility.Hidden
@@ -39,34 +39,123 @@ internal fun mcpToolVisibility(name: String): McpVisibility {
     return McpVisibility.Write
 }
 
-/** Map discovered MCP tool defs to agent [Tool]s, dropping hidden ones.
- *
- *  The model-facing tool name is sanitized to the provider-required
- *  `^[A-Za-z0-9_-]{1,64}$`: MCP names are routinely namespaced (e.g.
- *  `chat/send`, `%settings:get`) and OpenAI/OpenRouter/Anthropic all
- *  reject a `/`, `:` or `%` in a function name with a 400 that fails the
- *  WHOLE request — not just that tool. Dispatch still uses the original
- *  [McpToolDef.name] against the server; only what the model sees and
- *  calls back by is sanitized (so the [AgentLoop] name→tool lookup, which
- *  keys on [ToolSpec.name], still resolves). Names are de-duplicated
- *  because sanitization can map distinct originals onto the same string. */
-fun mcpAgentTools(client: McpClient, defs: List<McpToolDef>): List<Tool> {
-    val used = mutableSetOf<String>()
-    return defs.mapNotNull { def ->
-        val visibility = mcpToolVisibility(def.name)
-        if (visibility == McpVisibility.Hidden) return@mapNotNull null
-        val safeName = uniqueToolName(sanitizeToolName(def.name), used)
-        Tool(
-            spec = ToolSpec(safeName, def.description, def.inputSchema),
-            write = visibility == McpVisibility.Write,
-        ) { args -> client.callTool(def.name, args) }
+internal fun mcpToolVisibility(def: McpToolDef): McpVisibility {
+    val base = mcpToolVisibility(def.name)
+    if (base == McpVisibility.Hidden) return McpVisibility.Hidden
+    val ann = def.annotations
+    return when {
+        ann?.destructiveHint == true -> McpVisibility.Destructive
+        ann?.readOnlyHint == true -> McpVisibility.Read
+        else -> base
     }
 }
 
-/** Coerce a name to `^[A-Za-z0-9_-]{1,64}$`: ASCII alphanumerics, `_` and
- *  `-` pass; everything else becomes `_`. Trims leading/trailing `_`, caps
- *  length, and never returns blank. 64 (not 128) satisfies every provider
- *  dialect's limit, Anthropic's being the tightest. */
+/** Backward-compatible overload for single-ship [McpClient]. */
+fun mcpAgentTools(client: McpClient, defs: List<McpToolDef>): List<Tool> =
+    mcpAgentTools(connection = client, defs = defs)
+
+/**
+ * Map discovered MCP tool defs from [connection] to agent [Tool]s, applying
+ * hidden-tool filtering, [disabledTools], [trustPolicy], MCP annotations,
+ * provider-safe name sanitization, and untrusted-output quoting.
+ */
+fun mcpAgentTools(
+    connection: McpConnection,
+    defs: List<McpToolDef>,
+    serverName: String? = null,
+    trustPolicy: McpTrustPolicy = McpTrustPolicy.AskOnWrites,
+    disabledTools: Set<String> = emptySet(),
+    quoteOutputs: Boolean = false,
+): List<Tool> {
+    val used = mutableSetOf<String>()
+    val label = serverName?.takeIf { it.isNotBlank() }
+    return defs.mapNotNull { def ->
+        if (def.name in disabledTools) return@mapNotNull null
+        val visibility = mcpToolVisibility(def)
+        if (visibility == McpVisibility.Hidden) return@mapNotNull null
+        if (trustPolicy == McpTrustPolicy.ReadOnlyOnly && visibility != McpVisibility.Read) {
+            return@mapNotNull null
+        }
+        val destructive = visibility == McpVisibility.Destructive
+        val write = when {
+            destructive -> true // destructive tools ALWAYS require confirmation, even under TrustAll
+            visibility == McpVisibility.Read -> false
+            trustPolicy == McpTrustPolicy.TrustAll -> false
+            else -> true
+        }
+        val safeName = uniqueToolName(sanitizeToolName(def.name), used)
+        val desc = buildString {
+            if (label != null) append("[$label] ")
+            val title = def.annotations?.title?.takeIf { it.isNotBlank() && it != def.name }
+            if (title != null) append("$title — ")
+            append(def.description)
+        }.trim()
+        val shouldQuote = quoteOutputs || def.annotations?.openWorldHint == true
+        Tool(
+            spec = ToolSpec(safeName, desc, def.inputSchema),
+            write = write,
+            destructive = destructive,
+        ) { args ->
+            val out = connection.callTool(def.name, args)
+            if (shouldQuote && !out.startsWith("Error:")) {
+                LatticeMemory.quoted("mcp:${label ?: "server"}/${def.name}", out)
+            } else {
+                out
+            }
+        }
+    }
+}
+
+/**
+ * Expose `list_mcp_resources` and `read_mcp_resource` when at least one
+ * connected MCP server advertises resources (including ship `beam://` URIs).
+ */
+fun mcpResourceTools(servers: List<ConnectedMcpServer>): List<Tool> {
+    val withResources = servers.filter { it.connection != null && it.resources.isNotEmpty() }
+    if (withResources.isEmpty()) return emptyList()
+    val listTool = Tool(
+        spec = ToolSpec(
+            name = "list_mcp_resources",
+            description = "List readable resources exposed by connected MCP servers (URIs, names, descriptions).",
+            parameters = buildJsonObject {
+                put("type", "object")
+                put("properties", buildJsonObject {})
+            },
+        ),
+        write = false,
+    ) {
+        withResources.joinToString("\n") { srv ->
+            srv.resources.joinToString("\n") { r ->
+                buildString {
+                    append("[${srv.config.name}] ${r.uri} — ${r.name}")
+                    if (r.description.isNotBlank()) append(": ${r.description}")
+                }
+            }
+        }.ifBlank { "(no resources)" }
+    }
+    val readTool = Tool(
+        spec = ToolSpec(
+            name = "read_mcp_resource",
+            description = "Read an MCP resource by URI (e.g. a beam:// URI or external server resource URI).",
+            parameters = toolSchema(
+                "uri" to ("string" to "exact resource URI from list_mcp_resources"),
+                required = listOf("uri"),
+            ),
+        ),
+        write = false,
+    ) { args ->
+        val uri = args["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: return@Tool "Error: uri is required."
+        val target = withResources.firstOrNull { srv -> srv.resources.any { it.uri == uri } }
+            ?: withResources.first()
+        val conn = target.connection ?: return@Tool "Error: MCP server '${target.config.name}' is not connected."
+        val text = conn.readResource(uri)
+        if (target.config.isExternal) LatticeMemory.quoted("mcp:${target.config.name}/$uri", text) else text
+    }
+    return listOf(listTool, readTool)
+}
+
+/** Coerce a name to `^[A-Za-z0-9_-]{1,64}$`. */
 internal fun sanitizeToolName(name: String): String {
     val cleaned = buildString {
         for (c in name) {
@@ -76,9 +165,7 @@ internal fun sanitizeToolName(name: String): String {
     return cleaned.ifBlank { "tool" }
 }
 
-/** Ensure a name is unique within [used] by appending `_2`, `_3`, … —
- *  two distinct MCP names can sanitize to the same string, which would
- *  otherwise collide in the agent's name→tool map. */
+/** Ensure a name is unique within [used] by appending `_2`, `_3`, … */
 internal fun uniqueToolName(base: String, used: MutableSet<String>): String {
     if (used.add(base)) return base
     var i = 2
@@ -89,19 +176,11 @@ internal fun uniqueToolName(base: String, used: MutableSet<String>): String {
     }
 }
 
-/** De-dup tool names across a CONCATENATED catalog (built-ins + MCP):
- *  [mcpAgentTools] only de-dups within the MCP list, so a ship tool whose
- *  sanitized name equals a built-in (e.g. `search_history`) would produce
- *  two advertised specs with the same name — providers 400 the whole
- *  request — and would shadow the built-in in [AgentLoop]'s name→tool
- *  map. The FIRST occurrence keeps the name (callers put built-ins
- *  first); later duplicates are renamed `_2`, `_3`, …, which keeps the
- *  provider-required name pattern. Dispatch is unaffected: a renamed
- *  tool keeps its own execute closure. */
+/** De-dup tool names across a concatenated catalog (built-ins + Lattice + MCP). */
 internal fun List<Tool>.dedupToolNames(): List<Tool> {
     val used = mutableSetOf<String>()
     return map { t ->
         val name = uniqueToolName(t.spec.name, used)
-        if (name == t.spec.name) t else Tool(t.spec.copy(name = name), t.write, t.execute)
+        if (name == t.spec.name) t else Tool(t.spec.copy(name = name), t.write, t.destructive, t.execute)
     }
 }

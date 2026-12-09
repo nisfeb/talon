@@ -49,6 +49,8 @@ class Loops(
     private val scope: CoroutineScope,
     // Lazy: the app builds Loops before it builds the UrbitSession.
     private val getSession: () -> io.nisfeb.talon.urbit.UrbitSession,
+    /** Configured MCP servers for Loops and Voice surfaces (opt-in per server). */
+    private val getMcpServers: () -> List<McpServerConfig> = { emptyList() },
 ) : LoopScheduler {
 
     private val alarmManager =
@@ -267,6 +269,17 @@ class Loops(
         private suspend fun recalled(): LatticeMind =
             (kotlinx.coroutines.withTimeoutOrNull(LatticeMind.SPOKEN_WAIT_MS) { memory.await() } ?: LatticeMind.NONE).spoken()
 
+        private val voiceMcp = run.async {
+            val cfgs = getMcpServers()
+            if (cfgs.none { it.enabled && McpSurface.Voice in it.surfaces }) emptyList()
+            else io.nisfeb.talon.util.runSuspendCatching {
+                McpHub.allTools(McpHub.connectAll(cfgs, McpSurface.Voice, http, url, bareHttp))
+            }.getOrDefault(emptyList())
+        }
+
+        private suspend fun voiceMcpTools(): List<Tool> =
+            kotlinx.coroutines.withTimeoutOrNull(LatticeMind.SPOKEN_WAIT_MS) { voiceMcp.await() }.orEmpty()
+
         private val contacts = run.async {
             val db = getDb()
             runCatching {
@@ -327,8 +340,10 @@ class Loops(
             // Locked: memory's reads wait for the fingerprint, and nothing of
             // it is put before whoever is speaking.
             val mind = recalled().let { if (locked) it.locked() else it }
+            val mcp = voiceMcpTools()
+            val mcpNames = mcp.map { it.spec.name }.toSet()
             return withOrrery(cfg) { orrery ->
-                val offered = DictationAgent.toolsFor(tools + orrery?.let { orreryTools(it) }.orEmpty() + mind.tools, locked)
+                val offered = DictationAgent.toolsFor(tools + orrery?.let { orreryTools(it) }.orEmpty() + mind.tools, locked, mcpTools = mcp)
                     .waitingFor(DictationAgent.CALENDAR_TOOLS) { read.await() }
                 // What a locked phone was allowed, readable in a release logcat.
                 io.nisfeb.talon.util.Log.i("Dictation", "locked=$locked, ${offered.size} tools, calendar read ${if (read.isCompleted) "done" else "pending"}, writes: " + offered.filter { it.write }.joinToString { it.spec.name })
@@ -343,6 +358,7 @@ class Loops(
                     name = known::conversationLabel,
                     locked = lockedNow,
                     unlock = unlock,
+                    extraUnlockNames = mcpNames,
                     ask = { mind.ask(it, LatticeMind.SPOKEN_WAIT_MS) },
                 ).run(transcript, earlier).also { card = cardOf(seen, actions.zone(), known) }
             }
@@ -399,7 +415,9 @@ class Loops(
             val tools = ToolCatalog.default(getRepo(), getDb(), getEmbedder(), braveSearch = placesClient(), places = placesClient(), open = ::openOnScreen, dials = true, onMessages = talkSeen::messages, conversationLabel = known::conversationLabel) { known.displayName(it) } + actionTools(actions)
             // Every dictation tool; the conversation drops the locked ones turn by turn.
             val mind = recalled()
-            val offered = DictationAgent.toolsFor(tools + orrery?.let { orreryTools(it) }.orEmpty() + mind.tools, locked = false)
+            val mcp = voiceMcpTools()
+            val mcpNames = mcp.map { it.spec.name }.toSet()
+            val offered = DictationAgent.toolsFor(tools + orrery?.let { orreryTools(it) }.orEmpty() + mind.tools, locked = false, mcpTools = mcp)
                 .waitingFor(DictationAgent.CALENDAR_TOOLS) { read.await() }
             return VoiceConversation(
                 completer = { sys, msgs, t -> dictationClient.completeWithTools(sys + "\n\n" + nowHere(zone()), msgs, t) },
@@ -417,6 +435,7 @@ class Loops(
                 brief = { orrery?.briefLast()?.getOrThrow()?.let { Briefing.todays(it, today()) } },
                 locked = locked,
                 unlock = unlock,
+                extraUnlockNames = mcpNames,
                 memory = mind,
                 week = orrery?.let { o -> { o.reviewLast().getOrThrow() } },
                 act = orrery?.let { VoiceConversation.briefAct(it) },
@@ -478,7 +497,9 @@ class Loops(
                 onEvents = seen::events, onTasks = seen::tasks, onPeople = seen::people, onMail = seen::mail,
             )
             val mind = recalled().let { if (locked()) it.locked() else it }
-            val tools = DictationAgent.readsFor(ToolCatalog.default(getRepo(), getDb(), getEmbedder(), braveSearch = placesClient(), places = placesClient(), open = ::openOnScreen, dials = true, onMessages = seen::messages, conversationLabel = known::conversationLabel) { known.displayName(it) } + actionTools(actions) + mind.tools, orrery?.asTap())
+            val mcp = voiceMcpTools()
+            val mcpNames = mcp.map { it.spec.name }.toSet()
+            val tools = DictationAgent.readsFor(ToolCatalog.default(getRepo(), getDb(), getEmbedder(), braveSearch = placesClient(), places = placesClient(), open = ::openOnScreen, dials = true, onMessages = seen::messages, conversationLabel = known::conversationLabel) { known.displayName(it) } + actionTools(actions) + mind.tools, orrery?.asTap(), mcpTools = mcp)
                 .waitingFor(DictationAgent.CALENDAR_TOOLS) { read.await() }
             io.nisfeb.talon.util.Log.i("Dictation", "route=ask, ${tools.size} tools, calendar read ${if (read.isCompleted) "done" else "pending"}")
             return DictationAgent(
@@ -487,6 +508,7 @@ class Loops(
                 systemPrompt = DictationAgent.askPrompt + mind.prompt.let { if (it.isBlank()) "" else "\n\n$it" },
                 locked = locked,
                 unlock = unlock,
+                extraUnlockNames = mcpNames,
                 ask = { mind.ask(it, LatticeMind.SPOKEN_WAIT_MS) },
             ).run(question, earlier).also { card = cardOf(seen, actions.zone(), known) }
         }
@@ -561,6 +583,32 @@ class Loops(
             // Tag the notification on the stable loop id (not the name).
             notify = { id, title, body ->
                 Notifications.showLoop(context, id, title, body, System.currentTimeMillis())
+            },
+            extraTools = {
+                val activeShip = sessionStore.active()
+                val shipHttp = runCatching { getSession().http }.getOrNull()
+                val mcp = runCatching {
+                    McpHub.allTools(
+                        McpHub.connectAll(
+                            getMcpServers(),
+                            McpSurface.Loops,
+                            shipHttp,
+                            activeShip?.shipUrl,
+                            bareHttp,
+                        ),
+                    )
+                }.getOrDefault(emptyList())
+                val memory = if (activeShip != null && shipHttp != null) {
+                    runCatching {
+                        LatticeKeys(
+                            db.latticeKeys(),
+                            activeShip.ship,
+                            LatticeApi(shipHttp, bareHttp, activeShip.shipUrl),
+                            io.nisfeb.talon.ui.platformLabel,
+                        ).mind().tools
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+                memory + mcp
             },
         )
     }

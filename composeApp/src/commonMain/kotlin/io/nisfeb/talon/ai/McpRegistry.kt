@@ -1,0 +1,320 @@
+package io.nisfeb.talon.ai
+
+import io.ktor.client.HttpClient
+import io.nisfeb.talon.ui.isLocalMcpSupported
+import io.nisfeb.talon.util.Log
+import io.nisfeb.talon.util.problemOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+
+/** How an MCP server is reached. */
+@Serializable
+enum class McpTransportKind {
+    /** Built-in Urbit ship Eyre `/mcp` endpoint (reuses session cookie). */
+    ShipEyre,
+    /** Any external Streamable HTTP (MCP 2025-11-25) HTTPS endpoint. */
+    StreamableHttp,
+    /** Local Desktop child-process `stdio` server (Desktop only). */
+    Stdio,
+}
+
+/** Trust posture for an MCP server's non-destructive write tools. */
+@Serializable
+enum class McpTrustPolicy {
+    /** Reads run automatically; writes prompt for confirmation. */
+    AskOnWrites,
+    /** Only read-only tools are exposed; all write tools are filtered out. */
+    ReadOnlyOnly,
+    /** Reads and non-destructive writes run without prompting (destructive tools still always prompt). */
+    TrustAll,
+}
+
+/** Talon surfaces that can consume an MCP server's tools. */
+@Serializable
+enum class McpSurface {
+    Assistant,
+    Loops,
+    Voice,
+}
+
+/**
+ * Configuration for one MCP server (either the built-in ship preset, an
+ * external Streamable HTTP server, or a Desktop local `stdio` server).
+ *
+ * [surfaces] lists where this server is active; [approvedSurfaces] tracks
+ * sticky one-time user opt-in for elevated surfaces (`Voice` and `Loops`)
+ * so once approved, Talon never re-prompts for that server + surface.
+ */
+@Serializable
+data class McpServerConfig(
+    val id: String,
+    val name: String,
+    val transport: McpTransportKind = McpTransportKind.StreamableHttp,
+    val url: String = "",
+    val command: String = "",
+    val args: List<String> = emptyList(),
+    val env: Map<String, String> = emptyMap(),
+    val bearerToken: String = "",
+    val headers: Map<String, String> = emptyMap(),
+    val enabled: Boolean = true,
+    val trustPolicy: McpTrustPolicy = McpTrustPolicy.AskOnWrites,
+    val disabledTools: Set<String> = emptySet(),
+    val surfaces: Set<McpSurface> = setOf(McpSurface.Assistant),
+    val approvedSurfaces: Set<McpSurface> = setOf(McpSurface.Assistant),
+) {
+    /** External servers have untrusted outputs wrapped in `<quoted>` tags. */
+    val isExternal: Boolean get() = transport != McpTransportKind.ShipEyre
+
+    /** Whether this server can run on the current platform. */
+    val supportedHere: Boolean get() = transport != McpTransportKind.Stdio || isLocalMcpSupported
+
+    /** Whether enabling [surface] requires a first-time opt-in confirmation. */
+    fun needsApproval(surface: McpSurface): Boolean =
+        surface != McpSurface.Assistant && surface !in approvedSurfaces
+
+    /** Enable [surface] and record sticky approval so future toggles don't re-ask. */
+    fun approveAndEnable(surface: McpSurface): McpServerConfig =
+        copy(surfaces = surfaces + surface, approvedSurfaces = approvedSurfaces + surface)
+
+    /** Toggle [surface] off while preserving sticky approval in [approvedSurfaces]. */
+    fun disableSurface(surface: McpSurface): McpServerConfig =
+        copy(surfaces = surfaces - surface)
+
+    /** Toggle a single tool name on or off for this server. */
+    fun withToolEnabled(toolName: String, on: Boolean): McpServerConfig =
+        copy(disabledTools = if (on) disabledTools - toolName else disabledTools + toolName)
+
+    /** HTTP headers including Bearer token if set. */
+    fun resolvedHeaders(): Map<String, String> = buildMap {
+        putAll(headers)
+        if (bearerToken.isNotBlank() && keys.none { it.equals("Authorization", ignoreCase = true) }) {
+            put("Authorization", "Bearer ${bearerToken.trim()}")
+        }
+    }
+
+    /** Fingerprint of connection-affecting fields for cache invalidation. */
+    internal fun connectionKey(): String =
+        listOf(id, transport.name, url, command, args.joinToString("\u0000"), env.entries.sortedBy { it.key }.joinToString(), bearerToken, headers.entries.sortedBy { it.key }.joinToString())
+            .joinToString("|")
+
+    companion object {
+        const val SHIP_SERVER_ID = "ship-mcp"
+
+        /** Built-in default entry representing the user's own Urbit ship `/mcp`. */
+        fun shipDefault(): McpServerConfig = McpServerConfig(
+            id = SHIP_SERVER_ID,
+            name = "This node (/mcp)",
+            transport = McpTransportKind.ShipEyre,
+            enabled = true,
+            trustPolicy = McpTrustPolicy.AskOnWrites,
+            surfaces = setOf(McpSurface.Assistant),
+            approvedSurfaces = setOf(McpSurface.Assistant),
+        )
+
+        /** Ensure the built-in ship preset exists alongside user-configured servers. */
+        fun withShipDefault(configured: List<McpServerConfig>): List<McpServerConfig> =
+            if (configured.any { it.id == SHIP_SERVER_ID }) configured
+            else listOf(shipDefault()) + configured
+    }
+}
+
+/** Live discovery result for one configured MCP server. */
+data class ConnectedMcpServer(
+    val config: McpServerConfig,
+    val connection: McpConnection?,
+    val tools: List<McpToolDef> = emptyList(),
+    val resources: List<McpResourceDef> = emptyList(),
+    val prompts: List<McpPromptDef> = emptyList(),
+    val error: String? = null,
+) {
+    val ok: Boolean get() = connection != null && error == null
+
+    /** Agent tools for this server respecting disabled tools, annotations, and trust policy. */
+    fun agentTools(): List<Tool> {
+        val conn = connection ?: return emptyList()
+        return mcpAgentTools(
+            connection = conn,
+            defs = tools,
+            serverName = config.name,
+            trustPolicy = config.trustPolicy,
+            disabledTools = config.disabledTools,
+            quoteOutputs = config.isExternal,
+        )
+    }
+}
+
+/** Result of a Settings "Test connection" probe. */
+data class McpTestSummary(
+    val toolCount: Int,
+    val resourceCount: Int,
+    val promptCount: Int,
+)
+
+/**
+ * Multi-server MCP connection cache and lifecycle manager shared across
+ * Assistant, Loops, and Voice. Caches healthy connections across navigation
+ * (so reopening Assistant is instant) while supporting explicit [refresh] and
+ * automatic re-listing when a server signals `notifications/tools/list_changed`.
+ */
+object McpHub {
+    private const val TAG = "McpHub"
+
+    private data class Cached(
+        val shipHttp: HttpClient?,
+        val shipBase: String?,
+        val connKey: String,
+        val server: ConnectedMcpServer,
+    )
+
+    private val lock = Mutex()
+    private val cache = mutableMapOf<String, Cached>()
+
+    /**
+     * Connect (or reuse cached connections for) every enabled server opted
+     * into [surface]. Passing [forceRefresh] = true closes cached connections
+     * and performs a fresh `initialize` + `tools/list` + `resources/list` + `prompts/list`.
+     */
+    suspend fun connectAll(
+        configs: List<McpServerConfig>,
+        surface: McpSurface,
+        shipHttp: HttpClient?,
+        shipBaseUrl: String?,
+        bareHttp: HttpClient,
+        forceRefresh: Boolean = false,
+    ): List<ConnectedMcpServer> {
+        val active = McpServerConfig.withShipDefault(configs).filter { cfg ->
+            cfg.enabled && cfg.supportedHere && surface in cfg.surfaces &&
+                (cfg.transport != McpTransportKind.ShipEyre || (shipHttp != null && !shipBaseUrl.isNullOrBlank()))
+        }
+        return coroutineScope {
+            active.map { cfg ->
+                async { connectOne(cfg, shipHttp, shipBaseUrl, bareHttp, forceRefresh) }
+            }.awaitAll()
+        }
+    }
+
+    /** Flatten all agent tools (including `list_mcp_resources` / `read_mcp_resource`) from [servers]. */
+    fun allTools(servers: List<ConnectedMcpServer>): List<Tool> =
+        servers.flatMap { it.agentTools() } + mcpResourceTools(servers)
+
+    /** All advertised prompts across [servers], paired with their server name & connection. */
+    fun allPrompts(servers: List<ConnectedMcpServer>): List<Pair<ConnectedMcpServer, McpPromptDef>> =
+        servers.flatMap { srv -> srv.prompts.map { srv to it } }
+
+    /** Probe a single server config (used by Settings "Test connection") and immediately close it. */
+    suspend fun testServer(
+        config: McpServerConfig,
+        shipHttp: HttpClient?,
+        shipBaseUrl: String?,
+        bareHttp: HttpClient,
+    ): Result<McpTestSummary> = runCatching {
+        val conn = buildConnection(config, shipHttp, shipBaseUrl, bareHttp)
+            ?: error("Unsupported transport on this device")
+        try {
+            conn.initialize()
+            val tools = conn.listTools()
+            val resources = runCatching { conn.listResources() }.getOrDefault(emptyList())
+            val prompts = runCatching { conn.listPrompts() }.getOrDefault(emptyList())
+            McpTestSummary(tools.size, resources.size, prompts.size)
+        } finally {
+            runCatching { conn.close() }
+        }
+    }
+
+    /** Close and evict all cached MCP connections (e.g. on sign-out or test reset). */
+    suspend fun clearAll() {
+        val old = lock.withLock { cache.values.toList().also { cache.clear() } }
+        old.forEach { runCatching { it.server.connection?.close() } }
+    }
+
+    private suspend fun connectOne(
+        cfg: McpServerConfig,
+        shipHttp: HttpClient?,
+        shipBaseUrl: String?,
+        bareHttp: HttpClient,
+        forceRefresh: Boolean,
+    ): ConnectedMcpServer {
+        val key = cfg.connectionKey()
+        val shipKeyHttp = if (cfg.transport == McpTransportKind.ShipEyre) shipHttp else null
+        val shipKeyBase = if (cfg.transport == McpTransportKind.ShipEyre) shipBaseUrl else null
+
+        val hit = lock.withLock { cache[cfg.id] }
+        if (!forceRefresh && hit != null && hit.connKey == key && hit.shipHttp === shipKeyHttp && hit.shipBase == shipKeyBase && hit.server.ok) {
+            val conn = hit.server.connection
+            if (conn != null && !conn.toolsChanged) {
+                return hit.server.copy(config = cfg)
+            }
+            // Server signaled notifications/tools/list_changed: refresh tool list on the live session.
+            if (conn != null) {
+                val refreshed = runCatching {
+                    val tools = conn.listTools()
+                    val resources = runCatching { conn.listResources() }.getOrDefault(hit.server.resources)
+                    val prompts = runCatching { conn.listPrompts() }.getOrDefault(hit.server.prompts)
+                    hit.server.copy(config = cfg, tools = tools, resources = resources, prompts = prompts)
+                }.getOrNull()
+                if (refreshed != null) {
+                    lock.withLock { cache[cfg.id] = hit.copy(server = refreshed) }
+                    return refreshed
+                }
+            }
+        }
+
+        // Tear down any superseded connection for this server id.
+        if (hit != null) {
+            lock.withLock { if (cache[cfg.id] === hit) cache.remove(cfg.id) }
+            runCatching { hit.server.connection?.close() }
+        }
+
+        val conn = runCatching { buildConnection(cfg, shipHttp, shipBaseUrl, bareHttp) }
+            .getOrElse { e ->
+                if (e is CancellationException) throw e
+                return ConnectedMcpServer(cfg, null, error = problemOf("${cfg.name} unavailable", e).line)
+            }
+            ?: return ConnectedMcpServer(cfg, null, error = "${cfg.name} is not supported on this device")
+
+        return try {
+            conn.initialize()
+            val tools = conn.listTools()
+            val resources = runCatching { conn.listResources() }.getOrDefault(emptyList())
+            val prompts = runCatching { conn.listPrompts() }.getOrDefault(emptyList())
+            val connected = ConnectedMcpServer(cfg, conn, tools, resources, prompts)
+            lock.withLock { cache[cfg.id] = Cached(shipKeyHttp, shipKeyBase, key, connected) }
+            connected
+        } catch (e: CancellationException) {
+            runCatching { conn.close() }
+            throw e
+        } catch (e: Throwable) {
+            runCatching { conn.close() }
+            Log.w(TAG, "MCP server '${cfg.name}' failed to connect", e)
+            ConnectedMcpServer(cfg, null, error = problemOf("${cfg.name} unavailable", e).line)
+        }
+    }
+
+    private fun buildConnection(
+        cfg: McpServerConfig,
+        shipHttp: HttpClient?,
+        shipBaseUrl: String?,
+        bareHttp: HttpClient,
+    ): McpConnection? = when (cfg.transport) {
+        McpTransportKind.ShipEyre -> {
+            val h = shipHttp ?: return null
+            val b = shipBaseUrl?.takeIf { it.isNotBlank() } ?: return null
+            McpClient(h, b, fullEndpointUrl = false, extraHeaders = cfg.resolvedHeaders())
+        }
+        McpTransportKind.StreamableHttp -> {
+            val u = cfg.url.trim()
+            require(u.startsWith("https://") || u.startsWith("http://")) { "MCP URL must start with https:// or http://" }
+            McpClient(bareHttp, u, fullEndpointUrl = true, extraHeaders = cfg.resolvedHeaders())
+        }
+        McpTransportKind.Stdio -> {
+            val cmd = cfg.command.trim()
+            require(cmd.isNotBlank()) { "MCP stdio command cannot be blank" }
+            createStdioMcpConnection(cmd, cfg.args, cfg.env)
+        }
+    }
+}

@@ -92,6 +92,7 @@ class FileUiSettings(
         val keybinds: Map<String, KeyCombo?> = emptyMap(),
         val telegramBotToken: String = "",
         val animateStickers: Boolean = true,
+        val mcpServers: List<io.nisfeb.talon.ai.McpServerConfig> = emptyList(),
     )
 
     private val initial = loadInitial()
@@ -151,6 +152,13 @@ class FileUiSettings(
     override fun setKeybinds(binds: Map<String, KeyCombo?>) {
         if (_keybinds.value == binds) return
         _keybinds.value = binds
+        persistCurrent()
+    }
+    private val _mcpServers = MutableStateFlow(initial.mcpServers)
+    override val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> = _mcpServers.asStateFlow()
+    override fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {
+        if (_mcpServers.value == servers) return
+        _mcpServers.value = servers
         persistCurrent()
     }
     private val _micProcessing = MutableStateFlow(
@@ -491,6 +499,7 @@ class FileUiSettings(
                 keybinds = _keybinds.value,
                 telegramBotToken = _telegramBotToken.value,
                 animateStickers = _animateStickers.value,
+                mcpServers = _mcpServers.value,
             ),
         )
     }
