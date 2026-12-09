@@ -353,7 +353,7 @@ private fun BlockRow(ship: String, who: String) {
     else DestructiveTextButton(onClick = { confirm = true }) { Text("Block") }
     if (confirm) ConfirmDestructive(
         title = "Block $who?",
-        text = "They won't be able to message or call you. Their node is told that you blocked them.",
+        text = "They won't be able to message or call you, and their messages in channels and groups will be hidden. Their node is told that you blocked them.",
         confirm = "Block",
         onConfirm = { blocking.set(ship, true) },
         onDismiss = { confirm = false },

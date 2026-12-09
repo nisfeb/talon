@@ -69,6 +69,8 @@ fun Avatar(
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
                     fontSize = monogramSp(size, LocalDensity.current.fontScale).sp,
+                    // Clear labelMedium's fixed 16.sp lineHeight so large avatars (up to 96.dp) don't clip the monogram.
+                    lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
                     color = Color.White,
                 ),
                 maxLines = 1,

@@ -548,6 +548,11 @@ internal fun searchTextOf(contentJson: String, title: String?): String {
             is StoryPart.Text -> seen(part.text)
             is StoryPart.Code -> part.code
             is StoryPart.Image -> part.alt
+            is StoryPart.Sticker -> listOfNotNull(
+                part.emoji.takeIf { it.isNotBlank() },
+                part.packTitle.takeIf { it.isNotBlank() },
+                "sticker",
+            ).joinToString(" ")
             is StoryPart.Table -> (listOf(part.header) + part.rows).joinToString("\n") { row -> row.joinToString(" ") { seen(it) } }
             is StoryPart.LinkPreview -> listOfNotNull(part.title, part.url).joinToString(" ")
             is StoryPart.CalWidget -> part.title

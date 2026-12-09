@@ -470,6 +470,7 @@ fun ThreadList(
         androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxWidth()) {
         ChatBackdrop(chatLook)
         Column(Modifier.fillMaxSize()) {
+        var revealedBlockedIds by remember(whom, parentId) { mutableStateOf<Set<String>>(emptySet()) }
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -511,6 +512,14 @@ fun ThreadList(
                         highlighted = true,
                         bubbleKind = kindOf(p.author),
                         flashAmber = false,
+                        revealedBlocked = p.id in revealedBlockedIds,
+                        onToggleRevealBlocked = {
+                            revealedBlockedIds = if (p.id in revealedBlockedIds) {
+                                revealedBlockedIds - p.id
+                            } else {
+                                revealedBlockedIds + p.id
+                            }
+                        },
                     )
                 }
                 item(key = "__parent_divider") { HorizontalDivider() }
@@ -545,6 +554,14 @@ fun ThreadList(
                     highlighted = false,
                     flashAmber = row.m.id == flashReplyId,
                     bubbleKind = kindOf(replyMsg.author),
+                    revealedBlocked = replyMsg.id in revealedBlockedIds,
+                    onToggleRevealBlocked = {
+                        revealedBlockedIds = if (replyMsg.id in revealedBlockedIds) {
+                            revealedBlockedIds - replyMsg.id
+                        } else {
+                            revealedBlockedIds + replyMsg.id
+                        }
+                    },
                 )
             }
         }
@@ -778,7 +795,24 @@ private fun ThreadMessage(
     flashAmber: Boolean = false,
     /** Whose words, for the bubble's colour. */
     bubbleKind: io.nisfeb.talon.ui.BubbleKind = io.nisfeb.talon.ui.BubbleKind.Theirs,
+    /** Whether the owner chose "Show" on this blocked user's message. */
+    revealedBlocked: Boolean = false,
+    onToggleRevealBlocked: (() -> Unit)? = null,
 ) {
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
+    var localRevealed by remember(m.id) { mutableStateOf(false) }
+    val revealed = if (onToggleRevealBlocked != null) revealedBlocked else localRevealed
+    val toggleReveal: () -> Unit = onToggleRevealBlocked ?: { localRevealed = !localRevealed }
+    if (authorBlocked && !revealed) {
+        io.nisfeb.talon.ui.BlockedContentNotice(
+            kind = io.nisfeb.talon.ui.BlockedContentKind.Message,
+            onShow = toggleReveal,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = if (showHeader) 8.dp else 2.dp, bottom = 2.dp),
+        )
+        return
+    }
     // Bubbles or rows, as chats are (the shells provide it).
     val look = io.nisfeb.talon.ui.LocalChatLook.current
     val bubbles = look.bubbles
@@ -895,7 +929,7 @@ private fun ThreadMessage(
                 } else body()
             }
             if (bubbles) {
-                io.nisfeb.talon.ui.MessageBubble(bubbleKind) {
+                io.nisfeb.talon.ui.MessageBubble(bubbleKind, chromeless = remember(parts) { io.nisfeb.talon.ui.isStickerOnly(parts) }) {
                     val quiet = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.72f)
                     // A thread is many people's: each run of theirs is named.
                     if (showHeader && bubbleKind != io.nisfeb.talon.ui.BubbleKind.Mine) {
@@ -920,6 +954,7 @@ private fun ThreadMessage(
                 }
             } else folded()
             SendStateNote(m.status)
+            if (authorBlocked && revealed) io.nisfeb.talon.ui.HideBlockedButton(onHide = toggleReveal)
             if (!bubbles) MessageLinkCards(parts, http, onLinkTap)
             if (grouped.isNotEmpty()) {
                 FlowRow(

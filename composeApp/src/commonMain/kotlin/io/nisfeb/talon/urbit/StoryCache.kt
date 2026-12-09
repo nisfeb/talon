@@ -141,6 +141,7 @@ object StoryCache {
             when (part) {
                 is StoryPart.Text -> words(part.text)
                 is StoryPart.Image -> part.alt?.takeIf { it.isNotBlank() } ?: "[image]"
+                is StoryPart.Sticker -> stickerPlainText(part.emoji)
                 is StoryPart.Code -> "```\n${part.code}\n```"
                 is StoryPart.Table -> (listOf(part.header) + part.rows)
                     .joinToString("\n") { row -> row.joinToString(" | ") { it.text } }

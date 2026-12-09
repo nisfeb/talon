@@ -508,6 +508,57 @@ fun ChatComposer(
     }
     val pickImage = rememberImagePicker()
     val pickAnyFile = io.nisfeb.talon.util.rememberAnyFilePicker()
+    val stickerRepo = io.nisfeb.talon.urbit.LocalStickerRepo.current
+    var stickerPickerOpen by remember(whom) { mutableStateOf(false) }
+    val sendSticker: (io.nisfeb.talon.data.StickerPackEntity, io.nisfeb.talon.data.StickerEntity, Boolean) -> Unit =
+        { pack, sticker, clearDraft ->
+            if (canSend) {
+                val quote = state.pendingQuote
+                val quoted = quote?.takeIf { strategy.supportsQuote }
+                val alt = io.nisfeb.talon.urbit.encodeStickerAlt(
+                    emoji = sticker.emojis.split(' ').firstOrNull { it.isNotBlank() }.orEmpty(),
+                    packRef = pack.manifestUrl,
+                    packTitle = pack.title,
+                    stickerId = sticker.stickerId,
+                )
+                stickerPickerOpen = false
+                if (clearDraft) {
+                    state.draft = TextFieldValue("")
+                    store.clear(whom)
+                }
+                state.sendError = null
+                onBeforeLocalEcho()
+                if (quote != null && state.pendingQuote?.id == quote.id) state.pendingQuote = null
+                scope.launch {
+                    repo.carry {
+                        io.nisfeb.talon.util.runSuspendCatching {
+                            if (quoted != null) {
+                                strategy.sendImageQuote(
+                                    src = sticker.hostedUrl,
+                                    width = sticker.width,
+                                    height = sticker.height,
+                                    alt = alt,
+                                    caption = "",
+                                    quoteWhom = quoted.whom,
+                                    quoteId = quoted.id,
+                                )
+                            } else {
+                                strategy.sendImage(
+                                    src = sticker.hostedUrl,
+                                    width = sticker.width,
+                                    height = sticker.height,
+                                    alt = alt,
+                                    caption = "",
+                                )
+                            }
+                            stickerRepo?.recordStickerSent(pack.packId, sticker.stickerId)
+                        }
+                    }.onFailure { err ->
+                        state.failed("sticker", err)
+                    }
+                }
+            }
+        }
 
     // Clean up an orphaned voice recording when the surface unmounts
     // (back nav, ship switch, conversation switch). The DM screen
@@ -669,14 +720,83 @@ fun ChatComposer(
         if (hasShip) mentionTransformation { ShipNames.resolve(it) } else EmojiVisualTransformation
     }
 
+    val dictation = LocalDictation.current?.takeIf { it.available }
+    val dictState = dictation?.state?.collectAsState()?.value ?: DictationState.Idle
+    var dictating by remember(whom) { mutableStateOf<DictationDraft?>(null) }
+    var dictOwned by remember(whom) { mutableStateOf(false) }
+
+    fun cancelDictation() {
+        if (dictating == null) return
+        dictating = null
+        dictOwned = false
+        dictation?.cancel()
+    }
+
+    LaunchedEffect(dictState) {
+        if (!dictState.active) dictating = null
+        val err = (dictState as? DictationState.Error)?.text
+        if (err != null && dictOwned) {
+            state.sendError = err
+            dictOwned = false
+        }
+    }
+
+    DisposableEffect(dictation, whom) {
+        onDispose {
+            if (dictating != null) {
+                dictating = null
+                dictOwned = false
+                dictation?.cancel()
+            }
+        }
+    }
+
     val updateDraft: (TextFieldValue) -> Unit = { typed ->
         // A mention shows as a name over its @p: it goes, and is stepped
         // over, as one piece.
         val next = keepMentionsWhole(state.draft, typed)
+        if (next.text != state.draft.text && dictState.active) {
+            dictating?.let { d ->
+                d.edited(next.text)?.also { dictating = it } ?: cancelDictation()
+            }
+        }
         state.draft = next
         // An edit is not a draft: saving it would bring it back as a new
         // message. The draft it displaced stays saved underneath.
         if (state.editing == null) store.save(whom, next.text)
+    }
+
+    fun applyDictated(d: DictationDraft) {
+        dictating = d
+        val next = TextFieldValue(d.text, TextRange(d.cursor))
+        state.draft = next
+        if (state.editing == null) store.save(whom, next.text)
+    }
+
+    fun toggleDictation() {
+        val engine = dictation ?: return
+        when {
+            dictating != null && dictState is DictationState.Starting -> { cancelDictation(); return }
+            dictating != null && dictState is DictationState.Listening -> { engine.stop(); return }
+            dictating != null && dictState is DictationState.Working -> { cancelDictation(); return }
+            dictState.active -> return
+        }
+        state.sendError = null
+        dictOwned = true
+        dictating = dictationInto(state.draft.text, state.draft.selection.min, state.draft.selection.max)
+        engine.start(
+            onPartial = { words ->
+                scope.launch { dictating?.let { applyDictated(it.heard(words)) } }
+            },
+            onFinal = { words ->
+                scope.launch {
+                    val into = dictating ?: return@launch
+                    applyDictated(into.heard(words))
+                    dictating = null
+                    dictOwned = false
+                }
+            },
+        )
     }
 
     // Typing presence. Keying on the draft text means a keystroke
@@ -889,8 +1009,31 @@ fun ChatComposer(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
+        if (stickerRepo != null && !stickerPickerOpen && canSend) {
+            val installedPacks by stickerRepo.packs.collectAsState(initial = emptyList())
+            val installedStickers by stickerRepo.stickersByPack.collectAsState(initial = emptyMap())
+            val emojiStickers = remember(state.draft.text, installedPacks, installedStickers) {
+                stickersMatchingComposerEmoji(state.draft.text, installedPacks, installedStickers)
+            }
+            if (emojiStickers.isNotEmpty()) {
+                EmojiStickerStrip(
+                    matches = emojiStickers,
+                    onPick = { pack, sticker -> sendSticker(pack, sticker, true) },
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+        if (stickerRepo != null && stickerPickerOpen && canSend) {
+            StickerPickerPanel(
+                stickerRepo = stickerRepo,
+                onSendSticker = { pack, sticker -> sendSticker(pack, sticker, false) },
+                onClose = { stickerPickerOpen = false },
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
 
         val doSend: () -> Boolean = doSend@{
+            cancelDictation()
             // Editing short-circuits everything below: no commands, no
             // quote, no attachments — an edit replaces the text of a
             // post that already exists and nothing else.
@@ -969,6 +1112,14 @@ fun ChatComposer(
                 }
                 firstWord == "/file" -> {
                     onPickFile(); true
+                }
+                firstWord == "/sticker" -> {
+                    if (stickerRepo != null) {
+                        stickerPickerOpen = true
+                    } else {
+                        state.sendError = "Stickers aren't available here yet"
+                    }
+                    true
                 }
                 firstWord == "/call" -> {
                     if (onSlashCall != null) {
@@ -1213,6 +1364,21 @@ fun ChatComposer(
                         modifier = Modifier.size(22.dp),
                     )
                 }
+                if (stickerRepo != null) {
+                    io.nisfeb.talon.ui.IconButton(
+                        tip = "Stickers",
+                        onClick = { stickerPickerOpen = !stickerPickerOpen },
+                        enabled = canSend && !state.uploading,
+                        modifier = Modifier.padding(bottom = BESIDE_FIELD).chatButton().size(36.dp),
+                    ) {
+                        Icon(
+                            TalonIcons.EmojiEmotions,
+                            contentDescription = "Stickers",
+                            tint = if (stickerPickerOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
                 if (voiceComposer != null) {
                     Box(Modifier.padding(bottom = BESIDE_FIELD).chatButton()) {
                         voiceComposer(
@@ -1234,6 +1400,43 @@ fun ChatComposer(
                 enabled = canSend,
                 textStyle = MaterialTheme.typography.bodyMedium,
                 visualTransformation = composerLook,
+                trailingIcon = if (dictation != null && canSend && !state.uploading) {
+                    {
+                        val ours = dictating != null
+                        when {
+                            ours && dictState is DictationState.Listening ->
+                                io.nisfeb.talon.ui.IconButton(tip = "Stop dictation", onClick = ::toggleDictation) {
+                                    Icon(
+                                        TalonIcons.Stop,
+                                        contentDescription = "Stop dictation",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            ours && (dictState is DictationState.Starting || dictState is DictationState.Working) ->
+                                io.nisfeb.talon.ui.IconButton(tip = "Cancel dictation", onClick = ::toggleDictation) {
+                                    Icon(
+                                        TalonIcons.Mic,
+                                        contentDescription = "Cancel dictation",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            else ->
+                                io.nisfeb.talon.ui.IconButton(
+                                    tip = "Dictate",
+                                    onClick = ::toggleDictation,
+                                    enabled = !dictState.active,
+                                ) {
+                                    Icon(
+                                        TalonIcons.Mic,
+                                        contentDescription = "Dictate",
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                        }
+                    }
+                } else null,
                 // A filled pill, as the big messengers draw it: no outline
                 // at rest, a soft one in the accent while typing. Filled with
                 // the raised colour: surfaceVariant on the light page was

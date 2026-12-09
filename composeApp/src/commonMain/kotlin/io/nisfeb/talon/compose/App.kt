@@ -1597,7 +1597,10 @@ fun App(
                             mailRepo.setForeground(focused)
                             calendarRepo.setForeground(focused)
                             orreryRepo.setForeground(focused)
-                            if (focused) io.nisfeb.talon.ai.LatticeKeys.refreshSkills()
+                            if (focused) {
+                                io.nisfeb.talon.ai.LatticeKeys.refreshSkills()
+                                launch { runCatching { repo.refreshBlocked() } }
+                            }
                         }
                 }
             }
@@ -1607,29 +1610,35 @@ fun App(
             // against), so a brand-new DM no longer arrives silently.
             DisposableEffect(repo, notifier) {
                 repo.dmInviteListener = { ship ->
-                    // Held, not dropped: it still waits under Requests, and in the notices.
-                    if (io.nisfeb.talon.ui.requestReaches(uiSettings.reach.value, ship, ship in repo.bookContacts.value, io.nisfeb.talon.ui.localMinuteOfDay())) {
-                        runCatching { notifier.notify(callContacts.displayName(ship), "wants to message you", "dm:$ship") }
+                    val blocked = repo.blockedShips.value.orEmpty()
+                    if (ship !in blocked) {
+                        // Held, not dropped: it still waits under Requests, and in the notices.
+                        if (io.nisfeb.talon.ui.requestReaches(uiSettings.reach.value, ship, ship in repo.bookContacts.value, io.nisfeb.talon.ui.localMinuteOfDay(), blocked)) {
+                            runCatching { notifier.notify(callContacts.displayName(ship), "wants to message you", "dm:$ship") }
+                        }
+                        noticeRepo.record(
+                            "dm:$ship", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "dm-request",
+                            callContacts.displayName(ship), "wants to message you", "dm:$ship",
+                        )
                     }
-                    noticeRepo.record(
-                        "dm:$ship", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "dm-request",
-                        callContacts.displayName(ship), "wants to message you", "dm:$ship",
-                    )
                 }
                 // A new group invite is as easy to miss as a DM request —
                 // toast it the same way so it doesn't sit unseen behind a
                 // badge you have no reason to check.
                 repo.groupInviteListener = { invite ->
-                    val name = invite.title ?: invite.flag
-                    val from = invite.inviter?.let { " from " + callContacts.displayName(it) } ?: ""
-                    // Quiet hours hold an invite too, but a favourite's; it still waits under Invites.
-                    if (io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, invite.inviter.orEmpty(), io.nisfeb.talon.ui.localMinuteOfDay())) {
-                        runCatching { notifier.notify(name, "invited you to a group$from", "invite:${invite.flag}") }
+                    val blocked = repo.blockedShips.value.orEmpty()
+                    if (invite.inviter == null || invite.inviter !in blocked) {
+                        val name = invite.title ?: invite.flag
+                        val from = invite.inviter?.let { " from " + callContacts.displayName(it) } ?: ""
+                        // Quiet hours hold an invite too, but a favourite's; it still waits under Invites.
+                        if (io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, invite.inviter.orEmpty(), io.nisfeb.talon.ui.localMinuteOfDay(), blocked)) {
+                            runCatching { notifier.notify(name, "invited you to a group$from", "invite:${invite.flag}") }
+                        }
+                        noticeRepo.record(
+                            "invite:${invite.flag}", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "group-invite",
+                            name, "invited you to a group$from", "invite:${invite.flag}",
+                        )
                     }
-                    noticeRepo.record(
-                        "invite:${invite.flag}", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "group-invite",
-                        name, "invited you to a group$from", "invite:${invite.flag}",
-                    )
                 }
                 onDispose {
                     repo.dmInviteListener = null
@@ -1707,10 +1716,11 @@ fun App(
                             )
                         lastSeenIds = diff.newLastSeen
                         val minute = io.nisfeb.talon.ui.localMinuteOfDay()
+                        val blocked = repo.blockedShips.value.orEmpty()
                         for (n in diff.notifications) {
-                            // Quiet hours: only a favourite's gets through.
+                            // Quiet hours: only a favourite's gets through; blocked ships never alert.
                             val author = rows.firstOrNull { it.whom == n.whom }?.author ?: n.whom
-                            if (!io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, author, minute)) continue
+                            if (!io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, author, minute, blocked)) continue
                             runCatching { notifier.notify(n.title, n.body, n.whom) }
                         }
                     }
@@ -1721,9 +1731,9 @@ fun App(
             val replyScope = rememberCoroutineScope()
             DisposableEffect(repo, notifier, loggedInShip) {
                 repo.messageListener = { m, _, heard ->
-                    // Quiet hours hold a reply as they do a message; a request's waits for Accept.
+                    // Quiet hours hold a reply as they do a message; blocked ships never alert; a request's waits for Accept.
                     if (m.parentId != null && !heard &&
-                        io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, m.author, io.nisfeb.talon.ui.localMinuteOfDay())
+                        io.nisfeb.talon.ui.messageReaches(uiSettings.reach.value, m.author, io.nisfeb.talon.ui.localMinuteOfDay(), repo.blockedShips.value.orEmpty())
                     ) replyScope.launch {
                         if (db.dmInvites().has(m.whom)) return@launch
                         val level = db.notifyLevelOf(m.whom)
@@ -1804,6 +1814,24 @@ fun App(
             cookie = { sessionStore.active()?.let { "${it.cookieName}=${it.cookieValue}" } },
             scope = repo.pushScope,
         )
+        val stickerRepo = remember(db, http, repo, settingsSync, uiSettings, relaySettings) {
+            io.nisfeb.talon.urbit.StickerRepo(
+                db = db,
+                http = http,
+                chatRepo = repo,
+                settingsSync = settingsSync,
+                relayEndpoint = { relaySettings.endpoint.value },
+                telegramBotToken = { uiSettings.telegramBotToken.value },
+                scope = repo.pushScope,
+            )
+        }
+        val syncedStickerPacks by stickerRepo.packs.collectAsState(initial = emptyList())
+        LaunchedEffect(stickerRepo, syncedStickerPacks) {
+            if (syncedStickerPacks.any { it.hydratedManifestUrl != it.manifestUrl }) {
+                runCatching { stickerRepo.syncMissingManifests() }
+            }
+        }
+        var stickerSheet by remember { mutableStateOf<io.nisfeb.talon.ui.StickerSheetTarget?>(null) }
         TalonTheme(
             darkTheme = darkTheme, accentOverride = accentOverride, customTheme = themeSettings.active,
             fontFamily = io.nisfeb.talon.ui.rememberAppFontFamily(uiSettings, fontRepo.files),
@@ -1823,6 +1851,62 @@ fun App(
                   runCatching { repo.pokeRaw(app, mark, body) }.isSuccess
               },
           )
+          val handleTalonLink: (String) -> Boolean = { uri ->
+              when (val link = io.nisfeb.talon.urbit.TalonLink.parse(uri)) {
+                  // Every section down, not a list of three: a chat
+                  // link in a loop's output opened behind Loops.
+                  is io.nisfeb.talon.urbit.TalonLink.Chat -> {
+                      jumpToChat(link.whom)
+                      true
+                  }
+                  is io.nisfeb.talon.urbit.TalonLink.Message -> {
+                      jumpToChat(link.whom)
+                      if (link.parentId != null) { openThreadParent = link.parentId; openThreadReplyAnchor = link.id }
+                      else openChatFocusMessageId = link.id
+                      true
+                  }
+                  is io.nisfeb.talon.urbit.TalonLink.Mail -> {
+                      leaveAllFor {
+                          openMailThread = link.threadId
+                          uiSettings.setActiveRailTab(RailTab.Mail)
+                      }
+                      true
+                  }
+                  is io.nisfeb.talon.urbit.TalonLink.Group -> {
+                      leaveAllFor {
+                          uiSettings.setActiveRailTab(RailTab.Chats)
+                          openGroupHomeFlag = link.flag
+                      }
+                      true
+                  }
+                  is io.nisfeb.talon.urbit.TalonLink.InviteMe -> {
+                      inviteShipFromCode = link.ship
+                      true
+                  }
+                  is io.nisfeb.talon.urbit.TalonLink.StickerPack -> {
+                      stickerSheet = io.nisfeb.talon.ui.StickerSheetTarget.FromManifestUrl(link.manifestUrl)
+                      true
+                  }
+                  null -> {
+                      // A talon:// shape we don't know. Returning
+                      // false hands it to the OS handler, which on
+                      // desktop surfaces an OS-level error for what
+                      // is really just an unrecognized link.
+                      io.nisfeb.talon.util.Log.w("App", "unrecognized talon link: $uri", null)
+                      true
+                  }
+              }
+          }
+          // External talon:// links from desktop CLI args, single-instance
+          // IPC handoff, or macOS OpenURIHandler. Held until signed in so a
+          // cold-start click before login still lands once the ship opens.
+          val pendingTalonLinks by io.nisfeb.talon.urbit.OpenTalonLinkRequests.pending.collectAsState()
+          LaunchedEffect(pendingTalonLinks, loggedInShip) {
+              if (loggedInShip == null || pendingTalonLinks.isEmpty()) return@LaunchedEffect
+              for (uri in io.nisfeb.talon.urbit.OpenTalonLinkRequests.takeAll()) {
+                  handleTalonLink(uri)
+              }
+          }
           // Wrap the platform URI handler so urb:// links opened via
           // Compose's built-in LinkAnnotation handling (statuses, bios)
           // also route here, not just the chat screens' onLinkTap.
@@ -1830,44 +1914,7 @@ fun App(
               io.nisfeb.talon.ui.UrbAwareUriHandler(
                   delegate = platformUriHandler,
                   // A talon:// address lands on its message or mail thread.
-                  onTalon = { uri ->
-                      when (val link = io.nisfeb.talon.urbit.TalonLink.parse(uri)) {
-                          // Every section down, not a list of three: a chat
-                          // link in a loop's output opened behind Loops.
-                          is io.nisfeb.talon.urbit.TalonLink.Message -> {
-                              jumpToChat(link.whom)
-                              if (link.parentId != null) { openThreadParent = link.parentId; openThreadReplyAnchor = link.id }
-                              else openChatFocusMessageId = link.id
-                              true
-                          }
-                          is io.nisfeb.talon.urbit.TalonLink.Mail -> {
-                              leaveAllFor {
-                                  openMailThread = link.threadId
-                                  uiSettings.setActiveRailTab(RailTab.Mail)
-                              }
-                              true
-                          }
-                          is io.nisfeb.talon.urbit.TalonLink.Group -> {
-                              leaveAllFor {
-                                  uiSettings.setActiveRailTab(RailTab.Chats)
-                                  openGroupHomeFlag = link.flag
-                              }
-                              true
-                          }
-                          is io.nisfeb.talon.urbit.TalonLink.InviteMe -> {
-                              inviteShipFromCode = link.ship
-                              true
-                          }
-                          null -> {
-                              // A talon:// shape we don't know. Returning
-                              // false hands it to the OS handler, which on
-                              // desktop surfaces an OS-level error for what
-                              // is really just an unrecognized link.
-                              io.nisfeb.talon.util.Log.w("App", "unrecognized talon link: $uri", null)
-                              true
-                          }
-                      }
-                  },
+                  onTalon = handleTalonLink,
                   onUrb = urbLinkHandler,
               )
           }
@@ -1944,7 +1991,9 @@ fun App(
           }
           // Live location rides orrery: none where the ship has none, or Orrery is off.
           val liveLocation = orreryRepo.live.takeIf { orreryRepo.availability.collectAsState().value == io.nisfeb.talon.orrery.OrreryAvailability.PRESENT }
+          val dictationEngine = io.nisfeb.talon.ui.rememberDictationEngine()
           androidx.compose.runtime.CompositionLocalProvider(
+              io.nisfeb.talon.ui.LocalDictation provides dictationEngine,
               io.nisfeb.talon.orrery.LocalLiveLocation provides liveLocation,
               io.nisfeb.talon.ui.LocalImageDownloader provides imageDownloader,
               io.nisfeb.talon.ui.LocalInlineMediaPlayer provides io.nisfeb.talon.ui.platformInlineMediaPlayer(),
@@ -1972,8 +2021,22 @@ fun App(
               io.nisfeb.talon.ui.LocalCitationOpen provides openCitation,
               io.nisfeb.talon.ui.LocalDisplayName provides citeDisplayName,
               io.nisfeb.talon.ui.LocalPlaceName provides citePlaceName,
+              io.nisfeb.talon.urbit.LocalStickerRepo provides stickerRepo,
+              io.nisfeb.talon.ui.LocalStickerTap provides remember {
+                  { part -> stickerSheet = io.nisfeb.talon.ui.StickerSheetTarget.FromSticker(part) }
+              },
+              io.nisfeb.talon.ui.LocalStickerSheetOpener provides remember {
+                  { target -> stickerSheet = target }
+              },
           ) {
             io.nisfeb.talon.ui.ShareBackOffer()
+            io.nisfeb.talon.ui.StickerModalHost(
+                target = stickerSheet,
+                stickerRepo = stickerRepo,
+                chatRepo = repo,
+                db = db,
+                onNavigate = { stickerSheet = it },
+            )
             outsideCite?.let { cite ->
                 io.nisfeb.talon.ui.ReferencedPostDialog(
                     cite = cite,
@@ -2764,6 +2827,7 @@ fun App(
                             orrery = orreryRepo,
                             armillary = armillaryRepo,
                             mailRepo = mailRepo,
+                            updateState = updateState,
                             // Anyone who has ever posted a status, plus
                             // whoever is already pinned so a pin can be
                             // taken off again when they go quiet.

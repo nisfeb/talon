@@ -1494,6 +1494,24 @@ fun TalonApp(
             runCatching { app.repo.pokeRaw(a, mark, body) }.isSuccess
         },
     )
+    val stickerRepo = remember(loggedInShip, app.db, app.repo, app.settingsSync, app.uiSettings, app.relaySettings) {
+        io.nisfeb.talon.urbit.StickerRepo(
+            db = app.db,
+            http = app.ktorHttp,
+            chatRepo = app.repo,
+            settingsSync = app.settingsSync,
+            relayEndpoint = { app.relaySettings.endpoint.value },
+            telegramBotToken = { app.uiSettings.telegramBotToken.value },
+            scope = app.repo.pushScope,
+        )
+    }
+    val syncedStickerPacks by stickerRepo.packs.collectAsState(initial = emptyList())
+    LaunchedEffect(stickerRepo, syncedStickerPacks) {
+        if (syncedStickerPacks.any { it.hydratedManifestUrl != it.manifestUrl }) {
+            runCatching { stickerRepo.syncMissingManifests() }
+        }
+    }
+    var stickerSheet by remember { mutableStateOf<io.nisfeb.talon.ui.StickerSheetTarget?>(null) }
     val urbAwareUriHandler = remember(platformUriHandler, urbLinkHandler) {
         io.nisfeb.talon.ui.UrbAwareUriHandler(
             delegate = platformUriHandler,
@@ -1502,6 +1520,13 @@ fun TalonApp(
                 when (val link = io.nisfeb.talon.urbit.TalonLink.parse(uri)) {
                     // Every section down, not a list of five: a chat link
                     // in a loop's output opened behind Loops.
+                    is io.nisfeb.talon.urbit.TalonLink.Chat -> {
+                        sections.leave {
+                            closeSections()
+                            openWhom = link.whom
+                        }
+                        true
+                    }
                     is io.nisfeb.talon.urbit.TalonLink.Message -> {
                         sections.leave {
                             closeSections()
@@ -1522,6 +1547,10 @@ fun TalonApp(
                     }
                     is io.nisfeb.talon.urbit.TalonLink.InviteMe -> {
                         inviteShipFromCode = link.ship
+                        true
+                    }
+                    is io.nisfeb.talon.urbit.TalonLink.StickerPack -> {
+                        stickerSheet = io.nisfeb.talon.ui.StickerSheetTarget.FromManifestUrl(link.manifestUrl)
                         true
                     }
                     null -> {
@@ -1604,7 +1633,9 @@ fun TalonApp(
     val callTarget: ((String) -> Unit)? = remember(callController, trunkWire > 0) {
         if (callController != null && trunkWire > 0) { peer: String -> callController.placeCall(peer) } else null
     }
+    val dictationEngine = rememberDictationEngine()
     androidx.compose.runtime.CompositionLocalProvider(
+        LocalDictation provides dictationEngine,
         // The density setting and the font scale, as App.kt provides them.
         *io.nisfeb.talon.ui.chatDensityLocals(app.uiSettings),
         io.nisfeb.talon.ui.LocalFontRepo provides io.nisfeb.talon.ui.rememberFontRepo(
@@ -1666,8 +1697,22 @@ fun TalonApp(
         io.nisfeb.talon.ui.LocalCiteResolver provides citeResolver,
         io.nisfeb.talon.ui.LocalCitationOpen provides openCitation,
         io.nisfeb.talon.ui.LocalDisplayName provides citeDisplayName,
+        io.nisfeb.talon.urbit.LocalStickerRepo provides stickerRepo,
+        io.nisfeb.talon.ui.LocalStickerTap provides remember {
+            { part -> stickerSheet = io.nisfeb.talon.ui.StickerSheetTarget.FromSticker(part) }
+        },
+        io.nisfeb.talon.ui.LocalStickerSheetOpener provides remember {
+            { target -> stickerSheet = target }
+        },
     ) {
     io.nisfeb.talon.ui.ShareBackOffer()
+    io.nisfeb.talon.ui.StickerModalHost(
+        target = stickerSheet,
+        stickerRepo = stickerRepo,
+        chatRepo = app.repo,
+        db = app.db,
+        onNavigate = { stickerSheet = it },
+    )
     outsideCite?.let { cite ->
         io.nisfeb.talon.ui.ReferencedPostDialog(
             cite = cite,
@@ -2546,6 +2591,7 @@ fun TalonApp(
                     orrery = orreryRepo,
                     armillary = armillaryRepo,
                     mailRepo = mailRepo,
+                    updateState = app.updateState,
                     // None were passed, so Android could pin nobody.
                     homePinCandidates = remember(homeStatuses, homeLayout, contactMap) {
                         io.nisfeb.talon.ui.screens.homePinCandidates(

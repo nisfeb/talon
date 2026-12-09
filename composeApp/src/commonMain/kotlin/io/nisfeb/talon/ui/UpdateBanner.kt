@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.update.UpdateStatus
 
@@ -27,6 +28,8 @@ fun UpdateBanner(
     status: UpdateStatus,
     onTap: () -> Unit,
     onDismiss: () -> Unit,
+    dismissible: Boolean = true,
+    horizontalPadding: Dp = 12.dp,
 ) {
     when (status) {
         is UpdateStatus.Idle -> Unit
@@ -35,7 +38,8 @@ fun UpdateBanner(
             secondary = status.manifest.changelog.takeIf { it.isNotBlank() }
                 ?: "${io.nisfeb.talon.ui.tapWord} to update.",
             onTap = onTap,
-            onDismiss = if (status.manifest.mandatory) null else onDismiss,
+            onDismiss = if (!dismissible || status.manifest.mandatory) null else onDismiss,
+            horizontalPadding = horizontalPadding,
         )
         is UpdateStatus.Downloading -> BannerSurface(
             primary = "Downloading ${status.manifest.versionName}…",
@@ -43,12 +47,14 @@ fun UpdateBanner(
             onTap = null,
             onDismiss = null,
             progress = status.progress,
+            horizontalPadding = horizontalPadding,
         )
         is UpdateStatus.Ready -> BannerSurface(
             primary = "${io.nisfeb.talon.ui.tapWord} to install ${status.manifest.versionName}",
             secondary = status.hint,
             onTap = onTap,
             onDismiss = null,
+            horizontalPadding = horizontalPadding,
         )
         is UpdateStatus.Failed -> BannerSurface(
             // The message IS the headline: desktop's browser-open path
@@ -59,7 +65,8 @@ fun UpdateBanner(
             primary = status.message,
             secondary = "${io.nisfeb.talon.ui.tapWord} to try again.",
             onTap = onTap,
-            onDismiss = onDismiss,
+            onDismiss = if (dismissible) onDismiss else null,
+            horizontalPadding = horizontalPadding,
         )
     }
 }
@@ -71,10 +78,11 @@ private fun BannerSurface(
     onTap: (() -> Unit)?,
     onDismiss: (() -> Unit)?,
     progress: Int? = null,
+    horizontalPadding: Dp = 12.dp,
 ) {
     val rowMod = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 6.dp)
+        .padding(horizontal = horizontalPadding, vertical = 6.dp)
         .clip(RoundedCornerShape(10.dp))
         .background(MaterialTheme.colorScheme.primaryContainer)
         .let { if (onTap != null) it.clickable(onClick = onTap) else it }

@@ -35,7 +35,16 @@ object ActivityPreview {
                 when (k) {
                     "ship" -> out.append((v as? JsonPrimitive)?.content.orEmpty())
                     "break" -> out.append(' ')
-                    "image" -> out.append("[image] ")
+                    "image" -> {
+                        val alt = (v as? JsonObject)?.get("alt")?.let { (it as? JsonPrimitive)?.content }
+                        val markerIdx = alt?.indexOf("[sticker|1|") ?: -1
+                        if (markerIdx >= 0) {
+                            val emoji = alt!!.substring(0, markerIdx).trim()
+                            out.append(if (emoji.isNotEmpty()) "$emoji Sticker " else "Sticker ")
+                        } else {
+                            out.append("[image] ")
+                        }
+                    }
                     "code" -> out.append((v as? JsonObject)?.get("code")?.let { (it as? JsonPrimitive)?.content }.orEmpty())
                     "link" -> {
                         val o = v as? JsonObject

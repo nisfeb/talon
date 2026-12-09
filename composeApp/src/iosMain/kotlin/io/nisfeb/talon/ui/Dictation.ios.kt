@@ -1,11 +1,13 @@
 package io.nisfeb.talon.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import io.nisfeb.talon.notify.IosVoipBridge
 import io.nisfeb.talon.util.Log
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import platform.AVFAudio.AVAudioEngine
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionCategoryRecord
@@ -20,19 +22,55 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
 /**
- * Apple's speech recogniser on the microphone, until the speaker stops.
- * Null where it cannot listen (speech or the microphone refused, or no
- * recognition on this device), so the field takes the cursor instead.
+ * Apple's on-device speech recognizer wrapped as [Dictation], with live
+ * partial results and stop/cancel support.
  */
 @Composable
-actual fun rememberDictation(onResult: (String) -> Unit): (() -> Unit)? {
-    val current = rememberUpdatedState(onResult)
-    return remember { if (IosDictation.canListen()) ({ IosDictation.start { current.value(it) } }) else null }
+actual fun rememberDictationEngine(): Dictation? {
+    val engine = remember { IosDictationEngine() }
+    DisposableEffect(engine) {
+        onDispose { engine.cancel() }
+    }
+    return engine
 }
 
 /** No quick dictation on iOS ([isQuickDictationSupported]). */
 @Composable
 actual fun QuickDictationButtons() {}
+
+@OptIn(ExperimentalForeignApi::class)
+private class IosDictationEngine : Dictation {
+    override val available: Boolean
+        get() = IosDictation.canListen()
+
+    private val _state = MutableStateFlow<DictationState>(DictationState.Idle)
+    override val state: StateFlow<DictationState> = _state
+
+    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+        if (_state.value.active) return
+        _state.value = DictationState.Starting
+        IosDictation.start(
+            onListening = { _state.value = DictationState.Listening },
+            onPartial = onPartial,
+            onFinal = { text ->
+                if (text.isNotBlank()) onFinal(text)
+                _state.value = DictationState.Idle
+            },
+            onError = { msg -> _state.value = DictationState.Error(msg) },
+        )
+    }
+
+    override fun stop() {
+        if (!_state.value.active) return
+        _state.value = DictationState.Working
+        IosDictation.finishNow()
+    }
+
+    override fun cancel() {
+        IosDictation.cancel()
+        _state.value = DictationState.Idle
+    }
+}
 
 @OptIn(ExperimentalForeignApi::class)
 private object IosDictation {
@@ -41,6 +79,8 @@ private object IosDictation {
     private var task: SFSpeechRecognitionTask? = null
     private var request: SFSpeechAudioBufferRecognitionRequest? = null
     private var quiet: NSTimer? = null
+    private var maxTimer: NSTimer? = null
+    private var activeFinish: (() -> Unit)? = null
     // Which listen is current. Starting again cancels the old task, whose
     // callback then finished the old listen by stopping the new one.
     private var generation = 0
@@ -56,10 +96,16 @@ private object IosDictation {
         return runCatching { SFSpeechRecognizer().supportsOnDeviceRecognition }.getOrDefault(false)
     }
 
-    fun start(onResult: (String) -> Unit) {
+    fun start(
+        onListening: () -> Unit,
+        onPartial: (String) -> Unit,
+        onFinal: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
         SFSpeechRecognizer.requestAuthorization { status ->
             if (status != SFSpeechRecognizerAuthorizationStatus.SFSpeechRecognizerAuthorizationStatusAuthorized) {
                 Log.w(TAG, "speech recognition not authorized: $status")
+                dispatch_async(dispatch_get_main_queue()) { onError("Speech recognition permission denied") }
                 return@requestAuthorization
             }
             // Speech authorization says nothing about the microphone: a
@@ -68,22 +114,46 @@ private object IosDictation {
             AVAudioSession.sharedInstance().requestRecordPermission { granted ->
                 if (!granted) {
                     Log.w(TAG, "microphone permission denied — dictation unavailable")
+                    dispatch_async(dispatch_get_main_queue()) { onError("Dictation needs the microphone permission") }
                     return@requestRecordPermission
                 }
-                dispatch_async(dispatch_get_main_queue()) { listen(onResult) }
+                dispatch_async(dispatch_get_main_queue()) { listen(onListening, onPartial, onFinal, onError) }
             }
         }
     }
 
-    private fun listen(onResult: (String) -> Unit) {
+    fun finishNow() {
+        dispatch_async(dispatch_get_main_queue()) {
+            activeFinish?.invoke() ?: stop()
+        }
+    }
+
+    fun cancel() {
+        dispatch_async(dispatch_get_main_queue()) {
+            generation++
+            activeFinish = null
+            stop()
+        }
+    }
+
+    private fun listen(
+        onListening: () -> Unit,
+        onPartial: (String) -> Unit,
+        onFinal: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
         stop()
         val mine = ++generation
-        val recognizer = SFSpeechRecognizer() ?: return
+        val recognizer = SFSpeechRecognizer() ?: run {
+            onError("Speech recognition unavailable")
+            return
+        }
         // Info.plist promises the transcription happens on this device;
         // a recognizer that can't do that has no business streaming the
         // mic to Apple's servers under that wording.
         if (!recognizer.supportsOnDeviceRecognition) {
             Log.w(TAG, "on-device speech recognition unsupported on this device — refusing to stream audio off-device")
+            onError("On-device speech recognition is unavailable")
             return
         }
         // During a call TalonRtc owns the shared session, already set to
@@ -104,21 +174,29 @@ private object IosDictation {
             buffer?.let { req.appendAudioPCMBuffer(it) }
         }
         eng.prepare()
-        if (!eng.startAndReturnError(null)) { input.removeTapOnBus(0u); return }
-        engine = eng; request = req
+        if (!eng.startAndReturnError(null)) {
+            input.removeTapOnBus(0u)
+            onError("Couldn't start the microphone")
+            return
+        }
+        engine = eng
+        request = req
+        onListening()
         var heard = ""
         var delivered = false
         fun finish() {
             if (delivered || mine != generation) return
             delivered = true
+            activeFinish = null
             stop()
-            if (heard.isNotBlank()) onResult(heard)
+            onFinal(heard)
         }
-        // The speaker stopping is the end: a second and a half without a
-        // new word, or fifteen seconds in all.
+        activeFinish = ::finish
+        // The speaker stopping is the end: 2.5 seconds without a new word,
+        // or 60 seconds in all (tap Stop anytime to finish immediately).
         fun armQuiet() {
             quiet?.invalidate()
-            quiet = NSTimer.scheduledTimerWithTimeInterval(1.5, false) { finish() }
+            quiet = NSTimer.scheduledTimerWithTimeInterval(2.5, false) { finish() }
         }
         task = recognizer.recognitionTaskWithRequest(req) { result, error ->
             // This handler runs on the recognition task's own GCD queue,
@@ -128,17 +206,22 @@ private object IosDictation {
                 // A superseded listen's last words must not re-arm the new one's timer.
                 if (mine != generation) return@dispatch_async
                 if (result != null) {
-                    heard = result.bestTranscription.formattedString
+                    val next = result.bestTranscription.formattedString
+                    if (next != heard) {
+                        heard = next
+                        if (next.isNotBlank()) onPartial(next)
+                    }
                     if (result.isFinal()) finish() else armQuiet()
                 }
                 if (error != null) finish()
             }
         }
-        NSTimer.scheduledTimerWithTimeInterval(15.0, false) { finish() }
+        maxTimer = NSTimer.scheduledTimerWithTimeInterval(60.0, false) { finish() }
     }
 
     private fun stop() {
         quiet?.invalidate(); quiet = null
+        maxTimer?.invalidate(); maxTimer = null
         task?.cancel(); task = null
         request?.endAudio(); request = null
         engine?.let { it.stop(); it.inputNode.removeTapOnBus(0u) }

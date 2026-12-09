@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -18,10 +19,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import io.nisfeb.talon.data.ReactionEntity
-import io.nisfeb.talon.ui.ReactionPalette
+import io.nisfeb.talon.ui.icons.TalonIcons
+import io.nisfeb.talon.urbit.decodeStickerReaction
+import io.nisfeb.talon.urbit.stickerPlainText
 
 /**
  * Per-reactor breakdown for a message's reactions. Long-press / right
@@ -46,6 +53,7 @@ fun ReactionDetailsSheet(
     val sorted = remember(reactions) {
         reactions.sortedBy { contactMap.displayName(it.author).lowercase() }
     }
+    val openStickerSheet = LocalStickerSheetOpener.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
@@ -101,11 +109,42 @@ fun ReactionDetailsSheet(
                             )
                         }
                     }
-                    Text(
-                        ReactionPalette.display(r.emoji),
-                        fontFamily = EmojiFontFamily,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    val sticker = remember(r.emoji) { decodeStickerReaction(r.emoji) }
+                    if (sticker != null) {
+                        if (sticker.packRef != null) {
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    openStickerSheet(StickerSheetTarget.FromManifestUrl(sticker.packRef))
+                                },
+                            ) {
+                                Text("View pack")
+                            }
+                        }
+                        AsyncImage(
+                            model = sticker.src,
+                            contentDescription = stickerPlainText(sticker.emoji),
+                            contentScale = ContentScale.Fit,
+                            filterQuality = FilterQuality.High,
+                            error = rememberVectorPainter(TalonIcons.BrokenImage),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .let { m ->
+                                    if (sticker.packRef != null) {
+                                        m.clickable {
+                                            onDismiss()
+                                            openStickerSheet(StickerSheetTarget.FromManifestUrl(sticker.packRef))
+                                        }
+                                    } else m
+                                },
+                        )
+                    } else {
+                        Text(
+                            ReactionPalette.display(r.emoji),
+                            fontFamily = EmojiFontFamily,
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                    }
                 }
             }
         }

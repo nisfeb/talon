@@ -174,6 +174,22 @@ private fun NotebookCard(
     contactMap: ContactMap,
     onClick: () -> Unit,
 ) {
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(post.author)
+    var revealed by remember(post.id) { mutableStateOf(false) }
+    if (authorBlocked && !revealed) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            tonalElevation = 1.dp,
+        ) {
+            io.nisfeb.talon.ui.BlockedContentNotice(
+                kind = io.nisfeb.talon.ui.BlockedContentKind.Post,
+                onShow = { revealed = true },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+        return
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -219,6 +235,9 @@ private fun NotebookCard(
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 4,
                     )
+                }
+                if (authorBlocked) {
+                    io.nisfeb.talon.ui.HideBlockedButton(onHide = { revealed = false })
                 }
             }
         }

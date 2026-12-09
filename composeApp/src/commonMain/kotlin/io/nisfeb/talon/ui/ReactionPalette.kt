@@ -45,24 +45,28 @@ object ReactionPalette {
 
     /**
      * Best-effort emoji for a raw TlonReact string. If the code isn't
-     * known, return it verbatim so we don't swallow unknown reactions.
+     * known, return it verbatim so we don't swallow unknown reactions
+     * (including sticker reactions).
      */
     fun display(raw: String): String =
         table[raw] ?: EmojiCatalog.glyphFor(raw) ?: raw
+
+    /** Human-readable text label for plain-text surfaces (Activity feed, accessibility). */
+    fun label(raw: String): String {
+        val sticker = io.nisfeb.talon.urbit.decodeStickerReaction(raw)
+        if (sticker != null) return io.nisfeb.talon.urbit.stickerPlainText(sticker.emoji)
+        return display(raw)
+    }
 
     /**
      * Canonical grouping key for a reaction. Resolves any shortcode to
      * its glyph, then strips variation selectors (U+FE00–U+FE0F) so the
      * text-style "❤" (U+2764) and emoji-style "❤️" (U+2764 U+FE0F) — and
-     * a legacy ":heart:" — all collapse to one reaction. Display always
-     * uses EmojiFontFamily, which renders the bare codepoint in color
-     * either way, so the stripped form is safe to show.
-     *
-     * Apply at the DB storage boundary (TlonChatRepo.react + the inbound
-     * add-react handlers) and when de-duping the picker's suggestion row,
-     * so `groupBy { it.emoji }` and the usage table unify the forms
-     * without every call site having to know about variation selectors.
+     * a legacy ":heart:" — all collapse to one reaction. Sticker reactions
+     * carry their payload in U+FE00–U+FE0F and are kept verbatim.
      */
-    fun normalize(raw: String): String =
-        display(raw).filterNot { it.code in 0xFE00..0xFE0F }
+    fun normalize(raw: String): String {
+        if (io.nisfeb.talon.urbit.isStickerReaction(raw)) return raw
+        return display(raw).filterNot { it.code in 0xFE00..0xFE0F }
+    }
 }

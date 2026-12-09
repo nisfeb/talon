@@ -27,6 +27,18 @@ COPY . .
 RUN ./gradlew --no-daemon :relay:installDist
 
 FROM eclipse-temurin:17-jre-jammy
+# ffmpeg (libvpx-vp9 + libwebp_anim) transcodes Telegram .webm video stickers;
+# python-lottie + cairosvg + pillow transcodes Telegram .tgs Lottie stickers
+# into animated .webp so clients don't fall back to static thumbnails.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    python3 \
+    python3-pip \
+    libcairo2 \
+    libffi-dev \
+    shared-mime-info \
+    && pip3 install --no-cache-dir lottie cairosvg "pillow<12" \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 1000 relay
 WORKDIR /app
 COPY --from=build /src/relay/build/install/relay /app

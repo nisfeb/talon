@@ -604,10 +604,13 @@ class DictationService : Service() {
         }
     }
 
-    /** Speech to text: Armillary's transcription model, else none and the card says why. */
+    /**
+     * Speech to text: Armillary's transcription model when configured,
+     * falling back to the built-in offline Kroko model ([BuiltInSpeech]).
+     */
     private fun transcriber(cfg: io.nisfeb.talon.ai.AiSettings.Config): (suspend (ByteArray) -> String)? {
         val app = application as TalonApplication
-        return DictationRun.hearing(cfg)?.let { hearing ->
+        DictationRun.hearing(cfg)?.let { hearing ->
             val bought: suspend (ByteArray) -> String = { wav ->
                 val t0 = System.currentTimeMillis()
                 // Compressed: the vendor's proxy keeps every body it is
@@ -622,7 +625,18 @@ class DictationService : Service() {
                     Log.i(TAG, "transcribed through Armillary (${hearing.model} at ${android.net.Uri.parse(hearing.baseUrl).host}), ${if (m4a != null) "m4a ${m4a.size}" else "wav ${wav.size}"} bytes of ${wav.size} in ${System.currentTimeMillis() - t0} ms")
                 }
             }
-            bought
+            return bought
+        }
+        val builtIn = io.nisfeb.talon.ui.BuiltInSpeech.forContext(this)
+        if (!builtIn.present) return null
+        return { wav ->
+            val t0 = System.currentTimeMillis()
+            val pcm = if (wav.size > WAV_HEADER) wav.copyOfRange(WAV_HEADER, wav.size) else ByteArray(0)
+            withContext(Dispatchers.Default) {
+                builtIn.transcribePcm16Le(pcm, DictationRun.RATE)
+            }.also {
+                Log.i(TAG, "transcribed on-device (Kroko) ${pcm.size} pcm bytes in ${System.currentTimeMillis() - t0} ms")
+            }
         }
     }
 

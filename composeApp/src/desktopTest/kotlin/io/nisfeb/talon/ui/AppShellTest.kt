@@ -88,6 +88,8 @@ class AppShellTest {
         defaultApps: Boolean = false,
         /** Whether the app is in front, as a phone's lifecycle says; null for always, as before. */
         foreground: kotlinx.coroutines.flow.Flow<Boolean>? = null,
+        /** Wait for the home list before entering [block]; false when cold-start lands directly in a section. */
+        waitForHome: Boolean = true,
         block: ComposeUiTest.(FakeShip) -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-app-").toFile()
@@ -144,8 +146,10 @@ class AppShellTest {
                         }
                     }
                 }
-                waitUntil(timeoutMillis = 10_000) {
-                    onAllNodesWithContentDescription("New message").fetchSemanticsNodes().isNotEmpty()
+                if (waitForHome) {
+                    waitUntil(timeoutMillis = 10_000) {
+                        onAllNodesWithContentDescription("New message").fetchSemanticsNodes().isNotEmpty()
+                    }
                 }
                 dumpingScreenOnFailure(ship) { block(ship) }
             }
@@ -157,6 +161,7 @@ class AppShellTest {
             // the files at once did the same: a read in those two seconds
             // could not open them (SQLite 14), failing the NEXT test with
             // "uncaught exceptions before the test started" (CI, 2026-10-07).
+            io.nisfeb.talon.urbit.OpenTalonLinkRequests.clear()
             Thread { Thread.sleep(5_000); tmp.deleteRecursively() }.apply { isDaemon = true }.start()
         }
     }
@@ -2910,6 +2915,71 @@ class AppShellTest {
             waitUntil(timeoutMillis = 20_000) { showing("No direct messages yet") || showing("No groups yet") }
             assertTrue(!showing("Couldn't load your chats"), "the list, read")
         }
+    }
+
+    @Test
+    fun `an external talon group link queued at cold start opens the group home`() {
+        io.nisfeb.talon.urbit.OpenTalonLinkRequests.enqueue("talon://group/~bus/crew")
+        app(waitForHome = false) {
+            waitUntil(timeoutMillis = 10_000) { showing("You haven't joined this group") }
+        }
+    }
+
+    @Test
+    fun `an external talon channel link arriving while running opens the channel`() = app(seed = {
+        messages().upsert(
+            MessageEntity(
+                whom = "chat/~bus/general",
+                id = "100",
+                author = "~bus",
+                sentMs = 1_700_000_000_000L,
+                contentJson = """[{"inline":["hello from external link"]}]""",
+                kind = "/chat",
+            ),
+        )
+    }) {
+        home()
+        io.nisfeb.talon.urbit.OpenTalonLinkRequests.enqueue("talon://chat/chat%2F~bus%2Fgeneral?id=100")
+        waitUntil(timeoutMillis = 10_000) { showing("hello from external link") }
+    }
+
+    @Test
+    fun `opening an unread DM lands with the New divider visible at the top of the chat`() = app(seed = {
+        for (i in 1..60) {
+            val id = "~bus/1701411845%03d".format(i)
+            messages().upsert(
+                MessageEntity(
+                    whom = "~bus",
+                    id = id,
+                    author = if (i % 2 == 0) "~bus" else "~zod",
+                    sentMs = 1_700_000_000_000L + i * 60_000L,
+                    contentJson = """[{"inline":["dm line $i"]}]""",
+                    kind = "/chat",
+                ),
+            )
+            if (i >= 35) reactions().upsert(io.nisfeb.talon.data.ReactionEntity("~bus", id, "~bus", "👍"))
+        }
+        unreads().upsert(
+            io.nisfeb.talon.data.UnreadEntity(
+                whom = "~bus", count = 26, notifyCount = 0, recencyMs = 1_700_003_600_000L,
+                firstUnreadId = "~bus/1701411845035",
+            ),
+        )
+    }) {
+        onNodeWithText("DMs", substring = true).performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("~bus").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("~bus")[0].performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("New").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        val chatList = onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction())
+            .fetchSemanticsNodes()
+            .maxBy { it.boundsInRoot.left }
+            .boundsInRoot
+        val divider = onNodeWithText("New").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            divider.top >= chatList.top + 16f && divider.bottom <= chatList.top + 80f,
+            "New divider visible near the top of the chat (list.top=${chatList.top}, divider=$divider)",
+        )
     }
 }
 

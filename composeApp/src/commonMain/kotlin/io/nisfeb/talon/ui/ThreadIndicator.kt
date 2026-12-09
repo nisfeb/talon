@@ -73,7 +73,8 @@ fun ThreadIndicator(
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-        if (lastAuthor.isNotBlank()) {
+        val authorBlocked = isBlockedAuthor(lastAuthor)
+        if (lastAuthor.isNotBlank() && !authorBlocked) {
             Avatar(
                 label = contactMap.displayName(lastAuthor),
                 url = contactMap.avatar(lastAuthor),

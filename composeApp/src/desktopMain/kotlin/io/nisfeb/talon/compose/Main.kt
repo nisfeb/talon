@@ -134,30 +134,13 @@ private class DesktopAppGraph {
         )
     }
 
-    val updateState: UpdateState = UpdateState(
-        scope = updateScope,
-        // Use the real packaged versionCode so the banner only fires
-        // when the manifest is genuinely newer than what's running.
-        // supportedSdk stays MAX_VALUE — Android SDK gating is
-        // meaningless on desktop builds.
-        runtime = object : UpdateRuntime {
-            override fun installedVersionCode(): Int = io.nisfeb.talon.TalonBuild.versionCode
-            override fun supportedSdk(): Int = Int.MAX_VALUE
-        },
-        installer = DesktopUpdateInstaller(
-            http = ktorHttp,
-            updatesDir = File(AppDirs.userData, "updates"),
-            quit = { ExitPolicy.exitAfterShutdown { shutdown() } },
-        ),
-    )
-
-    init {
+    private val updateChecker: HttpUpdateChecker = run {
         // Update checks: at launch and every hour while Talon runs, the
-        // network asked at most every six hours (the timestamp persists
-        // in AppDirs/update.properties, so relaunching does not re-ask
-        // GitHub). Asked only at launch, a Talon left in the tray never
-        // saw a release that came out after it started.
+        // network asked at most every six hours (the timestamp and last
+        // manifest persist in AppDirs, so relaunching does not re-ask
+        // GitHub while still re-offering an already-known update).
         val updatePrefs = File(AppDirs.userData, "update.properties")
+        val updateManifestCache = File(AppDirs.userData, "update-manifest.json")
         val readLastChecked: () -> Long = {
             runCatching {
                 if (updatePrefs.exists()) {
@@ -175,16 +158,50 @@ private class DesktopAppGraph {
                 updatePrefs.outputStream().use { p.store(it, "Talon update check timestamp") }
             }.onFailure { Log.w("UpdateChecker", "couldn't persist last-check ts: ${it.message}") }
         }
-        val checker = HttpUpdateChecker(
+        val readCachedManifest: () -> String? = {
+            runCatching {
+                if (updateManifestCache.exists()) updateManifestCache.readText() else null
+            }.getOrNull()
+        }
+        val writeCachedManifest: (String) -> Unit = { body ->
+            runCatching {
+                updateManifestCache.parentFile?.mkdirs()
+                updateManifestCache.writeText(body)
+            }.onFailure { Log.w("UpdateChecker", "couldn't persist update manifest: ${it.message}") }
+        }
+        HttpUpdateChecker(
             http = ktorHttp,
             url = "https://github.com/nisfeb/talon/releases/latest/download/latest.json",
             now = { System.currentTimeMillis() },
             lastCheckedAtMs = readLastChecked,
             recordCheckedAt = writeLastChecked,
             minIntervalMs = io.nisfeb.talon.update.UPDATE_MIN_INTERVAL_MS,
+            readCachedManifest = readCachedManifest,
+            writeCachedManifest = writeCachedManifest,
         )
+    }
+
+    val updateState: UpdateState = UpdateState(
+        scope = updateScope,
+        // Use the real packaged versionCode so the banner only fires
+        // when the manifest is genuinely newer than what's running.
+        // supportedSdk stays MAX_VALUE — Android SDK gating is
+        // meaningless on desktop builds.
+        runtime = object : UpdateRuntime {
+            override fun installedVersionCode(): Int = io.nisfeb.talon.TalonBuild.versionCode
+            override fun supportedSdk(): Int = Int.MAX_VALUE
+        },
+        installer = DesktopUpdateInstaller(
+            http = ktorHttp,
+            updatesDir = File(AppDirs.userData, "updates"),
+            quit = { ExitPolicy.exitAfterShutdown { shutdown() } },
+        ),
+        checker = updateChecker,
+    )
+
+    init {
         updateScope.launch {
-            io.nisfeb.talon.update.keepCheckingForUpdates(checker, io.nisfeb.talon.update.UPDATE_RECHECK_MS, updateState::onManifest)
+            io.nisfeb.talon.update.keepCheckingForUpdates(updateChecker, io.nisfeb.talon.update.UPDATE_RECHECK_MS, updateState::onManifest)
         }
     }
 
@@ -285,14 +302,37 @@ private fun setX11WmClass(name: String) {
     }
 }
 
-fun main() {
+fun main(args: Array<String>) {
     io.nisfeb.talon.util.DesktopNetworkWatcher.start()
     io.nisfeb.talon.util.UiWatchdog.start()
+    val incomingUris = io.nisfeb.talon.urbit.OpenTalonLinkRequests.extractTalonUris(args.toList())
+    val activateWindow = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+    val handleIncomingUris: (List<String>) -> Unit = { uris ->
+        uris.forEach(io.nisfeb.talon.urbit.OpenTalonLinkRequests::enqueue)
+        activateWindow.get()?.invoke()
+    }
     // Single-instance guard. Must be the first call so we exit before
     // racing the existing Talon on DJL native extraction, SQLite open,
-    // SSE channel, etc. See SingleInstance.kt for the full post-mortem
-    // of what 10 simultaneous Talons did to one user's machine.
-    SingleInstance.acquireOrExit()
+    // SSE channel, etc. If another Talon is running, any talon:// URIs
+    // from CLI args are forwarded to it over loopback IPC.
+    SingleInstance.acquireOrExit(incomingUris, onActivate = handleIncomingUris)
+    // Cold-start talon:// links wait in the queue until App mounts a signed-in ship.
+    incomingUris.forEach(io.nisfeb.talon.urbit.OpenTalonLinkRequests::enqueue)
+    // macOS delivers talon:// clicks via AppleEvent GURL rather than CLI args.
+    runCatching {
+        if (java.awt.Desktop.isDesktopSupported()) {
+            val desktop = java.awt.Desktop.getDesktop()
+            if (desktop.isSupported(java.awt.Desktop.Action.APP_OPEN_URI)) {
+                desktop.setOpenURIHandler { event ->
+                    event.uri?.toString()?.let { uri -> handleIncomingUris(listOf(uri)) }
+                }
+            }
+        }
+    }
+    // Register talon:// with the OS in the background when running as a packaged binary.
+    Thread({ DesktopSchemeRegistration.registerIfPackaged() }, "talon-scheme-register")
+        .apply { isDaemon = true }
+        .start()
     // Out of memory anywhere ends the process at once, rather than leave
     // it holding the lock above with no window: see ExitPolicy.
     Thread.setDefaultUncaughtExceptionHandler(
@@ -417,7 +457,9 @@ fun main() {
             // window's last place is written inside it, from a copy
             // taken before the window goes.
             val closing = windowState.run { androidx.compose.ui.window.WindowState(placement, isMinimized, position, size) }
+            activateWindow.set(null)
             ExitPolicy.exitAfterShutdown {
+                SingleInstance.stopIpc()
                 windowMemory.keep(closing)
                 graph.shutdown()
             }
@@ -454,6 +496,7 @@ fun main() {
                     }
             }
         }
+        activateWindow.set(showAndFocus)
         Tray(
             icon = trayIconPainter,
             state = trayState,

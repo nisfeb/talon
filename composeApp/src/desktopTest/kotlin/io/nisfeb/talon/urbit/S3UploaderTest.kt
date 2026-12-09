@@ -195,4 +195,28 @@ class S3UploaderTest {
         // A host with nothing after it has no path, which is a slash.
         assertEquals("/", S3Uploader.canonicalPathOf("https://s3.example.com"))
     }
+
+    @Test
+    fun `exists sends presigned HEAD and returns public url on 200, null on 404 or 403`() = runBlocking {
+        var captured: HttpRequestData? = null
+        var status = HttpStatusCode.OK
+        val client = HttpClient(MockEngine { request ->
+            captured = request
+            respond("", status)
+        })
+
+        val found = S3Uploader.exists(client, creds, awsConfig, "talon/abc123.webp")
+        assertEquals("https://s3.us-east-1.amazonaws.com/talon-test/talon/abc123.webp", found)
+        val req = assertNotNull(captured)
+        assertEquals(HttpMethod.Head, req.method)
+        assertEquals("/talon-test/talon/abc123.webp", req.url.encodedPath)
+        assertEquals("AWS4-HMAC-SHA256", req.url.parameters["X-Amz-Algorithm"])
+        assertNull(req.headers["Authorization"])
+
+        status = HttpStatusCode.NotFound
+        assertNull(S3Uploader.exists(client, creds, awsConfig, "talon/missing.webp"))
+
+        status = HttpStatusCode.Forbidden
+        assertNull(S3Uploader.exists(client, creds, awsConfig, "talon/writeonly.webp"))
+    }
 }

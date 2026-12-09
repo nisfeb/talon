@@ -196,6 +196,7 @@ class QuickDictationActivity : ComponentActivity() {
             ship != null -> talon.putExtra(Notifications.EXTRA_OPEN_WHOM, ship)
             uri == io.nisfeb.talon.ui.CALENDAR_LINK -> talon.putExtra(Notifications.EXTRA_OPEN_CALENDAR, io.nisfeb.talon.calendar.CALENDAR_PUSH_PREFIX)
             TalonLink.isTalonUrl(uri) -> when (val l = TalonLink.parse(uri)) {
+                is TalonLink.Chat -> talon.putExtra(Notifications.EXTRA_OPEN_WHOM, l.whom)
                 is TalonLink.Message -> talon.putExtra(Notifications.EXTRA_OPEN_WHOM, l.whom).apply {
                     if (l.parentId != null) putExtra(Notifications.EXTRA_OPEN_THREAD, l.parentId).putExtra(Notifications.EXTRA_THREAD_ANCHOR, l.id)
                     else putExtra(Notifications.EXTRA_SCROLL_TO_MESSAGE, l.id)

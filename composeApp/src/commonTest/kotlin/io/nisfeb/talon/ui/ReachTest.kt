@@ -93,4 +93,32 @@ class ReachTest {
         assertEquals("12:00 PM", minuteLabel(12 * 60))
         assertEquals("7:30 AM", minuteLabel(7 * 60 + 30))
     }
+
+    @Test
+    fun `blocked ships never reach through messages, requests, or push hints`() {
+        val blocked = setOf("~nec")
+        val r = ReachSettings(favourites = setOf("~nec"), quiet = night)
+        assertFalse(messageReaches(r, "~nec", 12 * 60, blocked), "blocked beats favourite and daytime")
+        assertFalse(messageReaches(r, "~nec", 23 * 60, blocked))
+        assertTrue(messageReaches(r, "~bus", 12 * 60, blocked))
+
+        assertFalse(requestReaches(ReachSettings(), "~nec", inBook = true, minuteOfDay = 12 * 60, blocked = blocked))
+        assertTrue(requestReaches(ReachSettings(), "~bus", inBook = false, minuteOfDay = 12 * 60, blocked = blocked))
+
+        assertFalse(hintReaches(r, "~nec", 12 * 60, blocked = blocked), "blocked DM whom")
+        assertFalse(hintReaches(r, "chat/~host/general", 12 * 60, blocked = blocked, author = "~nec"), "blocked channel author")
+        assertTrue(hintReaches(r, "chat/~host/general", 12 * 60, blocked = blocked, author = "~bus"))
+    }
+
+    @Test
+    fun `authorFromEventId extracts leading patp before slash`() {
+        assertEquals("~nec", authorFromEventId("~nec/170141184500"))
+        assertEquals(null, authorFromEventId("170141184500"))
+        assertEquals(null, authorFromEventId("~nec"))
+        assertEquals(null, authorFromEventId(null))
+        assertTrue(isBlockedAuthor("~nec", setOf("~nec")))
+        assertFalse(isBlockedAuthor("~bus", setOf("~nec")))
+        assertFalse(isBlockedAuthor(null, setOf("~nec")))
+        assertFalse(isBlockedAuthor("~nec", null))
+    }
 }

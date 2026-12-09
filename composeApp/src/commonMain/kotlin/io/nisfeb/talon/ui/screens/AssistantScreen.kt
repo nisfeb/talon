@@ -91,6 +91,7 @@ import io.nisfeb.talon.data.AssistantHistoryEntity
 import io.nisfeb.talon.data.LoopEntity
 import io.nisfeb.talon.data.newGid
 import io.nisfeb.talon.ui.ChatPaneScaffold
+import io.nisfeb.talon.ui.active
 import io.nisfeb.talon.ui.ContactMap
 import io.nisfeb.talon.ui.DEFAULT_LIST_FRACTION
 import io.nisfeb.talon.ui.ExpandedThreshold
@@ -941,21 +942,51 @@ fun AssistantScreen(
             }
 
             val ready = agentLoop != null
-            // A spoken instruction is typed in and sent, so it reads back
-            // in the transcript the way a typed one would.
-            val dictate = io.nisfeb.talon.ui.rememberDictation { spoken ->
-                questionField = TextFieldValue(spoken, TextRange(spoken.length))
-                submit()
+            // A spoken instruction streams into the field and submits when
+            // finished, so it reads back in the transcript like a typed one.
+            val dictation = (io.nisfeb.talon.ui.LocalDictation.current ?: io.nisfeb.talon.ui.rememberDictationEngine())
+                ?.takeIf { it.available }
+            val dictState = dictation?.state?.collectAsState()?.value ?: io.nisfeb.talon.ui.DictationState.Idle
+            var dictating by remember { mutableStateOf(false) }
+            LaunchedEffect(dictState) {
+                if (!dictState.active) dictating = false
+            }
+            DisposableEffect(dictation) {
+                onDispose { if (dictating) dictation?.cancel() }
+            }
+            fun toggleDictate() {
+                val engine = dictation ?: return
+                when {
+                    dictating && dictState is io.nisfeb.talon.ui.DictationState.Listening -> { engine.stop(); return }
+                    dictating && dictState.active -> { dictating = false; engine.cancel(); return }
+                    dictState.active -> return
+                }
+                dictating = true
+                engine.start(
+                    onPartial = { spoken ->
+                        scope.launch {
+                            if (dictating) questionField = TextFieldValue(spoken, TextRange(spoken.length))
+                        }
+                    },
+                    onFinal = { spoken ->
+                        scope.launch {
+                            if (!dictating) return@launch
+                            dictating = false
+                            questionField = TextFieldValue(spoken, TextRange(spoken.length))
+                            submit()
+                        }
+                    },
+                )
             }
             // One listen per opening: the flag is consumed the first time
             // the loop is ready, so a recomposition does not listen twice.
             var wantListen by remember { mutableStateOf(listenOnOpen) }
             val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-            LaunchedEffect(ready, dictate) {
+            LaunchedEffect(ready, dictation) {
                 if (!ready) return@LaunchedEffect
-                if (wantListen && dictate != null && io.nisfeb.talon.ui.isDictationSupported) {
+                if (wantListen && dictation != null && io.nisfeb.talon.ui.isDictationSupported) {
                     wantListen = false
-                    dictate()
+                    toggleDictate()
                 } else if (wantListen || !io.nisfeb.talon.ui.hasSoftKeyboard) {
                     wantListen = false
                     runCatching { fieldFocus.requestFocus() }
@@ -967,12 +998,20 @@ fun AssistantScreen(
                 modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
                 label = { Text("Ask or tell your assistant…") },
                 enabled = ready && !busy,
-                trailingIcon = if (dictate != null && io.nisfeb.talon.ui.isDictationSupported) {
+                trailingIcon = if (dictation != null && io.nisfeb.talon.ui.isDictationSupported) {
                     {
-                        io.nisfeb.talon.ui.IconButton(tip = "Speak to your assistant", onClick = dictate, enabled = ready && !busy) {
+                        val listening = dictating && dictState is io.nisfeb.talon.ui.DictationState.Listening
+                        io.nisfeb.talon.ui.IconButton(
+                            tip = if (listening) "Stop dictation" else "Speak to your assistant",
+                            onClick = ::toggleDictate,
+                            enabled = ready && !busy && (dictating || !dictState.active),
+                        ) {
                             androidx.compose.material3.Icon(
-                                TalonIcons.Mic,
-                                contentDescription = "Speak to your assistant",
+                                if (listening) TalonIcons.Stop else TalonIcons.Mic,
+                                contentDescription = if (listening) "Stop dictation" else "Speak to your assistant",
+                                tint = if (listening) MaterialTheme.colorScheme.error
+                                else if (dictating) MaterialTheme.colorScheme.primary
+                                else androidx.compose.material3.LocalContentColor.current,
                             )
                         }
                     }

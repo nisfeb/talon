@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -356,10 +357,7 @@ fun DmChatScreen(
     // The first unread is kept here, so its row (and the divider over it)
     // is on its way into the window: entry waits for it.
     var dividerComing by remember(whom) { mutableStateOf(false) }
-    // Where the list stood (first visible item's key and offset) right
-    // after it put the divider at the top; null once the reader has moved
-    // it. A key, not an index: newer rows landing below shift the index.
-    var dividerPlaced by remember(whom) { mutableStateOf<Pair<Any, Int>?>(null) }
+    var partyNoteOpen by remember(whom) { mutableStateOf(false) }
     // The list's top edge in the window: it moves down when something
     // above the list (the pinned post, the catch-me-up banner, the
     // followed-threads chip) arrives after the divider was placed.
@@ -451,47 +449,116 @@ fun DmChatScreen(
             pendingJump = null
         }
     }
+    // Where the list stood (first visible item's key and offset) right
+    // after it put the divider at the top; null once the reader has moved
+    // it. A key, not an index: newer rows landing below shift the index.
+    var dividerPlaced by remember(whom, listState) { mutableStateOf<Pair<Any, Int>?>(null) }
+    var placingDivider by remember(whom, listState) { mutableStateOf(false) }
+
     /**
-     * Land with the divider at the top of the viewport and the new
-     * messages reading down from it. Under reverseLayout scrollToItem
-     * puts the item at the bottom edge, or as near it as the oldest
-     * message lets it go in a short chat, so back off by what is left
-     * above it (toward index 0, the newest). False with no divider.
+     * Land with the divider at the top of the viewport (below the list's
+     * top contentPadding) and the new messages reading down from it. Under
+     * reverseLayout scrollToItem puts the item at the bottom edge, or as
+     * near it as the oldest message lets it go in a short chat, so back
+     * off by what is left above it (toward index 0, the newest). False
+     * with no divider.
      */
-    fun listAt(): Pair<Any, Int>? = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-        ?.let { it.key to listState.firstVisibleItemScrollOffset }
-    suspend fun placeDivider(rows: List<ChatListItem>): Boolean {
+    fun listAt(): Pair<Any, Int>? {
+        val visible = listState.layoutInfo.visibleItemsInfo
+        val first = visible.firstOrNull { it.index == listState.firstVisibleItemIndex }
+            ?: visible.firstOrNull()
+        return first?.let { it.key to listState.firstVisibleItemScrollOffset }
+    }
+    suspend fun placeDivider(rows: List<ChatListItem>, requireHeld: Boolean = false): Boolean {
         val dividerIdx = rows.indexOfFirst { it is ChatListItem.UnreadDivider }
         if (dividerIdx < 0) return false
+        val headOffset = if (partyNoteOpen && partyStatus != null) 1 else 0
+        val reverseIdx = headOffset + (rows.lastIndex - dividerIdx)
         // At a frame boundary: the second scroll remeasures the list, and
         // mid-frame that re-composes items whose last composition is unapplied.
         withFrameNanos { }
-        listState.scrollToItem(rows.lastIndex - dividerIdx)
-        val info = listState.layoutInfo
-        val divider = info.visibleItemsInfo.firstOrNull { it.key == ChatListItem.UnreadDivider.key }
-        // Its top edge to the viewport's. Assuming it sat on the bottom
-        // edge overshot by its distance from it: in a short chat the whole
-        // divider went past the top, and the reader saw no "New" (2026-10-07).
-        val top = (divider?.offset ?: info.viewportStartOffset) + (divider?.size ?: 0)
-        listState.scrollBy(-(info.viewportEndOffset - top).toFloat())
-        dividerPlaced = listAt()
+        if (requireHeld && (dividerPlaced == null || listState.isScrollInProgress)) return false
+        placingDivider = true
+        try {
+            val infoNow = listState.layoutInfo
+            val visibleNow = infoNow.visibleItemsInfo
+                .firstOrNull { it.key == ChatListItem.UnreadDivider.key }
+            if (visibleNow != null) {
+                val delta = io.nisfeb.talon.ui.dividerScrollDelta(
+                    dividerOffset = visibleNow.offset,
+                    dividerSize = visibleNow.size,
+                    viewportEndOffset = infoNow.viewportEndOffset,
+                    afterContentPadding = infoNow.afterContentPadding,
+                )
+                if (delta != 0f) listState.scrollBy(delta)
+            } else {
+                listState.scrollToItem(reverseIdx)
+                val info = listState.layoutInfo
+                val divider = info.visibleItemsInfo
+                    .firstOrNull { it.key == ChatListItem.UnreadDivider.key }
+                if (divider != null) {
+                    val delta = io.nisfeb.talon.ui.dividerScrollDelta(
+                        dividerOffset = divider.offset,
+                        dividerSize = divider.size,
+                        viewportEndOffset = info.viewportEndOffset,
+                        afterContentPadding = info.afterContentPadding,
+                    )
+                    if (delta != 0f) listState.scrollBy(delta)
+                }
+            }
+            dividerPlaced = listAt()
+        } finally {
+            placingDivider = false
+        }
         return true
     }
-    // Something above the list arrived after the divider was placed:
-    // the list lost that height from its top, and with the newest
-    // message holding the bottom the divider went up behind it. Place
-    // it again, unless the reader has moved the list since. Only the
-    // top edge counts, so a keyboard opening (which takes the bottom)
-    // never pulls the reader back.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeBottom = WindowInsets.ime.getBottom(density)
     val currentRows by rememberUpdatedState(displayRows)
-    LaunchedEffect(whom) {
-        snapshotFlow { listTop }.filterNotNull().distinctUntilChanged().collect {
-            val placed = dividerPlaced ?: return@collect
-            if (listAt() != placed) {
+    val currentImeBottom by rememberUpdatedState(imeBottom)
+    // Any scroll the reader (or another jump) starts ends divider holding.
+    LaunchedEffect(whom, listState) {
+        snapshotFlow { listState.isScrollInProgress && !placingDivider }.collect { userScrolling ->
+            if (userScrolling) dividerPlaced = null
+        }
+    }
+    // Something above the list arrived (pinned post, catch-me-up banner,
+    // followed-threads chip) or rows below the divider grew (reactions,
+    // reply counts, link previews, images, contact names) after the
+    // divider was placed: under reverseLayout the bottom item holds its
+    // anchor, pushing the divider up past the top edge. Put it back
+    // inside the top of the view unless the reader has scrolled or the
+    // keyboard opened.
+    LaunchedEffect(whom, listState) {
+        snapshotFlow {
+            val placed = dividerPlaced ?: return@snapshotFlow null
+            if (placingDivider) return@snapshotFlow null
+            if (currentImeBottom > 0) return@snapshotFlow "ime"
+            if (listAt() != placed) return@snapshotFlow "moved"
+            val rowsNow = currentRows
+            val dividerIdx = rowsNow.indexOfFirst { it is ChatListItem.UnreadDivider }
+            if (dividerIdx < 0) return@snapshotFlow null
+            val info = listState.layoutInfo
+            val divider = info.visibleItemsInfo
+                .firstOrNull { it.key == ChatListItem.UnreadDivider.key }
+            val headOffset = if (partyNoteOpen && partyStatus != null) 1 else 0
+            val reverseIdx = headOffset + (rowsNow.lastIndex - dividerIdx)
+            val pushed = io.nisfeb.talon.ui.dividerPushedAboveTop(
+                dividerOffset = divider?.offset,
+                dividerSize = divider?.size ?: 0,
+                dividerReverseIndex = reverseIdx,
+                topVisibleIndex = info.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                viewportEndOffset = info.viewportEndOffset,
+                afterContentPadding = info.afterContentPadding,
+            )
+            if (pushed) "reanchor:${info.viewportEndOffset}:${divider?.offset}:${divider?.size}:$listTop"
+            else null
+        }.filterNotNull().distinctUntilChanged().collect { reason ->
+            if (reason == "moved" || reason == "ime") {
                 dividerPlaced = null
-                return@collect
+            } else {
+                placeDivider(currentRows, requireHeld = true)
             }
-            placeDivider(currentRows)
         }
     }
     LaunchedEffect(displayRows.size, jumpId, dividerResolved) {
@@ -708,7 +775,6 @@ fun DmChatScreen(
     // The message whose full emoji browser is open, lifted out of the
     // per-row action menu so the sheet has the screen's whole height.
     var emojiPickerTarget by remember(whom) { mutableStateOf<MessageEntity?>(null) }
-    var partyNoteOpen by remember(whom) { mutableStateOf(false) }
     // Long-press / right-click on any reaction chip surfaces the
     // per-reactor breakdown. Set to the message's reactions list and
     // the sheet renders; null = closed.
@@ -1263,6 +1329,8 @@ fun DmChatScreen(
             )
         }
 
+        var revealedBlockedIds by remember(whom) { mutableStateOf<Set<String>>(emptySet()) }
+
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -1320,6 +1388,14 @@ fun DmChatScreen(
                             flashAmber = item.row.m.id == flashMessageId,
                             bubbles = chatBubbles,
                             bubbleKind = io.nisfeb.talon.ui.bubbleKindOf(item.row.m.author, ourPatp, book),
+                            revealedBlocked = rowMsg.id in revealedBlockedIds,
+                            onToggleRevealBlocked = {
+                                revealedBlockedIds = if (rowMsg.id in revealedBlockedIds) {
+                                    revealedBlockedIds - rowMsg.id
+                                } else {
+                                    revealedBlockedIds + rowMsg.id
+                                }
+                            },
                         )
                     }
                 }
@@ -1742,9 +1818,46 @@ private fun MessageRow(
     bubbles: Boolean = true,
     /** Whose words, for the bubble's colour. */
     bubbleKind: io.nisfeb.talon.ui.BubbleKind = io.nisfeb.talon.ui.BubbleKind.Theirs,
-    /** What the bubbles sit on, for their ink. */
+    /** Whether the owner chose "Show" on this blocked user's message. */
+    revealedBlocked: Boolean = false,
+    onToggleRevealBlocked: (() -> Unit)? = null,
 ) {
     val m = row.m
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
+    var localRevealed by remember(m.id) { mutableStateOf(false) }
+    val revealed = if (onToggleRevealBlocked != null) revealedBlocked else localRevealed
+    val toggleReveal: () -> Unit = onToggleRevealBlocked ?: { localRevealed = !localRevealed }
+    if (authorBlocked && !revealed) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    top = if (row.showHeader) 8.dp else 2.dp,
+                    bottom = 2.dp,
+                    start = if (bubbles) 8.dp else 0.dp,
+                    end = if (bubbles) 8.dp else 0.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            io.nisfeb.talon.ui.BlockedContentNotice(
+                kind = io.nisfeb.talon.ui.BlockedContentKind.Message,
+                onShow = toggleReveal,
+            )
+            if (row.replyCount > 0) {
+                io.nisfeb.talon.ui.ThreadIndicator(
+                    count = row.replyCount,
+                    lastSentMs = row.lastReplySentMs,
+                    lastAuthor = row.lastReplyAuthor,
+                    contactMap = contactMap,
+                    nowMs = nowMs(),
+                    onClick = { onOpenThread(m) },
+                    hasUnread = row.threadHasUnread,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        return
+    }
     val parts = remember(m.id, m.contentJson) { StoryCache.partsFor(m.id, m.contentJson) }
     val stamp = remember(m.sentMs) { formatMonthDayClock(m.sentMs) }
     val clock = remember(m.sentMs) { io.nisfeb.talon.util.formatClock(m.sentMs) }
@@ -1890,7 +2003,7 @@ private fun MessageRow(
                 } else body()
             }
             if (bubbles) {
-                io.nisfeb.talon.ui.MessageBubble(bubbleKind) {
+                io.nisfeb.talon.ui.MessageBubble(bubbleKind, chromeless = remember(parts) { io.nisfeb.talon.ui.isStickerOnly(parts) }) {
                     // Their name opens the first bubble of a run wherever
                     // more than one other person talks: a group's channel
                     // or a club. In a 1:1 DM, only when it says more than
@@ -1946,6 +2059,7 @@ private fun MessageRow(
                 folded()
             }
             SendStateNote(m.status)
+            if (authorBlocked && revealed) io.nisfeb.talon.ui.HideBlockedButton(onHide = toggleReveal)
             if (!bubbles) MessageLinkCards(parts, http, onLinkTap)
             if (grouped.isNotEmpty()) {
                 FlowRow(
@@ -2090,6 +2204,8 @@ internal fun ReactionChip(
         MaterialTheme.colorScheme.primaryContainer
     else
         MaterialTheme.colorScheme.surfaceVariant
+    val sticker = remember(emoji) { io.nisfeb.talon.urbit.decodeStickerReaction(emoji) }
+    val guarded = io.nisfeb.talon.ui.LocalGuardedContent.current
     // Names on hover where there is a pointer; a phone keeps the long press.
     io.nisfeb.talon.ui.HoverTip(reactors) { Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -2100,13 +2216,40 @@ internal fun ReactionChip(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(
+                horizontal = if (sticker != null) 8.dp else 10.dp,
+                vertical = if (sticker != null) 3.dp else 4.dp,
+            ),
     ) {
-        Text(
-            ReactionPalette.display(emoji),
-            fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        if (sticker != null && !guarded) {
+            val uiSettings = io.nisfeb.talon.ui.LocalUiSettings.current
+            val animateStickers = if (uiSettings != null) {
+                uiSettings.animateStickers.collectAsState().value
+            } else true
+            val platformContext = coil3.compose.LocalPlatformContext.current
+            val model = remember(sticker.src, animateStickers, platformContext) {
+                if (animateStickers) sticker.src
+                else coil3.request.ImageRequest.Builder(platformContext)
+                    .data(sticker.src)
+                    .memoryCacheKey("${sticker.src}#static")
+                    .apply { extras[io.nisfeb.talon.ui.ANIMATE_IMAGE_EXTRA] = false }
+                    .build()
+            }
+            coil3.compose.AsyncImage(
+                model = model,
+                contentDescription = io.nisfeb.talon.urbit.stickerPlainText(sticker.emoji),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+                error = androidx.compose.ui.graphics.vector.rememberVectorPainter(io.nisfeb.talon.ui.icons.TalonIcons.BrokenImage),
+                modifier = Modifier.size(24.dp),
+            )
+        } else {
+            Text(
+                sticker?.emoji ?: ReactionPalette.display(emoji),
+                fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         if (count > 1) {
             Text(
                 " $count",
@@ -2136,6 +2279,7 @@ private fun PinnedPostBanner(
         db.messages().streamOne(whom, postId)
     }.collectAsState(initial = null)
     val m = message ?: return
+    val blocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = remember(m.id, m.contentJson) {
         StoryCache.textFor(m.id, m.contentJson).take(140).replace('\n', ' ')
     }
@@ -2156,7 +2300,7 @@ private fun PinnedPostBanner(
             modifier = Modifier.size(14.dp),
         )
         Text(
-            "$author: $preview",
+            if (blocked) io.nisfeb.talon.ui.BLOCKED_PREVIEW else "$author: $preview",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -2201,7 +2345,7 @@ private fun DmRequestBar(
     }
     if (confirmBlock) io.nisfeb.talon.ui.ConfirmDestructive(
         title = "Block $who?",
-        text = "They won't be able to message or call you, and this request is declined. Their node is told that you blocked them.",
+        text = "They won't be able to message or call you, their messages in channels and groups will be hidden, and this request is declined. Their node is told that you blocked them.",
         confirm = "Block",
         onConfirm = onBlock,
         onDismiss = { confirmBlock = false },

@@ -40,6 +40,7 @@ import io.nisfeb.talon.urbit.FakeAiSettings
 import io.nisfeb.talon.urbit.FakeShip
 import io.nisfeb.talon.urbit.UrbitSession
 import kotlin.test.Test
+import kotlinx.coroutines.cancel
 import kotlinx.datetime.toInstant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -64,9 +65,11 @@ class SettingsScreenTest {
         health: NotificationHealth? = null,
         probe: SystemNotificationProbe = NoopSystemNotificationProbe,
         calls: CallController? = null,
+        updateState: io.nisfeb.talon.update.UpdateState? = null,
         pinCandidates: List<Pair<String, String>> = emptyList(),
         ai: FakeAiSettings = FakeAiSettings(),
         fontRepo: FontRepo? = null,
+        stickerRepo: io.nisfeb.talon.urbit.StickerRepo? = null,
         allGroups: (suspend (String) -> Int)? = null,
         startOnLocalShip: Boolean = false,
         // Never the app's own data dir: Remove empties this one.
@@ -76,6 +79,7 @@ class SettingsScreenTest {
         setContent {
             CompositionLocalProvider(
                 LocalFontRepo provides fontRepo,
+                io.nisfeb.talon.urbit.LocalStickerRepo provides stickerRepo,
                 LocalClipboardManager provides object : ClipboardManager {
                     override fun getText(): AnnotatedString? = null
                     override fun setText(annotatedString: AnnotatedString) { did += "copied ${annotatedString.text}" }
@@ -87,6 +91,7 @@ class SettingsScreenTest {
                         onOpenShareLoginQr = { did += "login qr" },
                         onAlwaysPatpChanged = { patpChanges += it },
                         notificationHealth = health, systemNotificationProbe = probe, callController = calls,
+                        updateState = updateState,
                         homePinCandidates = pinCandidates,
                         onSetAllGroupsNotify = allGroups,
                         startOnLocalShip = startOnLocalShip,
@@ -460,6 +465,47 @@ class SettingsScreenTest {
         for (fix in listOf("Fix ring", "Call log", "Fix battery", "App settings", "Force-reconnects")) assertTrue(!shows(fix), fix)
     }
 
+    @Test
+    fun `Stickers section lists installed packs and deletes one after confirmation`() {
+        val dir = kotlin.io.path.createTempDirectory("talon-settings-stickers-").toFile()
+        val db = androidx.room.Room.databaseBuilder<io.nisfeb.talon.data.AppDatabase>(java.io.File(dir, "t.db").absolutePath)
+            .setDriver(androidx.sqlite.driver.bundled.BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        val http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { respond("", io.ktor.http.HttpStatusCode.NotFound) })
+        val repo = io.nisfeb.talon.urbit.StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
+        val pack = io.nisfeb.talon.data.StickerPackEntity(
+            packId = "cats", title = "Cool Cats", author = "~zod", source = "custom",
+            manifestUrl = "https://cdn.example.com/cats/pack.json", version = 1, sortOrder = 0,
+            coverUrl = "https://cdn.example.com/cats/s1.webp", installedAtMs = 1L, updatedAtMs = 1L,
+        )
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(
+                pack,
+                listOf(io.nisfeb.talon.data.StickerEntity("cats", "s1", 0, "🐱", 512, 512, "image/webp", false, "h1", "https://cdn.example.com/cats/s1.webp")),
+            )
+        }
+        try {
+            settings(stickerRepo = repo) {
+                waitUntil(timeoutMillis = 5_000) { shows("Cool Cats") }
+                onNodeWithText("Delete").performScrollTo().performClick()
+                onNodeWithText("Delete \"Cool Cats\"?").assertExists()
+                onNodeWithText("Cancel").performClick()
+                assertEquals(1, kotlinx.coroutines.runBlocking { db.stickers().allPacks().size })
+
+                onNodeWithText("Delete").performScrollTo().performClick()
+                onAllNodesWithText("Delete").onLast().performClick()
+                waitUntil(timeoutMillis = 5_000) { shows("No sticker packs installed yet.") }
+                assertEquals(0, kotlinx.coroutines.runBlocking { db.stickers().allPacks().size })
+            }
+        } finally {
+            scope.cancel()
+            io.nisfeb.talon.urbit.closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
     // ─── About ─────────────────────────────────────────────────────
 
     @Test
@@ -499,6 +545,104 @@ class SettingsScreenTest {
         assertTrue(shows("github.com/nisfeb/talon") && !shows("Your Groundwire node's calling app"))
         tap("Copy version info")
         assertTrue("%trunk" !in did.single())
+    }
+
+    @Test
+    fun `About offers a dismissed update and a manual check for updates`() {
+        val manifest = io.nisfeb.talon.update.UpdateManifest(
+            versionCode = 999,
+            versionName = "9.9.9",
+            url = "https://example.test/t.apk",
+            sha256 = "a".repeat(64),
+            minSdk = 26,
+            changelog = "Bug fixes.",
+            mandatory = false,
+        )
+        var served: io.nisfeb.talon.update.UpdateManifest? = null
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val updateState = io.nisfeb.talon.update.UpdateState(
+            scope = scope,
+            runtime = io.nisfeb.talon.update.StaticUpdateRuntime(versionCode = 500),
+            installer = object : io.nisfeb.talon.update.UpdateInstallerHook {
+                override suspend fun download(
+                    manifest: io.nisfeb.talon.update.UpdateManifest,
+                    onProgress: (Int) -> Unit,
+                    onReady: (String) -> Unit,
+                    onFailure: (String) -> Unit,
+                ) {
+                    did += "download ${manifest.versionName}"
+                    onReady("/tmp/t.apk")
+                }
+
+                override fun install(apkPath: String) {
+                    did += "install $apkPath"
+                }
+
+                override val readyHint = "Verified — ready."
+            },
+            checker = object : io.nisfeb.talon.update.UpdateChecker {
+                override suspend fun check() = served
+                override suspend fun checkNow() = served
+            },
+        )
+        try {
+            // Even after dismissing the banner, About still shows the update
+            // (without a close button) and lets the user download + install it.
+            updateState.onManifest(manifest)
+            updateState.dismiss()
+            settings(updateState = updateState) {
+                tap("About")
+                assertTrue(shows("Groundwire 9.9.9 available"), "dismissed update still offered in About")
+                assertTrue(shows("Check for updates"))
+                tap("Groundwire 9.9.9 available")
+                waitUntil(timeoutMillis = 5_000) { shows("Click to install 9.9.9") }
+                tap("Click to install 9.9.9")
+                assertEquals(listOf("download 9.9.9", "install /tmp/t.apk"), did.toList())
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `About check for updates reports when already up to date and hides check when unsupported`() {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val upToDate = io.nisfeb.talon.update.UpdateManifest(
+            versionCode = 500,
+            versionName = "1.8.54",
+            url = "https://example.test/t.apk",
+            sha256 = "a".repeat(64),
+            minSdk = 26,
+            changelog = "",
+            mandatory = false,
+        )
+        val checkable = io.nisfeb.talon.update.UpdateState(
+            scope = scope,
+            runtime = io.nisfeb.talon.update.StaticUpdateRuntime(versionCode = 500),
+            installer = io.nisfeb.talon.update.NoopUpdateInstallerHook(),
+            checker = object : io.nisfeb.talon.update.UpdateChecker {
+                override suspend fun check() = upToDate
+                override suspend fun checkNow() = upToDate
+            },
+        )
+        val iosLike = io.nisfeb.talon.update.UpdateState(
+            scope = scope,
+            runtime = io.nisfeb.talon.update.StaticUpdateRuntime(versionCode = 500),
+            installer = io.nisfeb.talon.update.NoopUpdateInstallerHook(),
+        )
+        try {
+            settings(updateState = checkable) {
+                tap("About")
+                tap("Check for updates")
+                waitUntil(timeoutMillis = 5_000) { shows("You're on the latest version.") }
+            }
+            settings(updateState = iosLike) {
+                tap("About")
+                assertFalse(shows("Check for updates"), "iOS-like build without checker hides Check for updates")
+            }
+        } finally {
+            scope.cancel()
+        }
     }
 
     // ─── the AI tab's assistant extras, and Account ────────────────

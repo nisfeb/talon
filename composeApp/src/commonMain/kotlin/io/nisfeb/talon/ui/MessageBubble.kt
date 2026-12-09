@@ -90,8 +90,13 @@ fun readableInk(fill: Color, under: Color, text: Color): Color {
 fun MessageBubble(
     kind: BubbleKind,
     modifier: Modifier = Modifier,
+    chromeless: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (chromeless) {
+        Column(modifier = modifier, content = content)
+        return
+    }
     // Auto's fills are see-through; on a picture they are made solid,
     // or the photo would show through and no ink could be sure to read.
     val fill = onChatPicture(bubbleFill(kind))

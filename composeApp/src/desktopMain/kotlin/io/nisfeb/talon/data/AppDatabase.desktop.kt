@@ -61,6 +61,8 @@ actual abstract class AppDatabase : RoomDatabase() {
     actual abstract fun settingsOutbox(): SettingsOutboxDao
     actual abstract fun marks(): MarkDao
     actual abstract fun latticeKeys(): LatticeKeyDao
+    actual abstract fun uploadCache(): UploadCacheDao
+    actual abstract fun stickers(): StickerDao
 }
 
 /**

@@ -14,8 +14,8 @@ import io.nisfeb.talon.util.nowMs
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import io.nisfeb.talon.ui.combinedClickableWithSecondary
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.tween
@@ -61,9 +62,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -84,9 +85,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -264,7 +275,18 @@ fun DmListScreen(
         .collectAsState(initial = emptyList())
     // With only people added (2026-11-08), anyone else's request folds under
     // one line, closed, below the rest: there, not in the way.
-    val reach = io.nisfeb.talon.ui.LocalUiSettings.current?.reach?.collectAsState()?.value ?: io.nisfeb.talon.ui.ReachSettings()
+    val uiSettings = io.nisfeb.talon.ui.LocalUiSettings.current
+    val reach = uiSettings?.reach?.collectAsState()?.value ?: io.nisfeb.talon.ui.ReachSettings()
+    val savedFavouritesSizeDp = uiSettings?.favouritesSizeDp?.collectAsState()?.value
+        ?: io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP
+    var liveFavouritesSizeDp by remember { mutableStateOf(savedFavouritesSizeDp) }
+    var resizingFavourites by remember { mutableStateOf(false) }
+    // Keyed only on savedFavouritesSizeDp: flipping resizingFavourites back to
+    // false on drag release must not snap back to the pre-drag StateFlow value
+    // before the new persisted value arrives on the next turn.
+    LaunchedEffect(savedFavouritesSizeDp) {
+        if (!resizingFavourites) liveFavouritesSizeDp = savedFavouritesSizeDp
+    }
     val book by repo.bookContacts.collectAsState()
     val (dmInvites, heldInvites) = remember(allDmInvites, reach, book) {
         if (reach.whoCanMessage == io.nisfeb.talon.ui.WhoCanMessage.Anyone) allDmInvites to emptyList()
@@ -824,368 +846,373 @@ fun DmListScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        Row(
+        val totalUnread = remember(unreadRows) { unreadRows.sumOf { it.second } }
+        val totalMentions = remember(mentionUnreads) {
+            mentionUnreads.sumOf { it.notifyCount }
+        }
+        val surface = MaterialTheme.colorScheme.surface
+        val hasDrawer = io.nisfeb.talon.ui.LocalDrawerOpener.current != null
+        val folderRowState = rememberLazyListState()
+        ChatListTopBar(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                .padding(vertical = 4.dp)
                 // A screen reader cannot pull the list: search is offered here.
                 .semantics {
                     customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("Search") { onOpenSearch(); true })
                 },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // The hamburger takes the left, where the logo used to be.
-            // Nothing on desktop: the rail is already the way to every
-            // section, and the name of the app is not news to anybody
-            // running it.
-            io.nisfeb.talon.ui.NavIcon(onBack = null)
-            if (allShips.size > 1 && activeShip != null) {
-                // Prefer nickname, but collapse to patp when more than
-                // one logged-in ship shares the same nickname so the
-                // label actually disambiguates.
-                val activeNick = shipNicknames[activeShip]
-                val collision = activeNick != null &&
-                    allShips.count { shipNicknames[it] == activeNick } > 1
-                // Falling back to the @p made this the one place a
-                // comet still showed its fifty-six characters. It falls
-                // back to the word name now, and to the unabridged one
-                // where two signed-in ships would otherwise read alike,
-                // since a label that cannot tell them apart is the
-                // thing this branch exists to avoid.
-                val label = when {
-                    activeNick != null && !collision -> activeNick
-                    // A sign-out or forget can drop the active ship from
-                    // the list mid-compose; getValue would throw there.
-                    else -> io.nisfeb.talon.ui.shipHandles(allShips)[activeShip] ?: activeShip
-                }
-                // No dot before the name: an accent-coloured dot here
-                // said nothing (removed 2026-11-05).
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    // Gives way to the buttons in a narrow list pane.
-                    modifier = Modifier.weight(1f).padding(start = 6.dp),
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            // Whether this device hears from its ship: a Windows user's sync
-            // stopped for three days with nothing to say so (2026-10-29).
-            activeShip?.let { io.nisfeb.talon.ui.SyncStatusIcon(repo, it, onSignIn) }
-            // Assistant moved off the top bar — it's now a rail / kebab item
-            // ("A"), unifying it with the other panel-based features.
-            // The pencil starts a new chat or group (it was a reorder
-            // toggle nobody could read; the + button it replaces is gone).
-            // While reordering, opened from the menu, it is the way out.
-            if (editMode) {
-                io.nisfeb.talon.ui.IconButton(tip = "Finish reordering", onClick = { editMode = false }) {
-                    Icon(
-                        imageVector = Icons.Filled.Done,
-                        contentDescription = "Finish reordering",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            } else {
-                // The search bar is pulled out of the list on a touch
-                // screen; a wheel past the top never reaches it, so a
-                // pointer gets search here, as before the bar.
-                if (!io.nisfeb.talon.ui.isTouchPrimary) {
-                    io.nisfeb.talon.ui.IconButton(tip = "Search", onClick = onOpenSearch) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search messages")
-                    }
-                }
-                // A phone has no More menu, where reordering moved: its
-                // way in sits beside the pencil, ungated as the pencil was.
-                if (io.nisfeb.talon.ui.isDrawerNavigation) {
-                    io.nisfeb.talon.ui.IconButton(tip = "Reorder", onClick = { editMode = true }) {
-                        Icon(io.nisfeb.talon.ui.icons.TalonIcons.DragHandle, contentDescription = "Reorder")
-                    }
-                }
-                io.nisfeb.talon.ui.IconButton(tip = "New chat or group", onClick = onNewMessage) {
+            leading = {
+                // The hamburger takes the left where there is a drawer.
+                // Nothing on desktop: the rail is already the way to every
+                // section, so the folder strip starts right at the edge.
+                if (hasDrawer) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(32.dp)
-                            .border(1.5.dp, LocalContentColor.current, RoundedCornerShape(8.dp)),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "New message",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-            var menuOpen by remember { mutableStateOf(false) }
-            var peopleOpen by remember(menuOpen) { mutableStateOf(false) }
-            val inviteFriend = io.nisfeb.talon.ui.rememberInviteFriend(activeShip)
-            // Freshness-dot inputs. Per-feature data flows joined with
-            // the menuSeen state so a tap-through actually clears the
-            // dot. The marker writes happen in the per-item onClick
-            // branches below.
-            val seenState by menuSeen.state.collectAsState()
-            // Status-feed "seen" syncs across the user's devices via
-            // %settings; merge that high-water mark with the local one so
-            // viewing statuses on any device clears the fresh dot on all.
-            val statusesSeenFlow = remember(repo) {
-                repo.settingsSync?.statusesSeenMs
-                    ?: kotlinx.coroutines.flow.MutableStateFlow(0L)
-            }
-            val syncedStatusesSeenMs by statusesSeenFlow.collectAsState()
-            val pendingInvites = repo.invitesFlow.collectAsState().value
-                ?: emptyList()
-            val statusFeedRows by remember(db) {
-                db.contacts().streamStatusFeed()
-            }.collectAsState(initial = emptyList())
-            val invitesSnapshot = remember(pendingInvites) {
-                io.nisfeb.talon.ui.invitesSnapshot(pendingInvites.map { it.flag })
-            }
-            val effectiveStatusesSeenMs =
-                maxOf(seenState.lastSeenStatusesMs, syncedStatusesSeenMs)
-            val hasFreshStatuses = remember(statusFeedRows, effectiveStatusesSeenMs, activeShip) {
-                statusFeedRows.any { c ->
-                    (c.statusUpdatedMs ?: 0L) > effectiveStatusesSeenMs &&
-                        !c.status.isNullOrBlank() &&
-                        c.ship != activeShip
-                }
-            }
-            val hasPendingInvites = pendingInvites.isNotEmpty() &&
-                invitesSnapshot != seenState.lastSeenInvitesSnapshot
-            // Roll up the three per-item flags into a single hint on
-            // the ellipsis itself. When true, the user has *something*
-            // worth opening the menu for; the per-item dots inside
-            // tell them which entry.
-            //
-            // Each freshness signal is gated by kebabItems membership
-            // — Phase 4 lets the user move items to the rail, and a
-            // fresh signal for an item that's NOT in the kebab
-            // shouldn't pip the kebab (the user reaches it via the
-            // rail instead). The rail itself doesn't carry badges
-            // today; that's a separate follow-up.
-            val anyMenuBadge =
-                (hasFreshStatuses && RailItem.Statuses in kebabItems) ||
-                (hasPendingInvites && RailItem.Invites in kebabItems)
-            // Desktop only. A phone reaches every section through
-            // the drawer, and two ways to one set of sections is
-            // one way too many.
-            if (!io.nisfeb.talon.ui.isDrawerNavigation) Box {
-                io.nisfeb.talon.ui.IconButton(tip = "More", onClick = { menuOpen = true }) {
-                    Box {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "More")
-                        if (anyMenuBadge) MenuBadgeDot(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 1.dp, end = 1.dp),
-                        )
-                    }
-                }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                ) {
-                    // One click to invite a friend: the share sheet, or the
-                    // invite copied where there is none.
-                    DropdownMenuItem(
-                        text = { Text("Invite a friend") },
-                        onClick = {
-                            menuOpen = false
-                            inviteNote = inviteFriend()
-                        },
-                    )
-                    // Reordering groups and folders, which the header's
-                    // pencil used to toggle.
-                    DropdownMenuItem(
-                        text = { Text("Reorder") },
-                        onClick = {
-                            menuOpen = false
-                            editMode = true
-                        },
-                    )
-                    // Assistant — opt-in, so gated on onOpenAssistant being
-                    // wired (null when unsupported / off / no key).
-                    if (RailItem.Assistant in kebabItems) {
-                        onOpenAssistant?.let { open ->
-                            DropdownMenuItem(
-                                text = { Text("Assistant") },
-                                onClick = {
-                                    menuOpen = false
-                                    open()
-                                },
-                            )
-                        }
-                    }
-                    // First in the list where a host has one at all.
-                    // A wide window reaches Home from the rail; a narrow
-                    // one has no rail, so this is the way in.
-                    if (RailItem.Home in kebabItems) onOpenHome?.let { open ->
-                        DropdownMenuItem(
-                            text = { Text("Home") },
-                            onClick = {
-                                menuOpen = false
-                                open()
-                            },
-                        )
-                    }
-                    if (RailItem.Profile in kebabItems) {
-                        DropdownMenuItem(
-                            text = { Text("My profile") },
-                            onClick = {
-                                menuOpen = false
-                                onOpenSelfProfile()
-                            },
-                        )
-                    }
-                    if (RailItem.Mail in kebabItems) {
-                        DropdownMenuItem(
-                            text = { Text("Mail") },
-                            onClick = {
-                                menuOpen = false
-                                onOpenMail()
-                            },
-                        )
-                    }
-                    if (RailItem.Bookmarks in kebabItems) {
-                        DropdownMenuItem(
-                            text = { Text("Bookmarks") },
-                            onClick = {
-                                menuOpen = false
-                                onOpenBookmarks()
-                            },
-                        )
-                    }
-                    // With the assistant off there are no shares to show: not offered.
-                    if (io.nisfeb.talon.orrery.LocalLiveLocation.current != null) {
-                        DropdownMenuItem(
-                            text = { Text("Locations") },
-                            onClick = {
-                                menuOpen = false
-                                onOpenLocations()
-                            },
-                        )
-                    }
-                    if (RailItem.Activity in kebabItems) {
-                        DropdownMenuItem(
-                            text = { Text("Activity") },
-                            onClick = {
-                                menuOpen = false
-                                onOpenActivity()
-                            },
-                        )
-                    }
-                    if (RailItem.Calendar in kebabItems) {
-                        DropdownMenuItem(
-                            text = { Text("Calendar") },
-                            onClick = {
-                                menuOpen = false
-                                onOpenCalendar()
-                            },
-                        )
-                    }
-                    // People and the list's own layout, as one entry that
-                    // opens in place: statuses, contacts and what the
-                    // sidebar shows. Sign out lives with the ships, in the
-                    // switcher behind the logo.
-                    DropdownMenuItem(
-                        text = { Text("People & sidebar") },
-                        trailingIcon = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (hasFreshStatuses && RailItem.Statuses in kebabItems) MenuBadgeDot()
-                                Text(if (peopleOpen) " \u25B4" else " \u25B8")
+                            .heightIn(min = 48.dp)
+                            .drawBehind {
+                                val fadePx = 12.dp.toPx().coerceAtMost(size.width)
+                                val solidEnd = (size.width - fadePx).coerceAtLeast(0f)
+                                drawRect(surface, size = Size(solidEnd, size.height))
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(surface, Color.Transparent),
+                                        startX = solidEnd,
+                                        endX = size.width,
+                                    ),
+                                    topLeft = Offset(solidEnd, 0f),
+                                    size = Size(fadePx, size.height),
+                                )
                             }
-                        },
-                        onClick = { peopleOpen = !peopleOpen },
-                    )
-                    if (peopleOpen) {
-                        if (RailItem.Statuses in kebabItems) {
-                            DropdownMenuItem(
-                                text = { Text("Statuses") },
-                                trailingIcon = {
-                                    if (hasFreshStatuses) MenuBadgeDot()
-                                },
-                                contentPadding = PaddingValues(start = 32.dp, end = 12.dp),
-                                onClick = {
-                                    menuOpen = false
-                                    val now = nowMs()
-                                    menuSeen.markStatusesSeenAt(now)
-                                    repo.pushScope.launch {
-                                        runCatching { repo.settingsSync?.pushStatusesSeen(now) }
-                                    }
-                                    onOpenStatusFeed()
-                                },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Contacts") },
-                            contentPadding = PaddingValues(start = 32.dp, end = 12.dp),
-                            onClick = {
-                                menuOpen = false
-                                onOpenContacts()
-                            },
-                        )
-                        if (onOpenSidebarSettings != null) {
-                            DropdownMenuItem(
-                                text = { Text(if (io.nisfeb.talon.ui.isDrawerNavigation) "Edit menu" else "Edit sidebar") },
-                                contentPadding = PaddingValues(start = 32.dp, end = 12.dp),
-                                onClick = {
-                                    menuOpen = false
-                                    onOpenSidebarSettings()
-                                },
-                            )
-                        }
-                    }
-                    if (RailItem.Actions in kebabItems) onOpenActions?.let { open ->
-                        DropdownMenuItem(
-                            text = { Text(io.nisfeb.talon.ui.railLabel(RailItem.Actions)) },
-                            onClick = {
-                                menuOpen = false
-                                open()
-                            },
-                        )
-                    }
-                    if (RailItem.Administration in kebabItems) {
-                        DropdownMenuItem(
-                            text = { Text("Group Moderation") },
-                            onClick = {
-                                menuOpen = false
-                                onOpenAdministration()
-                            },
-                        )
-                    }
-                    if (RailItem.Invites in kebabItems) {
-                        DropdownMenuItem(
-                            text = { Text("Invites") },
-                            trailingIcon = {
-                                if (hasPendingInvites) MenuBadgeDot()
-                            },
-                            onClick = {
-                                menuOpen = false
-                                menuSeen.markInvitesSeen(invitesSnapshot)
-                                onOpenInvites()
-                            },
-                        )
-                    }
-                    if (RailItem.Settings in kebabItems) {
-                        DropdownMenuItem(
-                            text = { Text("Settings") },
-                            onClick = {
-                                menuOpen = false
-                                onOpenSettings()
-                            },
-                        )
+                            .padding(start = 8.dp),
+                    ) {
+                        io.nisfeb.talon.ui.NavIcon(onBack = null)
                     }
                 }
-            }
-            // The brand mark on the right, where the ellipsis was, and
-            // it is what opens the ship picker. Where the rail shows, the
-            // rail holds it, at its foot, instead.
-            if (!io.nisfeb.talon.ui.LocalRailShown.current) {
-                val open = Modifier.padding(end = 4.dp).size(32.dp).clickable { onOpenShipSwitcher() }
-                activeShip?.let { io.nisfeb.talon.ui.ShipMark(it, size = 32.dp, modifier = open, contentDescription = "Switch node") }
-                    ?: io.nisfeb.talon.ui.TalonLogo(contentDescription = "Switch node", modifier = open)
-            }
+            },
+            trailing = {
+                var menuOpen by remember { mutableStateOf(false) }
+                var peopleOpen by remember(menuOpen) { mutableStateOf(false) }
+                val inviteFriend = io.nisfeb.talon.ui.rememberInviteFriend(activeShip)
+                // Freshness-dot inputs. Per-feature data flows joined with
+                // the menuSeen state so a tap-through actually clears the
+                // dot. The marker writes happen in the per-item onClick
+                // branches below.
+                val seenState by menuSeen.state.collectAsState()
+                // Status-feed "seen" syncs across the user's devices via
+                // %settings; merge that high-water mark with the local one so
+                // viewing statuses on any device clears the fresh dot on all.
+                val statusesSeenFlow = remember(repo) {
+                    repo.settingsSync?.statusesSeenMs
+                        ?: kotlinx.coroutines.flow.MutableStateFlow(0L)
+                }
+                val syncedStatusesSeenMs by statusesSeenFlow.collectAsState()
+                val pendingInvites = repo.invitesFlow.collectAsState().value
+                    ?: emptyList()
+                val statusFeedRows by remember(db) {
+                    db.contacts().streamStatusFeed()
+                }.collectAsState(initial = emptyList())
+                val invitesSnapshot = remember(pendingInvites) {
+                    io.nisfeb.talon.ui.invitesSnapshot(pendingInvites.map { it.flag })
+                }
+                val effectiveStatusesSeenMs =
+                    maxOf(seenState.lastSeenStatusesMs, syncedStatusesSeenMs)
+                val hasFreshStatuses = remember(statusFeedRows, effectiveStatusesSeenMs, activeShip) {
+                    statusFeedRows.any { c ->
+                        (c.statusUpdatedMs ?: 0L) > effectiveStatusesSeenMs &&
+                            !c.status.isNullOrBlank() &&
+                            c.ship != activeShip
+                    }
+                }
+                val hasPendingInvites = pendingInvites.isNotEmpty() &&
+                    invitesSnapshot != seenState.lastSeenInvitesSnapshot
+                val anyMenuBadge =
+                    (hasFreshStatuses && RailItem.Statuses in kebabItems) ||
+                    (hasPendingInvites && RailItem.Invites in kebabItems)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .drawBehind {
+                            if (size.width <= 8.dp.toPx()) return@drawBehind
+                            val fadePx = 12.dp.toPx().coerceAtMost(size.width)
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color.Transparent, surface),
+                                    startX = 0f,
+                                    endX = fadePx,
+                                ),
+                                size = Size(fadePx, size.height),
+                            )
+                            drawRect(
+                                surface,
+                                topLeft = Offset(fadePx, 0f),
+                                size = Size(size.width - fadePx, size.height),
+                            )
+                        }
+                        .padding(horizontal = 4.dp),
+                ) {
+                    // Whether this device hears from its ship: a Windows user's sync
+                    // stopped for three days with nothing to say so (2026-10-29).
+                    activeShip?.let { io.nisfeb.talon.ui.SyncStatusIcon(repo, it, onSignIn) }
+                    // The search bar is pulled out of the list on a touch
+                    // screen; a wheel past the top never reaches it, so a
+                    // pointer gets search here, as before the bar.
+                    if (!io.nisfeb.talon.ui.isTouchPrimary) {
+                        io.nisfeb.talon.ui.IconButton(tip = "Search", onClick = onOpenSearch) {
+                            Icon(Icons.Filled.Search, contentDescription = "Search messages")
+                        }
+                    }
+                    // Desktop only. A phone reaches every section through
+                    // the drawer, and two ways to one set of sections is
+                    // one way too many.
+                    if (!io.nisfeb.talon.ui.isDrawerNavigation) Box {
+                        io.nisfeb.talon.ui.IconButton(tip = "More", onClick = { menuOpen = true }) {
+                            Box {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                                if (anyMenuBadge) MenuBadgeDot(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 1.dp, end = 1.dp),
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                        ) {
+                            // One click to invite a friend: the share sheet, or the
+                            // invite copied where there is none.
+                            DropdownMenuItem(
+                                text = { Text("Invite a friend") },
+                                onClick = {
+                                    menuOpen = false
+                                    inviteNote = inviteFriend()
+                                },
+                            )
+                            // Assistant — opt-in, so gated on onOpenAssistant being
+                            // wired (null when unsupported / off / no key).
+                            if (RailItem.Assistant in kebabItems) {
+                                onOpenAssistant?.let { open ->
+                                    DropdownMenuItem(
+                                        text = { Text("Assistant") },
+                                        onClick = {
+                                            menuOpen = false
+                                            open()
+                                        },
+                                    )
+                                }
+                            }
+                            // First in the list where a host has one at all.
+                            // A wide window reaches Home from the rail; a narrow
+                            // one has no rail, so this is the way in.
+                            if (RailItem.Home in kebabItems) onOpenHome?.let { open ->
+                                DropdownMenuItem(
+                                    text = { Text("Home") },
+                                    onClick = {
+                                        menuOpen = false
+                                        open()
+                                    },
+                                )
+                            }
+                            if (RailItem.Profile in kebabItems) {
+                                DropdownMenuItem(
+                                    text = { Text("My profile") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenSelfProfile()
+                                    },
+                                )
+                            }
+                            if (RailItem.Mail in kebabItems) {
+                                DropdownMenuItem(
+                                    text = { Text("Mail") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenMail()
+                                    },
+                                )
+                            }
+                            if (RailItem.Bookmarks in kebabItems) {
+                                DropdownMenuItem(
+                                    text = { Text("Bookmarks") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenBookmarks()
+                                    },
+                                )
+                            }
+                            // With the assistant off there are no shares to show: not offered.
+                            if (io.nisfeb.talon.orrery.LocalLiveLocation.current != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Locations") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenLocations()
+                                    },
+                                )
+                            }
+                            if (RailItem.Activity in kebabItems) {
+                                DropdownMenuItem(
+                                    text = { Text("Activity") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenActivity()
+                                    },
+                                )
+                            }
+                            if (RailItem.Calendar in kebabItems) {
+                                DropdownMenuItem(
+                                    text = { Text("Calendar") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenCalendar()
+                                    },
+                                )
+                            }
+                            // People and the list's own layout, as one entry that
+                            // opens in place: statuses, contacts and what the
+                            // sidebar shows. Sign out lives with the ships, in the
+                            // switcher behind the logo.
+                            DropdownMenuItem(
+                                text = { Text("People & sidebar") },
+                                trailingIcon = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (hasFreshStatuses && RailItem.Statuses in kebabItems) MenuBadgeDot()
+                                        Text(if (peopleOpen) " \u25B4" else " \u25B8")
+                                    }
+                                },
+                                onClick = { peopleOpen = !peopleOpen },
+                            )
+                            if (peopleOpen) {
+                                if (RailItem.Statuses in kebabItems) {
+                                    DropdownMenuItem(
+                                        text = { Text("Statuses") },
+                                        trailingIcon = {
+                                            if (hasFreshStatuses) MenuBadgeDot()
+                                        },
+                                        contentPadding = PaddingValues(start = 32.dp, end = 12.dp),
+                                        onClick = {
+                                            menuOpen = false
+                                            val now = nowMs()
+                                            menuSeen.markStatusesSeenAt(now)
+                                            repo.pushScope.launch {
+                                                runCatching { repo.settingsSync?.pushStatusesSeen(now) }
+                                            }
+                                            onOpenStatusFeed()
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Contacts") },
+                                    contentPadding = PaddingValues(start = 32.dp, end = 12.dp),
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenContacts()
+                                    },
+                                )
+                                if (onOpenSidebarSettings != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (io.nisfeb.talon.ui.isDrawerNavigation) "Edit menu" else "Edit sidebar") },
+                                        contentPadding = PaddingValues(start = 32.dp, end = 12.dp),
+                                        onClick = {
+                                            menuOpen = false
+                                            onOpenSidebarSettings()
+                                        },
+                                    )
+                                }
+                            }
+                            if (RailItem.Actions in kebabItems) onOpenActions?.let { open ->
+                                DropdownMenuItem(
+                                    text = { Text(io.nisfeb.talon.ui.railLabel(RailItem.Actions)) },
+                                    onClick = {
+                                        menuOpen = false
+                                        open()
+                                    },
+                                )
+                            }
+                            if (RailItem.Administration in kebabItems) {
+                                DropdownMenuItem(
+                                    text = { Text("Group Moderation") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenAdministration()
+                                    },
+                                )
+                            }
+                            if (RailItem.Invites in kebabItems) {
+                                DropdownMenuItem(
+                                    text = { Text("Invites") },
+                                    trailingIcon = {
+                                        if (hasPendingInvites) MenuBadgeDot()
+                                    },
+                                    onClick = {
+                                        menuOpen = false
+                                        menuSeen.markInvitesSeen(invitesSnapshot)
+                                        onOpenInvites()
+                                    },
+                                )
+                            }
+                            if (RailItem.Settings in kebabItems) {
+                                DropdownMenuItem(
+                                    text = { Text("Settings") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenSettings()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    // The brand mark on the right, where the ellipsis was, and
+                    // it is what opens the ship picker. Where the rail shows, the
+                    // rail holds it, at its foot, instead.
+                    if (!io.nisfeb.talon.ui.LocalRailShown.current) {
+                        io.nisfeb.talon.ui.IconButton(tip = "Switch node", onClick = onOpenShipSwitcher) {
+                            activeShip?.let { io.nisfeb.talon.ui.ShipMark(it, size = 32.dp, contentDescription = "Switch node") }
+                                ?: io.nisfeb.talon.ui.TalonLogo(contentDescription = "Switch node", modifier = Modifier.size(32.dp))
+                        }
+                    }
+                }
+            },
+        ) { folderPadding ->
+            FolderTabs(
+                folders = folders,
+                selectedFolderId = selectedFolderId,
+                selectedSpecial = selectedSpecial,
+                unreadCount = totalUnread,
+                mentionCount = totalMentions,
+                editMode = editMode,
+                onToggleEditMode = {
+                    editMode = !editMode
+                    if (!editMode) creatingFolder = false
+                },
+                onSelectFolder = {
+                    selectedFolderId = it
+                },
+                onSelectSpecial = {
+                    selectedFolderId = null
+                    selectedSpecial = it
+                },
+                onLongPress = { f ->
+                    // Edit-mode long-press still opens rename (the
+                    // pencil affordance fires the same handler). Outside
+                    // edit mode, long-press is the "mark all read"
+                    // shortcut so a freshly-installed client can clear
+                    // a backlog of stale unreads in one tap.
+                    if (editMode) renamingFolder = f
+                    else confirmMarkFolderRead = f
+                },
+                onSpecialLongPress = { confirmMarkAllRead = true },
+                onCreateNew = { creatingFolder = true },
+                creating = creatingFolder,
+                onCreateFolder = { name ->
+                    scope.launch { createFolderLogged(repo, name, folders.size, null) }
+                    creatingFolder = false
+                },
+                onDismissCreate = { creatingFolder = false },
+                rowState = folderRowState,
+                contentPadding = folderPadding,
+            )
         }
         activeShip?.let { io.nisfeb.talon.ui.SyncStatusBanner(repo, it, onSignIn) }
         inviteNote?.let { note ->
@@ -1198,41 +1225,25 @@ fun DmListScreen(
             )
         }
         batteryBanner?.invoke()
-        val totalUnread = remember(unreadRows) { unreadRows.sumOf { it.second } }
-        val totalMentions = remember(mentionUnreads) {
-            mentionUnreads.sumOf { it.notifyCount }
-        }
-        FolderTabs(
-            folders = folders,
-            selectedFolderId = selectedFolderId,
-            selectedSpecial = selectedSpecial,
-            unreadCount = totalUnread,
-            mentionCount = totalMentions,
-            editMode = editMode,
-            onSelectFolder = {
-                selectedFolderId = it
+        // Keep UpdateBanner above the All-only Groups/DMs tab strip so
+        // switching between All and a custom folder never shifts the
+        // banner vertically under the user's pointer.
+        UpdateBanner(
+            status = updateStatus,
+            onTap = {
+                when (val s = updateStatus) {
+                    is UpdateStatus.Available ->
+                        updateState.startDownload(s.manifest)
+                    is UpdateStatus.Ready ->
+                        updateState.launchInstaller(s.apkPath)
+                    is UpdateStatus.Failed -> {
+                        val m = s.manifest ?: return@UpdateBanner
+                        updateState.startDownload(m)
+                    }
+                    else -> Unit
+                }
             },
-            onSelectSpecial = {
-                selectedFolderId = null
-                selectedSpecial = it
-            },
-            onLongPress = { f ->
-                // Edit-mode long-press still opens rename (the
-                // pencil affordance fires the same handler). Outside
-                // edit mode, long-press is the "mark all read"
-                // shortcut so a freshly-installed client can clear
-                // a backlog of stale unreads in one tap.
-                if (editMode) renamingFolder = f
-                else confirmMarkFolderRead = f
-            },
-            onSpecialLongPress = { confirmMarkAllRead = true },
-            onCreateNew = { creatingFolder = true },
-            creating = creatingFolder,
-            onCreateFolder = { name ->
-                scope.launch { createFolderLogged(repo, name, folders.size, null) }
-                creatingFolder = false
-            },
-            onDismissCreate = { creatingFolder = false },
+            onDismiss = { updateState.dismiss() },
         )
         if (selectedFolderId == null && selectedSpecial == SpecialTab.All) {
             // Groups and DMs always, then Party lines and Threads where a
@@ -1263,23 +1274,6 @@ fun DmListScreen(
             )
         }
         HorizontalDivider()
-        UpdateBanner(
-            status = updateStatus,
-            onTap = {
-                when (val s = updateStatus) {
-                    is UpdateStatus.Available ->
-                        updateState.startDownload(s.manifest)
-                    is UpdateStatus.Ready ->
-                        updateState.launchInstaller(s.apkPath)
-                    is UpdateStatus.Failed -> {
-                        val m = s.manifest ?: return@UpdateBanner
-                        updateState.startDownload(m)
-                    }
-                    else -> Unit
-                }
-            },
-            onDismiss = { updateState.dismiss() },
-        )
         io.nisfeb.talon.ui.PermitsBanner(repo.shipHttp, repo.shipBaseUrl)
         // Mentions-tab list: drive off the unreads table directly, not
         // the messages-derived `rows`. A whom can carry notifyCount > 0
@@ -1357,11 +1351,18 @@ fun DmListScreen(
         // layout that moved fed the drag its own movement, without end).
         val shown = searchReveal.shownPx
         val shownDp = with(androidx.compose.ui.platform.LocalDensity.current) { shown.toDp() }
+        val onSwipeGroupRead: (String, List<HomeRow.GroupChild>) -> Unit = { flag, kids ->
+            repo.markAllRead(groupChannelWhoms(flag, contactMap.channelGroups, kids))
+        }
+        val onSwipeChannelRead: (String) -> Unit = { whom ->
+            repo.markAllRead(listOf(whom))
+        }
         Box {
         LazyColumn(
             state = listState,
-            // Room over the first row for as much of the search bar as shows.
-            contentPadding = PaddingValues(top = 8.dp + shownDp, bottom = 16.dp),
+            // Room over the first row for as much of the search bar as shows,
+            // and room under the last row for the floating new-message button.
+            contentPadding = PaddingValues(top = 8.dp + shownDp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             // Filtering: the matches alone, from every tab and folder, in the
@@ -1402,6 +1403,8 @@ fun DmListScreen(
                                 onShowAll = {},
                                 onLongClick = onGroupHeadLongPress,
                                 onChannelLongPress = onRowLongPress,
+                                onMarkGroupRead = onSwipeGroupRead,
+                                onMarkChannelRead = onSwipeChannelRead,
                                 editMode = false,
                                 dragHandleModifier = null,
                             )
@@ -1424,9 +1427,36 @@ fun DmListScreen(
             }
             // The people starred as favourites, a tap from their chat
             // (sneagan, 2026-11-09). Shown on every tab, as the requests are.
+            // In edit mode, a drag handle at the bottom edge resizes both
+            // the strip's height and the circular avatars inside it.
             if (reach.favourites.isNotEmpty()) {
                 item(key = "__favourites", contentType = "favourites") {
-                    FavouritesRow(reach.favourites, contactMap, onOpenConversation)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        FavouritesRow(
+                            favourites = reach.favourites,
+                            contactMap = contactMap,
+                            onOpen = onOpenConversation,
+                            avatarSizeDp = liveFavouritesSizeDp,
+                        )
+                        if (editMode) {
+                            FavouritesResizeHandle(
+                                currentSizeDp = liveFavouritesSizeDp,
+                                onDragStart = { resizingFavourites = true },
+                                onSizeChange = { liveFavouritesSizeDp = it },
+                                onDragEnd = { finalSize ->
+                                    resizingFavourites = false
+                                    val normalized = io.nisfeb.talon.ui.normalizeFavouritesSizeDp(finalSize)
+                                    liveFavouritesSizeDp = normalized
+                                    uiSettings?.setFavouritesSizeDp(normalized)
+                                },
+                                onAccessibilityResize = { target ->
+                                    val normalized = io.nisfeb.talon.ui.normalizeFavouritesSizeDp(target)
+                                    liveFavouritesSizeDp = normalized
+                                    uiSettings?.setFavouritesSizeDp(normalized)
+                                },
+                            )
+                        }
+                    }
                 }
             }
             // Claims the triage noticed, above everything: each is one tap
@@ -1657,6 +1687,8 @@ fun DmListScreen(
                                         onShowAll = onGroupHeadToggle,
                                         onLongClick = if (editMode) null else onGroupHeadLongPress,
                                         onChannelLongPress = onRowLongPress,
+                                        onMarkGroupRead = onSwipeGroupRead,
+                                        onMarkChannelRead = onSwipeChannelRead,
                                         editMode = editMode,
                                         dragHandleModifier = if (!canReorder) null else reorderHandle(
                                             onDragStarted = {
@@ -1803,6 +1835,8 @@ fun DmListScreen(
                                         onShowAll = onGroupHeadToggle,
                                         onLongClick = if (editMode) null else onGroupHeadLongPress,
                                         onChannelLongPress = onRowLongPress,
+                                        onMarkGroupRead = onSwipeGroupRead,
+                                        onMarkChannelRead = onSwipeChannelRead,
                                         editMode = editMode,
                                         dragHandleModifier = if (!canReorder) null else reorderHandle(
                                             onDragStarted = {
@@ -1899,7 +1933,12 @@ fun DmListScreen(
         }
         }
     }
-        // No floating + any more: the header's pencil starts a new chat.
+        FloatingActionButton(
+            onClick = onNewMessage,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+        ) { Icon(Icons.Filled.Add, contentDescription = "New message") }
     }
 
     folderSheetWhom?.let { whom ->
@@ -1955,10 +1994,7 @@ fun DmListScreen(
                 // read in turn. We pull from contactMap (which
                 // already has the channel list per group) so we don't
                 // need an extra DAO round-trip.
-                val whoms = contactMap.channelGroups
-                    .filter { it.groupFlag == flag }
-                    .map { it.nest }
-                repo.markAllRead(whoms)
+                repo.markAllRead(groupChannelWhoms(flag, contactMap.channelGroups, emptyList()))
             },
             onLeaveGroup = { repo.leaveGroup(flag) },
         )
@@ -2231,6 +2267,50 @@ internal fun ShipSwitcherDrawer(
     }
 }
 
+/**
+ * The chat list's single top row: the folder strip spans the full width so
+ * it can scroll under the leading drawer button and the trailing controls
+ * (sync status, pointer search, desktop menu, node mark).
+ *
+ * Measured in one pass via [SubcomposeLayout] so the strip's content
+ * padding always matches the exact width of whatever chrome sits on either
+ * edge: at rest the first tab clears the left edge, and scrolled to the
+ * end the last tab clears the right controls.
+ */
+@Composable
+private fun ChatListTopBar(
+    modifier: Modifier = Modifier,
+    leading: @Composable () -> Unit,
+    trailing: @Composable () -> Unit,
+    content: @Composable (contentPadding: PaddingValues) -> Unit,
+) {
+    val edgeGap = 8.dp
+    SubcomposeLayout(modifier = modifier.fillMaxWidth()) { constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val leftPlaceables = subcompose("leading", leading).map { it.measure(loose) }
+        val rightPlaceables = subcompose("trailing", trailing).map { it.measure(loose) }
+        val leftW = leftPlaceables.maxOfOrNull { it.width } ?: 0
+        val rawRightW = rightPlaceables.maxOfOrNull { it.width } ?: 0
+        val rightW = if (rawRightW <= 8.dp.roundToPx()) 0 else rawRightW
+        val startPad = if (leftW > 0) leftW.toDp() else edgeGap
+        val endPad = if (rightW > 0) rightW.toDp() else edgeGap
+        val contentPlaceables = subcompose("content") {
+            content(PaddingValues(start = startPad, end = endPad))
+        }.map { it.measure(loose.copy(maxWidth = constraints.maxWidth)) }
+        val height = maxOf(
+            48.dp.roundToPx(),
+            leftPlaceables.maxOfOrNull { it.height } ?: 0,
+            rightPlaceables.maxOfOrNull { it.height } ?: 0,
+            contentPlaceables.maxOfOrNull { it.height } ?: 0,
+        )
+        layout(constraints.maxWidth, height) {
+            contentPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
+            leftPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
+            rightPlaceables.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FolderTabs(
@@ -2240,6 +2320,7 @@ private fun FolderTabs(
     unreadCount: Int,
     mentionCount: Int,
     editMode: Boolean,
+    onToggleEditMode: () -> Unit,
     onSelectFolder: (Long?) -> Unit,
     onSelectSpecial: (SpecialTab) -> Unit,
     onLongPress: (FolderEntity) -> Unit,
@@ -2253,10 +2334,34 @@ private fun FolderTabs(
     creating: Boolean = false,
     onCreateFolder: (String) -> Unit = {},
     onDismissCreate: () -> Unit = {},
+    rowState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp),
 ) {
     val specialActive = selectedFolderId == null
+    // When folders first arrive after an empty initial frame, LazyRow's
+    // key-anchoring follows "__all" to the right end of the strip and
+    // hides the first folders off the left edge. Snap back to index 0
+    // on that initial empty -> non-empty population.
+    var hadFolders by remember { mutableStateOf(folders.isNotEmpty()) }
+    LaunchedEffect(folders.isNotEmpty()) {
+        if (!hadFolders && folders.isNotEmpty()) {
+            hadFolders = true
+            rowState.scrollToItem(0)
+        }
+    }
+    // Reveal the new-folder + chip when entering edit mode at the right
+    // end of a scrollable strip.
+    LaunchedEffect(editMode) {
+        if (editMode) {
+            val last = rowState.layoutInfo.totalItemsCount - 1
+            if (last >= 0) rowState.animateScrollToItem(last)
+        }
+    }
     LazyRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        state = rowState,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = contentPadding,
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         itemsIndexed(folders, key = { _, f -> f.id }) { _, folder ->
@@ -2270,16 +2375,6 @@ private fun FolderTabs(
                     { onLongPress(folder) }
                 } else null,
             )
-        }
-        item(key = "__new") {
-            Box {
-                TabChip(
-                    text = "+",
-                    selected = false,
-                    onClick = onCreateNew,
-                )
-                FolderCreatePopover(expanded = creating, onCreate = onCreateFolder, onDismiss = onDismissCreate)
-            }
         }
         // Special tabs on the right, in priority order:
         //   Mentions (highest-signal) → Unread → All (scavenge pile).
@@ -2321,6 +2416,34 @@ private fun FolderTabs(
                 onClick = { onSelectSpecial(SpecialTab.All) },
                 onLongClick = onSpecialLongPress,
             )
+        }
+        // Pencil beside All enters edit mode (reordering, renaming, and
+        // revealing the + button to make a new folder); checkmark exits.
+        item(key = "__edit") {
+            io.nisfeb.talon.ui.IconButton(
+                tip = if (editMode) "Done editing" else "Edit folders",
+                onClick = onToggleEditMode,
+            ) {
+                Icon(
+                    imageVector = if (editMode) Icons.Filled.Done else Icons.Filled.Edit,
+                    contentDescription = if (editMode) "Done editing" else "Edit folders",
+                    tint = if (editMode) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        if (editMode || creating) {
+            item(key = "__new") {
+                Box {
+                    TabChip(
+                        text = "+",
+                        selected = false,
+                        onClick = onCreateNew,
+                    )
+                    FolderCreatePopover(expanded = creating, onCreate = onCreateFolder, onDismiss = onDismissCreate)
+                }
+            }
         }
     }
 }
@@ -2467,33 +2590,157 @@ private fun FolderCreatePopover(expanded: Boolean, onCreate: (String) -> Unit, o
  * name order, so the row does not shuffle as messages come.
  */
 @Composable
-private fun FavouritesRow(favourites: Set<String>, contactMap: io.nisfeb.talon.ui.ContactMap, onOpen: (String) -> Unit) {
+private fun FavouritesRow(
+    favourites: Set<String>,
+    contactMap: io.nisfeb.talon.ui.ContactMap,
+    onOpen: (String) -> Unit,
+    avatarSizeDp: Float = io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP,
+) {
     val people = remember(favourites, contactMap) {
         favourites.map { it to contactMap.conversationLabel(it) }.sortedBy { it.second.lowercase() }
     }
+    val avatarSize = io.nisfeb.talon.ui.clampFavouritesSizeDp(avatarSizeDp).dp
+    val tileWidth = avatarSize + 20.dp
+    val nameStyle = if (avatarSize >= 68.dp) MaterialTheme.typography.labelMedium
+        else MaterialTheme.typography.labelSmall
     androidx.compose.foundation.lazy.LazyRow(
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         items(items = people, key = { it.first }) { (ship, name) ->
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(72.dp)
+                    .width(tileWidth)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(onClickLabel = "Open chat with $name") { onOpen(ship) }
-                    .padding(vertical = 6.dp),
+                    .padding(vertical = 4.dp),
             ) {
-                Avatar(label = name, url = contactMap.conversationAvatar(ship), size = 52.dp)
+                Avatar(label = name, url = contactMap.conversationAvatar(ship), size = avatarSize)
                 Text(
                     name,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = nameStyle,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
                 )
             }
         }
+    }
+}
+
+/**
+ * Bottom drag grip for [FavouritesRow], shown only while edit mode is on.
+ * Tracks pointer movement in root coordinates so the handle sliding with
+ * the growing/shrinking strip never feeds back into its own drag delta.
+ */
+@Composable
+private fun FavouritesResizeHandle(
+    currentSizeDp: Float,
+    onDragStart: () -> Unit,
+    onSizeChange: (Float) -> Unit,
+    onDragEnd: (Float) -> Unit,
+    onAccessibilityResize: (Float) -> Unit,
+) {
+    val latestSize by rememberUpdatedState(currentSizeDp)
+    val latestOnStart by rememberUpdatedState(onDragStart)
+    val latestOnChange by rememberUpdatedState(onSizeChange)
+    val latestOnEnd by rememberUpdatedState(onDragEnd)
+    val latestOnA11y by rememberUpdatedState(onAccessibilityResize)
+    var dragging by remember { mutableStateOf(false) }
+    var coords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val barColor = if (dragging) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(if (io.nisfeb.talon.ui.isTouchPrimary) 40.dp else 24.dp)
+            .onGloballyPositioned { coords = it }
+            .pointerHoverIcon(io.nisfeb.talon.ui.ResizeUpDownIcon)
+            .semantics {
+                contentDescription = "Resize favourites"
+                stateDescription = "${kotlin.math.round(currentSizeDp).toInt()} dp"
+                customActions = listOf(
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Make favourites larger") {
+                        latestOnA11y(io.nisfeb.talon.ui.clampFavouritesSizeDp(latestSize + io.nisfeb.talon.ui.FAVOURITES_SIZE_STEP_DP))
+                        true
+                    },
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Make favourites smaller") {
+                        latestOnA11y(io.nisfeb.talon.ui.clampFavouritesSizeDp(latestSize - io.nisfeb.talon.ui.FAVOURITES_SIZE_STEP_DP))
+                        true
+                    },
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Reset favourites size") {
+                        latestOnA11y(io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP)
+                        true
+                    },
+                )
+            }
+            .pointerInput(Unit) {
+                var lastRootY: Float? = null
+                var workingSize = latestSize
+                try {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            dragging = true
+                            lastRootY = null
+                            workingSize = latestSize
+                            latestOnStart()
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            lastRootY = null
+                            latestOnEnd(workingSize)
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            lastRootY = null
+                            latestOnEnd(workingSize)
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            val topY = coords?.takeIf { it.isAttached }?.positionInRoot()?.y
+                            val deltaPx = if (topY == null) {
+                                lastRootY = null
+                                dragAmount
+                            } else {
+                                val nowRootY = topY + change.position.y
+                                val prev = lastRootY
+                                lastRootY = nowRootY
+                                if (prev == null) dragAmount else nowRootY - prev
+                            }
+                            // PointerInputScope's own Density stays current across
+                            // desktop zoom (Ctrl +/-) and display DPI changes.
+                            val next = io.nisfeb.talon.ui.clampFavouritesSizeDp(
+                                workingSize + deltaPx.toDp().value,
+                            )
+                            if (next != workingSize) {
+                                workingSize = next
+                                latestOnChange(next)
+                            }
+                        },
+                    )
+                } finally {
+                    // Leaving composition mid-drag (e.g. exiting edit mode or
+                    // item 0 unmounting) cancels detectVerticalDragGestures
+                    // without firing onDragEnd/onDragCancel: commit and clear.
+                    if (dragging) {
+                        dragging = false
+                        latestOnEnd(workingSize)
+                    }
+                }
+            },
+    ) {
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Box(
+            modifier = Modifier
+                .width(36.dp)
+                .height(3.dp)
+                .background(barColor),
+        )
     }
 }
 
@@ -2593,6 +2840,7 @@ private fun ConversationRow(
     dragHandleModifier: Modifier? = null,
 ) {
     val glow = focusGlow(open)
+    val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = remember(m.id, m.contentJson) {
         StoryCache.textFor(m.id, m.contentJson)
             .take(200)
@@ -2674,6 +2922,14 @@ private fun ConversationRow(
                             "Draft: $draftPreview",
                             style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                             color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else if (authorBlocked) {
+                        Text(
+                            io.nisfeb.talon.ui.BLOCKED_PREVIEW,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2862,6 +3118,13 @@ private fun SectionHeader(label: String) {
  * and taken off: the faces of recent speakers, and channels as chips,
  * which readers disliked (sneagan, 2026-11-06).
  */
+/** Every channel nest belonging to [groupFlag], combining the channel-group map with any visible children. */
+internal fun groupChannelWhoms(
+    groupFlag: String,
+    channelGroups: List<io.nisfeb.talon.data.ChannelGroupEntity>,
+    children: List<HomeRow.GroupChild>,
+): List<String> = (channelGroups.filter { it.groupFlag == groupFlag }.map { it.nest } + children.map { it.whom }).distinct()
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GroupCard(
@@ -2876,6 +3139,8 @@ private fun GroupCard(
     onShowAll: (String) -> Unit,
     onLongClick: ((String) -> Unit)?,
     onChannelLongPress: (String) -> Unit,
+    onMarkGroupRead: ((String, List<HomeRow.GroupChild>) -> Unit)? = null,
+    onMarkChannelRead: ((String) -> Unit)? = null,
     editMode: Boolean,
     dragHandleModifier: Modifier?,
 ) {
@@ -2889,69 +3154,84 @@ private fun GroupCard(
         onLongClick = onLongClick?.let { { it(row.flag) } },
         onClickLabel = if (children.size > 1) (if (row.expanded) "Hide channels" else "Show channels") else null,
     )
+    val cardBg = MaterialTheme.colorScheme.surfaceContainer
     // Edge to edge, each against the next with a fine rule between
     // (sneagan, 2026-11-06), rather than rounded cards apart.
     androidx.compose.material3.Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = cardBg,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
-        Row(
-            modifier = Modifier.fillMaxWidth().background(glow).then(clicks).padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        io.nisfeb.talon.ui.SwipeToMarkRead(
+            key = "group:${row.flag}",
+            enabled = !editMode && onMarkGroupRead != null && row.totalUnread > 0,
+            surfaceColor = cardBg,
+            onMarkRead = { onMarkGroupRead?.invoke(row.flag, children) },
         ) {
-            val isHexTint = row.image?.startsWith("#") == true
-            Avatar(
-                label = row.title,
-                url = if (isHexTint) null else row.image,
-                colorHex = if (isHexTint) row.image else null,
-                size = 52.dp,
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        row.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (row.totalUnread > 0) io.nisfeb.talon.ui.NotificationBadge(row.totalUnread)
-                    if (children.size > 1) ChannelsToggle(children.size, row.expanded)
-                }
-                CardLatest(children, contactMap, ourShip, draftOf, headsKnown)
-                if (news != null) {
-                    Text(
-                        news,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (editMode && dragHandleModifier != null) {
-                Icon(
-                    imageVector = TalonIcons.DragHandle,
-                    contentDescription = "Drag to reorder",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.CenterVertically).size(20.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth().background(glow).then(clicks).padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val isHexTint = row.image?.startsWith("#") == true
+                Avatar(
+                    label = row.title,
+                    url = if (isHexTint) null else row.image,
+                    colorHex = if (isHexTint) row.image else null,
+                    size = 52.dp,
                 )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            row.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (row.totalUnread > 0) io.nisfeb.talon.ui.NotificationBadge(row.totalUnread)
+                        if (children.size > 1) ChannelsToggle(children.size, row.expanded)
+                    }
+                    CardLatest(children, contactMap, ourShip, draftOf, headsKnown)
+                    if (news != null) {
+                        Text(
+                            news,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (editMode && dragHandleModifier != null) {
+                    Icon(
+                        imageVector = TalonIcons.DragHandle,
+                        contentDescription = "Drag to reorder",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterVertically).size(20.dp),
+                    )
+                }
             }
         }
         // Opened, the list's own channel rows, set in under the text.
         if (row.expanded && children.size > 1) {
             children.forEach { child ->
-                GroupChannelRow(
-                    whom = child.whom,
-                    m = child.m,
-                    unread = child.unread,
-                    contactMap = contactMap,
-                    draft = draftOf(child.whom),
-                    onClick = onOpen,
-                    onLongClick = onChannelLongPress,
-                    open = child.whom == openWhom,
-                )
+                io.nisfeb.talon.ui.SwipeToMarkRead(
+                    key = "channel:${child.whom}",
+                    enabled = !editMode && onMarkChannelRead != null && child.unread > 0,
+                    surfaceColor = cardBg,
+                    onMarkRead = { onMarkChannelRead?.invoke(child.whom) },
+                ) {
+                    GroupChannelRow(
+                        whom = child.whom,
+                        m = child.m,
+                        unread = child.unread,
+                        contactMap = contactMap,
+                        draft = draftOf(child.whom),
+                        onClick = onOpen,
+                        onLongClick = onChannelLongPress,
+                        open = child.whom == openWhom,
+                    )
+                }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -3000,18 +3280,29 @@ private fun CardLatest(
             overflow = TextOverflow.Ellipsis,
         )
         newest != null -> {
-            val who = if (newest.author == ourShip) "You" else contactMap.displayName(newest.author)
-            val words = remember(newest.id, newest.contentJson, newest.title) {
-                StoryCache.previewFor(newest).take(200).replace('\n', ' ')
+            val newestBlocked = io.nisfeb.talon.ui.isBlockedAuthor(newest.author)
+            if (newestBlocked) {
+                Text(
+                    listOf(io.nisfeb.talon.ui.BLOCKED_PREVIEW, formatRelative(newest.sentMs)).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                val who = if (newest.author == ourShip) "You" else contactMap.displayName(newest.author)
+                val words = remember(newest.id, newest.contentJson, newest.title) {
+                    StoryCache.previewFor(newest).take(200).replace('\n', ' ')
+                }
+                Text(
+                    listOf(if (words.isBlank()) "$who posted" else "$who: $words", formatRelative(newest.sentMs))
+                        .joinToString(" · ").applyEmojiSpans(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Text(
-                listOf(if (words.isBlank()) "$who posted" else "$who: $words", formatRelative(newest.sentMs))
-                    .joinToString(" · ").applyEmojiSpans(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
         // Not before the newest of every chat is read: a group busy for
         // years said it on a first launch (sneagan, 2026-11-30).
@@ -3054,6 +3345,7 @@ private fun GroupChannelRow(
 ) {
     val shortName = remember(whom) { contactMap.channelShortName(whom) }
     val glow = focusGlow(open)
+    val authorBlocked = m != null && io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = m?.let {
         remember(it.id, it.contentJson, it.title) {
             StoryCache.previewFor(it).take(200).replace('\n', ' ')
@@ -3099,10 +3391,17 @@ private fun GroupChannelRow(
             } else if (timestamp != null) {
                 // Blank preview (image-only post) drops its slot rather
                 // than leaving a dangling separator.
-                Text(
+                val line = if (authorBlocked) {
+                    listOf(io.nisfeb.talon.ui.BLOCKED_PREVIEW, timestamp).joinToString(" · ")
+                } else {
                     listOfNotNull(authorLabel, timestamp, preview?.takeIf { it.isNotBlank() })
-                        .joinToString(" · ").applyEmojiSpans(),
-                    style = MaterialTheme.typography.labelSmall,
+                        .joinToString(" · ")
+                }
+                Text(
+                    line.applyEmojiSpans(),
+                    style = MaterialTheme.typography.labelSmall.let {
+                        if (authorBlocked) it.copy(fontStyle = FontStyle.Italic) else it
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

@@ -62,10 +62,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import io.nisfeb.talon.ui.DestructiveTextButton
 import androidx.compose.material3.FilterChip
 import io.nisfeb.talon.ai.AgentPrompt
 import io.nisfeb.talon.ai.AiSettings
@@ -95,6 +100,8 @@ fun SettingsScreen(
     armillary: io.nisfeb.talon.armillary.ArmillaryRepo? = null,
     /** The ship's Auspex mail, which About's Report a bug sends through; null where no ship is known. */
     mailRepo: io.nisfeb.talon.mail.MailRepo? = null,
+    /** Process-wide update state so About can check for updates and install even after the banner was dismissed. */
+    updateState: io.nisfeb.talon.update.UpdateState? = null,
     /** Whether the user is logged into 2+ ships. Drives the
      *  accent-color section's auto-default — multi-ship users land
      *  with the toggle on so they don't lose the per-ship pip / send
@@ -426,6 +433,8 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(8.dp))
             FontSection(uiSettings)
+            Spacer(Modifier.height(8.dp))
+            StickersSection(uiSettings)
             Spacer(Modifier.height(8.dp))
 
             }
@@ -1036,7 +1045,7 @@ fun SettingsScreen(
             if (safeTab == SettingsTab.About) {
             // First section of its tab: no leading divider.
             Spacer(Modifier.height(8.dp))
-            AboutSection(callController, mailRepo)
+            AboutSection(callController, mailRepo, updateState)
             }
             }
         }
@@ -1062,6 +1071,7 @@ fun SettingsScreen(
 private fun AboutSection(
     callController: io.nisfeb.talon.call.CallController? = null,
     mailRepo: io.nisfeb.talon.mail.MailRepo? = null,
+    updateState: io.nisfeb.talon.update.UpdateState? = null,
 ) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Text(
@@ -1115,6 +1125,64 @@ private fun AboutSection(
     }
 
     Spacer(Modifier.height(8.dp))
+    if (updateState != null) {
+        val updateStatus by updateState.status.collectAsState()
+        val latestManifest by updateState.latestManifest.collectAsState()
+        val checkResult by updateState.checkResult.collectAsState()
+        val effectiveStatus = when {
+            updateStatus !is io.nisfeb.talon.update.UpdateStatus.Idle -> updateStatus
+            latestManifest != null -> io.nisfeb.talon.update.UpdateStatus.Available(latestManifest!!)
+            else -> io.nisfeb.talon.update.UpdateStatus.Idle
+        }
+        if (effectiveStatus !is io.nisfeb.talon.update.UpdateStatus.Idle) {
+            io.nisfeb.talon.ui.UpdateBanner(
+                status = effectiveStatus,
+                onTap = {
+                    when (effectiveStatus) {
+                        is io.nisfeb.talon.update.UpdateStatus.Available ->
+                            updateState.startDownload(effectiveStatus.manifest)
+                        is io.nisfeb.talon.update.UpdateStatus.Ready ->
+                            updateState.launchInstaller(effectiveStatus.apkPath)
+                        is io.nisfeb.talon.update.UpdateStatus.Failed -> {
+                            val m = effectiveStatus.manifest ?: return@UpdateBanner
+                            updateState.startDownload(m)
+                        }
+                        else -> Unit
+                    }
+                },
+                onDismiss = {},
+                dismissible = false,
+                horizontalPadding = 0.dp,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+        if (updateState.canCheck &&
+            effectiveStatus !is io.nisfeb.talon.update.UpdateStatus.Downloading &&
+            effectiveStatus !is io.nisfeb.talon.update.UpdateStatus.Ready
+        ) {
+            val checking = checkResult is io.nisfeb.talon.update.UpdateCheckResult.Checking
+            OutlinedButton(
+                onClick = { updateState.checkNow() },
+                enabled = !checking,
+            ) {
+                Text(if (checking) "Checking for updates…" else "Check for updates")
+            }
+            val note = when (checkResult) {
+                is io.nisfeb.talon.update.UpdateCheckResult.UpToDate ->
+                    "You're on the latest version."
+                is io.nisfeb.talon.update.UpdateCheckResult.Failed ->
+                    "Couldn't check for updates — try again."
+                else -> null
+            }
+            if (note != null) {
+                Text(
+                    note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
     OutlinedButton(
         onClick = {
             clipboard.setText(
@@ -2739,4 +2807,168 @@ internal fun ShipNotificationsRow(config: RelayPanelConfig) {
         }
     }
 }
+
+/**
+ * Stickers settings: manage installed packs, import from Telegram, create a
+ * custom pack, toggle sticker animation, and optionally set a device-local
+ * Telegram Bot Token (used directly against api.telegram.org instead of the relay).
+ */
+@Composable
+private fun StickersSection(uiSettings: UiSettings) {
+    val stickerRepo = io.nisfeb.talon.urbit.LocalStickerRepo.current
+    val openSheet = io.nisfeb.talon.ui.LocalStickerSheetOpener.current
+    val animateStickers by uiSettings.animateStickers.collectAsState()
+    val savedToken by uiSettings.telegramBotToken.collectAsState()
+    var tokenInput by remember(savedToken) { mutableStateOf(savedToken) }
+    var showToken by remember { mutableStateOf(false) }
+    var showTokenField by remember(savedToken) { mutableStateOf(savedToken.isNotBlank()) }
+    val packs = if (stickerRepo != null) {
+        stickerRepo.packs.collectAsState(initial = emptyList()).value
+    } else emptyList()
+    val stickersByPack = if (stickerRepo != null) {
+        stickerRepo.stickersByPack.collectAsState(initial = emptyMap()).value
+    } else emptyMap()
+    var pendingDeletePack by remember { mutableStateOf<io.nisfeb.talon.data.StickerPackEntity?>(null) }
+
+    pendingDeletePack?.let { pack ->
+        io.nisfeb.talon.ui.ConfirmDeleteStickerPackDialog(
+            packTitle = pack.title,
+            isOwned = stickerRepo?.isOwnedByUs(pack) == true,
+            onConfirm = {
+                stickerRepo?.launchUninstallPack(pack.packId)
+            },
+            onDismiss = { pendingDeletePack = null },
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Stickers",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(
+            if (packs.isEmpty()) "No sticker packs installed yet."
+            else "${packs.size} ${if (packs.size == 1) "pack" else "packs"} installed (synced across your devices).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (stickerRepo != null) {
+            val job by stickerRepo.jobState.collectAsState()
+            io.nisfeb.talon.ui.StickerJobBanner(
+                state = job,
+                onDismiss = { stickerRepo.clearJobState() },
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                Button(onClick = { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.Manager) }) {
+                    Text("Manage packs")
+                }
+                OutlinedButton(onClick = { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.FromTelegramInput()) }) {
+                    Text("Import from Telegram")
+                }
+                OutlinedButton(onClick = { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.Creator()) }) {
+                    Text("Create pack")
+                }
+            }
+            if (packs.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    packs.forEach { pack ->
+                        val count = stickersByPack[pack.packId]?.size ?: 0
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.FromManifestUrl(pack.manifestUrl)) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AsyncImage(
+                                model = pack.coverUrl,
+                                contentDescription = pack.title,
+                                contentScale = ContentScale.Fit,
+                                error = rememberVectorPainter(TalonIcons.BrokenImage),
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    pack.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "$count sticker${if (count == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            DestructiveTextButton(onClick = { pendingDeletePack = pack }) {
+                                Text("Delete")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        FeatureToggleRow(
+            label = "Animate stickers in chat",
+            description = "Play animated GIF and WebP stickers automatically. Turn off to show the first frame only.",
+            enabled = animateStickers,
+            onChange = { uiSettings.setAnimateStickers(it) },
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                if (savedToken.isBlank()) "Telegram Bot Token (optional)" else "Telegram Bot Token (configured)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { showTokenField = !showTokenField }) {
+                Text(if (showTokenField) "Hide" else if (savedToken.isBlank()) "Use own token" else "Edit")
+            }
+        }
+        if (showTokenField) {
+            Text(
+                "Optional. Create a bot with @BotFather and paste its token here to import Telegram sticker packs directly without using the Groundwire relay. Kept only on this device and never synced.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = tokenInput,
+                onValueChange = { tokenInput = it },
+                label = { Text("Bot token") },
+                placeholder = { Text("123456:ABC-DEF...") },
+                singleLine = true,
+                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { uiSettings.setTelegramBotToken(tokenInput.trim()) },
+                    enabled = tokenInput.trim() != savedToken,
+                ) {
+                    Text("Save token")
+                }
+                OutlinedButton(onClick = { showToken = !showToken }) {
+                    Text(if (showToken) "Hide" else "Reveal")
+                }
+                if (savedToken.isNotBlank()) {
+                    TextButton(onClick = {
+                        tokenInput = ""
+                        uiSettings.setTelegramBotToken("")
+                    }) {
+                        Text("Clear")
+                    }
+                }
+            }
+        }
+    }
+}
+
 

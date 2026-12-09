@@ -268,11 +268,46 @@ interface UiSettings {
      */
     val fontScale: StateFlow<Float>
     fun setFontScale(scale: Float)
+
+    /**
+     * Diameter in dp of the circular avatars in the chat list's
+     * favourites strip, which also governs the strip's height.
+     * Clamped to [FAVOURITES_SIZE_MIN_DP]..[FAVOURITES_SIZE_MAX_DP].
+     * Per device: phones and desktop panes favour different sizes.
+     */
+    val favouritesSizeDp: StateFlow<Float>
+    fun setFavouritesSizeDp(dp: Float)
+
+    /**
+     * Optional user-supplied Telegram Bot API token (from @BotFather) for
+     * importing Telegram sticker packs directly without touching the relay.
+     * Device-local secret — never synced via `%settings`.
+     */
+    val telegramBotToken: StateFlow<String> get() = EmptyStringFlow
+    fun setTelegramBotToken(token: String) {}
+
+    /** Whether animated stickers play in chat (off draws frame 0). Per-device. */
+    val animateStickers: StateFlow<Boolean> get() = DefaultTrueFlow
+    fun setAnimateStickers(animate: Boolean) {}
 }
 
 const val FONT_SCALE_MIN = 0.7f
 const val FONT_SCALE_MAX = 2.0f
 const val FONT_SCALE_STEP = 0.1f
+
+const val FAVOURITES_SIZE_DEFAULT_DP = 52f
+const val FAVOURITES_SIZE_MIN_DP = 28f
+const val FAVOURITES_SIZE_MAX_DP = 96f
+const val FAVOURITES_SIZE_STEP_DP = 8f
+
+/** Clamp to the allowed favourites-circle diameter range; non-finite falls back to default. */
+fun clampFavouritesSizeDp(raw: Float): Float =
+    if (raw.isFinite()) raw.coerceIn(FAVOURITES_SIZE_MIN_DP, FAVOURITES_SIZE_MAX_DP)
+    else FAVOURITES_SIZE_DEFAULT_DP
+
+/** Clamp and round to a whole dp for persistence so non-integer densities don't drift into float noise. */
+fun normalizeFavouritesSizeDp(raw: Float): Float =
+    kotlin.math.round(clampFavouritesSizeDp(raw))
 
 /** Clamp + round to a clean step so repeated nudges don't drift into
  *  float noise (e.g. 1.0000001). */
@@ -506,7 +541,28 @@ class InMemoryUiSettings(
     override fun setFontScale(scale: Float) {
         _fontScale.value = normalizeFontScale(scale)
     }
+
+    private val _favouritesSizeDp = MutableStateFlow(FAVOURITES_SIZE_DEFAULT_DP)
+    override val favouritesSizeDp: StateFlow<Float> = _favouritesSizeDp.asStateFlow()
+    override fun setFavouritesSizeDp(dp: Float) {
+        _favouritesSizeDp.value = normalizeFavouritesSizeDp(dp)
+    }
+
+    private val _telegramBotToken = MutableStateFlow("")
+    override val telegramBotToken: StateFlow<String> = _telegramBotToken.asStateFlow()
+    override fun setTelegramBotToken(token: String) {
+        _telegramBotToken.value = token.trim()
+    }
+
+    private val _animateStickers = MutableStateFlow(true)
+    override val animateStickers: StateFlow<Boolean> = _animateStickers.asStateFlow()
+    override fun setAnimateStickers(animate: Boolean) {
+        _animateStickers.value = animate
+    }
 }
+
+private val EmptyStringFlow: StateFlow<String> = MutableStateFlow("").asStateFlow()
+private val DefaultTrueFlow: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
 
 /** [UiSettings.keybinds] where a host keeps none: the defaults alone. */
 private val NoKeybinds: StateFlow<Map<String, KeyCombo?>> = MutableStateFlow<Map<String, KeyCombo?>>(emptyMap()).asStateFlow()

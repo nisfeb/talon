@@ -101,7 +101,20 @@ android {
         // Kotlin stdlib, OkHttp and others each bundle these; without
         // the exclude, resource merging fails on duplicates.
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        // sherpa-onnx: its JNI library needs only onnxruntime, and Talon
+        // ships no 32-bit x86 build.
+        jniLibs {
+            excludes += listOf(
+                "lib/*/libsherpa-onnx-c-api.so",
+                "lib/*/libsherpa-onnx-cxx-api.so",
+                "lib/x86/**",
+            )
+        }
     }
+
+    // Kroko streaming speech model (see root build.gradle.kts): read in place, not inflated.
+    sourceSets.getByName("main").assets.srcDir(rootProject.extra["speechAssets"] as File)
+    androidResources { noCompress += "onnx" }
 
     lint {
         // NonNullableMutableLiveDataDetector crashes on this
@@ -114,4 +127,6 @@ android {
 
 dependencies {
     implementation(project(":composeApp"))
+    // On-device speech-to-text (sherpa-onnx), fetched by the root build.
+    implementation(files(rootProject.extra["sherpaAar"] as File))
 }

@@ -14,7 +14,7 @@ package io.nisfeb.talon.ui
  *  - isLocalCometSupported — D (runtime driven under a pseudo-terminal); A/i: no background process can host a ship.
  *  - isTouchSwipeNavSupported — A, i; D: drag detectors claim click-with-drift and deaden links/buttons.
  *  - hasSoftKeyboard — A, i; D: focusing a field pops no keyboard over the content.
- *  - isDictationSupported — A, i (the platform speech recogniser); D: no recogniser to call.
+ *  - isDictationSupported — A, D (built-in sherpa-onnx Kroko streaming model, offline), i (Apple on-device SFSpeechRecognizer).
  *  - isQuickDictationSupported — A (widget, Quick Settings tile, assist role, a microphone foreground service); D/i: no such surfaces.
  *  - isTapToOpenMenuSupported — A, i; D: left-drag belongs to text selection, the menu is right-click.
  *  - isCallsSupported — A, D, i: a libwebrtc-backed CallEngine actual exists on each.
@@ -154,10 +154,11 @@ expect val isTouchSwipeNavSupported: Boolean
 expect val hasSoftKeyboard: Boolean
 
 /**
- * Whether the assistant can take an instruction by voice. Android and
- * iOS: true (the platform's own speech recogniser). Desktop: false, no
- * recogniser to call; the JVM has no speech API and the cloud path is
- * built for recorded calls, not a microphone.
+ * Whether Talon can take spoken words as text (chat/thread composer and
+ * assistant). Android and desktop: true (built-in sherpa-onnx running the
+ * Kroko English streaming model offline, falling back to system speech
+ * recognition on Android when absent). iOS: true (Apple's on-device
+ * SFSpeechRecognizer).
  */
 expect val isDictationSupported: Boolean
 
