@@ -146,10 +146,66 @@ sealed interface VoiceTurnOutcome {
     data class Error(val message: String) : VoiceTurnOutcome
 }
 
+/**
+ * Accumulates streaming token deltas into complete spoken sentences so
+ * [AssistantVoiceLoop] can start Piper/system TTS after the first sentence
+ * instead of waiting for the entire response to finish.
+ */
+internal class SentenceBuffer(private val minChars: Int = 18) {
+    private val buf = StringBuilder()
+
+    fun push(delta: String): List<String> {
+        if (delta.isEmpty()) return emptyList()
+        buf.append(delta)
+        val out = mutableListOf<String>()
+        while (true) {
+            val s = buf.toString()
+            val breakAt = findBoundary(s) ?: break
+            val raw = s.substring(0, breakAt).trim()
+            buf.delete(0, breakAt)
+            if (raw.isNotEmpty()) {
+                val spoken = speechText(raw, codeSaid = true).trim()
+                if (spoken.isNotEmpty()) out += spoken
+            }
+        }
+        return out
+    }
+
+    fun flush(): String? {
+        val raw = buf.toString().trim()
+        buf.clear()
+        if (raw.isEmpty()) return null
+        return speechText(raw, codeSaid = true).trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun findBoundary(s: String): Int? {
+        // Paragraph break always flushes once we have something meaningful.
+        val para = s.indexOf("\n\n")
+        if (para >= minChars) return para + 2
+        // Sentence-ending punctuation followed by whitespace (avoiding short abbreviations like "Dr." / "1.").
+        for (i in minChars until s.length - 1) {
+            val c = s[i]
+            if ((c == '.' || c == '!' || c == '?') && s[i + 1].isWhitespace()) {
+                // Skip decimal numbers like "3.14" or single-letter initials.
+                if (c == '.' && i > 0 && s[i - 1].isDigit() && i + 1 < s.length && s[i + 1].isDigit()) continue
+                return i + 1
+            }
+        }
+        return null
+    }
+}
+
 /** Bridge between [AssistantVoiceLoop] and Talon's Assistant screen/session. */
 interface AssistantVoiceDesk {
     /** Send a user turn (with optional images, e.g. from Meta glasses) and suspend until it completes. */
     suspend fun ask(text: String, images: List<AgentImage> = emptyList()): VoiceTurnOutcome
+
+    /** Streaming variant that emits incremental assistant text deltas as tokens arrive. */
+    suspend fun askStreaming(
+        text: String,
+        images: List<AgentImage> = emptyList(),
+        onTextDelta: (String) -> Unit,
+    ): VoiceTurnOutcome = ask(text, images)
 
     /** Current pending write confirmation, if any, observed while a turn is running. */
     val pending: StateFlow<VoicePendingAction?>
@@ -347,13 +403,31 @@ class AssistantVoiceLoop(
                 askPermissionAloud(p)
             }
         }
+        val sentenceBuf = SentenceBuffer()
+        var streamedChars = 0
+        var streamedAny = false
+        val overflow = StringBuilder()
         val outcome = try {
-            desk.ask(text, images)
+            desk.askStreaming(text, images) { delta ->
+                if (hushed() || desk.pending.value != null) return@askStreaming
+                for (sentence in sentenceBuf.push(delta)) {
+                    if (streamedChars < REPLY_GIST_CHARS) {
+                        streamedAny = true
+                        streamedChars += sentence.length
+                        _doing.value = VoiceDoing.Speaking
+                        speech.enqueue(sentence)
+                    } else {
+                        if (overflow.isNotEmpty()) overflow.append(' ')
+                        overflow.append(sentence)
+                    }
+                }
+            }
         } finally {
             pendingWatcher.cancel()
         }
         return when (outcome) {
             is VoiceTurnOutcome.Error -> {
+                if (streamedAny) speech.stop()
                 if (hushed()) return false
                 speech.cue(Cue.Error)
                 say("That didn't work: ${outcome.message.take(180)}")
@@ -370,11 +444,30 @@ class AssistantVoiceLoop(
                     Log.i(TAG, "hushed (screen off + DND): reply kept for 'read that again'")
                     return false
                 }
-                val (head, rest) = forEar(spoken)
-                say(head)
-                if (rest != null) {
-                    more = listOf(rest)
-                    say("There's more. Say more to hear it.")
+                if (streamedAny) {
+                    val tail = sentenceBuf.flush()
+                    if (tail != null) {
+                        if (overflow.isEmpty() && streamedChars + tail.length <= LONG_REPLY_CHARS) {
+                            speech.enqueue(tail)
+                        } else {
+                            if (overflow.isNotEmpty()) overflow.append(' ')
+                            overflow.append(tail)
+                        }
+                    }
+                    withTimeoutOrNull(5 * 60_000L) { speech.speaking.first { !it } }
+                    _doing.value = VoiceDoing.Idle
+                    val restText = overflow.toString().trim()
+                    if (restText.isNotEmpty()) {
+                        more = listOf(restText)
+                        say("There's more. Say more to hear it.")
+                    }
+                } else {
+                    val (head, rest) = forEar(spoken)
+                    say(head)
+                    if (rest != null) {
+                        more = listOf(rest)
+                        say("There's more. Say more to hear it.")
+                    }
                 }
                 speech.cue(Cue.Done)
                 true

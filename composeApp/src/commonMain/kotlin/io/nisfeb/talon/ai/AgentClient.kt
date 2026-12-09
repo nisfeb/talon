@@ -1,32 +1,36 @@
 package io.nisfeb.talon.ai
-import io.nisfeb.talon.util.ioDispatcher
 
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.readUTF8Line
 import io.nisfeb.talon.urbit.asText
 import io.nisfeb.talon.util.Log
 import io.nisfeb.talon.util.createAppHttpClient
+import io.nisfeb.talon.util.ioDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlin.io.encoding.Base64
@@ -38,9 +42,6 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * several events, came back empty twice, and the owner saw EmptyAnswer
  * (2026-10-09 and 2026-10-12). Only what is written is paid for, though
  * OpenRouter asks that the key could pay for all of it.
- * ponytail: the most every model offered takes (GPT-4o-mini stops at
- * 16,384); a cap per model from its list if a server of your own
- * refuses it.
  */
 const val AGENT_MAX_OUTPUT = 16_384
 
@@ -50,9 +51,10 @@ const val AGENT_MAX_OUTPUT = 16_384
  * advertised [ToolSpec]s, returns the model's [AgentTurn] — either a
  * final answer or a batch of tool calls to run.
  *
- * The request-building and response-parsing are pure top-level functions
- * (`build*Request` / `parse*Turn`) so the wire translation for both the
- * Anthropic and OpenAI dialects is unit-tested without a live API.
+ * Supports both non-streaming ([completeWithTools]) and end-to-end SSE
+ * streaming ([streamWithTools]) for both the Anthropic and OpenAI/Armillary
+ * wire dialects, with Anthropic prompt caching breakpoints and thinking
+ * block/signature preservation.
  */
 class AgentClient(
     /** The feature whose month spend a call adds to, or none. */
@@ -67,33 +69,71 @@ class AgentClient(
         messages: List<AgentMessage>,
         tools: List<ToolSpec>,
         maxOutputTokens: Int = AGENT_MAX_OUTPUT,
+        modelOverride: String? = null,
     ): AgentTurn {
         val cfg = settingsProvider()
+        return dispatch(cfg, system, messages, tools, maxOutputTokens, modelOverride, stream = false, {}, {})
+    }
+
+    /**
+     * Stream one round-trip over SSE when the provider responds with
+     * `text/event-stream`, emitting incremental [onTextDelta] and
+     * [onThinkingDelta] chunks as tokens arrive. Falls back transparently
+     * to normal JSON parsing if the server responds with `application/json`.
+     */
+    suspend fun streamWithTools(
+        system: String,
+        messages: List<AgentMessage>,
+        tools: List<ToolSpec>,
+        maxOutputTokens: Int = AGENT_MAX_OUTPUT,
+        modelOverride: String? = null,
+        onTextDelta: (String) -> Unit = {},
+        onThinkingDelta: (String) -> Unit = {},
+    ): AgentTurn {
+        val cfg = settingsProvider()
+        return dispatch(cfg, system, messages, tools, maxOutputTokens, modelOverride, stream = true, onTextDelta, onThinkingDelta)
+    }
+
+    private suspend fun dispatch(
+        cfg: AiSettings.Config,
+        system: String,
+        messages: List<AgentMessage>,
+        tools: List<ToolSpec>,
+        maxOutputTokens: Int,
+        modelOverride: String?,
+        stream: Boolean,
+        onTextDelta: (String) -> Unit,
+        onThinkingDelta: (String) -> Unit,
+    ): AgentTurn {
+        val override = modelOverride?.takeIf { it.isNotBlank() }
         return when (cfg.provider) {
             AiSettings.Provider.Anthropic -> {
-                val payload = buildAnthropicRequest(
-                    cfg.model ?: "claude-sonnet-4-5-20250929",
-                    system, messages, tools, maxOutputTokens,
-                )
-                execute(
-                    cfg, cfg.model ?: "claude-sonnet-4-5-20250929",
-                    url = "https://api.anthropic.com/v1/messages",
-                    payload = payload.toString(),
-                    headers = {
-                        header("x-api-key", cfg.apiKey)
-                        header("anthropic-version", "2023-06-01")
-                    },
-                ) { parseAnthropicTurn(it) }
+                val model = override ?: cfg.model ?: "claude-sonnet-4-5-20250929"
+                var payload = buildAnthropicRequest(model, system, messages, tools, maxOutputTokens)
+                if (stream) payload = JsonObject(payload + ("stream" to JsonPrimitive(true)))
+                val url = "https://api.anthropic.com/v1/messages"
+                val headers: HttpRequestBuilder.() -> Unit = {
+                    header("x-api-key", cfg.apiKey)
+                    header("anthropic-version", "2023-06-01")
+                    if (stream) header("Accept", "text/event-stream")
+                }
+                if (stream) {
+                    executeStream(cfg, model, url, payload.toString(), headers, isAnthropic = true, onTextDelta, onThinkingDelta)
+                } else {
+                    execute(cfg, model, url, payload.toString(), headers) { parseAnthropicTurn(it, extractUsage(cfg.provider, model, it)) }
+                }
             }
             AiSettings.Provider.OpenRouter -> openai(
                 cfg, system, messages, tools, maxOutputTokens,
                 "https://openrouter.ai/api/v1/chat/completions",
-                cfg.model ?: "anthropic/claude-sonnet-4",
+                override ?: cfg.model ?: "anthropic/claude-sonnet-4",
+                stream, onTextDelta, onThinkingDelta,
             )
             AiSettings.Provider.OpenAi -> openai(
                 cfg, system, messages, tools, maxOutputTokens,
                 "https://api.openai.com/v1/chat/completions",
-                cfg.model ?: "gpt-4o-mini",
+                override ?: cfg.model ?: "gpt-4o-mini",
+                stream, onTextDelta, onThinkingDelta,
             )
             AiSettings.Provider.Custom -> {
                 val base = cfg.baseUrl?.trimEnd('/')
@@ -103,7 +143,8 @@ class AgentClient(
                     else "$base/chat/completions"
                 openai(
                     cfg, system, messages, tools, maxOutputTokens, endpoint,
-                    cfg.model ?: error("Custom provider requires a model name"),
+                    override ?: cfg.model ?: error("Custom provider requires a model name"),
+                    stream, onTextDelta, onThinkingDelta,
                 )
             }
         }
@@ -117,23 +158,33 @@ class AgentClient(
         maxTokens: Int,
         endpoint: String,
         model: String,
+        stream: Boolean,
+        onTextDelta: (String) -> Unit,
+        onThinkingDelta: (String) -> Unit,
     ): AgentTurn {
-        var payload = buildOpenAiRequest(model, system, messages, tools, maxTokens, endpoint)
-        // OpenRouter says what a call cost only when asked, and so does
-        // an Armillary base, which is OpenRouter under a lease and the
-        // vendor's own proxy otherwise.
+        val useCacheControl = (cfg.provider == AiSettings.Provider.OpenRouter || cfg.usageInclude) &&
+            model.contains("claude", ignoreCase = true)
+        var payload = buildOpenAiRequest(model, system, messages, tools, maxTokens, endpoint, cacheControl = useCacheControl)
         if (cfg.provider == AiSettings.Provider.OpenRouter || cfg.usageInclude) {
             payload = JsonObject(payload + ("usage" to buildJsonObject { put("include", true) }))
         }
-        // The vendor's ZDR tier: OpenRouter routes only to endpoints that
-        // keep nothing, or refuses.
         if (cfg.zdrOnly) payload = JsonObject(payload + ("provider" to buildJsonObject { put("zdr", true) }))
-        return execute(
-            cfg, model,
-            url = endpoint,
-            payload = payload.toString(),
-            headers = { header("Authorization", "Bearer ${cfg.apiKey}") },
-        ) { parseOpenAiTurn(it) }
+        if (stream) {
+            payload = JsonObject(
+                payload +
+                    ("stream" to JsonPrimitive(true)) +
+                    ("stream_options" to buildJsonObject { put("include_usage", true) }),
+            )
+        }
+        val headers: HttpRequestBuilder.() -> Unit = {
+            header("Authorization", "Bearer ${cfg.apiKey}")
+            if (stream) header("Accept", "text/event-stream")
+        }
+        return if (stream) {
+            executeStream(cfg, model, endpoint, payload.toString(), headers, isAnthropic = false, onTextDelta, onThinkingDelta)
+        } else {
+            execute(cfg, model, endpoint, payload.toString(), headers) { parseOpenAiTurn(it, extractUsage(cfg.provider, model, it)) }
+        }
     }
 
     private suspend fun execute(
@@ -150,7 +201,6 @@ class AgentClient(
             headers()
             setBody(payload)
             timeout {
-                // Longer through Armillary, whose proxy may wait minutes on a slow upstream.
                 val wait = maxOf(120_000L, cfg.upstreamTimeoutMs)
                 requestTimeoutMillis = wait
                 socketTimeoutMillis = wait
@@ -168,18 +218,112 @@ class AgentClient(
             .getOrElse { error("$host bad JSON: ${body.take(300)}") }
         feature?.let { AiSpend.add(it.name, usageCost(cfg.provider, model, obj)) }
         val turn = parse(obj)
-        // One line per call, so a turn that went wrong can be read back from
-        // the log instead of reconstructed: what it cost, how it ended, and
-        // whether anything came back. The raw body is kept only when nothing
-        // did — that is the case the fields above cannot explain.
-        val empty = turn is AgentTurn.Final && turn.text.isBlank()
-        Log.i(TAG, "${usageLine(cfg.provider, model, obj) ?: "model $model"}, ${ms}ms, ${payload.length} chars sent, finish=${finishReason(obj) ?: "?"}" +
-            when (turn) {
-                is AgentTurn.Calls -> ", ${turn.calls.size} tool call(s)"
-                is AgentTurn.Final -> if (empty) ", EMPTY" else ", ${turn.text.length} chars"
-            })
-        if (empty) Log.w(TAG, "$model returned nothing; raw body: ${body.take(4000)}")
+        logTurn(cfg.provider, model, obj, turn, ms, payload.length, body)
         turn
+    }
+
+    private suspend fun executeStream(
+        cfg: AiSettings.Config,
+        model: String,
+        url: String,
+        payload: String,
+        headers: HttpRequestBuilder.() -> Unit,
+        isAnthropic: Boolean,
+        onTextDelta: (String) -> Unit,
+        onThinkingDelta: (String) -> Unit,
+    ): AgentTurn = withContext(ioDispatcher) {
+        val started = kotlin.time.TimeSource.Monotonic.markNow()
+        val host = Url(url).host
+        http.preparePost(url) {
+            contentType(ContentType.Application.Json)
+            headers()
+            setBody(payload)
+            timeout {
+                val wait = maxOf(120_000L, cfg.upstreamTimeoutMs)
+                requestTimeoutMillis = wait
+                socketTimeoutMillis = wait
+                connectTimeoutMillis = 15_000
+            }
+        }.execute { resp ->
+            val ct = resp.headers["Content-Type"].orEmpty()
+            if (!resp.status.isSuccess()) {
+                val body = resp.bodyAsText()
+                val ms = started.elapsedNow().inWholeMilliseconds
+                Log.w(TAG, "$model: ${resp.status.value} after ${ms}ms, ${payload.length} chars sent")
+                throw apiFailure(host, resp.status.value, body)
+            }
+            // Graceful fallback when an endpoint/mock returns plain JSON instead of SSE.
+            if (!ct.contains("text/event-stream", ignoreCase = true)) {
+                val body = resp.bodyAsText()
+                val ms = started.elapsedNow().inWholeMilliseconds
+                val obj = runCatching { JSON.parseToJsonElement(body).jsonObject }
+                    .getOrElse { error("$host bad JSON: ${body.take(300)}") }
+                feature?.let { AiSpend.add(it.name, usageCost(cfg.provider, model, obj)) }
+                val usage = extractUsage(cfg.provider, model, obj)
+                val turn = if (isAnthropic) parseAnthropicTurn(obj, usage) else parseOpenAiTurn(obj, usage)
+                turn.thinking?.takeIf { it.isNotBlank() }?.let(onThinkingDelta)
+                when (turn) {
+                    is AgentTurn.Final -> if (turn.text.isNotEmpty()) onTextDelta(turn.text)
+                    is AgentTurn.Calls -> turn.text?.takeIf { it.isNotEmpty() }?.let(onTextDelta)
+                }
+                logTurn(cfg.provider, model, obj, turn, ms, payload.length, body)
+                return@execute turn
+            }
+
+            val channel = resp.bodyAsChannel()
+            val turn: AgentTurn
+            val usageObj: JsonObject?
+            if (isAnthropic) {
+                val asm = AnthropicSseAssembler(cfg.provider, model, onTextDelta, onThinkingDelta)
+                while (!channel.isClosedForRead) {
+                    val line = channel.readUTF8Line() ?: break
+                    asm.onLine(line)
+                }
+                usageObj = asm.usageBody()
+                turn = asm.finish()
+            } else {
+                val asm = OpenAiSseAssembler(cfg.provider, model, onTextDelta, onThinkingDelta)
+                while (!channel.isClosedForRead) {
+                    val line = channel.readUTF8Line() ?: break
+                    asm.onLine(line)
+                }
+                usageObj = asm.usageBody()
+                turn = asm.finish()
+            }
+            val ms = started.elapsedNow().inWholeMilliseconds
+            usageObj?.let { uObj -> feature?.let { AiSpend.add(it.name, usageCost(cfg.provider, model, uObj)) } }
+            val empty = turn is AgentTurn.Final && turn.text.isBlank()
+            Log.i(
+                TAG,
+                "${usageObj?.let { usageLine(cfg.provider, model, it) } ?: "model $model (stream)"}, ${ms}ms, ${payload.length} chars sent" +
+                    when (turn) {
+                        is AgentTurn.Calls -> ", ${turn.calls.size} tool call(s)"
+                        is AgentTurn.Final -> if (empty) ", EMPTY" else ", ${turn.text.length} chars"
+                    },
+            )
+            turn
+        }
+    }
+
+    private fun logTurn(
+        provider: AiSettings.Provider,
+        model: String,
+        obj: JsonObject,
+        turn: AgentTurn,
+        ms: Long,
+        sentChars: Int,
+        rawBody: String,
+    ) {
+        val empty = turn is AgentTurn.Final && turn.text.isBlank()
+        Log.i(
+            TAG,
+            "${usageLine(provider, model, obj) ?: "model $model"}, ${ms}ms, $sentChars chars sent, finish=${finishReason(obj) ?: "?"}" +
+                when (turn) {
+                    is AgentTurn.Calls -> ", ${turn.calls.size} tool call(s)"
+                    is AgentTurn.Final -> if (empty) ", EMPTY" else ", ${turn.text.length} chars"
+                },
+        )
+        if (empty) Log.w(TAG, "$model returned nothing; raw body: ${rawBody.take(4000)}")
     }
 
     companion object {
@@ -187,6 +331,26 @@ class AgentClient(
         internal val JSON = Json { ignoreUnknownKeys = true }
     }
 }
+
+internal fun extractUsage(provider: AiSettings.Provider, model: String, body: JsonObject): TurnUsage? {
+    val u = body["usage"] as? JsonObject ?: return null
+    fun n(k: String) = u[k]?.jsonPrimitive?.longOrNull ?: 0L
+    val cost = usageCost(provider, model, body)
+    return if (provider == AiSettings.Provider.Anthropic) {
+        val inp = n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens")
+        val out = n("output_tokens")
+        if (inp == 0L && out == 0L && cost == null) null
+        else TurnUsage(inputTokens = inp, outputTokens = out, cacheReadTokens = n("cache_read_input_tokens"), costUsd = cost)
+    } else {
+        val inp = n("prompt_tokens")
+        val out = n("completion_tokens")
+        val cached = (u["prompt_tokens_details"] as? JsonObject)?.get("cached_tokens")?.jsonPrimitive?.longOrNull ?: 0L
+        if (inp == 0L && out == 0L && cost == null) null
+        else TurnUsage(inputTokens = inp, outputTokens = out, cacheReadTokens = cached, costUsd = cost)
+    }
+}
+
+private val EPHEMERAL_CACHE = buildJsonObject { put("type", "ephemeral") }
 
 // ───────── pure wire translation (testable) ─────────
 
@@ -200,20 +364,31 @@ internal fun buildAnthropicRequest(
 ): JsonObject = buildJsonObject {
     put("model", model)
     put("max_tokens", maxTokens)
-    put("system", system)
+    if (system.isNotBlank()) {
+        // Ephemeral prompt-cache breakpoint on the static system prompt + Lattice index.
+        putJsonArray("system") {
+            add(buildJsonObject {
+                put("type", "text")
+                put("text", system)
+                put("cache_control", EPHEMERAL_CACHE)
+            })
+        }
+    }
     if (tools.isNotEmpty()) {
         putJsonArray("tools") {
-            tools.forEach { t ->
+            tools.forEachIndexed { idx, t ->
                 add(buildJsonObject {
                     put("name", t.name)
                     put("description", t.description)
                     put("input_schema", t.parameters)
+                    if (idx == tools.lastIndex) put("cache_control", EPHEMERAL_CACHE)
                 })
             }
         }
     }
+    val lastToolResultIdx = messages.indexOfLast { it is AgentMessage.ToolResults }
     putJsonArray("messages") {
-        messages.forEach { m ->
+        messages.forEachIndexed { msgIdx, m ->
             when (m) {
                 is AgentMessage.User -> add(buildJsonObject {
                     put("role", "user")
@@ -241,6 +416,14 @@ internal fun buildAnthropicRequest(
                 is AgentMessage.Assistant -> add(buildJsonObject {
                     put("role", "assistant")
                     putJsonArray("content") {
+                        // Preserve signed thinking block ahead of text/tool_use on multi-step runs.
+                        if (!m.thinking.isNullOrBlank() && !m.thinkingSignature.isNullOrBlank()) {
+                            add(buildJsonObject {
+                                put("type", "thinking")
+                                put("thinking", m.thinking)
+                                put("signature", m.thinkingSignature)
+                            })
+                        }
                         if (!m.text.isNullOrBlank()) add(buildJsonObject {
                             put("type", "text"); put("text", m.text)
                         })
@@ -257,11 +440,14 @@ internal fun buildAnthropicRequest(
                 is AgentMessage.ToolResults -> add(buildJsonObject {
                     put("role", "user")
                     putJsonArray("content") {
-                        m.results.forEach { r ->
+                        m.results.forEachIndexed { rIdx, r ->
                             add(buildJsonObject {
                                 put("type", "tool_result")
                                 put("tool_use_id", r.id)
                                 put("content", r.content)
+                                if (msgIdx == lastToolResultIdx && rIdx == m.results.lastIndex) {
+                                    put("cache_control", EPHEMERAL_CACHE)
+                                }
                             })
                         }
                     }
@@ -271,22 +457,25 @@ internal fun buildAnthropicRequest(
     }
 }
 
-internal fun parseAnthropicTurn(body: JsonObject): AgentTurn {
+internal fun parseAnthropicTurn(body: JsonObject, usage: TurnUsage? = null): AgentTurn {
     val content = body["content"] as? JsonArray ?: JsonArray(emptyList())
     val text = StringBuilder()
+    val thinking = StringBuilder()
+    var signature: String? = null
     val calls = mutableListOf<ToolCall>()
     for (block in content) {
         val obj = block as? JsonObject ?: continue
-        // asText() degrades a non-primitive "type"/"text"/id to null
-        // instead of throwing the way .jsonPrimitive does — a provider
-        // sending one garbled block must not fail the whole turn (the
-        // OpenAI dialect parser already tolerates this).
         when (obj["type"].asText()) {
             "text" -> text.append(obj["text"].asText().orEmpty())
+            "thinking" -> {
+                val t = obj["thinking"].asText().orEmpty()
+                if (t.isNotEmpty()) thinking.append(t)
+                obj["signature"].asText()?.takeIf { it.isNotBlank() }?.let { signature = it }
+            }
             "tool_use" -> {
                 val rawInput = obj["input"]
                 val (args, argError) = when (rawInput) {
-                    null, kotlinx.serialization.json.JsonNull -> JsonObject(emptyMap()) to null
+                    null, JsonNull -> JsonObject(emptyMap()) to null
                     is JsonObject -> rawInput to null
                     else -> JsonObject(emptyMap()) to "tool input must be a JSON object"
                 }
@@ -301,8 +490,9 @@ internal fun parseAnthropicTurn(body: JsonObject): AgentTurn {
             }
         }
     }
-    return if (calls.isEmpty()) AgentTurn.Final(text.toString())
-    else AgentTurn.Calls(text.toString().ifBlank { null }, calls)
+    val thinkStr = thinking.toString().ifBlank { null }
+    return if (calls.isEmpty()) AgentTurn.Final(text.toString(), thinkStr, signature, usage)
+    else AgentTurn.Calls(text.toString().ifBlank { null }, calls, thinkStr, signature, usage)
 }
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -314,6 +504,8 @@ internal fun buildOpenAiRequest(
     maxTokens: Int,
     /** Where it goes, which decides the cap's field: see [outputCapKey]. */
     endpoint: String = "",
+    /** When true (OpenRouter/Armillary + Claude), attach ephemeral cache_control on system prompt. */
+    cacheControl: Boolean = false,
 ): JsonObject = buildJsonObject {
     put("model", model)
     put(outputCapKey(endpoint), maxTokens)
@@ -332,7 +524,20 @@ internal fun buildOpenAiRequest(
         }
     }
     putJsonArray("messages") {
-        add(buildJsonObject { put("role", "system"); put("content", system) })
+        add(buildJsonObject {
+            put("role", "system")
+            if (cacheControl && system.isNotBlank()) {
+                putJsonArray("content") {
+                    add(buildJsonObject {
+                        put("type", "text")
+                        put("text", system)
+                        put("cache_control", EPHEMERAL_CACHE)
+                    })
+                }
+            } else {
+                put("content", system)
+            }
+        })
         messages.forEach { m ->
             when (m) {
                 is AgentMessage.User -> add(buildJsonObject {
@@ -359,6 +564,7 @@ internal fun buildOpenAiRequest(
                 is AgentMessage.Assistant -> add(buildJsonObject {
                     put("role", "assistant")
                     put("content", m.text ?: "")
+                    if (!m.thinking.isNullOrBlank()) put("reasoning_content", m.thinking)
                     if (m.toolCalls.isNotEmpty()) putJsonArray("tool_calls") {
                         m.toolCalls.forEach { c ->
                             add(buildJsonObject {
@@ -390,20 +596,17 @@ internal fun finishReason(body: JsonObject): String? =
     (body["choices"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonObject)?.get("finish_reason").asText() }
         ?: body["stop_reason"].asText()
 
-internal fun parseOpenAiTurn(body: JsonObject): AgentTurn {
+internal fun parseOpenAiTurn(body: JsonObject, usage: TurnUsage? = null): AgentTurn {
     val msg = (body["choices"] as? JsonArray)?.firstOrNull()
         ?.jsonObject?.get("message")?.jsonObject
-        ?: return AgentTurn.Final("")
-    // "content" is null on the common tool-call turn, a string on a plain
-    // answer, and — from OpenRouter and some OpenAI-compatible providers —
-    // an array of typed parts. asText() degrades the first two to null/text
-    // instead of throwing; the array we join like parseAnthropicTurn does.
+        ?: return AgentTurn.Final("", usage = usage)
     val text = when (val c = msg["content"]) {
         is JsonArray -> c.mapNotNull { (it as? JsonObject)?.get("text").asText() }
             .joinToString("")
             .ifEmpty { null }
         else -> c.asText()
     }
+    val reasoning = (msg["reasoning_content"].asText() ?: msg["reasoning"].asText())?.ifBlank { null }
     val calls = (msg["tool_calls"] as? JsonArray)?.mapNotNull { tc ->
         val o = tc as? JsonObject ?: return@mapNotNull null
         val fn = o["function"]?.jsonObject ?: return@mapNotNull null
@@ -416,8 +619,183 @@ internal fun parseOpenAiTurn(body: JsonObject): AgentTurn {
             argError = argError,
         )
     }.orEmpty()
-    return if (calls.isEmpty()) AgentTurn.Final(text.orEmpty())
-    else AgentTurn.Calls(text?.ifBlank { null }, calls)
+    return if (calls.isEmpty()) AgentTurn.Final(text.orEmpty(), thinking = reasoning, usage = usage)
+    else AgentTurn.Calls(text?.ifBlank { null }, calls, thinking = reasoning, usage = usage)
+}
+
+// ───────── pure SSE assemblers (testable) ─────────
+
+/**
+ * Incrementally assembles an OpenAI / OpenRouter / Armillary `chat/completions`
+ * SSE stream (`data: {...}`) into a final [AgentTurn], firing [onTextDelta] and
+ * [onThinkingDelta] as each delta arrives.
+ */
+internal class OpenAiSseAssembler(
+    private val provider: AiSettings.Provider = AiSettings.Provider.OpenRouter,
+    private val model: String = "",
+    private val onTextDelta: (String) -> Unit = {},
+    private val onThinkingDelta: (String) -> Unit = {},
+) {
+    private val text = StringBuilder()
+    private val thinking = StringBuilder()
+    private class PendingCall(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder())
+    private val calls = LinkedHashMap<Int, PendingCall>()
+    private var lastUsage: JsonObject? = null
+
+    fun onLine(rawLine: String) {
+        val line = rawLine.trimEnd('\r')
+        if (!line.startsWith("data:")) return
+        val data = line.removePrefix("data:").trim()
+        if (data.isEmpty() || data == "[DONE]") return
+        val obj = runCatching { AgentClient.JSON.parseToJsonElement(data).jsonObject }.getOrNull() ?: return
+        (obj["usage"] as? JsonObject)?.let { lastUsage = obj }
+        val delta = (obj["choices"] as? JsonArray)?.firstOrNull()
+            ?.let { it as? JsonObject }?.get("delta") as? JsonObject ?: return
+        val r = delta["reasoning_content"].asText() ?: delta["reasoning"].asText()
+        if (!r.isNullOrEmpty()) {
+            thinking.append(r)
+            onThinkingDelta(r)
+        }
+        val c = delta["content"].asText()
+        if (!c.isNullOrEmpty()) {
+            text.append(c)
+            onTextDelta(c)
+        }
+        val tcArr = delta["tool_calls"] as? JsonArray ?: return
+        for (el in tcArr) {
+            val tc = el as? JsonObject ?: continue
+            val idx = tc["index"]?.jsonPrimitive?.intOrNull ?: calls.size
+            val slot = calls.getOrPut(idx) { PendingCall() }
+            tc["id"].asText()?.takeIf { it.isNotEmpty() }?.let { slot.id = it }
+            val fn = tc["function"] as? JsonObject
+            fn?.get("name").asText()?.takeIf { it.isNotEmpty() }?.let { slot.name = it }
+            fn?.get("arguments").asText()?.let { slot.args.append(it) }
+        }
+    }
+
+    fun usageBody(): JsonObject? = lastUsage
+
+    fun finish(): AgentTurn {
+        val usage = lastUsage?.let { extractUsage(provider, model, it) }
+        val thinkStr = thinking.toString().trim().ifBlank { null }
+        if (calls.isEmpty()) {
+            return AgentTurn.Final(text.toString(), thinking = thinkStr, usage = usage)
+        }
+        val builtCalls = calls.entries.sortedBy { it.key }.map { (_, c) ->
+            val (args, argError) = parseArgs(c.args.toString())
+            ToolCall(id = c.id, name = c.name, args = args, argError = argError)
+        }
+        return AgentTurn.Calls(text.toString().ifBlank { null }, builtCalls, thinking = thinkStr, usage = usage)
+    }
+}
+
+/**
+ * Incrementally assembles an Anthropic `/v1/messages` SSE stream into a final
+ * [AgentTurn], preserving thinking blocks + signatures and streaming text &
+ * thinking deltas live.
+ */
+internal class AnthropicSseAssembler(
+    private val provider: AiSettings.Provider = AiSettings.Provider.Anthropic,
+    private val model: String = "",
+    private val onTextDelta: (String) -> Unit = {},
+    private val onThinkingDelta: (String) -> Unit = {},
+) {
+    private val text = StringBuilder()
+    private val thinking = StringBuilder()
+    private val signature = StringBuilder()
+    private class PendingBlock(val type: String, val id: String = "", val name: String = "", val json: StringBuilder = StringBuilder())
+    private val blocks = LinkedHashMap<Int, PendingBlock>()
+    private var inputTokens: Long = 0
+    private var outputTokens: Long = 0
+    private var cacheRead: Long = 0
+    private var cacheWrite: Long = 0
+    private var sawUsage = false
+
+    fun onLine(rawLine: String) {
+        val line = rawLine.trimEnd('\r')
+        if (!line.startsWith("data:")) return
+        val data = line.removePrefix("data:").trim()
+        if (data.isEmpty() || data == "[DONE]") return
+        val obj = runCatching { AgentClient.JSON.parseToJsonElement(data).jsonObject }.getOrNull() ?: return
+        when (obj["type"].asText()) {
+            "message_start" -> {
+                val u = (obj["message"] as? JsonObject)?.get("usage") as? JsonObject ?: return
+                sawUsage = true
+                inputTokens = u["input_tokens"]?.jsonPrimitive?.longOrNull ?: inputTokens
+                cacheRead = u["cache_read_input_tokens"]?.jsonPrimitive?.longOrNull ?: cacheRead
+                cacheWrite = u["cache_creation_input_tokens"]?.jsonPrimitive?.longOrNull ?: cacheWrite
+                outputTokens = u["output_tokens"]?.jsonPrimitive?.longOrNull ?: outputTokens
+            }
+            "message_delta" -> {
+                val u = obj["usage"] as? JsonObject ?: return
+                sawUsage = true
+                u["output_tokens"]?.jsonPrimitive?.longOrNull?.let { outputTokens = it }
+            }
+            "content_block_start" -> {
+                val idx = obj["index"]?.jsonPrimitive?.intOrNull ?: blocks.size
+                val cb = obj["content_block"] as? JsonObject ?: return
+                val type = cb["type"].asText().orEmpty()
+                blocks[idx] = PendingBlock(
+                    type = type,
+                    id = cb["id"].asText().orEmpty(),
+                    name = cb["name"].asText().orEmpty(),
+                )
+            }
+            "content_block_delta" -> {
+                val idx = obj["index"]?.jsonPrimitive?.intOrNull ?: return
+                val delta = obj["delta"] as? JsonObject ?: return
+                when (delta["type"].asText()) {
+                    "text_delta" -> {
+                        val t = delta["text"].asText().orEmpty()
+                        if (t.isNotEmpty()) {
+                            text.append(t)
+                            onTextDelta(t)
+                        }
+                    }
+                    "thinking_delta" -> {
+                        val t = delta["thinking"].asText().orEmpty()
+                        if (t.isNotEmpty()) {
+                            thinking.append(t)
+                            onThinkingDelta(t)
+                        }
+                    }
+                    "signature_delta" -> {
+                        signature.append(delta["signature"].asText().orEmpty())
+                    }
+                    "input_json_delta" -> {
+                        blocks[idx]?.json?.append(delta["partial_json"].asText().orEmpty())
+                    }
+                }
+            }
+        }
+    }
+
+    fun usageBody(): JsonObject? {
+        if (!sawUsage) return null
+        return buildJsonObject {
+            put("usage", buildJsonObject {
+                put("input_tokens", inputTokens)
+                put("output_tokens", outputTokens)
+                put("cache_read_input_tokens", cacheRead)
+                put("cache_creation_input_tokens", cacheWrite)
+            })
+        }
+    }
+
+    fun finish(): AgentTurn {
+        val usage = usageBody()?.let { extractUsage(provider, model, it) }
+        val thinkStr = thinking.toString().trim().ifBlank { null }
+        val sigStr = signature.toString().ifBlank { null }
+        val calls = blocks.entries.sortedBy { it.key }
+            .map { it.value }
+            .filter { it.type == "tool_use" }
+            .map { b ->
+                val (args, argError) = parseArgs(b.json.toString())
+                ToolCall(id = b.id, name = b.name, args = args, argError = argError)
+            }
+        return if (calls.isEmpty()) AgentTurn.Final(text.toString(), thinkStr, sigStr, usage)
+        else AgentTurn.Calls(text.toString().ifBlank { null }, calls, thinkStr, sigStr, usage)
+    }
 }
 
 /** OpenAI ships tool arguments as a JSON-encoded string; decode to an

@@ -12,6 +12,9 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /**
  * What a dictation's answer card shows besides its line: the days and the
@@ -19,6 +22,7 @@ import kotlinx.datetime.toLocalDateTime
  * model made of them. sneagan, 2026-10-16: "the calendar answer ... was
  * just a series of event names rather than a proper calendar event list card".
  */
+@Serializable
 data class DictationCard(
     val days: List<CardDay> = emptyList(),
     val tasks: List<CardTask> = emptyList(),
@@ -30,27 +34,42 @@ data class DictationCard(
 
     /** Each person's names, to the ship a tap on one in the answer opens. */
     val names: Map<String, String> get() = people.flatMap { p -> p.names.map { it to p.ship } }.toMap()
+
+    fun toJson(): String = if (isEmpty) "" else CARD_JSON.encodeToString(this)
+
+    companion object {
+        private val CARD_JSON = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+        fun fromJson(raw: String): DictationCard? =
+            raw.takeIf { it.isNotBlank() }?.let { runCatching { CARD_JSON.decodeFromString<DictationCard>(it) }.getOrNull() }
+                ?.takeUnless { it.isEmpty }
+    }
 }
 
 /** Someone the answer looked up: their ship, the name they go by, and every name a tap on them is found by. */
+@Serializable
 data class CardPerson(val ship: String, val name: String, val names: List<String>)
 
 /** A chat message the answer read, and the talon:// address that opens it. */
+@Serializable
 data class CardMessage(val author: String, val text: String, val where: String, val time: String, val link: String)
 
 /** A mail thread the answer read, and the talon:// address that opens it. */
+@Serializable
 data class CardMail(val from: String, val subject: String, val snippet: String, val time: String, val unread: Boolean, val link: String)
 
 /** What orrery left waiting, as the card shows it: who a message goes to and what it says, when an event is, when a task is due. */
 data class CardProposal(val kind: String, val title: String, val to: String? = null, val text: String? = null, val time: String? = null, val place: String? = null)
 
 /** One day: "Today", "Tomorrow", "Saturday, Oct 18". */
+@Serializable
 data class CardDay(val label: String, val events: List<CardEvent>)
 
 /** One event: its time ("4:45 PM – 7:15 PM", "All day"), name, place, colour, and whether it is on now or over. */
+@Serializable
 data class CardEvent(val time: String, val name: String, val place: String, val color: String?, val now: Boolean, val over: Boolean)
 
 /** An open task, with when it is due ("Today", "Oct 20") and whether that has passed. */
+@Serializable
 data class CardTask(val name: String, val due: String?, val overdue: Boolean)
 
 /**

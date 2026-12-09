@@ -60,6 +60,9 @@ interface AssistantHistoryDao {
     )
     suspend fun trim(keep: Int)
 
+    @Query("DELETE FROM assistant_history WHERE conversationId = :conversationId AND createdAt >= :fromCreatedAt")
+    suspend fun deleteFrom(conversationId: Long, fromCreatedAt: Long)
+
     @Query("DELETE FROM assistant_history")
     suspend fun clearAll()
 }

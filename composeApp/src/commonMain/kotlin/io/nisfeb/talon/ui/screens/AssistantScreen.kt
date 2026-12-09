@@ -4,6 +4,7 @@ import io.nisfeb.talon.ai.braveSearch
 import io.nisfeb.talon.ai.puttingToOwner
 import io.nisfeb.talon.ai.forFeature
 import io.nisfeb.talon.ai.loopsCanRun
+import io.nisfeb.talon.ai.profile
 import io.nisfeb.talon.util.nowMs
 
 import androidx.compose.foundation.clickable
@@ -23,6 +24,13 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -126,10 +134,12 @@ import io.nisfeb.talon.ai.hasModelFor
 
 /** A line in the agent transcript. */
 internal sealed interface Line {
-    data class You(val text: String, val imageCount: Int = 0) : Line
+    data class You(val text: String, val imageCount: Int = 0, val createdAt: Long = 0L) : Line
+    data class Thinking(val text: String, val streaming: Boolean = false) : Line
+    data class ToolRun(val step: ToolStep) : Line
     data class Note(val text: String) : Line
-    data class Said(val text: String) : Line
-    /** What the answer read, drawn under it: not kept, so a conversation opened again shows text only. */
+    data class Said(val text: String, val streaming: Boolean = false, val question: String = "", val createdAt: Long = 0L) : Line
+    /** Structured card of what the answer read, persisted in SQLite (`cardJson`). */
     data class Card(val card: io.nisfeb.talon.ai.DictationCard) : Line
 
     /**
@@ -207,6 +217,10 @@ class AssistantSession(internal val scope: kotlinx.coroutines.CoroutineScope) {
     internal var turnCount by mutableStateOf(0)
     internal var explicit by mutableStateOf(false)
     internal var generation by mutableStateOf(0)
+    /** Per-conversation Armillary model override; blank uses the default Assistant model. */
+    internal var selectedModelId by mutableStateOf("")
+    /** Token/cost accounting accumulated across the active/latest turn. */
+    internal var lastUsage by mutableStateOf<io.nisfeb.talon.ai.TurnUsage?>(null)
     /** The most recent conversation is resumed once, not on every return. */
     internal var resumed = false
     /** Whether the Assistant is on screen now. */
@@ -462,10 +476,36 @@ fun AssistantScreen(
         AgentPrompt.forAssistant(aiState) + memory.prompt.let { if (it.isBlank()) "" else "\n\n$it" }
     }
     val calendarZone by (calendar?.zone ?: remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }).collectAsState()
+    val embedderProgress by (embedder?.progress ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.nisfeb.talon.ai.IndexProgress()) }).collectAsState()
+    val armillaryModels = remember(aiState) {
+        aiState.profile().providers
+            .firstOrNull { it.kind == io.nisfeb.talon.ai.ProviderKind.Armillary }
+            ?.models
+            ?.filterNot { it.speech }
+            .orEmpty()
+    }
+    val defaultModelLabel = remember(aiState) {
+        aiState.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant).model.orEmpty()
+    }
     // The time is appended per call rather than baked in, so a
     // conversation that runs past midnight still says today.
     val completer = AgentLoop.Completer { sys, msgs, tools ->
-        agentClient.completeWithTools(sys + "\n\n" + io.nisfeb.talon.ai.nowHere(zoneFor(calendarZone)), msgs, tools)
+        agentClient.completeWithTools(
+            sys + "\n\n" + io.nisfeb.talon.ai.nowHere(zoneFor(calendarZone)),
+            msgs,
+            tools,
+            modelOverride = session.selectedModelId.ifBlank { null },
+        )
+    }
+    val streamingCompleter = AgentLoop.StreamingCompleter { sys, msgs, tools, onText, onThinking ->
+        agentClient.streamWithTools(
+            sys + "\n\n" + io.nisfeb.talon.ai.nowHere(zoneFor(calendarZone)),
+            msgs,
+            tools,
+            modelOverride = session.selectedModelId.ifBlank { null },
+            onTextDelta = onText,
+            onThinkingDelta = onThinking,
+        )
     }
     fun today() = kotlin.time.Instant.fromEpochMilliseconds(nowMs()).toLocalDateTime(zoneFor(calendarZone)).date
     // The day as Archie opens with it, its events and unread mail on this run's card.
@@ -496,6 +536,7 @@ fun AssistantScreen(
             )
             AgentLoop(
                 completer = completer,
+                streamingCompleter = streamingCompleter,
                 // Built-ins first, then the assistant's actions, then the
                 // ship's MCP tools — de-duplicated across the concatenation:
                 // an MCP tool whose sanitized name equals a built-in would
@@ -598,17 +639,17 @@ fun AssistantScreen(
             currentConvGid = c.gid.ifBlank { null }
             currentCentroid = if (c.dim > 0) unpackEmbedding(c.centroid, c.dim) else null
             currentTurnCount = c.turnCount
+            session.selectedModelId = c.modelId
             // Resuming is an explicit continuation of that topic.
             explicitConv = true
-            // Replay the resumed conversation into the transcript so the
-            // screen shows which topic you're continuing. Without this the
-            // assistant opens blank even though a conversation is active,
-            // and "New" (which detaches that topic) looks like it does
-            // nothing — there's no visible thread for it to clear.
             if (transcript.isEmpty()) {
                 historyDao.forConversation(c.id).forEach { t ->
-                    transcript.add(Line.You(t.question))
-                    transcript.add(Line.Said(t.answer))
+                    transcript.add(Line.You(t.question, createdAt = t.createdAt))
+                    parsePersistedToolLog(t.log).forEach { step -> transcript.add(Line.ToolRun(step)) }
+                    transcript.add(Line.Said(t.answer, question = t.question, createdAt = t.createdAt))
+                    io.nisfeb.talon.ai.DictationCard.fromJson(t.cardJson)?.let { card ->
+                        transcript.add(Line.Card(card))
+                    }
                 }
             }
         }
@@ -624,6 +665,7 @@ fun AssistantScreen(
         asked: String? = null,
         images: List<io.nisfeb.talon.ai.AgentImage> = emptyList(),
         onFinished: ((io.nisfeb.talon.ui.VoiceTurnOutcome) -> Unit)? = null,
+        onTextDelta: ((String) -> Unit)? = null,
         quick: (suspend (List<io.nisfeb.talon.ai.DictationFlow.Earlier>) -> String?)? = null,
     ) {
         val loop = agentLoop ?: return
@@ -635,37 +677,31 @@ fun AssistantScreen(
         if (q.isEmpty() || busy) return
         if (asked == null) questionField = TextFieldValue("")
         busy = true; error = null; session.allowAll = false
+        session.lastUsage = null
         session.seen.reset()
-        transcript.add(Line.You(q, attached.size))
+        val turnCreatedAt = nowMs()
+        transcript.add(Line.You(q, attached.size, createdAt = turnCreatedAt))
         var finalAnswer = ""
-        // What the run did, kept with the turn: the next "(no reply)" is
-        // read from the row, not reconstructed from the model's bill.
         val turnLog = StringBuilder()
-        // Snapshot the conversation this question belongs to. The run below
-        // suspends for seconds-to-minutes, during which the user can select
-        // another conversation (or hit New) — re-reading the live state after
-        // the run would file this turn into THAT conversation and merge this
-        // question's vector into its centroid.
+        var streamingThinkingIdx: Int? = null
+        var streamingSaidIdx: Int? = null
+        val activeToolIdx = mutableMapOf<String, Int>()
         val gen = convGeneration
         val snapConvId = currentConvId
         var snapConvGid = currentConvGid
         var snapCentroid = currentCentroid
         val snapTurnCount = currentTurnCount
         val snapExplicit = explicitConv
-        // A write was let through in this run: a stopped run says it may
-        // have done part of it, and keeps the turn rather than the question.
+        val snapModelId = session.selectedModelId
         var wrote = false
-        // The host's scope, not this screen's: the run goes on when the
-        // screen is left, and its dot says so when it is done.
-        // Lazy, so the session holds the run before any of it goes.
         val job = session.scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val self = coroutineContext[kotlinx.coroutines.Job]
             var qVec: FloatArray? = null
             var continuing = false
 
             // The turn into history, and the conversation it belongs to.
-            suspend fun keep(answer: String) {
-                val now = nowMs()
+            suspend fun keep(answer: String, cardJson: String = "") {
+                val now = turnCreatedAt
                 val vec = qVec ?: FloatArray(0)
                 val convEntity: AssistantConversationEntity = if (continuing) {
                     val gid = snapConvGid ?: newGid().also { snapConvGid = it }
@@ -680,17 +716,17 @@ fun AssistantScreen(
                             turnCount = snapTurnCount + 1,
                             centroid = packEmbedding(merged),
                             dim = merged.size,
+                            modelId = snapModelId.ifBlank { base.modelId },
                         )
                         convDao.update(updated)
                         updated
                     } else {
-                        // The conversation row was trimmed away under us;
-                        // recreate it (same gid) so the turn isn't orphaned.
                         val row = AssistantConversationEntity(
                             gid = gid, title = q.take(CONV_TITLE_CHARS).trim(),
                             createdAt = now, updatedAt = now,
                             centroid = packEmbedding(merged), dim = merged.size,
                             turnCount = snapTurnCount + 1,
+                            modelId = snapModelId,
                         )
                         row.copy(id = convDao.insert(row))
                     }
@@ -703,13 +739,12 @@ fun AssistantScreen(
                         centroid = packEmbedding(vec),
                         dim = vec.size,
                         turnCount = 1,
+                        modelId = snapModelId,
                     )
                     row.copy(id = convDao.insert(row))
                 }
                 convDao.trim(CONV_KEEP)
 
-                // Only adopt this run's conversation as the active one if
-                // the user hasn't moved on to another since we started.
                 if (convGeneration == gen) {
                     currentConvId = convEntity.id
                     currentConvGid = convEntity.gid
@@ -731,31 +766,30 @@ fun AssistantScreen(
                     conversationId = convEntity.id,
                     convGid = convEntity.gid,
                     log = turnLog.toString(),
+                    cardJson = cardJson,
                 )
                 historyDao.insert(turnEntity)
                 historyDao.trim(HISTORY_KEEP)
 
-                // Replicate to the user's other devices. No-op without a
-                // synced ship session; embeddings stay local (not pushed).
                 runCatching { repo?.settingsSync?.pushAssistantTurn(convEntity, turnEntity) }
             }
 
             fun putBack() {
-                // Restore the question so a network timeout doesn't cost
-                // the user their typed text — unless they've started
-                // typing something new while the run was in flight.
                 if (asked == null && questionField.text.isBlank()) {
                     questionField = TextFieldValue(q, TextRange(q.length))
                 }
             }
 
+            fun finishStreamingLines() {
+                streamingThinkingIdx?.let { idx ->
+                    val cur = transcript.getOrNull(idx) as? Line.Thinking
+                    if (cur != null && cur.streaming) transcript[idx] = cur.copy(streaming = false)
+                }
+                streamingThinkingIdx = null
+            }
+
             runCatching {
                 qVec = embedder?.embed(q)
-                // Lazily rebuild a synced conversation's centroid. A
-                // conversation pulled from another device has no local
-                // centroid (embeddings are device-local), so without this
-                // every follow-up to it would fork a new topic. Recompute
-                // once from its turns, persist, and reuse thereafter.
                 if (qVec != null && snapConvId != null && snapCentroid == null && embedder != null) {
                     val turns = historyDao.forConversation(snapConvId)
                     val rebuilt = ConversationGrouper.centroidOf(turns.mapNotNull { embedder.embed(it.question) })
@@ -767,11 +801,6 @@ fun AssistantScreen(
                         }
                     }
                 }
-                // Continue the active topic when the user explicitly opened it,
-                // when we can't judge (no embedder / no centroid — the
-                // heuristic returns false for both, which used to fork on every
-                // single question), or when the heuristic says it's on-topic.
-                // Otherwise start fresh, which also resets the model's context.
                 val canJudge = qVec != null && snapCentroid != null
                 continuing = snapConvId != null &&
                     (snapExplicit || !canJudge || ConversationGrouper.continues(qVec, snapCentroid))
@@ -792,11 +821,9 @@ fun AssistantScreen(
                 else if (quick != null) quick(earlier) else calendarAnswer(q, earlier)
                 if (said != null) {
                     finalAnswer = said
-                    transcript.add(Line.Said(said))
+                    transcript.add(Line.Said(said, question = q, createdAt = turnCreatedAt))
                     turnLog.append("answered with no agent loop, ${said.length} chars\n")
                 } else loop.run(
-                    // What memory recalls of it goes before it for this turn
-                    // alone: not shown, not kept, not replayed.
                     question = memory.ask(q),
                     priorTurns = priorTurns,
                     images = attached,
@@ -810,7 +837,6 @@ fun AssistantScreen(
                             val desc = describe(call, contactMap, calendar)
                             pending = Pending(call, tool, gate)
                             session.pendingVoice.value = io.nisfeb.talon.ui.VoicePendingAction(call.id, desc)
-                            // It cannot go on without the owner: say so.
                             session.tell()
                             val ok = gate.await()
                             pending = null
@@ -820,32 +846,134 @@ fun AssistantScreen(
                         }
                     },
                     onEvent = { ev ->
-                        if (ev is AgentLoop.Event.Answer) finalAnswer = ev.text
-                        transcript.add(ev.toLine())
-                        turnLog.append(ev.toLogLine()).append('\n')
+                        when (ev) {
+                            is AgentLoop.Event.ThinkingDelta -> {
+                                val idx = streamingThinkingIdx
+                                val existing = idx?.let { transcript.getOrNull(it) as? Line.Thinking }
+                                if (idx != null && existing != null) {
+                                    transcript[idx] = existing.copy(text = existing.text + ev.delta, streaming = true)
+                                } else {
+                                    transcript.add(Line.Thinking(ev.delta, streaming = true))
+                                    streamingThinkingIdx = transcript.lastIndex
+                                }
+                            }
+                            is AgentLoop.Event.TextDelta -> {
+                                finishStreamingLines()
+                                onTextDelta?.invoke(ev.delta)
+                                val idx = streamingSaidIdx
+                                val existing = idx?.let { transcript.getOrNull(it) as? Line.Said }
+                                if (idx != null && existing != null) {
+                                    transcript[idx] = existing.copy(text = existing.text + ev.delta, streaming = true)
+                                } else {
+                                    transcript.add(Line.Said(ev.delta, streaming = true, question = q, createdAt = turnCreatedAt))
+                                    streamingSaidIdx = transcript.lastIndex
+                                }
+                            }
+                            is AgentLoop.Event.Thinking -> {
+                                finishStreamingLines()
+                                // Only add if not already streamed as a Thinking block.
+                                val last = transcript.lastOrNull() as? Line.Thinking
+                                if (last == null || last.text.trim() != ev.text.trim()) {
+                                    transcript.add(Line.Thinking(ev.text, streaming = false))
+                                }
+                                turnLog.append(ev.toLogLine()).append('\n')
+                            }
+                            is AgentLoop.Event.ToolStarted -> {
+                                finishStreamingLines()
+                                // If streaming prose preceded tool calls, convert it to a finalized step note.
+                                streamingSaidIdx?.let { idx ->
+                                    val cur = transcript.getOrNull(idx) as? Line.Said
+                                    if (cur != null) transcript[idx] = cur.copy(streaming = false)
+                                }
+                                streamingSaidIdx = null
+                                val step = ToolStep(
+                                    id = ev.call.id,
+                                    name = ev.call.name,
+                                    write = ev.write,
+                                    argsPreview = ev.call.args.toString(),
+                                    inProgress = true,
+                                )
+                                transcript.add(Line.ToolRun(step))
+                                activeToolIdx[ev.call.id] = transcript.lastIndex
+                                turnLog.append(ev.toLogLine()).append('\n')
+                            }
+                            is AgentLoop.Event.ToolFinished -> {
+                                val idx = activeToolIdx.remove(ev.call.id)
+                                val cur = idx?.let { transcript.getOrNull(it) as? Line.ToolRun }
+                                if (idx != null && cur != null) {
+                                    transcript[idx] = Line.ToolRun(
+                                        cur.step.copy(
+                                            resultPreview = ev.result.take(400),
+                                            durationMs = ev.ms,
+                                            inProgress = false,
+                                        ),
+                                    )
+                                } else {
+                                    transcript.add(
+                                        Line.ToolRun(
+                                            ToolStep(
+                                                id = ev.call.id,
+                                                name = ev.call.name,
+                                                argsPreview = ev.call.args.toString(),
+                                                resultPreview = ev.result.take(400),
+                                                durationMs = ev.ms,
+                                            ),
+                                        ),
+                                    )
+                                }
+                                turnLog.append(ev.toLogLine()).append('\n')
+                            }
+                            is AgentLoop.Event.Declined -> {
+                                val idx = activeToolIdx.remove(ev.call.id)
+                                val cur = idx?.let { transcript.getOrNull(it) as? Line.ToolRun }
+                                if (idx != null && cur != null) {
+                                    transcript[idx] = Line.ToolRun(cur.step.copy(declined = true, inProgress = false))
+                                } else {
+                                    transcript.add(Line.ToolRun(ToolStep(id = ev.call.id, name = ev.call.name, declined = true)))
+                                }
+                                turnLog.append(ev.toLogLine()).append('\n')
+                            }
+                            is AgentLoop.Event.Usage -> {
+                                session.lastUsage = (session.lastUsage ?: io.nisfeb.talon.ai.TurnUsage()) + ev.usage
+                            }
+                            is AgentLoop.Event.Answer -> {
+                                finishStreamingLines()
+                                finalAnswer = ev.text
+                                val idx = streamingSaidIdx
+                                val existing = idx?.let { transcript.getOrNull(it) as? Line.Said }
+                                if (idx != null && existing != null) {
+                                    transcript[idx] = existing.copy(text = ev.text, streaming = false)
+                                } else {
+                                    transcript.add(Line.Said(ev.text, streaming = false, question = q, createdAt = turnCreatedAt))
+                                }
+                                streamingSaidIdx = null
+                                turnLog.append(ev.toLogLine()).append('\n')
+                            }
+                        }
                     },
                 )
             }.onSuccess {
-                session.seen.card(zoneFor(calendarZone), { contactMap.displayName(it) }, twentyFourHour)
-                    .takeUnless { it.isEmpty }?.let { transcript.add(Line.Card(it)) }
-                // Persist uncancellably: by here any confirmed write has
-                // already executed on the ship, so letting a navigation-away
-                // cancel us would lose the record of what the assistant did
-                // (the ship-side effect persists regardless). Out of the
-                // runCatching, so a Stop during it cannot keep the turn twice.
-                withContext(NonCancellable) { keep(finalAnswer.ifBlank { "(no reply)" }) }
+                val card = session.seen.card(zoneFor(calendarZone), { contactMap.displayName(it) }, twentyFourHour)
+                    .takeUnless { it.isEmpty }
+                card?.let { transcript.add(Line.Card(it)) }
+                val cardJson = card?.toJson().orEmpty()
+                withContext(NonCancellable) { keep(finalAnswer.ifBlank { "(no reply)" }, cardJson) }
                 onFinished?.invoke(io.nisfeb.talon.ui.VoiceTurnOutcome.Answer(finalAnswer))
             }.onFailure {
+                finishStreamingLines()
+                streamingSaidIdx?.let { idx ->
+                    val cur = transcript.getOrNull(idx) as? Line.Said
+                    if (cur != null && cur.streaming) transcript[idx] = cur.copy(streaming = false)
+                }
                 if (it is CancellationException) {
-                    // Not Stop: the host is going, and the run with it.
                     if (session.stopped !== self) throw it
                     withContext(NonCancellable) {
                         if (wrote) {
-                            transcript.add(Line.Said(STOPPED_AFTER_WRITE))
+                            transcript.add(Line.Said(STOPPED_AFTER_WRITE, question = q, createdAt = turnCreatedAt))
                             turnLog.append("stopped by the owner\n")
                             keep(STOPPED_AFTER_WRITE)
                         } else {
-                            transcript.add(Line.Said("Stopped."))
+                            transcript.add(Line.Said("Stopped.", question = q, createdAt = turnCreatedAt))
                             putBack()
                         }
                     }
@@ -854,10 +982,8 @@ fun AssistantScreen(
                 }
                 val prob = io.nisfeb.talon.ai.modelProblem("Couldn't complete", it)
                 error = prob
-                // B2-15: after a write the turn is kept, as a Stop keeps it;
-                // the question put back would be sent again and done twice.
                 if (wrote) {
-                    transcript.add(Line.Said(FAILED_AFTER_WRITE))
+                    transcript.add(Line.Said(FAILED_AFTER_WRITE, question = q, createdAt = turnCreatedAt))
                     turnLog.append("failed: ${it.message}\n")
                     withContext(NonCancellable) { keep(FAILED_AFTER_WRITE) }
                 } else {
@@ -865,7 +991,6 @@ fun AssistantScreen(
                 }
                 onFinished?.invoke(io.nisfeb.talon.ui.VoiceTurnOutcome.Error(prob.line))
             }
-            // Stop has freed the box already, and a newer run may hold it.
             if (session.run === self) {
                 session.run = null
                 busy = false
@@ -883,6 +1008,8 @@ fun AssistantScreen(
         currentConvGid = null
         currentCentroid = null
         currentTurnCount = 0
+        session.selectedModelId = ""
+        session.lastUsage = null
         explicitConv = false
         session.clear()
         error = null
@@ -900,29 +1027,52 @@ fun AssistantScreen(
         }
     }
 
-    // Load a past conversation into the active transcript — replaces the
-    // old inline-expand. Restores the topic context (id/gid/centroid/turns)
-    // so a follow-up continues it instead of forking, and replays its turns.
+    // Rewind conversation turns from [fromCreatedAt] onward and optionally immediately resend.
+    fun rewindAndOptionallyResend(question: String, fromCreatedAt: Long, resendNow: Boolean) {
+        if (busy) return
+        val cid = currentConvId
+        scope.launch {
+            if (cid != null && fromCreatedAt > 0L) {
+                historyDao.deleteFrom(cid, fromCreatedAt)
+                val remaining = historyDao.countForConversation(cid)
+                currentTurnCount = remaining
+                convDao.get(cid)?.let { convDao.update(it.copy(turnCount = remaining)) }
+            }
+            val cutIdx = transcript.indexOfFirst { it is Line.You && it.createdAt == fromCreatedAt && it.text == question }
+            if (cutIdx >= 0) {
+                while (transcript.size > cutIdx) transcript.removeAt(transcript.lastIndex)
+            }
+            if (resendNow) {
+                submit(asked = question)
+            } else {
+                questionField = TextFieldValue(question, TextRange(question.length))
+            }
+        }
+    }
+
+    // Load a past conversation into the active transcript — restores topic
+    // context, per-conversation model override, persisted tool logs, and cards.
     fun selectConversation(c: AssistantConversationEntity) {
         convGeneration += 1
         currentConvId = c.id
         currentConvGid = c.gid.ifBlank { null }
         currentCentroid = if (c.dim > 0) unpackEmbedding(c.centroid, c.dim) else null
         currentTurnCount = c.turnCount
-        // Picking a conversation means "continue this one".
+        session.selectedModelId = c.modelId
+        session.lastUsage = null
         explicitConv = true
         error = null
         session.clear()
         scope.launch {
             val turns = historyDao.forConversation(c.id)
-            // Guard the async replay: a second select (or a New) while this
-            // DB read was in flight has already re-pointed currentConvId and
-            // cleared the transcript — appending now would splice this topic's
-            // turns onto the newer one. Bail if we've been superseded.
             if (currentConvId != c.id) return@launch
             turns.forEach { t ->
-                transcript.add(Line.You(t.question))
-                transcript.add(Line.Said(t.answer))
+                transcript.add(Line.You(t.question, createdAt = t.createdAt))
+                parsePersistedToolLog(t.log).forEach { step -> transcript.add(Line.ToolRun(step)) }
+                transcript.add(Line.Said(t.answer, question = t.question, createdAt = t.createdAt))
+                io.nisfeb.talon.ai.DictationCard.fromJson(t.cardJson)?.let { card ->
+                    transcript.add(Line.Card(card))
+                }
             }
         }
         mobileShowSidebar = false
@@ -934,24 +1084,96 @@ fun AssistantScreen(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val expanded = forceExpanded || maxWidth >= ExpandedThreshold
 
-        // Detail pane: transcript + composer. Beside the sidebar when the
-        // window is wide; stacked when narrow, where the top-bar menu opens
-        // the sidebar (flips `mobileShowSidebar`).
+        // Detail pane: state-of-the-art bottom-composer LazyColumn chat layout.
         val transcriptPane: @Composable () -> Unit = {
+            val clipboard = LocalClipboardManager.current
+            val allMcpPrompts = remember(mcpServers) { io.nisfeb.talon.ai.McpHub.allPrompts(mcpServers) }
+            val listState = rememberLazyListState()
+            val lastLineChars = when (val last = transcript.lastOrNull()) {
+                is Line.Said -> last.text.length
+                is Line.Thinking -> last.text.length
+                else -> 0
+            }
+            LaunchedEffect(transcript.size, lastLineChars) {
+                if (transcript.isNotEmpty()) {
+                    val target = (toExchanges(transcript).size - 1).coerceAtLeast(0)
+                    runCatching { listState.animateScrollToItem(target) }
+                }
+            }
+
+            fun runMcpPrompt(srv: io.nisfeb.talon.ai.ConnectedMcpServer, prompt: io.nisfeb.talon.ai.McpPromptDef) {
+                showMcpInspector = false
+                val conn = srv.connection ?: return
+                scope.launch {
+                    runCatching { conn.getPrompt(prompt.name) }
+                        .onSuccess { text ->
+                            if (text.isNotBlank()) {
+                                questionField = TextFieldValue(text, TextRange(text.length))
+                            }
+                        }
+                        .onFailure { e ->
+                            error = io.nisfeb.talon.util.problemOf("Prompt failed", e)
+                        }
+                }
+            }
+
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 topBar = {
                     TopAppBar(
-                        title = { Text("Assistant") },
+                        title = {
+                            Column {
+                                Text("Assistant")
+                                if (embedderProgress.running && embedderProgress.total > 0) {
+                                    Text(
+                                        "Indexing ${embedderProgress.indexed}/${embedderProgress.total}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        },
                         navigationIcon = {
                             onBack?.let { back ->
                                 io.nisfeb.talon.ui.NavIcon(onBack = back)
                             }
                         },
                         actions = {
-                            // Narrow screens stack the panes — this opens the
-                            // conversations/jobs sidebar. Hidden when wide,
-                            // where the sidebar is always on-screen.
+                            if (armillaryModels.size > 1) {
+                                ModelSwitcherChip(
+                                    models = armillaryModels,
+                                    selectedModelId = session.selectedModelId,
+                                    defaultModelLabel = defaultModelLabel,
+                                    onSelect = { modelId ->
+                                        session.selectedModelId = modelId
+                                        currentConvId?.let { cid ->
+                                            scope.launch { convDao.setModel(cid, modelId) }
+                                        }
+                                    },
+                                )
+                            }
+                            session.lastUsage?.let { usage ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                ) {
+                                    Text(
+                                        formatUsageBadge(usage),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            if (mcpStatus != null) {
+                                io.nisfeb.talon.ui.IconButton(
+                                    tip = "Inspect MCP tools",
+                                    onClick = { showMcpInspector = true },
+                                ) {
+                                    Icon(TalonIcons.Tune, contentDescription = "Inspect MCP tools")
+                                }
+                            }
                             if (!expanded) {
                                 io.nisfeb.talon.ui.IconButton(tip = "Conversations", onClick = { mobileShowSidebar = true }) {
                                     Icon(Icons.Filled.Menu, contentDescription = "Conversations")
@@ -961,523 +1183,634 @@ fun AssistantScreen(
                     )
                 },
             ) { padding ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(16.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-            // Clickable MCP Tools status bar — opens the Tools & MCP Inspector
-            // (with per-tool toggles, resources/prompts, and Refresh).
-            mcpStatus?.let { status ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showMcpInspector = true }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        status,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "Inspect",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-            if (showMcpInspector) {
-                io.nisfeb.talon.ui.McpToolsInspectorDialog(
-                    servers = mcpServers,
-                    configured = configuredMcp,
-                    refreshing = mcpRefreshing,
-                    onRefresh = { mcpRefreshTick++ },
-                    onToggleTool = { serverId, toolName, on ->
-                        val settings = uiSettings ?: return@McpToolsInspectorDialog
-                        val base = io.nisfeb.talon.ai.McpServerConfig.withShipDefault(configuredMcp)
-                        settings.setMcpServers(
-                            base.map { if (it.id == serverId) it.withToolEnabled(toolName, on) else it },
-                        )
-                    },
-                    onRunPrompt = { srv, prompt ->
-                        showMcpInspector = false
-                        val conn = srv.connection ?: return@McpToolsInspectorDialog
-                        scope.launch {
-                            runCatching { conn.getPrompt(prompt.name) }
-                                .onSuccess { text ->
-                                    if (text.isNotBlank()) {
-                                        questionField = TextFieldValue(text, TextRange(text.length))
-                                    }
-                                }
-                                .onFailure { e ->
-                                    error = io.nisfeb.talon.util.problemOf("Prompt failed", e)
-                                }
-                        }
-                    },
-                    onDismiss = { showMcpInspector = false },
-                )
-            }
-
-            val ready = agentLoop != null
-            // Dictation inserts at the caret without wiping existing text
-            // (same DictationDraft contract as ChatComposer). Auto-submits
-            // only when launched specifically via listenOnOpen on an empty box.
-            val dictation = (io.nisfeb.talon.ui.LocalDictation.current ?: io.nisfeb.talon.ui.rememberDictationEngine())
-                ?.takeIf { it.available }
-            val dictState = dictation?.state?.collectAsState()?.value ?: io.nisfeb.talon.ui.DictationState.Idle
-            var dictating by remember { mutableStateOf<io.nisfeb.talon.ui.DictationDraft?>(null) }
-            var dictOwned by remember { mutableStateOf(false) }
-            var dictAutoSend by remember { mutableStateOf(false) }
-            fun cancelDictation() {
-                if (dictating == null) return
-                dictating = null
-                dictOwned = false
-                dictAutoSend = false
-                dictation?.cancel()
-            }
-            LaunchedEffect(dictState) {
-                if (!dictState.active) {
+                val ready = agentLoop != null
+                val dictation = (io.nisfeb.talon.ui.LocalDictation.current ?: io.nisfeb.talon.ui.rememberDictationEngine())
+                    ?.takeIf { it.available }
+                val dictState = dictation?.state?.collectAsState()?.value ?: io.nisfeb.talon.ui.DictationState.Idle
+                var dictating by remember { mutableStateOf<io.nisfeb.talon.ui.DictationDraft?>(null) }
+                var dictOwned by remember { mutableStateOf(false) }
+                var dictAutoSend by remember { mutableStateOf(false) }
+                fun cancelDictation() {
+                    if (dictating == null) return
                     dictating = null
-                    dictAutoSend = false
-                }
-                val err = (dictState as? io.nisfeb.talon.ui.DictationState.Error)?.text
-                if (err != null && dictOwned) {
-                    error = io.nisfeb.talon.util.Problem(err)
                     dictOwned = false
+                    dictAutoSend = false
+                    dictation?.cancel()
                 }
-            }
-            DisposableEffect(dictation) {
-                onDispose {
-                    if (dictating != null) {
+                LaunchedEffect(dictState) {
+                    if (!dictState.active) {
                         dictating = null
-                        dictOwned = false
                         dictAutoSend = false
-                        dictation?.cancel()
+                    }
+                    val err = (dictState as? io.nisfeb.talon.ui.DictationState.Error)?.text
+                    if (err != null && dictOwned) {
+                        error = io.nisfeb.talon.util.Problem(err)
+                        dictOwned = false
                     }
                 }
-            }
-            fun applyDictated(d: io.nisfeb.talon.ui.DictationDraft) {
-                dictating = d
-                questionField = TextFieldValue(d.text, TextRange(d.cursor))
-            }
-            fun toggleDictate(autoSend: Boolean = false) {
-                val engine = dictation ?: return
-                when {
-                    dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Starting -> { cancelDictation(); return }
-                    dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Listening -> { engine.stop(); return }
-                    dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Working -> { cancelDictation(); return }
-                    dictState.active -> return
-                }
-                error = null
-                dictOwned = true
-                dictAutoSend = autoSend && questionField.text.isBlank()
-                dictating = io.nisfeb.talon.ui.dictationInto(
-                    questionField.text,
-                    questionField.selection.min,
-                    questionField.selection.max,
-                )
-                engine.start(
-                    onPartial = { spoken ->
-                        scope.launch { dictating?.let { applyDictated(it.heard(spoken)) } }
-                    },
-                    onFinal = { spoken ->
-                        scope.launch {
-                            val into = dictating ?: return@launch
-                            val shouldSubmit = dictAutoSend
-                            applyDictated(into.heard(spoken))
+                DisposableEffect(dictation) {
+                    onDispose {
+                        if (dictating != null) {
                             dictating = null
                             dictOwned = false
                             dictAutoSend = false
-                            if (shouldSubmit && questionField.text.isNotBlank()) submit()
-                        }
-                    },
-                )
-            }
-            // One listen per opening: the flag is consumed the first time
-            // the loop is ready, so a recomposition does not listen twice.
-            var wantListen by remember { mutableStateOf(listenOnOpen) }
-            val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-            LaunchedEffect(ready, dictation) {
-                if (!ready) return@LaunchedEffect
-                if (wantListen && dictation != null && io.nisfeb.talon.ui.isDictationSupported) {
-                    wantListen = false
-                    toggleDictate(autoSend = true)
-                } else if (wantListen || !io.nisfeb.talon.ui.hasSoftKeyboard) {
-                    wantListen = false
-                    runCatching { fieldFocus.requestFocus() }
-                }
-            }
-            OutlinedTextField(
-                value = questionField,
-                onValueChange = { typed ->
-                    if (typed.text != questionField.text && dictState.active) {
-                        dictating?.let { d ->
-                            d.edited(typed.text)?.also { dictating = it } ?: cancelDictation()
+                            dictation?.cancel()
                         }
                     }
-                    questionField = typed
-                },
-                modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
-                label = { Text("Ask or tell your assistant…") },
-                enabled = ready && !busy,
-                trailingIcon = if (dictation != null && io.nisfeb.talon.ui.isDictationSupported) {
-                    {
-                        val listening = dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Listening
-                        io.nisfeb.talon.ui.IconButton(
-                            tip = if (listening) "Stop dictation" else "Speak to your assistant",
-                            onClick = { toggleDictate() },
-                            enabled = ready && !busy && (dictating != null || !dictState.active),
-                        ) {
-                            androidx.compose.material3.Icon(
-                                if (listening) TalonIcons.Stop else TalonIcons.Mic,
-                                contentDescription = if (listening) "Stop dictation" else "Speak to your assistant",
-                                tint = if (listening) MaterialTheme.colorScheme.error
-                                else if (dictating != null) MaterialTheme.colorScheme.primary
-                                else androidx.compose.material3.LocalContentColor.current,
-                            )
-                        }
-                    }
-                } else null,
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { submit() }),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Send),
-            )
-
-            // @p suggestions for the word the caret is in. Tapping inserts
-            // the ship at the trigger and moves the caret past it.
-            val mention = detectMentionQuery(questionField.text, questionField.selection.start)
-            val suggestions = mention?.let { (q, _) -> suggestionsFor(q, contactMap, allShips) }.orEmpty()
-            if (ready && !busy && mention != null && suggestions.isNotEmpty()) {
-                val triggerStart = mention.second
-                MentionPicker(
-                    suggestions = suggestions,
-                    onPick = { ship ->
-                        val text = questionField.text
-                        val caret = questionField.selection.start.coerceIn(0, text.length)
-                        val before = text.substring(0, triggerStart)
-                        val after = text.substring(caret)
-                        val inserted = "$ship "
-                        questionField = TextFieldValue(
-                            text = before + inserted + after,
-                            selection = TextRange(before.length + inserted.length),
-                        )
-                    },
-                )
-            }
-
-            val speech = io.nisfeb.talon.ui.LocalSpeech.current?.takeIf { it.available }
-            val speechSpeaking by (speech?.speaking ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
-            val glasses = io.nisfeb.talon.ui.LocalGlassesCamera.current?.takeIf { it.available }
-            val pickImage = io.nisfeb.talon.util.rememberImagePicker()
-            var capturingGlasses by remember { mutableStateOf(false) }
-
-            // Cross-platform hands-free voice loop (never speaks unasked).
-            val quietNow = io.nisfeb.talon.ui.rememberQuietNow()
-            val voicePrefs = remember {
-                object : io.nisfeb.talon.ui.VoicePrefs {
-                    override val confirmBeforeSend: Boolean = false
-                    override var voiceSpeed: Float = 1.0f
                 }
-            }
-            val voiceLoop = remember(dictation, speech, glasses, session) {
-                if (dictation != null && speech != null) {
-                    io.nisfeb.talon.ui.AssistantVoiceLoop(
-                        desk = object : io.nisfeb.talon.ui.AssistantVoiceDesk {
-                            override suspend fun ask(
-                                text: String,
-                                images: List<io.nisfeb.talon.ai.AgentImage>,
-                            ): io.nisfeb.talon.ui.VoiceTurnOutcome {
-                                val done = CompletableDeferred<io.nisfeb.talon.ui.VoiceTurnOutcome>()
-                                submit(asked = text, images = images, onFinished = { done.complete(it) })
-                                return done.await()
-                            }
-                            override val pending = session.pendingVoice
-                            override fun answerPending(allow: Boolean) {
-                                pending?.gate?.complete(allow)
-                            }
-                        },
-                        speech = speech,
-                        dictation = dictation,
-                        prefs = voicePrefs,
-                        scope = session.scope,
-                        night = quietNow,
-                        glasses = glasses,
+                fun applyDictated(d: io.nisfeb.talon.ui.DictationDraft) {
+                    dictating = d
+                    questionField = TextFieldValue(d.text, TextRange(d.cursor))
+                }
+                fun toggleDictate(autoSend: Boolean = false) {
+                    val engine = dictation ?: return
+                    when {
+                        dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Starting -> { cancelDictation(); return }
+                        dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Listening -> { engine.stop(); return }
+                        dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Working -> { cancelDictation(); return }
+                        dictState.active -> return
+                    }
+                    error = null
+                    dictOwned = true
+                    dictAutoSend = autoSend && questionField.text.isBlank()
+                    dictating = io.nisfeb.talon.ui.dictationInto(
+                        questionField.text,
+                        questionField.selection.min,
+                        questionField.selection.max,
                     )
-                } else null
-            }
-            val voiceRunning by (voiceLoop?.running ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
-            val voiceDoing by (voiceLoop?.doing ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.nisfeb.talon.ui.VoiceDoing.Idle) }).collectAsState()
-            val voiceHeard by (voiceLoop?.heard ?: remember { kotlinx.coroutines.flow.MutableStateFlow("") }).collectAsState()
-            val headsetTaps = io.nisfeb.talon.ui.rememberHeadsetTaps(voiceRunning)
-            io.nisfeb.talon.ui.rememberHandsFreeBackground(voiceRunning)
-            LaunchedEffect(headsetTaps, voiceLoop) {
-                headsetTaps?.collect { voiceLoop?.tap() }
-            }
-            DisposableEffect(voiceLoop) {
-                onDispose { voiceLoop?.quiet() }
-            }
-
-            if (session.pendingImages.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    session.pendingImages.forEachIndexed { idx, img ->
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    TalonIcons.Image,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
-                                Text(
-                                    img.name,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                io.nisfeb.talon.ui.IconButton(
-                                    tip = "Remove image",
-                                    onClick = { session.pendingImages.removeAt(idx) },
-                                    modifier = Modifier.size(20.dp),
-                                ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Remove image", modifier = Modifier.size(14.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (voiceRunning) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        val label = when (voiceDoing) {
-                            io.nisfeb.talon.ui.VoiceDoing.Listening -> if (voiceHeard.isBlank()) "Voice: Listening…" else "Voice: $voiceHeard"
-                            io.nisfeb.talon.ui.VoiceDoing.Waiting -> "Voice: Thinking…"
-                            io.nisfeb.talon.ui.VoiceDoing.Speaking -> "Voice: Speaking…"
-                            io.nisfeb.talon.ui.VoiceDoing.Idle -> "Voice active"
-                        }
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { voiceLoop?.quiet() }) { Text("End voice") }
-                    }
-                }
-            }
-
-            if (!ready) {
-                Text(
-                    "The assistant needs an active Groundwire node session to run. Sign in and try again.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        onClick = { submit() },
-                        enabled = !busy && (questionField.text.isNotBlank() || session.pendingImages.isNotEmpty()),
-                    ) {
-                        Text(if (busy) "Working…" else "Send")
-                    }
-                    // Attach picture from gallery / file picker.
-                    io.nisfeb.talon.ui.IconButton(
-                        tip = "Attach picture",
-                        enabled = !busy,
-                        onClick = {
+                    engine.start(
+                        onPartial = { spoken ->
+                            scope.launch { dictating?.let { applyDictated(it.heard(spoken)) } }
+                        },
+                        onFinal = { spoken ->
                             scope.launch {
-                                runCatching { pickImage() }
-                                    .onSuccess { picked ->
-                                        if (picked != null) {
-                                            session.pendingImages.add(
-                                                io.nisfeb.talon.ai.AgentImage(picked.mimeType, picked.bytes, picked.displayName),
-                                            )
-                                        }
-                                    }
-                                    .onFailure { e ->
-                                        error = io.nisfeb.talon.util.Problem(e.message ?: "Couldn't read image")
-                                    }
+                                val into = dictating ?: return@launch
+                                val shouldSubmit = dictAutoSend
+                                applyDictated(into.heard(spoken))
+                                dictating = null
+                                dictOwned = false
+                                dictAutoSend = false
+                                if (shouldSubmit && questionField.text.isNotBlank()) submit()
                             }
                         },
-                    ) {
-                        Icon(TalonIcons.Image, contentDescription = "Attach picture")
+                    )
+                }
+                var wantListen by remember { mutableStateOf(listenOnOpen) }
+                val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+                LaunchedEffect(ready, dictation) {
+                    if (!ready) return@LaunchedEffect
+                    if (wantListen && dictation != null && io.nisfeb.talon.ui.isDictationSupported) {
+                        wantListen = false
+                        toggleDictate(autoSend = true)
+                    } else if (wantListen || !io.nisfeb.talon.ui.hasSoftKeyboard) {
+                        wantListen = false
+                        runCatching { fieldFocus.requestFocus() }
                     }
-                    // Capture picture from Ray-Ban Meta glasses (Android with Meta AI installed).
-                    if (glasses != null) {
-                        io.nisfeb.talon.ui.IconButton(
-                            tip = "Take picture on Meta glasses",
-                            enabled = !busy && !capturingGlasses,
-                            onClick = {
-                                capturingGlasses = true
-                                scope.launch {
-                                    glasses.capture(interactive = true)
-                                        .onSuccess { bytes ->
-                                            session.pendingImages.add(
-                                                io.nisfeb.talon.ai.AgentImage("image/jpeg", bytes, "glasses.jpg"),
-                                            )
-                                        }
-                                        .onFailure { e ->
-                                            error = io.nisfeb.talon.util.Problem(e.message ?: "Glasses capture failed")
-                                        }
-                                    capturingGlasses = false
+                }
+
+                val speech = io.nisfeb.talon.ui.LocalSpeech.current?.takeIf { it.available }
+                val speechSpeaking by (speech?.speaking ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+                val glasses = io.nisfeb.talon.ui.LocalGlassesCamera.current?.takeIf { it.available }
+                val pickImage = io.nisfeb.talon.util.rememberImagePicker()
+                var capturingGlasses by remember { mutableStateOf(false) }
+
+                val quietNow = io.nisfeb.talon.ui.rememberQuietNow()
+                val voicePrefs = remember {
+                    object : io.nisfeb.talon.ui.VoicePrefs {
+                        override val confirmBeforeSend: Boolean = false
+                        override var voiceSpeed: Float = 1.0f
+                    }
+                }
+                val voiceLoop = remember(dictation, speech, glasses, session) {
+                    if (dictation != null && speech != null) {
+                        io.nisfeb.talon.ui.AssistantVoiceLoop(
+                            desk = object : io.nisfeb.talon.ui.AssistantVoiceDesk {
+                                override suspend fun ask(
+                                    text: String,
+                                    images: List<io.nisfeb.talon.ai.AgentImage>,
+                                ): io.nisfeb.talon.ui.VoiceTurnOutcome {
+                                    val done = CompletableDeferred<io.nisfeb.talon.ui.VoiceTurnOutcome>()
+                                    submit(asked = text, images = images, onFinished = { done.complete(it) })
+                                    return done.await()
+                                }
+                                override suspend fun askStreaming(
+                                    text: String,
+                                    images: List<io.nisfeb.talon.ai.AgentImage>,
+                                    onTextDelta: (String) -> Unit,
+                                ): io.nisfeb.talon.ui.VoiceTurnOutcome {
+                                    val done = CompletableDeferred<io.nisfeb.talon.ui.VoiceTurnOutcome>()
+                                    submit(
+                                        asked = text,
+                                        images = images,
+                                        onFinished = { done.complete(it) },
+                                        onTextDelta = onTextDelta,
+                                    )
+                                    return done.await()
+                                }
+                                override val pending = session.pendingVoice
+                                override fun answerPending(allow: Boolean) {
+                                    pending?.gate?.complete(allow)
                                 }
                             },
-                        ) {
-                            Icon(io.nisfeb.talon.ui.GlassesGlyph, contentDescription = "Take picture on Meta glasses")
-                        }
-                    }
-                    // Cross-platform hands-free voice conversation (Android, Desktop, iOS).
-                    if (voiceLoop != null && !busy) {
-                        OutlinedButton(onClick = { voiceLoop.tap() }) {
-                            Text(if (voiceRunning) "Stop voice" else "Voice")
-                        }
-                    }
-                    // The day as Archie opens it, in a conversation of its own.
-                    if (!busy) OutlinedButton(onClick = { briefMe() }) { Text(BRIEF_ME) }
-                    // A stalled model call held the run for minutes a step.
-                    if (busy) OutlinedButton(onClick = { session.stop() }) { Text("Stop") }
+                            speech = speech,
+                            dictation = dictation,
+                            prefs = voicePrefs,
+                            scope = session.scope,
+                            night = quietNow,
+                            glasses = glasses,
+                        )
+                    } else null
                 }
-            }
-
-            if (busy && pending == null) CircularProgressIndicator()
-
-            error?.let {
-                io.nisfeb.talon.ui.ProblemLine(it)
-                if (onTopUp != null && io.nisfeb.talon.ui.isArmillaryPurchaseSupported && io.nisfeb.talon.ai.isOutOfCredit(it.line)) {
-                    TextButton(onClick = { error = null; onTopUp() }) { Text("Top up") }
+                val voiceRunning by (voiceLoop?.running ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+                val voiceDoing by (voiceLoop?.doing ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.nisfeb.talon.ui.VoiceDoing.Idle) }).collectAsState()
+                val voiceHeard by (voiceLoop?.heard ?: remember { kotlinx.coroutines.flow.MutableStateFlow("") }).collectAsState()
+                val headsetTaps = io.nisfeb.talon.ui.rememberHeadsetTaps(voiceRunning)
+                io.nisfeb.talon.ui.rememberHandsFreeBackground(voiceRunning)
+                LaunchedEffect(headsetTaps, voiceLoop) {
+                    headsetTaps?.collect { voiceLoop?.tap() }
                 }
-            }
+                DisposableEffect(voiceLoop) {
+                    onDispose { voiceLoop?.quiet() }
+                }
 
-            // The write-confirmation card — the Phase 2 trust boundary.
-            pending?.let { p ->
-                ConfirmCard(
-                    summary = describe(p.call, contactMap, calendar),
-                    onAllow = { p.gate.complete(true) },
-                    onAllowAll = if (!p.tool.destructive && p.call.name in io.nisfeb.talon.ai.ALLOW_ALL_TOOLS) {
-                        { session.allowAll = true; p.gate.complete(true) }
-                    } else null,
-                    onDeny = { p.gate.complete(false) },
-                )
-            }
+                if (showMcpInspector) {
+                    io.nisfeb.talon.ui.McpToolsInspectorDialog(
+                        servers = mcpServers,
+                        configured = configuredMcp,
+                        refreshing = mcpRefreshing,
+                        onRefresh = { mcpRefreshTick++ },
+                        onToggleTool = { serverId, toolName, on ->
+                            val settings = uiSettings ?: return@McpToolsInspectorDialog
+                            val base = io.nisfeb.talon.ai.McpServerConfig.withShipDefault(configuredMcp)
+                            settings.setMcpServers(
+                                base.map { if (it.id == serverId) it.withToolEnabled(toolName, on) else it },
+                            )
+                        },
+                        onRunPrompt = ::runMcpPrompt,
+                        onDismiss = { showMcpInspector = false },
+                    )
+                }
 
-            // SelectionContainer makes the whole transcript (questions,
-            // tool log, answers) highlightable + copyable — MarkdownText and
-            // the Text lines all participate. Consecutive Note (agent-log)
-            // lines are batched into a constrained, independently-scrollable
-            // box so a long tool log doesn't push the answer below the fold.
-            SelectionContainer {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
                 ) {
-                    // Newest exchange first, so the latest answer sits at the
-                    // top (right under the input) instead of below the
-                    // resumed conversation's text. Lines stay in
-                    // question→log→answer order within each exchange.
-                    val exchanges = toExchanges(transcript).asReversed()
-                    exchanges.forEachIndexed { idx, lines ->
-                        if (idx > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        var i = 0
-                        while (i < lines.size) {
-                            when (val line = lines[i]) {
-                                is Line.You -> {
-                                    val prefix = if (line.imageCount > 0) {
-                                        val tag = if (line.imageCount == 1) "[photo]" else "[${line.imageCount} photos]"
-                                        "You $tag: ${line.text}"
-                                    } else {
-                                        "You: ${line.text}"
-                                    }
-                                    Text(
-                                        prefix,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    i++
-                                }
-                                is Line.Said -> {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            MarkdownText(line.text)
-                                        }
-                                        if (speech != null) {
-                                            androidx.compose.foundation.text.selection.DisableSelection {
-                                                io.nisfeb.talon.ui.IconButton(
-                                                    tip = if (speechSpeaking) "Stop reading" else "Read aloud",
-                                                    onClick = {
-                                                        if (speechSpeaking) speech.stop()
-                                                        else speech.speak(io.nisfeb.talon.ui.speechText(line.text, codeSaid = true))
-                                                    },
-                                                    modifier = Modifier.size(32.dp),
-                                                ) {
-                                                    Icon(
-                                                        if (speechSpeaking) TalonIcons.Stop else TalonIcons.VolumeUp,
-                                                        contentDescription = if (speechSpeaking) "Stop reading" else "Read aloud",
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
+                    // Compact clickable MCP Tools status bar right under the header.
+                    mcpStatus?.let { status ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showMcpInspector = true }
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                status,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                "Inspect",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+
+                    // Virtualized chronological chat feed (oldest at top, newest at bottom).
+                    val exchanges = toExchanges(transcript)
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        if (exchanges.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize().padding(24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "Ask anything about your chats, mail, calendar, or connected MCP tools.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(exchanges.size, key = { it }) { exIdx ->
+                                    val lines = exchanges[exIdx]
+                                    val isLatestExchange = exIdx == exchanges.lastIndex
+                                    SelectionContainer {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            var i = 0
+                                            while (i < lines.size) {
+                                                when (val line = lines[i]) {
+                                                    is Line.You -> {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.End,
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            if (!busy && line.createdAt > 0L) {
+                                                                androidx.compose.foundation.text.selection.DisableSelection {
+                                                                    io.nisfeb.talon.ui.IconButton(
+                                                                        tip = "Edit & resend",
+                                                                        onClick = { rewindAndOptionallyResend(line.text, line.createdAt, resendNow = false) },
+                                                                        modifier = Modifier.size(28.dp),
+                                                                    ) {
+                                                                        Icon(
+                                                                            Icons.Filled.Edit,
+                                                                            contentDescription = "Edit & resend",
+                                                                            modifier = Modifier.size(15.dp),
+                                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                            Surface(
+                                                                shape = RoundedCornerShape(16.dp),
+                                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                            ) {
+                                                                val display = if (line.imageCount > 0) {
+                                                                    val tag = if (line.imageCount == 1) "[photo]" else "[${line.imageCount} photos]"
+                                                                    "$tag ${line.text}"
+                                                                } else line.text
+                                                                Text(
+                                                                    display,
+                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                        i++
+                                                    }
+                                                    is Line.Thinking -> {
+                                                        ThinkingDrawer(text = line.text, streaming = line.streaming)
+                                                        i++
+                                                    }
+                                                    is Line.ToolRun, is Line.Note -> {
+                                                        val steps = ArrayList<ToolStep>()
+                                                        while (i < lines.size && (lines[i] is Line.ToolRun || lines[i] is Line.Note)) {
+                                                            when (val cur = lines[i]) {
+                                                                is Line.ToolRun -> steps += cur.step
+                                                                is Line.Note -> steps += ToolStep(name = "note", note = cur.text)
+                                                                else -> Unit
+                                                            }
+                                                            i++
+                                                        }
+                                                        ToolTimelineCard(
+                                                            steps = steps,
+                                                            active = busy && isLatestExchange,
+                                                        )
+                                                    }
+                                                    is Line.Said -> {
+                                                        Column(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                        ) {
+                                                            MarkdownText(line.text)
+                                                            if (!line.streaming) {
+                                                                androidx.compose.foundation.text.selection.DisableSelection {
+                                                                    Row(
+                                                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                    ) {
+                                                                        io.nisfeb.talon.ui.IconButton(
+                                                                            tip = "Copy reply",
+                                                                            onClick = { clipboard.setText(AnnotatedString(line.text)) },
+                                                                            modifier = Modifier.size(28.dp),
+                                                                        ) {
+                                                                            Icon(
+                                                                                TalonIcons.ContentCopy,
+                                                                                contentDescription = "Copy reply",
+                                                                                modifier = Modifier.size(16.dp),
+                                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                            )
+                                                                        }
+                                                                        if (speech != null) {
+                                                                            io.nisfeb.talon.ui.IconButton(
+                                                                                tip = if (speechSpeaking) "Stop reading" else "Read aloud",
+                                                                                onClick = {
+                                                                                    if (speechSpeaking) speech.stop()
+                                                                                    else speech.speak(io.nisfeb.talon.ui.speechText(line.text, codeSaid = true))
+                                                                                },
+                                                                                modifier = Modifier.size(28.dp),
+                                                                            ) {
+                                                                                Icon(
+                                                                                    if (speechSpeaking) TalonIcons.Stop else TalonIcons.VolumeUp,
+                                                                                    contentDescription = if (speechSpeaking) "Stop reading" else "Read aloud",
+                                                                                    modifier = Modifier.size(16.dp),
+                                                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                        if (!busy && line.question.isNotBlank() && line.createdAt > 0L) {
+                                                                            io.nisfeb.talon.ui.IconButton(
+                                                                                tip = "Regenerate reply",
+                                                                                onClick = { rewindAndOptionallyResend(line.question, line.createdAt, resendNow = true) },
+                                                                                modifier = Modifier.size(28.dp),
+                                                                            ) {
+                                                                                Icon(
+                                                                                    Icons.Filled.Refresh,
+                                                                                    contentDescription = "Regenerate reply",
+                                                                                    modifier = Modifier.size(16.dp),
+                                                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        i++
+                                                    }
+                                                    is Line.Proposals -> {
+                                                        androidx.compose.foundation.text.selection.DisableSelection { ProposalLine(line, openCard) }
+                                                        i++
+                                                    }
+                                                    is Line.Card -> {
+                                                        androidx.compose.foundation.text.selection.DisableSelection {
+                                                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { io.nisfeb.talon.ui.AnswerCard(line.card, openCard) }
+                                                        }
+                                                        i++
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                    i++
-                                }
-                                is Line.Proposals -> {
-                                    androidx.compose.foundation.text.selection.DisableSelection { ProposalLine(line, openCard) }
-                                    i++
-                                }
-                                is Line.Card -> {
-                                    androidx.compose.foundation.text.selection.DisableSelection {
-                                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { io.nisfeb.talon.ui.AnswerCard(line.card, openCard) }
-                                    }
-                                    i++
-                                }
-                                is Line.Note -> {
-                                    val logLines = ArrayList<String>()
-                                    while (i < lines.size && lines[i] is Line.Note) {
-                                        logLines.add((lines[i] as Line.Note).text)
-                                        i++
-                                    }
-                                    AgentLog(logLines)
                                 }
                             }
                         }
                     }
-                }
-            }
 
+                    // Bottom composer dock (confirmation card, errors, pickers, and pill input).
+                    Surface(
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (busy && pending == null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        "Working…",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            error?.let {
+                                io.nisfeb.talon.ui.ProblemLine(it)
+                                if (onTopUp != null && io.nisfeb.talon.ui.isArmillaryPurchaseSupported && io.nisfeb.talon.ai.isOutOfCredit(it.line)) {
+                                    TextButton(onClick = { error = null; onTopUp() }) { Text("Top up") }
+                                }
+                            }
+
+                            pending?.let { p ->
+                                ConfirmCard(
+                                    summary = describe(p.call, contactMap, calendar),
+                                    onAllow = { p.gate.complete(true) },
+                                    onAllowAll = if (!p.tool.destructive && p.call.name in io.nisfeb.talon.ai.ALLOW_ALL_TOOLS) {
+                                        { session.allowAll = true; p.gate.complete(true) }
+                                    } else null,
+                                    onDeny = { p.gate.complete(false) },
+                                )
+                            }
+
+                            if (voiceRunning) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        val label = when (voiceDoing) {
+                                            io.nisfeb.talon.ui.VoiceDoing.Listening -> if (voiceHeard.isBlank()) "Voice: Listening…" else "Voice: $voiceHeard"
+                                            io.nisfeb.talon.ui.VoiceDoing.Waiting -> "Voice: Thinking…"
+                                            io.nisfeb.talon.ui.VoiceDoing.Speaking -> "Voice: Speaking…"
+                                            io.nisfeb.talon.ui.VoiceDoing.Idle -> "Voice active"
+                                        }
+                                        Text(
+                                            label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(onClick = { voiceLoop?.quiet() }) { Text("End voice") }
+                                    }
+                                }
+                            }
+
+                            if (session.pendingImages.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    session.pendingImages.forEachIndexed { idx, img ->
+                                        Surface(
+                                            shape = MaterialTheme.shapes.small,
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    TalonIcons.Image,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                )
+                                                Text(
+                                                    img.name,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                io.nisfeb.talon.ui.IconButton(
+                                                    tip = "Remove image",
+                                                    onClick = { session.pendingImages.removeAt(idx) },
+                                                    modifier = Modifier.size(20.dp),
+                                                ) {
+                                                    Icon(Icons.Default.Close, contentDescription = "Remove image", modifier = Modifier.size(14.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // @p autocomplete popup directly above the pill composer.
+                            val mention = detectMentionQuery(questionField.text, questionField.selection.start)
+                            val suggestions = mention?.let { (q, _) -> suggestionsFor(q, contactMap, allShips) }.orEmpty()
+                            if (ready && !busy && mention != null && suggestions.isNotEmpty()) {
+                                val triggerStart = mention.second
+                                MentionPicker(
+                                    suggestions = suggestions,
+                                    onPick = { ship ->
+                                        val text = questionField.text
+                                        val caret = questionField.selection.start.coerceIn(0, text.length)
+                                        val before = text.substring(0, triggerStart)
+                                        val after = text.substring(caret)
+                                        val inserted = "$ship "
+                                        questionField = TextFieldValue(
+                                            text = before + inserted + after,
+                                            selection = TextRange(before.length + inserted.length),
+                                        )
+                                    },
+                                )
+                            }
+
+                            // /prompt MCP slash-command picker when input begins with '/'.
+                            if (ready && !busy && questionField.text.startsWith("/") && allMcpPrompts.isNotEmpty()) {
+                                SlashPromptPicker(
+                                    prompts = allMcpPrompts,
+                                    query = questionField.text.removePrefix("/"),
+                                    onPick = { srv, prompt ->
+                                        questionField = TextFieldValue("")
+                                        runMcpPrompt(srv, prompt)
+                                    },
+                                    onDismiss = { questionField = TextFieldValue("") },
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = questionField,
+                                onValueChange = { typed ->
+                                    if (typed.text != questionField.text && dictState.active) {
+                                        dictating?.let { d ->
+                                            d.edited(typed.text)?.also { dictating = it } ?: cancelDictation()
+                                        }
+                                    }
+                                    questionField = typed
+                                },
+                                modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
+                                shape = RoundedCornerShape(24.dp),
+                                label = { Text("Ask or tell your assistant…") },
+                                enabled = ready && !busy,
+                                maxLines = 5,
+                                trailingIcon = if (dictation != null && io.nisfeb.talon.ui.isDictationSupported) {
+                                    {
+                                        val listening = dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Listening
+                                        io.nisfeb.talon.ui.IconButton(
+                                            tip = if (listening) "Stop dictation" else "Speak to your assistant",
+                                            onClick = { toggleDictate() },
+                                            enabled = ready && !busy && (dictating != null || !dictState.active),
+                                        ) {
+                                            androidx.compose.material3.Icon(
+                                                if (listening) TalonIcons.Stop else TalonIcons.Mic,
+                                                contentDescription = if (listening) "Stop dictation" else "Speak to your assistant",
+                                                tint = if (listening) MaterialTheme.colorScheme.error
+                                                else if (dictating != null) MaterialTheme.colorScheme.primary
+                                                else androidx.compose.material3.LocalContentColor.current,
+                                            )
+                                        }
+                                    }
+                                } else null,
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { submit() }),
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Send),
+                            )
+
+                            if (!ready) {
+                                Text(
+                                    "The assistant needs an active Groundwire node session to run. Sign in and try again.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    io.nisfeb.talon.ui.IconButton(
+                                        tip = "Attach picture",
+                                        enabled = !busy,
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching { pickImage() }
+                                                    .onSuccess { picked ->
+                                                        if (picked != null) {
+                                                            session.pendingImages.add(
+                                                                io.nisfeb.talon.ai.AgentImage(picked.mimeType, picked.bytes, picked.displayName),
+                                                            )
+                                                        }
+                                                    }
+                                                    .onFailure { e ->
+                                                        error = io.nisfeb.talon.util.Problem(e.message ?: "Couldn't read image")
+                                                    }
+                                            }
+                                        },
+                                    ) {
+                                        Icon(TalonIcons.Image, contentDescription = "Attach picture")
+                                    }
+                                    if (glasses != null) {
+                                        io.nisfeb.talon.ui.IconButton(
+                                            tip = "Take picture on Meta glasses",
+                                            enabled = !busy && !capturingGlasses,
+                                            onClick = {
+                                                capturingGlasses = true
+                                                scope.launch {
+                                                    glasses.capture(interactive = true)
+                                                        .onSuccess { bytes ->
+                                                            session.pendingImages.add(
+                                                                io.nisfeb.talon.ai.AgentImage("image/jpeg", bytes, "glasses.jpg"),
+                                                            )
+                                                        }
+                                                        .onFailure { e ->
+                                                            error = io.nisfeb.talon.util.Problem(e.message ?: "Glasses capture failed")
+                                                        }
+                                                    capturingGlasses = false
+                                                }
+                                            },
+                                        ) {
+                                            Icon(io.nisfeb.talon.ui.GlassesGlyph, contentDescription = "Take picture on Meta glasses")
+                                        }
+                                    }
+                                    if (voiceLoop != null && !busy) {
+                                        OutlinedButton(onClick = { voiceLoop.tap() }) {
+                                            Text(if (voiceRunning) "Stop voice" else "Voice")
+                                        }
+                                    }
+                                    if (!busy) OutlinedButton(onClick = { briefMe() }) { Text(BRIEF_ME) }
+                                    Box(modifier = Modifier.weight(1f))
+                                    if (busy) {
+                                        OutlinedButton(onClick = { session.stop() }) { Text("Stop") }
+                                    } else {
+                                        Button(
+                                            onClick = { submit() },
+                                            enabled = questionField.text.isNotBlank() || session.pendingImages.isNotEmpty(),
+                                        ) {
+                                            Text("Send")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1525,6 +1858,16 @@ fun AssistantScreen(
                     conversations = conversations,
                     currentConvId = currentConvId,
                     onSelectConversation = { openJob = null; selectConversation(it) },
+                    onRenameConversation = { conv, newTitle ->
+                        scope.launch { convDao.rename(conv.id, newTitle, nowMs()) }
+                    },
+                    onDeleteConversation = { conv ->
+                        scope.launch {
+                            historyDao.deleteForConversation(conv.id)
+                            convDao.delete(conv.id)
+                        }
+                        if (currentConvId == conv.id) newConversation()
+                    },
                     onNewConversation = { newConversation() },
                     onClearAll = {
                         scope.launch {
@@ -1578,6 +1921,8 @@ private fun AssistantSidebar(
     conversations: List<AssistantConversationEntity>,
     currentConvId: Long?,
     onSelectConversation: (AssistantConversationEntity) -> Unit,
+    onRenameConversation: (AssistantConversationEntity, String) -> Unit,
+    onDeleteConversation: (AssistantConversationEntity) -> Unit,
     onNewConversation: () -> Unit,
     onClearAll: () -> Unit,
     onCloseSidebar: () -> Unit,
@@ -1627,6 +1972,8 @@ private fun AssistantSidebar(
                     conversations = conversations,
                     currentConvId = currentConvId,
                     onSelect = onSelectConversation,
+                    onRename = onRenameConversation,
+                    onDelete = onDeleteConversation,
                     onNew = onNewConversation,
                     onClearAll = onClearAll,
                     modifier = Modifier.weight(1f),
@@ -1650,13 +1997,18 @@ private fun ConversationsTab(
     conversations: List<AssistantConversationEntity>,
     currentConvId: Long?,
     onSelect: (AssistantConversationEntity) -> Unit,
+    onRename: (AssistantConversationEntity, String) -> Unit,
+    onDelete: (AssistantConversationEntity) -> Unit,
     onNew: () -> Unit,
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Clearing wipes every conversation locally AND on the ship, with no
-    // undo — gate it behind a confirmation.
     var confirmClear by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var renaming by remember { mutableStateOf<AssistantConversationEntity?>(null) }
+    var deleting by remember { mutableStateOf<AssistantConversationEntity?>(null) }
+
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -1673,20 +2025,69 @@ private fun ConversationsTab(
             },
         )
     }
+    renaming?.let { conv ->
+        RenameConversationDialog(
+            initialTitle = conv.title,
+            onConfirm = { newTitle ->
+                renaming = null
+                onRename(conv, newTitle)
+            },
+            onDismiss = { renaming = null },
+        )
+    }
+    deleting?.let { conv ->
+        DeleteConversationDialog(
+            title = conv.title,
+            onConfirm = {
+                deleting = null
+                onDelete(conv)
+            },
+            onDismiss = { deleting = null },
+        )
+    }
+    val filtered = remember(conversations, searchQuery, searchOpen) {
+        val q = if (searchOpen) searchQuery.trim().lowercase() else ""
+        if (q.isEmpty()) conversations else conversations.filter { it.title.lowercase().contains(q) }
+    }
     Column(modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onNew) { Text("New conversation") }
-            if (conversations.isNotEmpty()) {
-                TextButton(onClick = { confirmClear = true }) { Text("Clear all") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (conversations.isNotEmpty()) {
+                    io.nisfeb.talon.ui.IconButton(
+                        tip = if (searchOpen) "Close search" else "Search conversations",
+                        onClick = {
+                            searchOpen = !searchOpen
+                            if (!searchOpen) searchQuery = ""
+                        },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
+                            contentDescription = if (searchOpen) "Close search" else "Search conversations",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    TextButton(onClick = { confirmClear = true }) { Text("Clear all") }
+                }
             }
         }
-        if (conversations.isEmpty()) {
+        if (searchOpen) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                singleLine = true,
+                placeholder = { Text("Filter conversations…") },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        if (filtered.isEmpty()) {
             Text(
-                "No conversations yet.",
+                if (conversations.isEmpty()) "No conversations yet." else "No matching conversations.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -1697,48 +2098,16 @@ private fun ConversationsTab(
                 Modifier.fillMaxSize().padding(horizontal = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(conversations, key = { it.id }) { conv ->
+                items(filtered, key = { it.id }) { conv ->
                     ConversationRow(
                         conversation = conv,
                         nowMs = now,
                         selected = conv.id == currentConvId,
                         onClick = { onSelect(conv) },
+                        onRename = { renaming = conv },
+                        onDelete = { deleting = conv },
                     )
                 }
-            }
-        }
-    }
-}
-
-/**
- * The agent's running log (thinking + tool calls) for one turn, in a
- * height-capped, independently-scrollable box so a long tool transcript
- * doesn't push the answer below the fold. Auto-scrolls to the latest line
- * as the run progresses.
- */
-@Composable
-private fun AgentLog(lines: List<String>) {
-    val scroll = rememberScrollState()
-    LaunchedEffect(lines.size) { scroll.scrollTo(scroll.maxValue) }
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .heightIn(max = 160.dp)
-                .verticalScroll(scroll)
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            lines.forEach { line ->
-                Text(
-                    line,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                )
             }
         }
     }
@@ -1750,6 +2119,8 @@ private fun ConversationRow(
     nowMs: Long,
     selected: Boolean,
     onClick: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable { onClick() },
@@ -1760,7 +2131,11 @@ private fun ConversationRow(
         },
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     shortRelativeTime(conversation.updatedAt, nowMs),
                     style = MaterialTheme.typography.labelSmall,
@@ -1770,7 +2145,32 @@ private fun ConversationRow(
                     "${conversation.turnCount} ${if (conversation.turnCount == 1) "turn" else "turns"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
+                io.nisfeb.talon.ui.IconButton(
+                    tip = "Rename conversation",
+                    onClick = onRename,
+                    modifier = Modifier.size(24.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Edit,
+                        contentDescription = "Rename conversation",
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                io.nisfeb.talon.ui.IconButton(
+                    tip = "Delete conversation",
+                    onClick = onDelete,
+                    modifier = Modifier.size(24.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = "Delete conversation",
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Text(
                 conversation.title,
@@ -1828,19 +2228,14 @@ private fun ConfirmCard(summary: String, onAllow: () -> Unit, onAllowAll: (() ->
 /** One line of the turn's kept log, sized and timed where the line is a tool. */
 internal fun AgentLoop.Event.toLogLine(): String = when (this) {
     is AgentLoop.Event.Thinking -> "thinking: ${text.take(200)}"
+    is AgentLoop.Event.ThinkingDelta -> ""
+    is AgentLoop.Event.TextDelta -> ""
     is AgentLoop.Event.ToolStarted -> "→ ${call.name}${if (write) " (write)" else ""} args ${call.args.toString().length} chars"
     is AgentLoop.Event.ToolFinished -> "✓ ${call.name} ${ms}ms, result ${result.length} chars" +
         if (result.startsWith("Error:")) ": ${result.take(200)}" else ""
     is AgentLoop.Event.Declined -> "✗ declined ${call.name}"
+    is AgentLoop.Event.Usage -> "usage: ${usage.totalTokens} tok"
     is AgentLoop.Event.Answer -> "answer ${text.length} chars"
-}
-
-private fun AgentLoop.Event.toLine(): Line = when (this) {
-    is AgentLoop.Event.Thinking -> Line.Note("💭 $text")
-    is AgentLoop.Event.ToolStarted -> Line.Note("→ ${call.name}${if (write) " (needs confirmation)" else ""}")
-    is AgentLoop.Event.ToolFinished -> Line.Note("✓ ${call.name}")
-    is AgentLoop.Event.Declined -> Line.Note("✗ declined ${call.name}")
-    is AgentLoop.Event.Answer -> Line.Said(text)
 }
 
 /** Human-readable summary of a proposed action, resolving patps to

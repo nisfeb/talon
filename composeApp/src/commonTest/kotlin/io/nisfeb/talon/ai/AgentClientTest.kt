@@ -32,20 +32,25 @@ class AgentClientTest {
     private val tool = ToolSpec("search_history", "search", buildJsonObject { put("type", "object") })
 
     @Test
-    fun `anthropic request shape — tools, tool_use and tool_result`() {
+    fun `anthropic request shape — tools, tool_use, tool_result, and prompt caching`() {
         val req = buildAnthropicRequest("m", "SYS", convo, listOf(tool), 256)
-        assertEquals("SYS", req["system"]!!.jsonPrimitive.content)
-        assertEquals("search_history", req["tools"]!!.jsonArray[0].jsonObject["name"]!!.jsonPrimitive.content)
+        val sysBlock = req["system"]!!.jsonArray.single().jsonObject
+        assertEquals("SYS", sysBlock["text"]!!.jsonPrimitive.content)
+        assertEquals("ephemeral", sysBlock["cache_control"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        val firstTool = req["tools"]!!.jsonArray[0].jsonObject
+        assertEquals("search_history", firstTool["name"]!!.jsonPrimitive.content)
+        assertEquals("ephemeral", firstTool["cache_control"]!!.jsonObject["type"]!!.jsonPrimitive.content)
         // input_schema (not "parameters") is the Anthropic key.
-        assertTrue(req["tools"]!!.jsonArray[0].jsonObject.containsKey("input_schema"))
+        assertTrue(firstTool.containsKey("input_schema"))
         val msgs = req["messages"]!!.jsonArray
         // assistant turn carries a tool_use block
         val asstContent = msgs[1].jsonObject["content"]!!.jsonArray
         assertTrue(asstContent.any { it.jsonObject["type"]?.jsonPrimitive?.content == "tool_use" })
-        // tool result is a user message with a tool_result block keyed by tool_use_id
+        // tool result is a user message with a tool_result block keyed by tool_use_id + cache_control
         val tr = msgs[2].jsonObject["content"]!!.jsonArray[0].jsonObject
         assertEquals("tool_result", tr["type"]!!.jsonPrimitive.content)
         assertEquals("c1", tr["tool_use_id"]!!.jsonPrimitive.content)
+        assertEquals("ephemeral", tr["cache_control"]!!.jsonObject["type"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -283,5 +288,110 @@ class AgentClientTest {
             "data:image/jpeg;base64,AQIDBA==",
             oContent[1].jsonObject["image_url"]!!.jsonObject["url"]!!.jsonPrimitive.content,
         )
+    }
+
+    @Test
+    fun `thinking blocks and signatures round-trip in Anthropic and OpenAI dialects`() {
+        val aBody = json.parseToJsonElement(
+            """
+            {"content":[
+              {"type":"thinking","thinking":"let me check","signature":"sig-123"},
+              {"type":"tool_use","id":"c1","name":"search_history","input":{"query":"hi"}}
+            ]}
+            """.trimIndent(),
+        ).jsonObject
+        val aTurn = parseAnthropicTurn(aBody) as AgentTurn.Calls
+        assertEquals("let me check", aTurn.thinking)
+        assertEquals("sig-123", aTurn.thinkingSignature)
+
+        // Echoing back preserves signed thinking block before tool_use.
+        val req = buildAnthropicRequest(
+            "claude-sonnet-4-5",
+            "SYS",
+            listOf(
+                AgentMessage.User("hi"),
+                AgentMessage.Assistant(null, aTurn.calls, aTurn.thinking, aTurn.thinkingSignature),
+            ),
+            listOf(tool),
+            256,
+        )
+        val content = req["messages"]!!.jsonArray[1].jsonObject["content"]!!.jsonArray
+        assertEquals("thinking", content[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("sig-123", content[0].jsonObject["signature"]!!.jsonPrimitive.content)
+
+        // OpenAI reasoning_content parsing + OpenRouter Claude cache_control.
+        val oBody = json.parseToJsonElement(
+            """{"choices":[{"message":{"role":"assistant","reasoning_content":"step 1","content":"answer"}}]}""",
+        ).jsonObject
+        val oTurn = parseOpenAiTurn(oBody) as AgentTurn.Final
+        assertEquals("step 1", oTurn.thinking)
+        assertEquals("answer", oTurn.text)
+
+        val cachedOpenAi = buildOpenAiRequest("anthropic/claude-sonnet-4", "SYS", listOf(AgentMessage.User("hi")), emptyList(), 256, cacheControl = true)
+        val sysPart = cachedOpenAi["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonArray.single().jsonObject
+        assertEquals("ephemeral", sysPart["cache_control"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `streamWithTools parses OpenAI and Anthropic SSE streams and falls back to JSON`() = kotlinx.coroutines.test.runTest {
+        val openaiSse = listOf(
+            """data: {"choices":[{"delta":{"reasoning_content":"hmm "}}]}""",
+            """data: {"choices":[{"delta":{"content":"Hello "}}]}""",
+            """data: {"choices":[{"delta":{"content":"world!"}}]}""",
+            """data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"cost":0.0012}}""",
+            "data: [DONE]",
+        ).joinToString("\n")
+        val textDeltas = mutableListOf<String>()
+        val thinkDeltas = mutableListOf<String>()
+        val oClient = AgentClient(
+            http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine {
+                respond(openaiSse, io.ktor.http.HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "text/event-stream"))
+            }) { install(io.ktor.client.plugins.HttpTimeout) },
+        ) { AiSettings.Config(provider = AiSettings.Provider.OpenRouter, apiKey = "k", model = "anthropic/claude-sonnet-4") }
+
+        val oTurn = oClient.streamWithTools(
+            "SYS", listOf(AgentMessage.User("hi")), emptyList(),
+            onTextDelta = { textDeltas += it },
+            onThinkingDelta = { thinkDeltas += it },
+        ) as AgentTurn.Final
+        assertEquals("Hello world!", oTurn.text)
+        assertEquals("hmm", oTurn.thinking)
+        assertEquals(listOf("Hello ", "world!"), textDeltas)
+        assertEquals(listOf("hmm "), thinkDeltas)
+        assertEquals(120L, oTurn.usage?.totalTokens)
+
+        // Anthropic SSE with thinking + signature + streamed tool_use JSON.
+        val anthropicSse = listOf(
+            """data: {"type":"message_start","message":{"usage":{"input_tokens":50,"cache_read_input_tokens":200,"output_tokens":1}}}""",
+            """data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}""",
+            """data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"checking"}}""",
+            """data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"s99"}}""",
+            """data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tc1","name":"search_history"}}""",
+            """data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"query\":"}}""",
+            """data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"\"urbit\"}"}}""",
+            """data: {"type":"message_delta","usage":{"output_tokens":35}}""",
+        ).joinToString("\n")
+        val aClient = AgentClient(
+            http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine {
+                respond(anthropicSse, io.ktor.http.HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "text/event-stream"))
+            }) { install(io.ktor.client.plugins.HttpTimeout) },
+        ) { AiSettings.Config(provider = AiSettings.Provider.Anthropic, apiKey = "k", model = "claude-sonnet-4-5") }
+        val aTurn = aClient.streamWithTools("SYS", listOf(AgentMessage.User("hi")), listOf(tool)) as AgentTurn.Calls
+        assertEquals("checking", aTurn.thinking)
+        assertEquals("s99", aTurn.thinkingSignature)
+        assertEquals("search_history", aTurn.calls.single().name)
+        assertEquals("urbit", aTurn.calls.single().args["query"]!!.jsonPrimitive.content)
+        assertEquals(200L, aTurn.usage?.cacheReadTokens)
+
+        // Plain JSON fallback still emits onTextDelta once.
+        val fallbackDeltas = mutableListOf<String>()
+        val jsonClient = AgentClient(
+            http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine {
+                respond("""{"choices":[{"message":{"role":"assistant","content":"plain json"}}]}""", io.ktor.http.HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "application/json"))
+            }) { install(io.ktor.client.plugins.HttpTimeout) },
+        ) { AiSettings.Config(provider = AiSettings.Provider.Custom, apiKey = "k", model = "m", baseUrl = "https://llm.example/v1") }
+        val fTurn = jsonClient.streamWithTools("SYS", listOf(AgentMessage.User("hi")), emptyList(), onTextDelta = { fallbackDeltas += it }) as AgentTurn.Final
+        assertEquals("plain json", fTurn.text)
+        assertEquals(listOf("plain json"), fallbackDeltas)
     }
 }

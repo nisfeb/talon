@@ -219,6 +219,270 @@ object ToolCatalog {
             repo.markRead(whom, force = true)
             "Marked read."
         },
+        Tool(
+            spec = ToolSpec(
+                "read_thread",
+                "Read a chat thread: the parent post and its replies, oldest-first.",
+                toolSchema(
+                    "whom" to ("string" to "Conversation id (e.g. chat/~host/channel or ~ship)."),
+                    "parent" to ("string" to "Parent post id from search_history or read_conversation."),
+                    "count" to ("integer" to "Max replies to return (default 50, max 100)."),
+                    required = listOf("whom", "parent"),
+                ),
+            ),
+            write = false,
+        ) { args ->
+            val whom = args.str("whom") ?: return@Tool "Error: whom is required."
+            val parent = args.str("parent") ?: return@Tool "Error: parent is required."
+            val count = (args.int("count") ?: 50).coerceIn(1, 100)
+            runCatching { repo.fetchThread(whom, parent) }
+            val root = db.messages().getOne(whom, parent)
+            val replies = db.messages().repliesSnapshot(whom, parent).takeLast(count)
+            val all = listOfNotNull(root) + replies
+            onMessages(all)
+            format(all, displayName)
+        },
+        Tool(
+            spec = ToolSpec(
+                "edit_message",
+                "Edit the text of one of your own posts in a channel chat.",
+                toolSchema(
+                    "whom" to ("string" to "Channel conversation id (chat/~host/name)."),
+                    "post" to ("string" to "Post id to edit."),
+                    "text" to ("string" to "Replacement message text."),
+                    "parent" to ("string" to "Parent post id if editing a thread reply (optional)."),
+                    required = listOf("whom", "post", "text"),
+                ),
+            ),
+            write = true,
+        ) { args ->
+            val whom = args.str("whom") ?: return@Tool "Error: whom is required."
+            val post = args.str("post") ?: return@Tool "Error: post is required."
+            val text = args.str("text")?.takeIf { it.isNotBlank() } ?: return@Tool "Error: text is required."
+            val parent = args.str("parent")?.takeIf { it.isNotBlank() }
+            val existing = db.messages().getOne(whom, post)
+                ?: return@Tool "Error: post $post not found locally in $whom."
+            repo.edit(
+                whom = whom,
+                postId = post,
+                text = text,
+                originalSentMs = existing.sentMs,
+                parentId = parent ?: existing.parentId,
+                originalContentJson = existing.contentJson,
+            )
+            "Edited message $post."
+        },
+        Tool(
+            spec = ToolSpec(
+                "delete_message",
+                "Permanently delete a chat message or thread reply.",
+                toolSchema(
+                    "whom" to ("string" to "Conversation id."),
+                    "post" to ("string" to "Post id to delete."),
+                    "parent" to ("string" to "Parent post id if deleting a thread reply (optional)."),
+                    required = listOf("whom", "post"),
+                ),
+            ),
+            write = true,
+            destructive = true,
+        ) { args ->
+            val whom = args.str("whom") ?: return@Tool "Error: whom is required."
+            val post = args.str("post") ?: return@Tool "Error: post is required."
+            val parent = args.str("parent")?.takeIf { it.isNotBlank() }
+            repo.delete(whom, post, parent)
+            "Deleted message $post."
+        },
+        Tool(
+            spec = ToolSpec(
+                "pin_message",
+                "Pin a message in a channel (or unpin the currently pinned message with unpin=true).",
+                toolSchema(
+                    "whom" to ("string" to "Channel nest (e.g. chat/~host/channel)."),
+                    "post" to ("string" to "Post id to pin (optional when unpin=true)."),
+                    "unpin" to ("boolean" to "Set true to unpin the channel's pinned message instead."),
+                    required = listOf("whom"),
+                ),
+            ),
+            write = true,
+        ) { args ->
+            val nest = args.str("whom") ?: return@Tool "Error: whom is required."
+            val unpin = args.str("unpin")?.equals("true", ignoreCase = true) == true
+            if (unpin) {
+                repo.unpinPost(nest)
+                "Unpinned message in $nest."
+            } else {
+                val post = args.str("post") ?: return@Tool "Error: post is required to pin."
+                repo.pinPost(nest, post)
+                "Pinned message $post in $nest."
+            }
+        },
+        Tool(
+            spec = ToolSpec(
+                "unreact",
+                "Remove your emoji reaction from a message or thread reply.",
+                toolSchema(
+                    "whom" to ("string" to "Conversation id."),
+                    "post" to ("string" to "Message id."),
+                    "parent" to ("string" to "Parent post id if unreacting on a thread reply (optional)."),
+                    required = listOf("whom", "post"),
+                ),
+            ),
+            write = true,
+        ) { args ->
+            val whom = args.str("whom") ?: return@Tool "Error: whom is required."
+            val post = args.str("post") ?: return@Tool "Error: post is required."
+            val parent = args.str("parent")?.takeIf { it.isNotBlank() }
+            repo.unreact(whom, post, parent)
+            "Removed reaction from $post."
+        },
+        Tool(
+            spec = ToolSpec(
+                "get_activity",
+                "Read the user's recent Urbit activity feed (mentions, replies, DMs, reactions, group events).",
+                toolSchema(
+                    "tab" to ("string" to "all (default), mentions, or replies."),
+                    "count" to ("integer" to "Max items (default 15, max 40)."),
+                    required = emptyList(),
+                ),
+            ),
+            write = false,
+        ) { args ->
+            val tab = when (args.str("tab")?.trim()?.lowercase()) {
+                "mentions" -> TlonChatRepo.ActivityTab.MENTIONS
+                "replies" -> TlonChatRepo.ActivityTab.REPLIES
+                else -> TlonChatRepo.ActivityTab.ALL
+            }
+            val count = (args.int("count") ?: 15).coerceIn(1, 40)
+            val feed = repo.fetchActivityFeed()
+            val items = feed.forTab(tab).take(count)
+            if (items.isEmpty()) "No recent activity."
+            else items.joinToString("\n") { item ->
+                val who = item.author?.let(displayName) ?: "someone"
+                val snippet = item.contentJson?.let { StoryCache.copyTextFor(item.postId ?: "", it).replace('\n', ' ').take(160) }.orEmpty()
+                buildString {
+                    append("${item.kind} by $who in ${item.title}")
+                    item.whom?.let { append(" (whom=$it") }
+                    item.postId?.let { append(" post=$it") }
+                    if (item.whom != null) append(")")
+                    if (snippet.isNotBlank()) append(": $snippet")
+                }
+            }
+        },
+        Tool(
+            spec = ToolSpec(
+                "add_contact",
+                "Add a ship to the user's Urbit contacts book with an optional nickname.",
+                toolSchema(
+                    "ship" to ("string" to "Ship @p (e.g. ~sampel-palnet)."),
+                    "nickname" to ("string" to "Optional display nickname."),
+                    required = listOf("ship"),
+                ),
+            ),
+            write = true,
+        ) { args ->
+            val ship = args.str("ship")?.trim() ?: return@Tool "Error: ship is required."
+            if (!io.nisfeb.talon.urbit.isValidPatp(ship)) return@Tool "Error: \"$ship\" is not a valid @p."
+            val nick = args.str("nickname")?.trim()?.takeIf { it.isNotEmpty() }
+            repo.addContact(ship, nick)
+            if (nick != null) "Added $ship as \"$nick\"." else "Added $ship to contacts."
+        },
+        Tool(
+            spec = ToolSpec(
+                "update_contact",
+                "Update a contact's nickname in the user's Urbit contacts book.",
+                toolSchema(
+                    "ship" to ("string" to "Ship @p."),
+                    "nickname" to ("string" to "New display nickname."),
+                    required = listOf("ship", "nickname"),
+                ),
+            ),
+            write = true,
+        ) { args ->
+            val ship = args.str("ship")?.trim() ?: return@Tool "Error: ship is required."
+            if (!io.nisfeb.talon.urbit.isValidPatp(ship)) return@Tool "Error: \"$ship\" is not a valid @p."
+            val nick = args.str("nickname")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@Tool "Error: nickname is required."
+            repo.addContact(ship, nick)
+            "Updated $ship nickname to \"$nick\"."
+        },
+        Tool(
+            spec = ToolSpec(
+                "invite_to_group",
+                "Invite a ship to an Urbit group you administer.",
+                toolSchema(
+                    "group" to ("string" to "Group flag (~host/group-name)."),
+                    "ship" to ("string" to "Ship @p to invite."),
+                    required = listOf("group", "ship"),
+                ),
+            ),
+            write = true,
+        ) { args ->
+            val flag = args.str("group")?.trim() ?: return@Tool "Error: group is required."
+            val ship = args.str("ship")?.trim() ?: return@Tool "Error: ship is required."
+            if (!io.nisfeb.talon.urbit.isValidPatp(ship)) return@Tool "Error: \"$ship\" is not a valid @p."
+            if (!mayAdministerGroup(repo, flag)) return@Tool "Error: you are not an admin of $flag."
+            repo.inviteToGroup(flag, ship)
+            "Invited $ship to $flag."
+        },
+        Tool(
+            spec = ToolSpec(
+                "kick_member",
+                "Remove (kick) a ship from an Urbit group you administer.",
+                toolSchema(
+                    "group" to ("string" to "Group flag (~host/group-name)."),
+                    "ship" to ("string" to "Ship @p to kick."),
+                    required = listOf("group", "ship"),
+                ),
+            ),
+            write = true,
+            destructive = true,
+        ) { args ->
+            val flag = args.str("group")?.trim() ?: return@Tool "Error: group is required."
+            val ship = args.str("ship")?.trim() ?: return@Tool "Error: ship is required."
+            if (!io.nisfeb.talon.urbit.isValidPatp(ship)) return@Tool "Error: \"$ship\" is not a valid @p."
+            if (!mayAdministerGroup(repo, flag)) return@Tool "Error: you are not an admin of $flag."
+            repo.kickFromGroup(flag, ship)
+            "Kicked $ship from $flag."
+        },
+        Tool(
+            spec = ToolSpec(
+                "ban_member",
+                "Ban a ship from an Urbit group you administer.",
+                toolSchema(
+                    "group" to ("string" to "Group flag (~host/group-name)."),
+                    "ship" to ("string" to "Ship @p to ban."),
+                    required = listOf("group", "ship"),
+                ),
+            ),
+            write = true,
+            destructive = true,
+        ) { args ->
+            val flag = args.str("group")?.trim() ?: return@Tool "Error: group is required."
+            val ship = args.str("ship")?.trim() ?: return@Tool "Error: ship is required."
+            if (!io.nisfeb.talon.urbit.isValidPatp(ship)) return@Tool "Error: \"$ship\" is not a valid @p."
+            if (!mayAdministerGroup(repo, flag)) return@Tool "Error: you are not an admin of $flag."
+            repo.banFromGroup(flag, ship)
+            "Banned $ship from $flag."
+        },
+        Tool(
+            spec = ToolSpec(
+                "unban_member",
+                "Remove a ship from the ban list of an Urbit group you administer.",
+                toolSchema(
+                    "group" to ("string" to "Group flag (~host/group-name)."),
+                    "ship" to ("string" to "Ship @p to unban."),
+                    required = listOf("group", "ship"),
+                ),
+            ),
+            write = true,
+        ) { args ->
+            val flag = args.str("group")?.trim() ?: return@Tool "Error: group is required."
+            val ship = args.str("ship")?.trim() ?: return@Tool "Error: ship is required."
+            if (!io.nisfeb.talon.urbit.isValidPatp(ship)) return@Tool "Error: \"$ship\" is not a valid @p."
+            if (!mayAdministerGroup(repo, flag)) return@Tool "Error: you are not an admin of $flag."
+            repo.unbanFromGroup(flag, ship)
+            "Unbanned $ship in $flag."
+        },
         // Web search — only present when the caller passes a client (the
         // user opted in). Read-only: it fetches, it doesn't mutate.
         braveSearch?.let { brave ->
@@ -331,6 +595,15 @@ object ToolCatalog {
     private const val MAX_UNREAD_CONVERSATIONS = 20
 
     // ───────── helpers ─────────
+
+    internal suspend fun mayAdministerGroup(repo: TlonChatRepo, flag: String): Boolean {
+        val us = repo.ownShip
+        if (us.isNotBlank() && io.nisfeb.talon.urbit.canPinInGroup(us, flag, repo.adminGroupsFlow.value)) {
+            return true
+        }
+        val live = runCatching { repo.fetchGroupAdmin(flag) }.getOrNull() ?: return false
+        return us.isNotBlank() && (flag.substringBefore('/') == us || live.members.any { it.ship == us && it.isAdmin })
+    }
 
     private fun format(messages: List<MessageEntity>, displayName: (String) -> String): String {
         if (messages.isEmpty()) return "No messages found."

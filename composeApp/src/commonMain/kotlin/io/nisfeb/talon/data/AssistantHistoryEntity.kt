@@ -33,4 +33,7 @@ data class AssistantHistoryEntity(
      *  with its size and time, so a turn that went wrong can be read
      *  back. Local only; "" for turns from before it was kept. */
     @androidx.room.ColumnInfo(defaultValue = "") val log: String = "",
+    /** Serialized [io.nisfeb.talon.ai.DictationCard] shown under [answer] so
+     *  reopening a conversation restores rich Event/Task/Mail/Message/Person cards. */
+    @androidx.room.ColumnInfo(defaultValue = "") val cardJson: String = "",
 )
