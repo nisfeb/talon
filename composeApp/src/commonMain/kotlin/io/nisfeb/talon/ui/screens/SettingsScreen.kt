@@ -982,7 +982,7 @@ fun SettingsScreen(
 
             }
             if (safeTab == SettingsTab.Ai) {
-            if (isAssistantSupported) {
+            if (isAssistantSupported && aiState.loopsCanRun()) {
                 io.nisfeb.talon.ui.McpServersSettingsSection(uiSettings = uiSettings)
             }
             // Loops — scheduled agent prompts. Needs a cloud key (it runs
