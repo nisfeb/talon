@@ -650,5 +650,62 @@ class GroupAdminScreenTest {
         onNodeWithText("Try again").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("The Garden", substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
+
+    @Test
+    fun `fuzzy filtering members finds a ship past the first page and lets an admin ban it`() {
+        val seats = buildString {
+            append("\"~zod\":{\"roles\":[\"admin\"],\"joined\":0}")
+            for (i in 1..198) {
+                val padded = i.toString().padStart(3, '0')
+                append(",\"~mem$padded-palnet\":{\"roles\":[],\"joined\":0}")
+            }
+            append(",\"~zzspam-botnet\":{\"roles\":[],\"joined\":0}")
+        }
+        val bigGroup = """{
+            "meta":{"title":"The Garden","description":"huge public group","image":"","cover":""},
+            "admins":["admin"],
+            "seats":{$seats},
+            "admissions":{"privacy":"public","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{}}}"""
+        admin(group = bigGroup) { ship ->
+            waitUntil(timeoutMillis = 5_000) { shows("Members · 200") }
+            // Beyond the 50-row page, the bot isn't composed until filtered.
+            assertTrue(!shows("~zzspam-botnet"), "not composed in first 50 before filtering")
+            onNode(hasSetTextAction() and hasText("Filter members")).performScrollTo().performTextInput("spmbnt")
+            waitUntil(timeoutMillis = 5_000) { shows("Members · 1 of 200") && shows("~zzspam-botnet") }
+
+            // Ban straight from the filtered row without paging through 200 ships.
+            onNodeWithText("~zzspam-botnet").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Ban") }
+            onNodeWithText("Ban").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Ban ~zzspam-botnet?") }
+            ship.scries["groups/v2/groups/$flag"] = bigGroup
+                .replace(",\"~zzspam-botnet\":{\"roles\":[],\"joined\":0}", "")
+                .replace("\"banned\":{\"ships\":[]", "\"banned\":{\"ships\":[\"~zzspam-botnet\"]")
+            val banPoke = pressFor(ship, "Ban")
+            assertTrue("\"~zzspam-botnet\"" in banPoke, banPoke)
+            waitUntil(timeoutMillis = 5_000) { shows("Members · 0 of 199") && shows("No members match \"spmbnt\".") }
+
+            // Clearing the filter brings the full roster count back.
+            onNodeWithContentDescription("Clear filter").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Members · 199") }
+        }
+    }
+
+    @Test
+    fun `filtering a large banned list narrows to the matching ship for unbanning`() {
+        val banned = (1..12).map { "\"~ban${it.toString().padStart(2, '0')}-palnet\"" } + "\"~zzbot-badguy\""
+        val manyBanned = """{
+            "meta":{"title":"The Garden","description":"","image":"","cover":""},
+            "admins":["admin"],
+            "seats":{"~zod":{"roles":["admin"],"joined":0}},
+            "admissions":{"privacy":"public","banned":{"ships":[${banned.joinToString(",")}],"ranks":[]},"invited":{},"pending":{},"requests":{}}}"""
+        admin(group = manyBanned) { ship ->
+            waitUntil(timeoutMillis = 5_000) { shows("Banned · 13") }
+            onNode(hasSetTextAction() and hasText("Filter banned")).performScrollTo().performTextInput("bdgy")
+            waitUntil(timeoutMillis = 5_000) { shows("Banned · 1 of 13") && shows("~zzbot-badguy") }
+            val unbanPoke = pressFor(ship, "Unban")
+            assertTrue("\"~zzbot-badguy\"" in unbanPoke, unbanPoke)
+        }
+    }
 }
 
