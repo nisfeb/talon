@@ -297,6 +297,24 @@ class DmChatScreenTest {
         return onRoot().captureToImage().toPixelMap()[list.center.x.toInt(), (list.top + 4f).toInt()]
     }
 
+    /**
+     * Wait until the top `__paging` spinner (if triggered by the short list's
+     * initial `loadOlder`) has finished and left the layout, so subsequent
+     * pixel captures, hover coordinates, and bounds reads do not straddle the
+     * 40 px jump when it disappears.
+     */
+    private fun ComposeUiTest.waitListSettled() {
+        waitForIdle()
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodes(
+                androidx.compose.ui.test.hasProgressBarRangeInfo(
+                    androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate,
+                ),
+            ).fetchSemanticsNodes().isEmpty()
+        }
+        waitForIdle()
+    }
+
     // sneagan, 2026-11-05: the owner's bubbles, their contacts' (a VIP
     // colour) and everyone else's, from the theme; and 2026-11-06, on a
     // picture of the owner's. Read off the drawn pixels: inside each
@@ -322,6 +340,7 @@ class DmChatScreenTest {
         ) { _, _ ->
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("from me").fetchSemanticsNodes().isNotEmpty() }
             waitUntil(timeoutMillis = 5_000) { aboveEveryMessage() == red }
+            waitListSettled()
             val pixels = onRoot().captureToImage().toPixelMap()
             val inset = 6.dp.value * density.density
             fun fillBeside(text: String): Color {
@@ -353,6 +372,7 @@ class DmChatScreenTest {
             // The day comes once the chat knows where its history starts.
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Today").fetchSemanticsNodes().isNotEmpty() }
             waitUntil(timeoutMillis = 5_000) { aboveEveryMessage() == red }
+            waitListSettled()
             val c = colors!!
             val pixels = onRoot().captureToImage().toPixelMap()
             val inset = 4.dp.value * density.density
@@ -362,42 +382,40 @@ class DmChatScreenTest {
             }
             assertNear(c.tertiary.copy(alpha = 0.22f).compositeOver(c.surface), beside("from a contact"), "the bubble, solid on the page")
             assertNear(c.surface.copy(alpha = 0.9f).compositeOver(red), beside("Today"), "the day's pill")
-            // sneagan, 2026-11-06: the picture runs on under the composer,
-            // which has no bar of its own, and Send is on a disc of the
-            // accent once there is something to send.
+            // The picture runs on under the composer pill, which sits on a
+            // translucent surface so its controls read on any wallpaper, and
+            // Send is on a circular disc of the accent once there is text.
             val root = onRoot().fetchSemanticsNode().boundsInRoot
             assertEquals(red, pixels[2, (root.bottom - 3).toInt()], "the picture, under the composer")
-            // A bare button sits on a disc of the page, so it shows: 15 dp
-            // from its middle, inside its 36 dp, past its 22 dp icon.
-            val attach = onNodeWithContentDescription("Attach image").fetchSemanticsNode().boundsInRoot.center
-            assertNear(c.surface.copy(alpha = 0.9f).compositeOver(red), pixels[(attach.x - 15 * density.density).toInt(), attach.y.toInt()], "Attach, on its disc")
+            val attach = onNodeWithContentDescription("Attach").fetchSemanticsNode().boundsInRoot.center
+            assertNear(
+                c.surface.copy(alpha = 0.92f).compositeOver(red),
+                pixels[(attach.x - 16 * density.density).toInt(), attach.y.toInt()],
+                "Attach, inside the translucent composer pill",
+            )
             onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("hi")
             waitForIdle()
             val send = onNodeWithContentDescription("Send").fetchSemanticsNode().boundsInRoot
-            // sneagan, 2026-11-06: Send is 48 dp, as its disc first was,
-            // and the disc stays inside it: 20 dp from the middle is disc,
-            // 27 dp is past it.
             val now = onRoot().captureToImage().toPixelMap()
             val mid = send.center
             fun at(dx: Float) = now[(mid.x + dx * density.density).toInt(), mid.y.toInt()]
-            assertNear(c.primary, at(20f), "inside Send's 48 dp")
-            assertEquals(red, at(27f), "past Send's 48 dp, the picture")
-            val pick = onNodeWithContentDescription("Attach image").fetchSemanticsNode().boundsInRoot.center
-            assertEquals(red, now[(pick.x - 21 * density.density).toInt(), pick.y.toInt()], "past Attach's 36 dp, the picture")
+            assertNear(c.primary, at(15f), "inside Send's 40 dp accent disc")
+            assertEquals(red, now[(root.right - 3).toInt(), mid.y.toInt()], "past the composer pill, the picture")
         }
     }
 
-    // sneagan, 2026-11-06: the field was too wide on a phone, and the
-    // send button too small. Send has its own 48 dp, 8 dp clear of the field.
     @Test
-    fun `the send button has its own 48 dp, clear of the text field`() = chat(
+    fun `the telegram pill places attach and circular send to the right of the text field`() = chat(
         seed = { messages().upsert(msg("~bus/170141184501", "~bus", "from them", 1_000)) },
     ) { _, _ ->
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("from them").fetchSemanticsNodes().isNotEmpty() }
         val field = onNode(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-        val send = onNodeWithContentDescription("Send").fetchSemanticsNode().boundsInRoot.center
-        val gap = (send.x - 24 * density.density) - field.right
-        assertEquals(8f * density.density, gap, 1f)
+        val attach = onNodeWithContentDescription("Attach").fetchSemanticsNode().boundsInRoot
+        val send = onNodeWithContentDescription("Send").fetchSemanticsNode().boundsInRoot
+        assertTrue(attach.left >= field.right - 1f, "Attach paperclip sits to the right of the text field")
+        assertTrue(send.left >= attach.right - 1f, "Circular Send button sits to the right of Attach")
+        assertEquals(48f * density.density, send.width, 1.5f)
+        assertEquals(48f * density.density, send.height, 1.5f)
     }
 
     @Test
@@ -462,6 +480,7 @@ class DmChatScreenTest {
         seed = { messages().upsert(msg("~bus/170141184501", "~bus", "from them", 1_000)) },
     ) { _, _ ->
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("from them").fetchSemanticsNodes().isNotEmpty() }
+        waitListSettled()
         // Three quarters across the row: past the bubble, short of the
         // "⋯" at a row's end, where only the row's own background is.
         val before = farSide("from them")
@@ -476,6 +495,7 @@ class DmChatScreenTest {
         val ui = InMemoryUiSettings().apply { setChatBubbles(false) }
         chat(seed = { messages().upsert(msg("~bus/170141184501", "~bus", "from them", 1_000)) }, ui = ui) { _, _ ->
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("from them").fetchSemanticsNodes().isNotEmpty() }
+            waitListSettled()
             val before = farSide("from them")
             onNodeWithText("from them").performMouseInput { moveTo(center) }
             waitForIdle()
@@ -1511,6 +1531,25 @@ class DmChatScreenTest {
         }
     }
 
+    /**
+     * Bounds of the first node whose text matches [predicate] inside a single
+     * semantics snapshot, so sibling geometry assertions cannot straddle an
+     * async relayout (such as the top `__paging` spinner disappearing mid-check).
+     */
+    private fun androidx.compose.ui.semantics.SemanticsNode.boundsOfText(
+        predicate: (String) -> Boolean,
+    ): androidx.compose.ui.geometry.Rect {
+        fun walk(node: androidx.compose.ui.semantics.SemanticsNode): androidx.compose.ui.semantics.SemanticsNode? {
+            val texts = node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)
+            if (texts != null && texts.any { predicate(it.text) }) return node
+            for (child in node.children) {
+                walk(child)?.let { return it }
+            }
+            return null
+        }
+        return checkNotNull(walk(this)) { "no semantics node matched text predicate" }.boundsInRoot
+    }
+
     // A user report: clicking an avatar no longer showed the profile. It
     // did in the first chat; the desktop pane keeps this screen, and after
     // a switch the tap wrote the first chat's state.
@@ -1527,9 +1566,10 @@ class DmChatScreenTest {
     ) { _, _ ->
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("SB").fetchSemanticsNodes().isNotEmpty() && onAllNodesWithText("and a second").fetchSemanticsNodes().isNotEmpty() }
         waitForIdle()
-        val tile = onAllNodesWithText("SB").onFirst().fetchSemanticsNode().boundsInRoot
-        val first = onNodeWithText("a long first message", substring = true).fetchSemanticsNode().boundsInRoot
-        val second = onNodeWithText("and a second").fetchSemanticsNode().boundsInRoot
+        val snap = onRoot().fetchSemanticsNode()
+        val tile = snap.boundsOfText { it == "SB" }
+        val first = snap.boundsOfText { "a long first message" in it }
+        val second = snap.boundsOfText { it == "and a second" }
         assertTrue(first.height > tile.height * 2, "the first message wraps: ${first.height}")
         assertTrue(tile.center.y < first.top + 30f, "the tile at the run's top: tile ${tile.center.y}, first ${first.top}..${first.bottom}")
         assertTrue(tile.bottom < second.top, "not down by the second: tile ${tile.bottom}, second ${second.top}")
@@ -1546,8 +1586,9 @@ class DmChatScreenTest {
         val time = io.nisfeb.talon.util.formatClock(3_600_000L * 30)
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("A page title").fetchSemanticsNodes().isNotEmpty() && onAllNodesWithText(time).fetchSemanticsNodes().isNotEmpty() }
         waitForIdle()
-        val card = onNodeWithText("A page title").fetchSemanticsNode().boundsInRoot
-        val foot = onAllNodesWithText(time).onFirst().fetchSemanticsNode().boundsInRoot
+        val snap = onRoot().fetchSemanticsNode()
+        val card = snap.boundsOfText { it == "A page title" }
+        val foot = snap.boundsOfText { it == time }
         assertTrue(card.bottom <= foot.top, "the card above the bubble's time: card ${card.bottom}, time ${foot.top}")
     }
 
@@ -1557,8 +1598,9 @@ class DmChatScreenTest {
         seed = { messages().upsert(msg("~bus/170141184506", "~bus", "see urb://~zod/notes", 3_600_000L * 30)) },
     ) { _, _ ->
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("A page title").fetchSemanticsNodes().isNotEmpty() }
-        val card = onNodeWithText("A page title").fetchSemanticsNode().boundsInRoot
-        val words = onNodeWithText("see urb://~zod/notes", substring = true).fetchSemanticsNode().boundsInRoot
+        val snap = onRoot().fetchSemanticsNode()
+        val card = snap.boundsOfText { it == "A page title" }
+        val words = snap.boundsOfText { "see urb://~zod/notes" in it }
         assertTrue(card.top >= words.bottom, "under the words")
     }
 

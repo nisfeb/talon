@@ -20,3 +20,11 @@ typealias DeviceLocation = suspend () -> Result<HomePlace>
  */
 @Composable
 expect fun rememberDeviceLocation(): DeviceLocation?
+
+/**
+ * One-shot coordinates for sharing a location pin in chat (the attachment
+ * pane's Location tile and `/loc`). Uses finer accuracy than [rememberDeviceLocation],
+ * which only needs a town for the weather dial. Null on desktop.
+ */
+@Composable
+expect fun rememberChatLocationProvider(): LocationProvider?

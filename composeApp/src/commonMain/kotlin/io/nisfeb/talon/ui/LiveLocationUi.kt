@@ -243,7 +243,7 @@ private fun OutboundRow(s: OutShare, label: String? = null, onChange: (() -> Uni
 }
 
 @Composable
-private fun ShareLocationDialog(ships: List<String>, title: String, exactFirst: Boolean, group: Boolean = false, first: ShareLength = ShareLength.Hour, onDone: () -> Unit) {
+internal fun ShareLocationDialog(ships: List<String>, title: String, exactFirst: Boolean, group: Boolean = false, first: ShareLength = ShareLength.Hour, onDone: () -> Unit) {
     val live = LocalLiveLocation.current ?: return
     val sending = rememberLocationSharing()
     val scope = rememberCoroutineScope()

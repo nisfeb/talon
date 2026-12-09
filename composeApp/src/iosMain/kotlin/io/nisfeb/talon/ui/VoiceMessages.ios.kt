@@ -176,10 +176,18 @@ actual fun VoiceRecordButton(
     onRecorded: (path: String, durationMs: Long) -> Unit,
     modifier: Modifier,
     externalTrigger: Flow<Unit>?,
+    onRecordingChange: (Boolean) -> Unit,
 ) {
     val recorder = remember { IosVoiceRecorder() }
     var recording by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) { onDispose { recorder.cancel() } }
+    val currentOnRecordingChange = rememberUpdatedState(onRecordingChange)
+    LaunchedEffect(recording) { currentOnRecordingChange.value(recording) }
+    DisposableEffect(Unit) {
+        onDispose {
+            recorder.cancel()
+            currentOnRecordingChange.value(false)
+        }
+    }
     val toggle: () -> Unit = {
         if (recording) {
             recording = false
@@ -209,18 +217,38 @@ actual fun VoiceRecordButton(
     // first composition's toggle — stale enabled/onRecorded and all.
     val currentToggle = rememberUpdatedState(toggle)
     if (externalTrigger != null) LaunchedEffect(externalTrigger) { externalTrigger.collect { currentToggle.value() } }
+    // 48 dp touch target with the 40 dp circular accent disc centered inside.
     Box(
-        modifier = modifier.size(36.dp).clip(CircleShape)
-            .background(if (recording) MaterialTheme.colorScheme.errorContainer else Color.Transparent)
-            .clickable(enabled = enabled) { toggle() },
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled || recording) { toggle() },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = if (recording) TalonIcons.Stop else TalonIcons.Mic,
-            contentDescription = if (recording) "Stop recording" else "Record voice",
-            tint = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(
+                    when {
+                        recording -> MaterialTheme.colorScheme.error
+                        enabled -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (recording) TalonIcons.Stop else TalonIcons.Mic,
+                contentDescription = if (recording) "Stop recording" else "Record voice",
+                tint = when {
+                    recording -> MaterialTheme.colorScheme.onError
+                    enabled -> MaterialTheme.colorScheme.onPrimary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                },
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }
 

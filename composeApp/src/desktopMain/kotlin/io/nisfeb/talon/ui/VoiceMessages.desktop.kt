@@ -50,7 +50,13 @@ import java.nio.ByteOrder
 // false), so these are never composed.
 
 @Composable
-actual fun VoiceRecordButton(enabled: Boolean, onRecorded: (path: String, durationMs: Long) -> Unit, modifier: Modifier, externalTrigger: Flow<Unit>?) = Unit
+actual fun VoiceRecordButton(
+    enabled: Boolean,
+    onRecorded: (path: String, durationMs: Long) -> Unit,
+    modifier: Modifier,
+    externalTrigger: Flow<Unit>?,
+    onRecordingChange: (Boolean) -> Unit,
+) = Unit
 
 @Composable
 actual fun VoicePreviewPlayButton(path: String, enabled: Boolean) = Unit

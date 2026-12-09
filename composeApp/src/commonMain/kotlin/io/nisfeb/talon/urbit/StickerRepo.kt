@@ -32,7 +32,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -140,7 +142,9 @@ class StickerRepo(
 ) {
     private val dao = db.stickers()
 
-    val packs: Flow<List<StickerPackEntity>> = dao.streamPacks()
+    val packs: StateFlow<List<StickerPackEntity>> = dao.streamPacks()
+        .catch { /* DB closed during teardown */ }
+        .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Lazily, emptyList())
     val allStickers: Flow<List<StickerEntity>> = dao.streamAllStickers()
     val usage: Flow<List<StickerUsageEntity>> = dao.streamUsage()
 

@@ -1,29 +1,52 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import io.nisfeb.talon.orrery.LocalLiveLocation
+import io.nisfeb.talon.ui.Button
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -32,6 +55,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +66,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -456,6 +491,7 @@ fun ChatComposer(
     voiceComposer: (@Composable (
         enabled: Boolean,
         onRecorded: (path: String, durationMs: Long) -> Unit,
+        onRecordingChange: (Boolean) -> Unit,
     ) -> Unit)? = null,
     voicePlayer: (@Composable (path: String, sending: Boolean) -> Unit)? = null,
     /** Triggered when `/mic` is sent. Android starts the recorder;
@@ -509,7 +545,32 @@ fun ChatComposer(
     val pickImage = rememberImagePicker()
     val pickAnyFile = io.nisfeb.talon.util.rememberAnyFilePicker()
     val stickerRepo = io.nisfeb.talon.urbit.LocalStickerRepo.current
+    val installedPacks by (stickerRepo?.packs ?: EMPTY_STICKER_PACKS).collectAsState()
+    val liveLocation = LocalLiveLocation.current
     var stickerPickerOpen by remember(whom) { mutableStateOf(false) }
+    var attachmentPaneOpen by remember(whom) { mutableStateOf(false) }
+    var liveLocationDialogOpen by remember(whom) { mutableStateOf(false) }
+    var pollDialogOpen by remember(whom) { mutableStateOf(false) }
+    var pendingLocationConfirm by remember(whom) { mutableStateOf<Pair<Double, Double>?>(null) }
+    var fetchingLocation by remember(whom) { mutableStateOf(false) }
+    var voiceRecording by remember(whom) { mutableStateOf(false) }
+    var pendingSlashMic by remember(whom) { mutableStateOf(false) }
+    var fieldFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(hideComposerButtons, canSend, voiceComposer) {
+        if (hideComposerButtons || !canSend) {
+            attachmentPaneOpen = false
+            stickerPickerOpen = false
+            pendingSlashMic = false
+        }
+        if (voiceComposer == null) {
+            pendingSlashMic = false
+            voiceRecording = false
+        }
+    }
+    PlatformBackHandler(enabled = attachmentPaneOpen || stickerPickerOpen) {
+        attachmentPaneOpen = false
+        stickerPickerOpen = false
+    }
     val sendSticker: (io.nisfeb.talon.data.StickerPackEntity, io.nisfeb.talon.data.StickerEntity, Boolean) -> Unit =
         { pack, sticker, clearDraft ->
             if (canSend) {
@@ -1010,7 +1071,6 @@ fun ChatComposer(
             )
         }
         if (stickerRepo != null && !stickerPickerOpen && canSend) {
-            val installedPacks by stickerRepo.packs.collectAsState(initial = emptyList())
             val installedStickers by stickerRepo.stickersByPack.collectAsState(initial = emptyMap())
             val emojiStickers = remember(state.draft.text, installedPacks, installedStickers) {
                 stickersMatchingComposerEmoji(state.draft.text, installedPacks, installedStickers)
@@ -1023,12 +1083,138 @@ fun ChatComposer(
                 )
             }
         }
+        val sendTextOrQuote: (String, String) -> Unit = { body, what ->
+            if (canSend) {
+                val quote = state.pendingQuote
+                state.sendError = null
+                onBeforeLocalEcho()
+                if (quote != null && state.pendingQuote?.id == quote.id) state.pendingQuote = null
+                scope.launch {
+                    runCatching {
+                        if (quote != null && strategy.supportsQuote) {
+                            strategy.sendQuote(body, quote.whom, quote.id)
+                        } else {
+                            strategy.sendText(body)
+                        }
+                    }.onFailure { err ->
+                        Log.e("ChatComposer", "$what send failed", err)
+                        state.failed(what, err)
+                    }
+                }
+            }
+        }
+        val shareLocationNow: () -> Unit = {
+            val provider = locationProvider
+            if (provider != null && canSend && !fetchingLocation) {
+                fetchingLocation = true
+                state.show(io.nisfeb.talon.util.Problem("Getting location…", calm = true))
+                scope.launch {
+                    try {
+                        val result = provider()
+                        result.fold(
+                            onSuccess = { coords ->
+                                state.sendError = null
+                                pendingLocationConfirm = coords
+                            },
+                            onFailure = { err ->
+                                val why = io.nisfeb.talon.util.readableReason(err.message?.removePrefix("/loc: "))
+                                state.show(
+                                    io.nisfeb.talon.util.Problem(
+                                        "Location: ${why ?: "couldn't get your location"}",
+                                        io.nisfeb.talon.util.errorDetailsOf(err),
+                                    ),
+                                )
+                            },
+                        )
+                    } finally {
+                        fetchingLocation = false
+                    }
+                }
+            }
+        }
+        if (attachmentPaneOpen && canSend && !hideComposerButtons) {
+            AttachmentPane(
+                onPickImage = {
+                    attachmentPaneOpen = false
+                    onPickImage()
+                },
+                onPickFile = {
+                    attachmentPaneOpen = false
+                    onPickFile()
+                },
+                onShareLocation = if (locationProvider != null) {
+                    {
+                        attachmentPaneOpen = false
+                        shareLocationNow()
+                    }
+                } else null,
+                onShareLiveLocation = if (liveLocation != null && liveLocation.canShare && inDm) {
+                    {
+                        attachmentPaneOpen = false
+                        liveLocationDialogOpen = true
+                    }
+                } else null,
+                onCreatePoll = {
+                    attachmentPaneOpen = false
+                    pollDialogOpen = true
+                },
+                onShareEvent = {
+                    attachmentPaneOpen = false
+                    val cur = state.draft.text
+                    val next = if (cur.isBlank()) "/cal " else cur
+                    updateDraft(TextFieldValue(next, TextRange(next.length)))
+                    runCatching { fieldFocus.requestFocus() }
+                },
+                onOpenStickers = if (stickerRepo != null && installedPacks.isEmpty()) {
+                    {
+                        attachmentPaneOpen = false
+                        stickerPickerOpen = true
+                    }
+                } else null,
+                onDictate = if (dictation != null && !state.uploading && !dictState.active) {
+                    {
+                        attachmentPaneOpen = false
+                        toggleDictation()
+                    }
+                } else null,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
         if (stickerRepo != null && stickerPickerOpen && canSend) {
             StickerPickerPanel(
                 stickerRepo = stickerRepo,
                 onSendSticker = { pack, sticker -> sendSticker(pack, sticker, false) },
                 onClose = { stickerPickerOpen = false },
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        if (liveLocationDialogOpen && liveLocation != null && inDm) {
+            val who = remember(whom, contactMap) { contactMap.conversationLabel(whom) }
+            ShareLocationDialog(
+                ships = listOf(whom),
+                title = "Share where you are with $who",
+                exactFirst = true,
+                onDone = { liveLocationDialogOpen = false },
+            )
+        }
+        pendingLocationConfirm?.let { (lat, lng) ->
+            LocationConfirmDialog(
+                lat = lat,
+                lng = lng,
+                onDismiss = { pendingLocationConfirm = null },
+                onConfirm = {
+                    pendingLocationConfirm = null
+                    sendTextOrQuote(formatLocationShare(lat, lng), "location")
+                },
+            )
+        }
+        if (pollDialogOpen) {
+            PollComposerDialog(
+                onDismiss = { pollDialogOpen = false },
+                onSendPoll = { poll ->
+                    pollDialogOpen = false
+                    sendTextOrQuote(formatPollMessage(poll), "poll")
+                },
             )
         }
 
@@ -1077,6 +1263,9 @@ fun ChatComposer(
             // runCommand's `Handled` fallthrough. Quoted sends
             // bypass — a quote is structured, not text the command
             // runner is meant to interpret.
+            // Clear any prior error BEFORE UI-dispatched commands run so errors
+            // set by /mic, /call, /party, or /sticker aren't immediately wiped.
+            state.sendError = null
             val firstWord = body.lowercase().substringBefore(' ')
             val handledInUi = when {
                 // A staged quote turns the send into a quoted message,
@@ -1115,6 +1304,7 @@ fun ChatComposer(
                 }
                 firstWord == "/sticker" -> {
                     if (stickerRepo != null) {
+                        attachmentPaneOpen = false
                         stickerPickerOpen = true
                     } else {
                         state.sendError = "Stickers aren't available here yet"
@@ -1130,11 +1320,19 @@ fun ChatComposer(
                     true
                 }
                 firstWord == "/mic" -> {
-                    if (onSlashMic != null) {
-                        onSlashMic()
-                    } else {
-                        state.sendError =
-                            "/mic: ${io.nisfeb.talon.ui.tapWord.lowercase()} the mic button instead."
+                    when {
+                        onSlashMic == null || voiceComposer == null -> {
+                            state.sendError =
+                                "/mic: ${io.nisfeb.talon.ui.tapWord.lowercase()} the mic button instead."
+                        }
+                        hideComposerButtons -> {
+                            state.sendError = "/mic: composer buttons are hidden in Settings."
+                        }
+                        else -> {
+                            // Defer until the draft clears and VoiceRecordButton mounts
+                            // in the far-right slot so the SharedFlow trigger isn't dropped.
+                            pendingSlashMic = true
+                        }
                     }
                     true
                 }
@@ -1150,7 +1348,6 @@ fun ChatComposer(
             }
             state.draft = TextFieldValue("")
             store.clear(whom)
-            state.sendError = null
             onBeforeLocalEcho()
             state.pendingQuote = null
             if (!handledInUi) scope.launch {
@@ -1282,390 +1479,842 @@ fun ChatComposer(
         }
 
 
-        Row(
+        val isEditing = state.editing != null
+        // A staged quote with no text is sendable (doSend allows the
+        // bare-quote "react" gesture) — the button must agree, or on
+        // touch, where hardware Enter doesn't exist, a bare quote is
+        // unreachable.
+        val hasSendContent = state.draft.text.isNotBlank() ||
+            state.pendingQuote != null ||
+            state.pendingAttachment != null ||
+            isEditing
+        val sendable = canSend && !state.saving &&
+            (state.draft.text.isNotBlank() || state.pendingQuote != null ||
+                (state.pendingAttachment != null && !state.uploading))
+        val farRightAction = when {
+            // Never unmount VoiceRecordButton mid-recording (typing, quoting,
+            // or pasting must not silently cancel an active recording).
+            voiceRecording && voiceComposer != null -> FarRightAction.VoiceMic
+            // Keep Stop dictation steadily in the far-right slot on desktop so it
+            // never jumps inline the moment the first dictated word arrives.
+            dictation != null && dictating != null && dictState.active && voiceComposer == null -> FarRightAction.DictateMic
+            hasSendContent || hideComposerButtons -> FarRightAction.Send
+            voiceComposer != null -> FarRightAction.VoiceMic
+            dictation != null && canSend && !state.uploading -> FarRightAction.DictateMic
+            else -> FarRightAction.Send
+        }
+
+        val showLeftStickerButton = !hideComposerButtons && stickerRepo != null && installedPacks.isNotEmpty()
+        val onPicture = LocalChatLook.current.image != null
+        val pillShape = RoundedCornerShape(26.dp)
+        val pillColor = if (onPicture) {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        }
+        val pillBorderColor = when {
+            fieldFocused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            onPicture -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        }
+
+        // Single Telegram-style rounded pill housing:
+        // [Stickers (if installed)] [Message input] [Paste/StopDictation?] [Attach paperclip] [(Mic ↔ Send circle)]
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                // More room at the end, so the field stops short of the
-                // edge on a phone (sneagan, 2026-11-06: too wide).
-                .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-            // The buttons stay on the field's bottom line as it grows
-            // (a user, 2026-11-02: the send button "should be bottom
-            // aligned to stay put as the input field gets taller").
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
-            // Shown even with the composer buttons hidden: it only
-            // exists while the clipboard holds an image, so it is never
-            // a dead button, and hidden buttons are how iOS users lose
-            // their only way to paste one.
-            // Paste-image action for platforms whose text field
-            // can't receive one (iOS; desktop too, beside Ctrl+V). Only shown when the
-            // clipboard actually holds an image, so it doesn't sit
-            // there as a dead button — and the check is the cheap,
-            // notification-free kind.
-            if (needsManualImagePaste && canSend && !state.uploading) {
-                // Polled, not read straight into composition. The
-                // pasteboard is not snapshot state, so a plain read
-                // is sampled once and never re-evaluated: you copy
-                // an image in another app, come back, and the
-                // button is still absent because nothing told
-                // Compose to look again. Nothing else in the frame
-                // changes when the clipboard does.
-                //
-                // hasImages inspects declared types only, so this
-                // costs nothing and never trips the iOS "pasted
-                // from" banner.
-                var hasImage by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        hasImage = clipboardHasImage()
-                        kotlinx.coroutines.delay(600)
-                    }
-                }
-                if (hasImage) {
-                    io.nisfeb.talon.ui.IconButton(tip = "Paste image", onClick = {
-                            takePaste(clipboardPaste())
-                        },
-                        modifier = Modifier.padding(bottom = BESIDE_FIELD).chatButton().size(36.dp),
-                    ) {
-                        Icon(
-                            TalonIcons.ContentPaste,
-                            contentDescription = "Paste image",
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
-            if (!hideComposerButtons) {
-                io.nisfeb.talon.ui.IconButton(tip = "Attach image", onClick = onPickImage,
-                    enabled = canSend && !state.uploading,
-                    modifier = Modifier.padding(bottom = BESIDE_FIELD).chatButton().size(36.dp),
-                ) {
-                    if (state.uploading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Icon(
-                            TalonIcons.Image,
-                            contentDescription = "Attach image",
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-                io.nisfeb.talon.ui.IconButton(tip = "Attach file", onClick = onPickFile,
-                    enabled = canSend && !state.uploading,
-                    modifier = Modifier.padding(bottom = BESIDE_FIELD).chatButton().size(36.dp),
-                ) {
-                    Icon(
-                        TalonIcons.AttachFile,
-                        contentDescription = "Attach file",
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                if (stickerRepo != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clip(pillShape)
+                    .background(pillColor, pillShape)
+                    .border(1.dp, pillBorderColor, pillShape)
+                    .padding(
+                        start = if (showLeftStickerButton) 4.dp else 16.dp,
+                        end = 2.dp,
+                        top = 2.dp,
+                        bottom = 2.dp,
+                    ),
+                // Buttons stay pinned to the bottom line as the text field grows.
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (showLeftStickerButton) {
                     io.nisfeb.talon.ui.IconButton(
                         tip = "Stickers",
-                        onClick = { stickerPickerOpen = !stickerPickerOpen },
+                        onClick = {
+                            attachmentPaneOpen = false
+                            stickerPickerOpen = !stickerPickerOpen
+                        },
                         enabled = canSend && !state.uploading,
-                        modifier = Modifier.padding(bottom = BESIDE_FIELD).chatButton().size(36.dp),
+                        modifier = Modifier.padding(vertical = 4.dp).size(PILL_ACTION),
                     ) {
                         Icon(
-                            TalonIcons.EmojiEmotions,
+                            StickerIcon,
                             contentDescription = "Stickers",
-                            tint = if (stickerPickerOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            tint = if (stickerPickerOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp),
                         )
                     }
                 }
-                if (voiceComposer != null) {
-                    Box(Modifier.padding(bottom = BESIDE_FIELD).chatButton()) {
-                        voiceComposer(
-                            canSend && !state.uploading,
-                            { path, durationMs ->
-                                state.pendingVoice = PendingVoice(path, durationMs)
-                            },
+
+                BasicTextField(
+                    value = state.draft,
+                    onValueChange = updateDraft,
+                    enabled = canSend,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = if (canSend) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    visualTransformation = composerLook,
+                    maxLines = 6,
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = PILL_ACTION_TOUCH)
+                                .padding(horizontal = 4.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (state.draft.text.isEmpty()) {
+                                // Match textStyle (bodyMedium) exactly so empty and typed heights
+                                // never jump across font scales (ComposerHeightTest).
+                                Text(
+                                    text = placeholder,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(fieldFocus)
+                        .onFocusChanged { fieldFocused = it.isFocused }
+                        // Android paste-image route (no-op on desktop, which
+                        // uses the Ctrl+V intercept below). Same upload+send
+                        // path as drag-drop and the picker.
+                        .imagePasteTarget(
+                            enabled = canSend && !state.uploading,
+                            onImage = stageDropped,
+                        )
+                        .onPreviewKeyEvent { e ->
+                            if (e.type != KeyEventType.KeyDown) {
+                                return@onPreviewKeyEvent false
+                            }
+                            // While an input method composes (pinyin, kana,
+                            // hangul), the keys are its own: Enter confirms a
+                            // candidate, arrows and Tab move through them.
+                            // Taken here, Enter sent the half-typed message.
+                            if (state.draft.composition != null) return@onPreviewKeyEvent false
+                            if (e.key == Key.Escape) {
+                                if (attachmentPaneOpen) {
+                                    attachmentPaneOpen = false
+                                    return@onPreviewKeyEvent true
+                                }
+                                if (stickerPickerOpen) {
+                                    stickerPickerOpen = false
+                                    return@onPreviewKeyEvent true
+                                }
+                                // Escape drops a staged attachment, as its cross does.
+                                if (state.pendingAttachment != null && !state.uploading) {
+                                    state.pendingAttachment = null
+                                    return@onPreviewKeyEvent true
+                                }
+                            }
+                            // Up/Down move the highlighted row in the emoji
+                            // dropdown (clamped at the ends). Only while the
+                            // emoji picker is live, so arrows otherwise keep
+                            // their normal caret behaviour.
+                            if (emojiQuery != null && emojiSuggestions.isNotEmpty() &&
+                                (e.key == Key.DirectionDown || e.key == Key.DirectionUp)
+                            ) {
+                                val last = emojiSuggestions.lastIndex
+                                emojiSel = if (e.key == Key.DirectionDown) {
+                                    (emojiSel + 1).coerceAtMost(last)
+                                } else {
+                                    (emojiSel - 1).coerceAtLeast(0)
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            // And the /invite argument pickers.
+                            val invitePicks = groupSuggestions.size.takeIf { it > 0 } ?: inviteShipSuggestions.size
+                            if (invitePicks > 0 && (e.key == Key.DirectionDown || e.key == Key.DirectionUp)) {
+                                inviteSel = if (e.key == Key.DirectionDown) (inviteSel + 1).coerceAtMost(invitePicks - 1)
+                                else (inviteSel - 1).coerceAtLeast(0)
+                                return@onPreviewKeyEvent true
+                            }
+                            // Same for the mention dropdown.
+                            if (mention != null && suggestions.isNotEmpty() &&
+                                (e.key == Key.DirectionDown || e.key == Key.DirectionUp)
+                            ) {
+                                val last = suggestions.lastIndex
+                                mentionSel = if (e.key == Key.DirectionDown) {
+                                    (mentionSel + 1).coerceAtMost(last)
+                                } else {
+                                    (mentionSel - 1).coerceAtLeast(0)
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            // Up arrow on an empty composer jumps straight into
+                            // editing your most recently sent message (matches
+                            // Slack/Discord). Gated on an empty draft so Up
+                            // still moves the caret while you're typing, and on
+                            // onEditLast being wired (channel chats only).
+                            if (e.key == Key.DirectionUp && onEditLast != null &&
+                                state.draft.text.isEmpty()
+                            ) {
+                                onEditLast()
+                                return@onPreviewKeyEvent true
+                            }
+                            // Tab accepts the highlighted autocomplete
+                            // suggestion (emoji / mention / slash), mirroring a
+                            // dropdown click. Only consumes Tab while a picker
+                            // is live; otherwise it falls through.
+                            if (e.key == Key.Tab) {
+                                when {
+                                    invitePick() != null -> applyInvitePick(invitePick()!!)
+                                    emojiQuery != null && emojiSuggestions.isNotEmpty() ->
+                                        applyEmojiPick(emojiSuggestions[emojiSel.coerceIn(0, emojiSuggestions.lastIndex)])
+                                    mention != null && suggestions.isNotEmpty() ->
+                                        applyMentionPick(
+                                            suggestions[
+                                                mentionSel.coerceIn(0, suggestions.lastIndex),
+                                            ].ship,
+                                        )
+                                    slashTrigger != null && slashSuggestions.isNotEmpty() ->
+                                        applySlashPick(slashSuggestions.first())
+                                    else -> return@onPreviewKeyEvent false
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            // Ctrl+V (or Cmd+V on macOS) — if the
+                            // clipboard holds an image file copied in a file
+                            // manager, or an image and no text, intercept
+                            // the paste, stage it into the review preview, and
+                            // consume the event so the text field doesn't
+                            // ALSO try to paste (which would insert garbage
+                            // like the file path or nothing). Text pastes
+                            // normally, even beside an image (see [ctrlVPaste]);
+                            // the Paste image button takes that one.
+                            val pasteCombo = e.key == Key.V &&
+                                (e.isCtrlPressed || e.isMetaPressed)
+                            if (pasteCombo && canSend && !state.uploading &&
+                                takePaste(ctrlVPaste(::readCopiedImageFileOrNull, clipboard::hasText, ::readClipboardImageOrNull))
+                            ) {
+                                return@onPreviewKeyEvent true
+                            }
+                            if (e.key != Key.Enter) return@onPreviewKeyEvent false
+                            if (e.isShiftPressed) {
+                                // BasicTextField on CMP Desktop doesn't
+                                // insert a newline on Shift+Enter from a
+                                // hardware keyboard — bake it in here so
+                                // the composer behaves like every other
+                                // chat client. Replaces the current
+                                // selection with "\n" and parks the caret
+                                // after it.
+                                val cur = state.draft
+                                val start = cur.selection.start
+                                val end = cur.selection.end
+                                val newText = cur.text.substring(0, start) +
+                                    "\n" +
+                                    cur.text.substring(end)
+                                updateDraft(
+                                    cur.copy(
+                                        text = newText,
+                                        selection = TextRange(start + 1),
+                                    ),
+                                )
+                                return@onPreviewKeyEvent true
+                            }
+                            // Enter with a live emoji / mention picker accepts
+                            // the highlighted item, exactly like Tab — sending
+                            // mid-completion put ":smi" or a half-typed name
+                            // into the room. Accepting closes the picker (the
+                            // query no longer parses), so the NEXT Enter sends:
+                            // pick-then-send is a double tap of the same key.
+                            // Enter on an /invite argument picks it, like Tab; the next Enter sends.
+                            invitePick()?.let {
+                                applyInvitePick(it)
+                                return@onPreviewKeyEvent true
+                            }
+                            if (emojiQuery != null && emojiSuggestions.isNotEmpty()) {
+                                applyEmojiPick(
+                                    emojiSuggestions[emojiSel.coerceIn(0, emojiSuggestions.lastIndex)],
+                                )
+                                return@onPreviewKeyEvent true
+                            }
+                            if (mention != null && suggestions.isNotEmpty()) {
+                                applyMentionPick(
+                                    suggestions[mentionSel.coerceIn(0, suggestions.lastIndex)].ship,
+                                )
+                                return@onPreviewKeyEvent true
+                            }
+                            // Slash too, same double-Enter rhythm: the pick's
+                            // trailing space ends the trigger (whitespace kills
+                            // detectSlashTrigger), so the popup closes and the
+                            // second Enter runs the completed command.
+                            if (slashTrigger != null && slashSuggestions.isNotEmpty()) {
+                                applySlashPick(slashSuggestions.first())
+                                return@onPreviewKeyEvent true
+                            }
+                            doSend()
+                            true
+                        },
+                )
+
+                // Shown even with the composer buttons hidden: it only
+                // exists while the clipboard holds an image, so it is never
+                // a dead button, and hidden buttons are how iOS users lose
+                // their only way to paste one.
+                if (needsManualImagePaste && canSend && !state.uploading) {
+                    var hasImage by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            hasImage = clipboardHasImage()
+                            kotlinx.coroutines.delay(600)
+                        }
+                    }
+                    if (hasImage) {
+                        io.nisfeb.talon.ui.IconButton(
+                            tip = "Paste image",
+                            onClick = { takePaste(clipboardPaste()) },
+                            modifier = Modifier.padding(vertical = 4.dp).size(PILL_ACTION),
+                        ) {
+                            Icon(
+                                TalonIcons.ContentPaste,
+                                contentDescription = "Paste image",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+
+                // On mobile where voice messages own the far-right mic slot, surface a
+                // direct Stop/Cancel button inline whenever dictation is active.
+                if (dictation != null && dictating != null && dictState.active && farRightAction != FarRightAction.DictateMic) {
+                    val listening = dictState is DictationState.Listening
+                    io.nisfeb.talon.ui.IconButton(
+                        tip = if (listening) "Stop dictation" else "Cancel dictation",
+                        onClick = ::toggleDictation,
+                        modifier = Modifier.padding(vertical = 4.dp).size(PILL_ACTION),
+                    ) {
+                        Icon(
+                            imageVector = if (listening) TalonIcons.Stop else TalonIcons.Mic,
+                            contentDescription = if (listening) "Stop dictation" else "Cancel dictation",
+                            tint = if (listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
-            }
-            OutlinedTextField(
-                value = state.draft,
-                onValueChange = updateDraft,
-                // Material draws a placeholder in bodyLarge. Left so, the
-                // empty box was taller than the typed one at bigger text
-                // sizes, and jumped as typing began.
-                placeholder = { Text(placeholder, style = MaterialTheme.typography.bodyMedium) },
-                enabled = canSend,
-                textStyle = MaterialTheme.typography.bodyMedium,
-                visualTransformation = composerLook,
-                trailingIcon = if (dictation != null && canSend && !state.uploading) {
-                    {
-                        val ours = dictating != null
-                        when {
-                            ours && dictState is DictationState.Listening ->
-                                io.nisfeb.talon.ui.IconButton(tip = "Stop dictation", onClick = ::toggleDictation) {
-                                    Icon(
-                                        TalonIcons.Stop,
-                                        contentDescription = "Stop dictation",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            ours && (dictState is DictationState.Starting || dictState is DictationState.Working) ->
-                                io.nisfeb.talon.ui.IconButton(tip = "Cancel dictation", onClick = ::toggleDictation) {
-                                    Icon(
-                                        TalonIcons.Mic,
-                                        contentDescription = "Cancel dictation",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            else ->
-                                io.nisfeb.talon.ui.IconButton(
-                                    tip = "Dictate",
-                                    onClick = ::toggleDictation,
-                                    enabled = !dictState.active,
-                                ) {
-                                    Icon(
-                                        TalonIcons.Mic,
-                                        contentDescription = "Dictate",
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
+
+                if (!hideComposerButtons) {
+                    io.nisfeb.talon.ui.IconButton(
+                        tip = "Attach",
+                        onClick = {
+                            stickerPickerOpen = false
+                            attachmentPaneOpen = !attachmentPaneOpen
+                        },
+                        enabled = canSend && !state.uploading,
+                        modifier = Modifier.padding(vertical = 4.dp).size(PILL_ACTION),
+                    ) {
+                        if (state.uploading || fetchingLocation) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                TalonIcons.AttachFile,
+                                contentDescription = "Attach",
+                                tint = if (attachmentPaneOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
                         }
                     }
-                } else null,
-                // A filled pill, as the big messengers draw it: no outline
-                // at rest, a soft one in the accent while typing. Filled with
-                // the raised colour: surfaceVariant on the light page was
-                // 1.09:1, a field with no edge once it lost focus.
-                shape = RoundedCornerShape(22.dp),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
-                    disabledBorderColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(fieldFocus)
-                    // Android paste-image route (no-op on desktop, which
-                    // uses the Ctrl+V intercept below). Same upload+send
-                    // path as drag-drop and the picker.
-                    .imagePasteTarget(
-                        enabled = canSend && !state.uploading,
-                        onImage = stageDropped,
-                    )
-                    .onPreviewKeyEvent { e ->
-                        if (e.type != KeyEventType.KeyDown) {
-                            return@onPreviewKeyEvent false
-                        }
-                        // While an input method composes (pinyin, kana,
-                        // hangul), the keys are its own: Enter confirms a
-                        // candidate, arrows and Tab move through them.
-                        // Taken here, Enter sent the half-typed message.
-                        if (state.draft.composition != null) return@onPreviewKeyEvent false
-                        // Escape drops a staged attachment, as its cross does.
-                        if (e.key == Key.Escape && state.pendingAttachment != null && !state.uploading) {
-                            state.pendingAttachment = null
-                            return@onPreviewKeyEvent true
-                        }
-                        // Up/Down move the highlighted row in the emoji
-                        // dropdown (clamped at the ends). Only while the
-                        // emoji picker is live, so arrows otherwise keep
-                        // their normal caret behaviour.
-                        if (emojiQuery != null && emojiSuggestions.isNotEmpty() &&
-                            (e.key == Key.DirectionDown || e.key == Key.DirectionUp)
-                        ) {
-                            val last = emojiSuggestions.lastIndex
-                            emojiSel = if (e.key == Key.DirectionDown) {
-                                (emojiSel + 1).coerceAtMost(last)
-                            } else {
-                                (emojiSel - 1).coerceAtLeast(0)
+                }
+
+                AnimatedContent(
+                    targetState = farRightAction,
+                    transitionSpec = {
+                        (fadeIn(tween(120)) + scaleIn(initialScale = 0.85f, animationSpec = tween(120))) togetherWith
+                            (fadeOut(tween(100)) + scaleOut(targetScale = 0.85f, animationSpec = tween(100)))
+                    },
+                    label = "composerActionButton",
+                ) { action ->
+                    when (action) {
+                        FarRightAction.VoiceMic -> {
+                            voiceComposer?.invoke(
+                                canSend && !state.uploading,
+                                { path, durationMs ->
+                                    state.pendingVoice = PendingVoice(path, durationMs)
+                                },
+                                { active -> voiceRecording = active },
+                            )
+                            // Placed AFTER voiceComposer so VoiceRecordButton's LaunchedEffect
+                            // subscribes to externalTrigger first; waiting one frame guarantees
+                            // its collector is active before onSlashMic emits to the SharedFlow.
+                            LaunchedEffect(pendingSlashMic) {
+                                if (pendingSlashMic) {
+                                    androidx.compose.runtime.withFrameNanos { }
+                                    pendingSlashMic = false
+                                    onSlashMic?.invoke()
+                                }
                             }
-                            return@onPreviewKeyEvent true
                         }
-                        // And the /invite argument pickers.
-                        val invitePicks = groupSuggestions.size.takeIf { it > 0 } ?: inviteShipSuggestions.size
-                        if (invitePicks > 0 && (e.key == Key.DirectionDown || e.key == Key.DirectionUp)) {
-                            inviteSel = if (e.key == Key.DirectionDown) (inviteSel + 1).coerceAtMost(invitePicks - 1)
-                            else (inviteSel - 1).coerceAtLeast(0)
-                            return@onPreviewKeyEvent true
-                        }
-                        // Same for the mention dropdown.
-                        if (mention != null && suggestions.isNotEmpty() &&
-                            (e.key == Key.DirectionDown || e.key == Key.DirectionUp)
-                        ) {
-                            val last = suggestions.lastIndex
-                            mentionSel = if (e.key == Key.DirectionDown) {
-                                (mentionSel + 1).coerceAtMost(last)
-                            } else {
-                                (mentionSel - 1).coerceAtLeast(0)
+                        FarRightAction.DictateMic -> {
+                            val ours = dictating != null
+                            val listening = ours && dictState is DictationState.Listening
+                            val working = ours && (dictState is DictationState.Starting || dictState is DictationState.Working)
+                            val tip = when {
+                                listening -> "Stop dictation"
+                                working -> "Cancel dictation"
+                                else -> "Dictate"
                             }
-                            return@onPreviewKeyEvent true
-                        }
-                        // Up arrow on an empty composer jumps straight into
-                        // editing your most recently sent message (matches
-                        // Slack/Discord). Gated on an empty draft so Up
-                        // still moves the caret while you're typing, and on
-                        // onEditLast being wired (channel chats only).
-                        if (e.key == Key.DirectionUp && onEditLast != null &&
-                            state.draft.text.isEmpty()
-                        ) {
-                            onEditLast()
-                            return@onPreviewKeyEvent true
-                        }
-                        // Tab accepts the highlighted autocomplete
-                        // suggestion (emoji / mention / slash), mirroring a
-                        // dropdown click. Only consumes Tab while a picker
-                        // is live; otherwise it falls through.
-                        if (e.key == Key.Tab) {
-                            when {
-                                invitePick() != null -> applyInvitePick(invitePick()!!)
-                                emojiQuery != null && emojiSuggestions.isNotEmpty() ->
-                                    applyEmojiPick(emojiSuggestions[emojiSel.coerceIn(0, emojiSuggestions.lastIndex)])
-                                mention != null && suggestions.isNotEmpty() ->
-                                    applyMentionPick(
-                                        suggestions[
-                                            mentionSel.coerceIn(0, suggestions.lastIndex),
-                                        ].ship,
+                            val enabled = listening || working || !dictState.active
+                            val circleBg = when {
+                                listening -> MaterialTheme.colorScheme.error
+                                enabled -> sendAccent
+                                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                            }
+                            val iconTint = when {
+                                listening -> MaterialTheme.colorScheme.onError
+                                enabled -> MaterialTheme.colorScheme.onPrimary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            }
+                            io.nisfeb.talon.ui.IconButton(
+                                tip = tip,
+                                onClick = ::toggleDictation,
+                                enabled = enabled,
+                                modifier = Modifier.size(PILL_ACTION_TOUCH),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(PILL_ACTION)
+                                        .clip(CircleShape)
+                                        .background(circleBg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (listening) TalonIcons.Stop else TalonIcons.Mic,
+                                        contentDescription = tip,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(22.dp),
                                     )
-                                slashTrigger != null && slashSuggestions.isNotEmpty() ->
-                                    applySlashPick(slashSuggestions.first())
-                                else -> return@onPreviewKeyEvent false
+                                }
                             }
-                            return@onPreviewKeyEvent true
                         }
-                        // Ctrl+V (or Cmd+V on macOS) — if the
-                        // clipboard holds an image file copied in a file
-                        // manager, or an image and no text, intercept
-                        // the paste, stage it into the review preview, and
-                        // consume the event so the text field doesn't
-                        // ALSO try to paste (which would insert garbage
-                        // like the file path or nothing). Text pastes
-                        // normally, even beside an image (see [ctrlVPaste]);
-                        // the Paste image button takes that one.
-                        val pasteCombo = e.key == Key.V &&
-                            (e.isCtrlPressed || e.isMetaPressed)
-                        if (pasteCombo && canSend && !state.uploading &&
-                            takePaste(ctrlVPaste(::readCopiedImageFileOrNull, clipboard::hasText, ::readClipboardImageOrNull))
-                        ) {
-                            return@onPreviewKeyEvent true
+                        FarRightAction.Send -> {
+                            val circleBg = if (sendable) {
+                                sendAccent
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                            }
+                            val iconTint = if (sendable) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            }
+                            io.nisfeb.talon.ui.IconButton(
+                                tip = if (isEditing) "Save edit" else "Send",
+                                onClick = { doSend() },
+                                enabled = sendable,
+                                modifier = Modifier.size(PILL_ACTION_TOUCH),
+                            ) {
+                                // 48 dp touch target around the 40 dp circular accent disc.
+                                Box(
+                                    modifier = Modifier
+                                        .size(PILL_ACTION)
+                                        .clip(CircleShape)
+                                        .background(circleBg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    // A tick, not a paper plane. Editing and sending are
+                                    // different acts and the button is the only thing that
+                                    // says which one is about to happen.
+                                    Icon(
+                                        if (isEditing) Icons.Filled.Check else Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = if (isEditing) "Save edit" else "Send",
+                                        modifier = Modifier.size(20.dp),
+                                        tint = iconTint,
+                                    )
+                                }
+                            }
                         }
-                        if (e.key != Key.Enter) return@onPreviewKeyEvent false
-                        if (e.isShiftPressed) {
-                            // OutlinedTextField on CMP Desktop doesn't
-                            // insert a newline on Shift+Enter from a
-                            // hardware keyboard — bake it in here so
-                            // the composer behaves like every other
-                            // chat client. Replaces the current
-                            // selection with "\n" and parks the caret
-                            // after it.
-                            val cur = state.draft
-                            val start = cur.selection.start
-                            val end = cur.selection.end
-                            val newText = cur.text.substring(0, start) +
-                                "\n" +
-                                cur.text.substring(end)
-                            updateDraft(
-                                cur.copy(
-                                    text = newText,
-                                    selection = TextRange(start + 1),
-                                ),
-                            )
-                            return@onPreviewKeyEvent true
-                        }
-                        // Enter with a live emoji / mention picker accepts
-                        // the highlighted item, exactly like Tab — sending
-                        // mid-completion put ":smi" or a half-typed name
-                        // into the room. Accepting closes the picker (the
-                        // query no longer parses), so the NEXT Enter sends:
-                        // pick-then-send is a double tap of the same key.
-                        // Enter on an /invite argument picks it, like Tab; the next Enter sends.
-                        invitePick()?.let {
-                            applyInvitePick(it)
-                            return@onPreviewKeyEvent true
-                        }
-                        if (emojiQuery != null && emojiSuggestions.isNotEmpty()) {
-                            applyEmojiPick(
-                                emojiSuggestions[emojiSel.coerceIn(0, emojiSuggestions.lastIndex)],
-                            )
-                            return@onPreviewKeyEvent true
-                        }
-                        if (mention != null && suggestions.isNotEmpty()) {
-                            applyMentionPick(
-                                suggestions[mentionSel.coerceIn(0, suggestions.lastIndex)].ship,
-                            )
-                            return@onPreviewKeyEvent true
-                        }
-                        // Slash too, same double-Enter rhythm: the pick's
-                        // trailing space ends the trigger (whitespace kills
-                        // detectSlashTrigger), so the popup closes and the
-                        // second Enter runs the completed command.
-                        if (slashTrigger != null && slashSuggestions.isNotEmpty()) {
-                            applySlashPick(slashSuggestions.first())
-                            return@onPreviewKeyEvent true
-                        }
-                        doSend()
-                        true
-                    },
-            )
-            val isEditing = state.editing != null
-            // A staged quote with no text is sendable (doSend allows the
-            // bare-quote "react" gesture) — the button must agree, or on
-            // touch, where hardware Enter doesn't exist, a bare quote is
-            // unreachable.
-            val sendable = canSend && !state.saving &&
-                (state.draft.text.isNotBlank() || state.pendingQuote != null ||
-                    (state.pendingAttachment != null && !state.uploading))
-            // On a picture, in a disc of the accent, so it shows on any
-            // photo (sneagan, 2026-11-06); on the page, the tinted icon.
-            val onPicture = LocalChatLook.current.image != null
-            io.nisfeb.talon.ui.IconButton(tip = if (isEditing) "Save edit" else "Send", onClick = { doSend() },
-                enabled = sendable,
-                // Its own 48 dp, with 8 dp clear of the field (sneagan,
-                // 2026-11-06: bigger, as its disc first was, and the field
-                // narrower). The disc goes before the size: after it, a
-                // background is drawn at the touch target inside the
-                // button, not the button.
-                modifier = Modifier.padding(start = 6.dp, bottom = BESIDE_FIELD_SEND).then(
-                    if (!onPicture) Modifier
-                    else Modifier.background(
-                        if (sendable) sendAccent else MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                        androidx.compose.foundation.shape.CircleShape,
-                    ),
-                ).size(SEND),
-            ) {
-                // A tick, not a paper plane. Editing and sending are
-                // different acts and the button is the only thing that
-                // says which one is about to happen.
-                Icon(
-                    if (isEditing) Icons.Filled.Check else Icons.AutoMirrored.Filled.Send,
-                    contentDescription = if (isEditing) "Save edit" else "Send",
-                    modifier = Modifier.size(24.dp),
-                    tint = when {
-                        sendable && onPicture -> MaterialTheme.colorScheme.onPrimary
-                        sendable -> sendAccent
-                        else -> LocalContentColor.current
-                    },
-                )
+                    }
+                }
             }
         }
     }
 }
 
-/** What lifts a 36 dp button beside the field to the middle of its one-line height. */
-private val BESIDE_FIELD = (androidx.compose.material3.OutlinedTextFieldDefaults.MinHeight - 36.dp) / 2
+private enum class FarRightAction { VoiceMic, DictateMic, Send }
 
-/** The send button: the size of its touch target. */
-private val SEND = 48.dp
+private val EMPTY_STICKER_PACKS = kotlinx.coroutines.flow.MutableStateFlow<List<io.nisfeb.talon.data.StickerPackEntity>>(emptyList())
 
-/** What lifts the send button to the middle of the field's one-line height. */
-private val BESIDE_FIELD_SEND = (androidx.compose.material3.OutlinedTextFieldDefaults.MinHeight - SEND) / 2
+/** Visual diameter of the icon buttons and circular accent disc inside the composer pill. */
+private val PILL_ACTION = 40.dp
+
+/** Touch target size for the far-right Send / Mic button. */
+private val PILL_ACTION_TOUCH = 48.dp
+
+/** Peeled-corner rounded-square smiley sticker icon matching Telegram's composer entry bar. */
+internal val StickerIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Composer.Sticker",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        // Outer rounded square with peeled bottom-right corner
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(14.5f, 20.5f)
+            horizontalLineTo(7.5f)
+            curveTo(5.0f, 20.5f, 3.5f, 19.0f, 3.5f, 16.5f)
+            verticalLineTo(7.5f)
+            curveTo(3.5f, 5.0f, 5.0f, 3.5f, 7.5f, 3.5f)
+            horizontalLineTo(16.5f)
+            curveTo(19.0f, 3.5f, 20.5f, 5.0f, 20.5f, 7.5f)
+            verticalLineTo(14.5f)
+            curveTo(20.5f, 16.2f, 16.2f, 20.5f, 14.5f, 20.5f)
+            close()
+        }
+        // Peeled flap crease at bottom-right
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(14.5f, 20.2f)
+            verticalLineTo(16.5f)
+            curveTo(14.5f, 15.2f, 15.2f, 14.5f, 16.5f, 14.5f)
+            horizontalLineTo(20.2f)
+        }
+        // Left eye
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(9.0f, 10.2f)
+            arcTo(1.25f, 1.25f, 0f, true, true, 9.0f, 7.7f)
+            arcTo(1.25f, 1.25f, 0f, true, true, 9.0f, 10.2f)
+            close()
+        }
+        // Right eye
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(15.0f, 10.2f)
+            arcTo(1.25f, 1.25f, 0f, true, true, 15.0f, 7.7f)
+            arcTo(1.25f, 1.25f, 0f, true, true, 15.0f, 10.2f)
+            close()
+        }
+        // Smile
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(8.5f, 13.5f)
+            curveTo(9.3f, 15.3f, 11.2f, 16.0f, 13.2f, 15.1f)
+        }
+    }.build()
+}
+
+private data class AttachmentAction(
+    val label: String,
+    val contentDescription: String,
+    val icon: ImageVector,
+    val containerColor: Color,
+    val contentColor: Color,
+    val onClick: () -> Unit,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AttachmentPane(
+    onPickImage: () -> Unit,
+    onPickFile: () -> Unit,
+    onShareLocation: (() -> Unit)?,
+    onShareLiveLocation: (() -> Unit)?,
+    onCreatePoll: () -> Unit,
+    onShareEvent: () -> Unit,
+    onOpenStickers: (() -> Unit)?,
+    onDictate: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val actions = buildList {
+        add(
+            AttachmentAction(
+                label = "Photo",
+                contentDescription = "Attach image",
+                icon = TalonIcons.Image,
+                containerColor = cs.primaryContainer,
+                contentColor = cs.onPrimaryContainer,
+                onClick = onPickImage,
+            ),
+        )
+        add(
+            AttachmentAction(
+                label = "File",
+                contentDescription = "Attach file",
+                icon = TalonIcons.AttachFile,
+                containerColor = cs.secondaryContainer,
+                contentColor = cs.onSecondaryContainer,
+                onClick = onPickFile,
+            ),
+        )
+        if (onShareLocation != null) {
+            add(
+                AttachmentAction(
+                    label = "Location",
+                    contentDescription = "Share location",
+                    icon = Icons.Filled.Place,
+                    containerColor = cs.tertiaryContainer,
+                    contentColor = cs.onTertiaryContainer,
+                    onClick = onShareLocation,
+                ),
+            )
+        }
+        if (onShareLiveLocation != null) {
+            add(
+                AttachmentAction(
+                    label = "Live location",
+                    contentDescription = "Live location",
+                    icon = TalonIcons.Public,
+                    containerColor = cs.tertiaryContainer,
+                    contentColor = cs.onTertiaryContainer,
+                    onClick = onShareLiveLocation,
+                ),
+            )
+        }
+        add(
+            AttachmentAction(
+                label = "Poll",
+                contentDescription = "Create poll",
+                icon = TalonIcons.Checklist,
+                containerColor = cs.primaryContainer,
+                contentColor = cs.onPrimaryContainer,
+                onClick = onCreatePoll,
+            ),
+        )
+        add(
+            AttachmentAction(
+                label = "Event",
+                contentDescription = "Share event",
+                icon = TalonIcons.CalendarToday,
+                containerColor = cs.secondaryContainer,
+                contentColor = cs.onSecondaryContainer,
+                onClick = onShareEvent,
+            ),
+        )
+        if (onOpenStickers != null) {
+            add(
+                AttachmentAction(
+                    label = "Stickers",
+                    contentDescription = "Stickers",
+                    icon = StickerIcon,
+                    containerColor = cs.tertiaryContainer,
+                    contentColor = cs.onTertiaryContainer,
+                    onClick = onOpenStickers,
+                ),
+            )
+        }
+        if (onDictate != null) {
+            add(
+                AttachmentAction(
+                    label = "Dictate",
+                    contentDescription = "Dictate",
+                    icon = TalonIcons.Mic,
+                    containerColor = cs.primaryContainer,
+                    contentColor = cs.onPrimaryContainer,
+                    onClick = onDictate,
+                ),
+            )
+        }
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = onChatPicture(cs.surfaceContainerHigh),
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            maxItemsInEachRow = 4,
+        ) {
+            actions.forEach { item ->
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 72.dp, max = 88.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = item.contentDescription
+                        }
+                        .clickable(role = Role.Button, onClick = item.onClick)
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(item.containerColor),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = null,
+                            tint = item.contentColor,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocationConfirmDialog(
+    lat: Double,
+    lng: Double,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Share location?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Send your current coordinates to this chat:",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    formatLocationShare(lat, lng),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm) { Text("Send location") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun PollComposerDialog(
+    onDismiss: () -> Unit,
+    onSendPoll: (Poll) -> Unit,
+) {
+    var question by remember { mutableStateOf("") }
+    var options by remember { mutableStateOf(listOf("", "")) }
+    val trimmedQuestion = question.trim()
+    val filledOptions = options.map { it.trim() }.filter { it.isNotEmpty() }
+    val valid = trimmedQuestion.isNotEmpty() &&
+        trimmedQuestion.length <= 240 &&
+        filledOptions.size in 2..MAX_POLL_OPTIONS &&
+        filledOptions.all { it.length <= 120 }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create poll") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = { if (it.length <= 240) question = it },
+                    label = { Text("Question") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                options.forEachIndexed { idx, opt ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = opt,
+                            onValueChange = { next ->
+                                if (next.length <= 120) {
+                                    options = options.toMutableList().also { it[idx] = next }
+                                }
+                            },
+                            label = { Text("Option ${idx + 1}") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (options.size > 2) {
+                            io.nisfeb.talon.ui.IconButton(
+                                tip = "Remove option",
+                                onClick = {
+                                    options = options.toMutableList().also { it.removeAt(idx) }
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Remove option ${idx + 1}",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (options.size < MAX_POLL_OPTIONS) {
+                    TextButton(onClick = { options = options + "" }) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("Add option", modifier = Modifier.padding(start = 4.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = valid,
+                onClick = { onSendPoll(Poll(trimmedQuestion, filledOptions)) },
+            ) { Text("Send poll") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
 
 @Composable
 private fun QuotePreviewRow(

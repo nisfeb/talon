@@ -135,7 +135,15 @@ class ChatComposerDictationTest {
     fun `dictating in the chat composer streams partial words, preserves typed prefix, and sends`() {
         val fake = FakeDictation()
         withChat(fake) { ship ->
+            // Empty composer puts Dictate on the far-right mic button (desktop has no voice recorder).
+            onNodeWithContentDescription("Dictate").assertIsDisplayed()
+
+            // Once text is entered, the far-right button switches to Send; Dictate stays reachable in the attachment pane.
             onNode(hasSetTextAction()).performTextInput("Hey")
+            waitForIdle()
+            onNodeWithContentDescription("Send").assertIsDisplayed()
+            onNodeWithContentDescription("Attach").performClick()
+            waitForIdle()
             onNodeWithContentDescription("Dictate").performClick()
             waitForIdle()
             assertEquals(1, fake.starts)
@@ -152,7 +160,6 @@ class ChatComposerDictationTest {
             fake.emitFinal("meet at noon")
             waitForIdle()
             onNodeWithText("Hey meet at noon").assertIsDisplayed()
-            onNodeWithContentDescription("Dictate").assertIsDisplayed()
 
             onNodeWithContentDescription("Send").performClick()
             waitUntil(timeoutMillis = 10_000) { ship.pokesTo("chat").isNotEmpty() }

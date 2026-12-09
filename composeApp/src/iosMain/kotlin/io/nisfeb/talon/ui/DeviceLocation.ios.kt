@@ -13,6 +13,7 @@ import platform.CoreLocation.kCLAuthorizationStatusAuthorizedAlways
 import platform.CoreLocation.kCLAuthorizationStatusAuthorizedWhenInUse
 import platform.CoreLocation.kCLAuthorizationStatusDenied
 import platform.CoreLocation.kCLAuthorizationStatusRestricted
+import platform.CoreLocation.kCLLocationAccuracyHundredMeters
 import platform.CoreLocation.kCLLocationAccuracyKilometer
 import platform.Foundation.NSError
 import platform.darwin.NSObject
@@ -34,7 +35,13 @@ import kotlin.coroutines.resume
 @OptIn(ExperimentalForeignApi::class)
 @Composable
 actual fun rememberDeviceLocation(): DeviceLocation? = remember {
-    suspend { requestFix() }
+    suspend { requestFix(kCLLocationAccuracyKilometer) }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+@Composable
+actual fun rememberChatLocationProvider(): LocationProvider? = remember {
+    suspend { requestFix(kCLLocationAccuracyHundredMeters).map { it.lat to it.lon } }
 }
 
 /**
@@ -56,15 +63,15 @@ private val inFlight = mutableSetOf<Any>()
 private const val FIX_TIMEOUT_MS = 20_000L
 
 @OptIn(ExperimentalForeignApi::class)
-private suspend fun requestFix(): Result<HomePlace> =
-    withTimeoutOrNull(FIX_TIMEOUT_MS) { awaitFix() }
+private suspend fun requestFix(accuracy: Double): Result<HomePlace> =
+    withTimeoutOrNull(FIX_TIMEOUT_MS) { awaitFix(accuracy) }
         ?: Result.failure(IllegalStateException("location fix timed out"))
 
 @OptIn(ExperimentalForeignApi::class)
-private suspend fun awaitFix(): Result<HomePlace> =
+private suspend fun awaitFix(accuracy: Double): Result<HomePlace> =
     suspendCancellableCoroutine { cont ->
         val manager = CLLocationManager()
-        manager.desiredAccuracy = kCLLocationAccuracyKilometer
+        manager.desiredAccuracy = accuracy
 
         // The delegate outlives this frame, so it holds itself alive
         // through the manager's own reference and clears both once it

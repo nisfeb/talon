@@ -10,3 +10,6 @@ import androidx.compose.runtime.Composable
  */
 @Composable
 actual fun rememberDeviceLocation(): DeviceLocation? = null
+
+@Composable
+actual fun rememberChatLocationProvider(): LocationProvider? = null

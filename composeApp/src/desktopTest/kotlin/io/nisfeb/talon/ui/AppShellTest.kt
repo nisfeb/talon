@@ -1997,7 +1997,7 @@ class AppShellTest {
         onNodeWithText("Reply in thread").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Thread").fetchSemanticsNodes().isNotEmpty() }
         waitForIdle()
-        assertTrue(!present("Attach file") && !present("Attach image"), "no composer shows them")
+        assertTrue(!present("Attach") && !present("Attach file") && !present("Attach image"), "no composer shows them")
     }
 
     // ---- A share from another app (B3-2) ----
