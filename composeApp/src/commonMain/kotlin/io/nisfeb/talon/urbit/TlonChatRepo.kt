@@ -4230,7 +4230,8 @@ class TlonChatRepo(
      * What every chat gained since the last such read: one /changes read
      * while that read is under three days old, as Tlon's client catches
      * up; init-posts' newest ten of each otherwise. /changes has all of
-     * them, where ten a chat left a gap in a busy one.
+     * them, where ten a chat left a gap in a busy one. init-posts has only
+     * the ten chats busy most lately, so /heads follows it.
      */
     private suspend fun catchUpPosts(ch: UrbitChannel) {
         val start = nowMs()
@@ -4242,6 +4243,8 @@ class TlonChatRepo(
             try {
                 readChanges(ch, since - CHANGES_OVERLAP_MS)
                 postsRead(start)
+                // A device signed in before heads were read: its quiet chats, once.
+                if (db.marks().get(MarkDao.HEADS_READ) == null) readHeadsSoon(ch, null, start)
                 return
             } catch (t: Throwable) {
                 // A slow ship is not asked for init-posts on top.
@@ -4251,7 +4254,57 @@ class TlonChatRepo(
             }
         }
         bootstrap(ch, count = INITIAL_PAGE_COUNT, alertsAfterMs = alertsAfter)
+        // Read, before heads: a heads read cut off must not undo it.
         postsRead(start)
+        // After, not beside: what init-posts alerts is what is not stored
+        // yet, and a head stored first would silence it. Of what moved
+        // since the last read, or of every chat if heads were never read.
+        readHeadsSoon(ch, alertsAfter.takeIf { db.marks().get(MarkDao.HEADS_READ) != null }, start)
+    }
+
+    /** This ship answered no /heads: not asked again this run. */
+    @Volatile private var headsUnserved = false
+
+    /** The heads read under way, if one is. */
+    @Volatile private var headsJob: Job? = null
+
+    /**
+     * Started, not awaited: what the stream brings is applied only once
+     * the connect's whole pass is done, and heads inside it held back
+     * every live message until they were read. Stopped with the session.
+     */
+    private fun readHeadsSoon(ch: UrbitChannel, sinceMs: Long?, startMs: Long) {
+        // ponytail: check-then-set, two catch-ups at once may both read; harmless.
+        if (headsJob?.isActive == true) return
+        headsJob = scope.launch { readHeads(ch, sinceMs, startMs) }
+    }
+
+    /** True once the newest post of every chat has been read here: a card with none has said nothing. */
+    val headsKnown: Flow<Boolean> get() = db.marks().watch(MarkDao.HEADS_READ).map { it != null }
+
+    /**
+     * The newest post of every channel and DM, groups-ui's /heads, of
+     * those busy since [sinceMs], or of all for null. init-posts reads only
+     * the ten chats busy most lately: a first launch showed every other
+     * group as empty, one busy for years with "nothing said yet", out of
+     * its place in the list (sneagan, 2026-11-30). One post a chat is what
+     * the list needs; opening a chat reads the rest. It alerts only what
+     * came since the catch-up began at [startMs]: the stream brings that
+     * too, and whichever stores it first makes it "heard" to the other.
+     * The minute before covers the subscribe just ahead of it and a clock
+     * a little off. A failure here is only logged: the read before stands.
+     */
+    private suspend fun readHeads(ch: UrbitChannel, sinceMs: Long?, startMs: Long) {
+        if (headsUnserved) return
+        val path = "/v4/heads" + sinceMs?.let { "/" + UrbitTime.unixMsToDaText(it) }.orEmpty()
+        io.nisfeb.talon.util.runSuspendCatching {
+            val body = ch.scry("groups-ui", path, BOOTSTRAP_TIMEOUT_SECS) as? JsonObject ?: return
+            ingestPosts(headsAsPosts(body), "heads", alertsAfterMs = startMs - 60_000L)
+            db.marks().put(MarkEntity(MarkDao.HEADS_READ, nowMs()))
+        }.onFailure { t ->
+            if (notServed(t)) headsUnserved = true
+            Log.w(TAG, "heads read failed", t)
+        }
     }
 
     private suspend fun postsRead(startMs: Long) {
