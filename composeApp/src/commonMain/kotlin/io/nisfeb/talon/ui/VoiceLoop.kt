@@ -162,7 +162,7 @@ internal class SentenceBuffer(private val minChars: Int = 18) {
             val s = buf.toString()
             val breakAt = findBoundary(s) ?: break
             val raw = s.substring(0, breakAt).trim()
-            buf.delete(0, breakAt)
+            buf.deleteRange(0, breakAt)
             if (raw.isNotEmpty()) {
                 val spoken = speechText(raw, codeSaid = true).trim()
                 if (spoken.isNotEmpty()) out += spoken
