@@ -86,12 +86,14 @@ class AgentLoop(
          * filed a note says so itself (see [DictationAgent.plainly]).
          */
         finish: (List<Pair<ToolCall, ToolResult>>) -> String? = { null },
+        /** Optional image attachments for the current user turn (gallery, paste/drop, or Meta glasses). */
+        images: List<AgentImage> = emptyList(),
     ): String {
         val eventLock = Mutex()
         suspend fun emit(ev: Event) = eventLock.withLock { onEvent(ev) }
         val history = mutableListOf<AgentMessage>()
         history.addAll(priorTurns)
-        history.add(AgentMessage.User(question))
+        history.add(AgentMessage.User(question, images))
         var step = 0
         var nudged = false
         while (step < maxSteps) {

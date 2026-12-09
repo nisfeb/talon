@@ -4,19 +4,23 @@ import io.nisfeb.talon.util.Log
 import java.io.File
 
 /**
- * The Kroko streaming speech-to-text model carried in desktop resources
- * under `stt/` (same model as Android and reins). sherpa-onnx reads models
- * from filesystem paths, so each file is copied to Talon's cache directory
- * on first use and refreshed only when its size changes.
+ * Bundled sherpa-onnx speech models carried in desktop resources under
+ * `stt/` (Kroko streaming English ASR) and `tts/` (Piper hfc_male VITS).
+ * sherpa-onnx reads models from filesystem paths, so each file is unpacked
+ * into Talon's cache directory on first use and refreshed when its size changes.
  */
 internal object SpeechModels {
     private const val TAG = "SpeechModels"
-    private val STT_FILES = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
+    private val FILES = mapOf(
+        "stt" to listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"),
+        "tts" to listOf("voice.onnx", "lexicon.txt", "tokens.txt"),
+    )
 
     private fun resource(path: String) = SpeechModels::class.java.classLoader?.getResource(path)
 
-    /** Whether this desktop build carries the bundled Kroko STT model. */
-    fun present(): Boolean = STT_FILES.all { resource("stt/$it") != null }
+    /** Whether this desktop build carries the bundled model for [kind] ("stt" or "tts"). */
+    fun present(kind: String = "stt"): Boolean =
+        FILES[kind]?.all { resource("$kind/$it") != null } == true
 
     /** Cache directory where bundled model files are unpacked. */
     fun cacheDir(
@@ -35,13 +39,20 @@ internal object SpeechModels {
 
     private val lock = Any()
 
-    /** Directory holding all unpacked Kroko model files, or null if unavailable. */
-    fun sttDir(): File? = synchronized(lock) {
-        val dir = File(cacheDir(), "stt")
+    /** Directory holding all unpacked Kroko STT model files, or null if unavailable. */
+    fun sttDir(): File? = dir("stt")
+
+    /** Directory holding all unpacked Piper TTS model files, or null if unavailable. */
+    fun ttsDir(): File? = dir("tts")
+
+    /** Directory holding unpacked files for [kind] ("stt" or "tts"), or null if unavailable. */
+    fun dir(kind: String): File? = synchronized(lock) {
+        val names = FILES[kind] ?: return null
+        val dir = File(cacheDir(), kind)
         runCatching {
             dir.mkdirs()
-            for (name in STT_FILES) {
-                val url = resource("stt/$name") ?: return null
+            for (name in names) {
+                val url = resource("$kind/$name") ?: return null
                 val conn = url.openConnection()
                 val size = conn.contentLengthLong
                 val out = File(dir, name)
@@ -60,7 +71,7 @@ internal object SpeechModels {
             }
             dir
         }.onFailure {
-            Log.w(TAG, "couldn't unpack stt model: ${it.message ?: it}")
+            Log.w(TAG, "couldn't unpack $kind model: ${it.message ?: it}")
         }.getOrNull()
     }
 }

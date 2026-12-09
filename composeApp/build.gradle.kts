@@ -30,7 +30,8 @@ kotlin {
         // that could not live beside the Kotlin Multiplatform plugin.
         namespace = "io.nisfeb.talon"
         compileSdk = 37
-        minSdk = 26
+        // 29: Meta Wearables Device Access Toolkit (Ray-Ban Meta glasses) requires Android 10
+        minSdk = 29
         // Off by default under this plugin, unlike com.android.library.
         // Without it no R class is generated and the launcher icon,
         // theme and shortcut resources stop resolving.
@@ -184,6 +185,9 @@ kotlin {
             implementation(libs.androidx.lifecycle.process)
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.androidx.security.crypto)
+            // Meta Wearables Device Access Toolkit (Ray-Ban Meta glasses camera capture).
+            implementation(libs.mwdat.core)
+            implementation(libs.mwdat.camera)
             // MediaPipe text tasks back the on-device Embedder used by
             // the SmartFeatures suite + EmbeddingIndexer.
             implementation(libs.mediapipe.tasks.text)

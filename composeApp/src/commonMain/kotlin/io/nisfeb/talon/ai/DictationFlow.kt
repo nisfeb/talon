@@ -131,18 +131,37 @@ class DictationFlow(
         )
 
         /**
-         * Where [text] goes. A question is one whisper wrote with a
-         * question mark, the punctuation being the signal it is surest
-         * of; a first word alone misleads ("Have Andrea pick up Linus",
-         * "When Linus is done, remind me ..."). A polite request is not
-         * a question, unless it asks to be told something.
+         * Punctuation-agnostic question openers for on-device Kroko STT (which
+         * emits no trailing `?`). Carefully avoids imperative/conditional
+         * clauses like "Have Andrea pick up Linus" or "When Linus is done,
+         * remind me..." and polite action requests ("Can you text Andrea...").
+         */
+        private val INTERROGATIVE = Regex(
+            """^(?:what(?:'s|s| is| are| was| were| do| does| did| will| would| should| can| could| have| has| time| day| date| weather)""" +
+                """|who(?:'s|s| is| are| was| were| did| does| sent| messaged| emailed| called)""" +
+                """|where(?:'s|s| is| are| was| were| do| does| did| am)""" +
+                """|when(?:'s|s| is| are| was| were| do| does| did| will)""" +
+                """|why(?:'s|s| is| are| was| were| do| does| did)""" +
+                """|how (?:many|much|long|far|old|often|late|early|is|are|was|were|do|does|did|about)""" +
+                """|(?:is|are|was|were|am) (?:there|it|that|this|he|she|they|we|i|my|the|any|[a-z]+(?:'s|\u2019s))""" +
+                """|(?:does|did) [a-z]+""" +
+                """|do (?:i|we|they|you) (?:have|need|know|get)""" +
+                """|have i\b""" +
+                """|has \S+ (?:replied|answered|sent|messaged|emailed|called))\b""",
+        )
+
+        /**
+         * Where [text] goes. A question is one with a question mark or a clear
+         * interrogative structure (supporting punctuation-less on-device STT
+         * like Kroko); a polite request is not a question unless it asks to be
+         * told something.
          */
         fun route(text: String): DictationRoute {
             val t = text.trim()
             val lower = t.lowercase()
             return when {
                 LOOKUP.containsMatchIn(lower) || NAVIGATE.containsMatchIn(lower) -> DictationRoute.Ask
-                t.endsWith("?") && !REQUEST.containsMatchIn(lower) -> DictationRoute.Ask
+                (t.endsWith("?") || INTERROGATIVE.containsMatchIn(lower)) && !REQUEST.containsMatchIn(lower) -> DictationRoute.Ask
                 t.encodeToByteArray().size > INSTRUCT_BYTES -> DictationRoute.File
                 else -> DictationRoute.Tell
             }

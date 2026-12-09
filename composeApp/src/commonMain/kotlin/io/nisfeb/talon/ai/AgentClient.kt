@@ -29,6 +29,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * What one assistant turn may write, its thinking included. At 1,024 a
@@ -188,6 +190,7 @@ class AgentClient(
 
 // ───────── pure wire translation (testable) ─────────
 
+@OptIn(ExperimentalEncodingApi::class)
 internal fun buildAnthropicRequest(
     model: String,
     system: String,
@@ -214,7 +217,26 @@ internal fun buildAnthropicRequest(
             when (m) {
                 is AgentMessage.User -> add(buildJsonObject {
                     put("role", "user")
-                    put("content", m.text)
+                    if (m.images.isEmpty()) {
+                        put("content", m.text)
+                    } else {
+                        putJsonArray("content") {
+                            m.images.forEach { img ->
+                                add(buildJsonObject {
+                                    put("type", "image")
+                                    put("source", buildJsonObject {
+                                        put("type", "base64")
+                                        put("media_type", img.mimeType)
+                                        put("data", Base64.encode(img.bytes))
+                                    })
+                                })
+                            }
+                            if (m.text.isNotBlank()) add(buildJsonObject {
+                                put("type", "text")
+                                put("text", m.text)
+                            })
+                        }
+                    }
                 })
                 is AgentMessage.Assistant -> add(buildJsonObject {
                     put("role", "assistant")
@@ -283,6 +305,7 @@ internal fun parseAnthropicTurn(body: JsonObject): AgentTurn {
     else AgentTurn.Calls(text.toString().ifBlank { null }, calls)
 }
 
+@OptIn(ExperimentalEncodingApi::class)
 internal fun buildOpenAiRequest(
     model: String,
     system: String,
@@ -313,7 +336,25 @@ internal fun buildOpenAiRequest(
         messages.forEach { m ->
             when (m) {
                 is AgentMessage.User -> add(buildJsonObject {
-                    put("role", "user"); put("content", m.text)
+                    put("role", "user")
+                    if (m.images.isEmpty()) {
+                        put("content", m.text)
+                    } else {
+                        putJsonArray("content") {
+                            if (m.text.isNotBlank()) add(buildJsonObject {
+                                put("type", "text")
+                                put("text", m.text)
+                            })
+                            m.images.forEach { img ->
+                                add(buildJsonObject {
+                                    put("type", "image_url")
+                                    put("image_url", buildJsonObject {
+                                        put("url", "data:${img.mimeType};base64,${Base64.encode(img.bytes)}")
+                                    })
+                                })
+                            }
+                        }
+                    }
                 })
                 is AgentMessage.Assistant -> add(buildJsonObject {
                     put("role", "assistant")

@@ -1,6 +1,7 @@
 package io.nisfeb.talon.ui
 
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -107,6 +108,8 @@ internal class BuiltInSpeech private constructor(private val context: Context) {
      * live text updates; [onDone] fires once with the final text or an error.
      */
     inner class Session(
+        private val mic: AudioDeviceInfo? = null,
+        handsFree: Boolean = false,
         private val onHearing: () -> Unit,
         private val onPartial: (String) -> Unit,
         private val onDone: (text: String, error: String?) -> Unit,
@@ -116,7 +119,7 @@ internal class BuiltInSpeech private constructor(private val context: Context) {
         @Volatile private var stopped = false
         @Volatile private var micError: String? = null
         @Volatile private var micDone = false
-        private val end = SpeechEnd.tapped(RATE)
+        private val end = if (handsFree) SpeechEnd.handsFree(RATE) else SpeechEnd.tapped(RATE)
 
         fun finish() { finishing = true }
         fun cancel() { cancelled = true }
@@ -125,9 +128,10 @@ internal class BuiltInSpeech private constructor(private val context: Context) {
         private fun run() {
             if (model == null) thread(name = "talon-speech-model", isDaemon = true) { load() }
             val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val source = if (mic != null) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
             val rec = try {
                 AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    source,
                     RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
@@ -145,6 +149,7 @@ internal class BuiltInSpeech private constructor(private val context: Context) {
                 onDone("", "Couldn't record from the microphone")
                 return
             }
+            mic?.let { rec.preferredDevice = it }
             val sound = LinkedBlockingQueue<FloatArray>()
             var stream: OnlineStream? = null
             var said = ""

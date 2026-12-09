@@ -11,12 +11,12 @@ import kotlin.test.assertTrue
 class MarkdownTextTest {
 
     @Test
-    fun `fenced code block is one Code block, language tag dropped`() {
+    fun `fenced code block is one Code block with language tag preserved`() {
         val blocks = parseMarkdownBlocks("before\n```kotlin\nval x = 1\nval y = 2\n```\nafter")
         assertEquals(
             listOf(
                 MdBlock.Paragraph("before"),
-                MdBlock.Code("val x = 1\nval y = 2"),
+                MdBlock.Code("val x = 1\nval y = 2", "kotlin"),
                 MdBlock.Paragraph("after"),
             ),
             blocks,
