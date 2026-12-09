@@ -12,6 +12,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.Url
 import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -181,7 +182,29 @@ class McpClient(
         initialized.value = true
     }
 
-    suspend fun listTools(): List<McpToolDef> = toolDefs(rpc("tools/list", buildJsonObject {}).jsonObject)
+    /**
+     * List all advertised tools, following `nextCursor` pagination. When a
+     * server returns only Grubbery's dispatcher meta-tools (`call_tool`,
+     * `list_tools`, `echo`), automatically expand via [registry] so the model
+     * sees the full tool schemas directly.
+     */
+    suspend fun listTools(): List<McpToolDef> {
+        val all = mutableListOf<McpToolDef>()
+        var cursor: String? = null
+        val seen = mutableSetOf<String>()
+        do {
+            val params = if (cursor == null) buildJsonObject {} else buildJsonObject { put("cursor", cursor) }
+            val result = rpc("tools/list", params).jsonObject
+            all += toolDefs(result)
+            val next = result["nextCursor"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            cursor = if (next != null && seen.add(next)) next else null
+        } while (cursor != null)
+        if (isGrubberyDispatcher(all)) {
+            val expanded = runCatching { registry() }.getOrNull()
+            if (!expanded.isNullOrEmpty()) return expanded
+        }
+        return all
+    }
 
     /**
      * grubbery's whole tool registry. Its tools/list names only a
@@ -190,10 +213,12 @@ class McpClient(
      * tools/list's own shape, are what its UI reads at `<mcp>/api/tools`.
      */
     suspend fun registry(): List<McpToolDef> = withContext(ioDispatcher) {
-        val body = http.get("$endpoint/api/tools") {
+        val resp = http.get("$endpoint/api/tools") {
             header("Accept", "application/json")
             timeout { requestTimeoutMillis = 30_000 }
-        }.bodyAsText()
+        }
+        if (!resp.status.isSuccess()) error("mcp registry: HTTP ${resp.status.value}")
+        val body = resp.bodyAsText()
         toolDefs(Json.parseToJsonElement(body).jsonObject["result"] as? JsonObject ?: JsonObject(emptyMap()))
     }
 
@@ -210,6 +235,11 @@ class McpClient(
 
     companion object {
         const val MCP_PROTOCOL_VERSION = "2025-11-25"
+
+        private val GRUBBERY_DISPATCHER = setOf("call_tool", "list_tools", "echo")
+
+        internal fun isGrubberyDispatcher(defs: List<McpToolDef>): Boolean =
+            defs.isNotEmpty() && defs.any { it.name == "call_tool" } && defs.all { it.name in GRUBBERY_DISPATCHER }
 
         /** Loopback host per the ship's own loopback-authority check, so
          *  Talon's diagnostic matches when the server's HTTPS gate fires. */

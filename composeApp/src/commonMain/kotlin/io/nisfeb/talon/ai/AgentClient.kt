@@ -198,13 +198,15 @@ internal fun buildAnthropicRequest(
     put("model", model)
     put("max_tokens", maxTokens)
     put("system", system)
-    putJsonArray("tools") {
-        tools.forEach { t ->
-            add(buildJsonObject {
-                put("name", t.name)
-                put("description", t.description)
-                put("input_schema", t.parameters)
-            })
+    if (tools.isNotEmpty()) {
+        putJsonArray("tools") {
+            tools.forEach { t ->
+                add(buildJsonObject {
+                    put("name", t.name)
+                    put("description", t.description)
+                    put("input_schema", t.parameters)
+                })
+            }
         }
     }
     putJsonArray("messages") {
@@ -259,13 +261,22 @@ internal fun parseAnthropicTurn(body: JsonObject): AgentTurn {
         // OpenAI dialect parser already tolerates this).
         when (obj["type"].asText()) {
             "text" -> text.append(obj["text"].asText().orEmpty())
-            "tool_use" -> calls.add(
-                ToolCall(
-                    id = obj["id"].asText().orEmpty(),
-                    name = obj["name"].asText().orEmpty(),
-                    args = obj["input"] as? JsonObject ?: JsonObject(emptyMap()),
-                ),
-            )
+            "tool_use" -> {
+                val rawInput = obj["input"]
+                val (args, argError) = when (rawInput) {
+                    null, kotlinx.serialization.json.JsonNull -> JsonObject(emptyMap()) to null
+                    is JsonObject -> rawInput to null
+                    else -> JsonObject(emptyMap()) to "tool input must be a JSON object"
+                }
+                calls.add(
+                    ToolCall(
+                        id = obj["id"].asText().orEmpty(),
+                        name = obj["name"].asText().orEmpty(),
+                        args = args,
+                        argError = argError,
+                    ),
+                )
+            }
         }
     }
     return if (calls.isEmpty()) AgentTurn.Final(text.toString())
@@ -283,16 +294,18 @@ internal fun buildOpenAiRequest(
 ): JsonObject = buildJsonObject {
     put("model", model)
     put(outputCapKey(endpoint), maxTokens)
-    putJsonArray("tools") {
-        tools.forEach { t ->
-            add(buildJsonObject {
-                put("type", "function")
-                put("function", buildJsonObject {
-                    put("name", t.name)
-                    put("description", t.description)
-                    put("parameters", t.parameters)
+    if (tools.isNotEmpty()) {
+        putJsonArray("tools") {
+            tools.forEach { t ->
+                add(buildJsonObject {
+                    put("type", "function")
+                    put("function", buildJsonObject {
+                        put("name", t.name)
+                        put("description", t.description)
+                        put("parameters", t.parameters)
+                    })
                 })
-            })
+            }
         }
     }
     putJsonArray("messages") {
@@ -354,10 +367,12 @@ internal fun parseOpenAiTurn(body: JsonObject): AgentTurn {
         val o = tc as? JsonObject ?: return@mapNotNull null
         val fn = o["function"]?.jsonObject ?: return@mapNotNull null
         val argStr = fn["arguments"]?.jsonPrimitive?.content.orEmpty()
+        val (args, argError) = parseArgs(argStr)
         ToolCall(
             id = o["id"]?.jsonPrimitive?.content.orEmpty(),
             name = fn["name"]?.jsonPrimitive?.content.orEmpty(),
-            args = parseArgs(argStr),
+            args = args,
+            argError = argError,
         )
     }.orEmpty()
     return if (calls.isEmpty()) AgentTurn.Final(text.orEmpty())
@@ -365,10 +380,19 @@ internal fun parseOpenAiTurn(body: JsonObject): AgentTurn {
 }
 
 /** OpenAI ships tool arguments as a JSON-encoded string; decode to an
- *  object, tolerating empty / malformed payloads. */
-private fun parseArgs(raw: String): JsonObject =
-    runCatching { (AgentClient.JSON.parseToJsonElement(raw) as? JsonObject) }
-        .getOrNull() ?: JsonObject(emptyMap())
+ *  object. Blank payloads are normal for zero-argument tools; malformed
+ *  or non-object JSON returns an error message so [AgentLoop] can ask
+ *  the model to fix its arguments instead of silently running with `{}`. */
+private fun parseArgs(raw: String): Pair<JsonObject, String?> {
+    if (raw.isBlank()) return JsonObject(emptyMap()) to null
+    val el = try {
+        AgentClient.JSON.parseToJsonElement(raw)
+    } catch (e: Throwable) {
+        return JsonObject(emptyMap()) to "malformed JSON in tool arguments: ${(e.message ?: e::class.simpleName).orEmpty().take(200)}"
+    }
+    return if (el is JsonObject) el to null
+    else JsonObject(emptyMap()) to "tool arguments must be a JSON object"
+}
 
 /**
  * Build a diagnosable message from an error response. OpenRouter wraps an

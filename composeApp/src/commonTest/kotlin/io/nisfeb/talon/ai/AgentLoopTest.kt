@@ -1,6 +1,7 @@
 package io.nisfeb.talon.ai
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -156,5 +157,106 @@ class AgentLoopTest {
         loop.run("q", confirm = { _, _ -> true }, onEvent = { events += it })
         val fin = events.filterIsInstance<AgentLoop.Event.ToolFinished>().single()
         assertTrue(fin.ms >= 40, "took ${fin.ms}ms")
+    }
+
+    @Test
+    fun `malformed tool arguments report error back to model without confirming or executing`() = runBlocking {
+        var confirmed = false
+        var executed = false
+        val write = Tool(spec("send"), write = true) { executed = true; "sent" }
+        val bad = ToolCall("c1", "send", JsonObject(emptyMap()), argError = "malformed JSON in tool arguments")
+        var seenResults: List<ToolResult> = emptyList()
+        var turn = 0
+        val loop = AgentLoop(
+            completer = { _, msgs, _ ->
+                if (turn++ == 0) AgentTurn.Calls(null, listOf(bad))
+                else {
+                    seenResults = msgs.filterIsInstance<AgentMessage.ToolResults>().single().results
+                    AgentTurn.Final("repaired")
+                }
+            },
+            tools = listOf(write),
+        )
+        val out = loop.run("q", confirm = { _, _ -> confirmed = true; true })
+        assertEquals("repaired", out)
+        assertFalse(confirmed, "malformed write call must not prompt confirmation")
+        assertFalse(executed, "malformed call must not execute")
+        assertTrue(seenResults.single().content.startsWith("Error: malformed JSON"), seenResults.toString())
+    }
+
+    @Test
+    fun `contiguous read tools run in parallel while preserving result order and write barriers`() = runBlocking {
+        val r1Started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val r2Started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val trace = mutableListOf<String>()
+        val lock = kotlinx.coroutines.sync.Mutex()
+        suspend fun record(s: String) { lock.withLock { trace += s } }
+
+        val r1 = Tool(spec("r1"), write = false) {
+            record("r1:start")
+            r1Started.complete(Unit)
+            // Would deadlock if r1 and r2 ran sequentially!
+            kotlinx.coroutines.withTimeout(2_000) { r2Started.await() }
+            record("r1:end")
+            "res-1"
+        }
+        val r2 = Tool(spec("r2"), write = false) {
+            record("r2:start")
+            r2Started.complete(Unit)
+            kotlinx.coroutines.withTimeout(2_000) { r1Started.await() }
+            record("r2:end")
+            "res-2"
+        }
+        val w1 = Tool(spec("w1"), write = true) {
+            record("w1:run")
+            "wrote-1"
+        }
+        val r3 = Tool(spec("r3"), write = false) {
+            record("r3:run")
+            "res-3"
+        }
+
+        var sentResults: List<ToolResult> = emptyList()
+        var step = 0
+        val loop = AgentLoop(
+            completer = { _, msgs, _ ->
+                if (step++ == 0) AgentTurn.Calls(null, listOf(call("r1"), call("r2"), call("w1"), call("r3")))
+                else {
+                    sentResults = msgs.filterIsInstance<AgentMessage.ToolResults>().single().results
+                    AgentTurn.Final("all done")
+                }
+            },
+            tools = listOf(r1, r2, w1, r3),
+        )
+        val out = loop.run("q", confirm = { _, _ -> record("w1:confirm"); true })
+        assertEquals("all done", out)
+        // Result order matches call order exactly.
+        assertEquals(listOf("res-1", "res-2", "wrote-1", "res-3"), sentResults.map { it.content })
+        // Write barrier happened strictly after both r1 & r2 finished, and strictly before r3 started.
+        val wConfirmIdx = trace.indexOf("w1:confirm")
+        val wRunIdx = trace.indexOf("w1:run")
+        val r3Idx = trace.indexOf("r3:run")
+        assertTrue(trace.indexOf("r1:end") < wConfirmIdx && trace.indexOf("r2:end") < wConfirmIdx, "reads finish before write barrier: $trace")
+        assertTrue(wConfirmIdx < wRunIdx && wRunIdx < r3Idx, "write completes before post-write read: $trace")
+    }
+
+    @Test
+    fun `one failing parallel read tool does not cancel its healthy sibling`() = runBlocking {
+        val boom = Tool(spec("boom"), write = false) { error("kapow") }
+        val ok = Tool(spec("ok"), write = false) { kotlinx.coroutines.delay(30); "still fine" }
+        var sentResults: List<ToolResult> = emptyList()
+        var step = 0
+        val loop = AgentLoop(
+            completer = { _, msgs, _ ->
+                if (step++ == 0) AgentTurn.Calls(null, listOf(call("boom"), call("ok")))
+                else {
+                    sentResults = msgs.filterIsInstance<AgentMessage.ToolResults>().single().results
+                    AgentTurn.Final("handled")
+                }
+            },
+            tools = listOf(boom, ok),
+        )
+        assertEquals("handled", loop.run("q", confirm = { _, _ -> true }))
+        assertEquals(listOf("Error: kapow", "still fine"), sentResults.map { it.content })
     }
 }

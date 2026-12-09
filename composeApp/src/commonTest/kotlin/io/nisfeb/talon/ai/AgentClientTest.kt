@@ -209,4 +209,54 @@ class AgentClientTest {
         assertTrue(modelProblem("Couldn't complete", busy).calm, "a failing provider is a calm line")
         assertEquals(429, refused(429, "slow down").status)
     }
+
+    @Test
+    fun `empty tools list omits the tools key in both dialects`() {
+        val anthropic = buildAnthropicRequest("m", "SYS", convo, emptyList(), 256)
+        assertTrue("tools" !in anthropic, "Anthropic wrap-up must omit empty tools: $anthropic")
+        val openai = buildOpenAiRequest("m", "SYS", convo, emptyList(), 256)
+        assertTrue("tools" !in openai, "OpenAI wrap-up must omit empty tools: $openai")
+    }
+
+    @Test
+    fun `malformed or non-object tool arguments record argError instead of silently becoming empty`() {
+        val malformed = json.parseToJsonElement(
+            """
+            {"choices":[{"message":{"role":"assistant","content":null,
+              "tool_calls":[{"id":"t1","type":"function",
+                "function":{"name":"send_message","arguments":"{\"whom\":\"~bus\""}}]}}]}
+            """.trimIndent(),
+        ).jsonObject
+        val malformedCall = (parseOpenAiTurn(malformed) as AgentTurn.Calls).calls.single()
+        assertTrue(malformedCall.argError != null && "malformed JSON" in malformedCall.argError!!, "${malformedCall.argError}")
+
+        val nonObject = json.parseToJsonElement(
+            """
+            {"choices":[{"message":{"role":"assistant","content":null,
+              "tool_calls":[{"id":"t2","type":"function",
+                "function":{"name":"send_message","arguments":"[1,2,3]"}}]}}]}
+            """.trimIndent(),
+        ).jsonObject
+        val nonObjCall = (parseOpenAiTurn(nonObject) as AgentTurn.Calls).calls.single()
+        assertTrue(nonObjCall.argError != null && "JSON object" in nonObjCall.argError!!, "${nonObjCall.argError}")
+
+        // Blank arguments are normal for zero-arg tools and must NOT error.
+        val blank = json.parseToJsonElement(
+            """
+            {"choices":[{"message":{"role":"assistant","content":null,
+              "tool_calls":[{"id":"t3","type":"function",
+                "function":{"name":"memory_index","arguments":""}}]}}]}
+            """.trimIndent(),
+        ).jsonObject
+        val blankCall = (parseOpenAiTurn(blank) as AgentTurn.Calls).calls.single()
+        assertNull(blankCall.argError)
+        assertTrue(blankCall.args.isEmpty())
+
+        // Anthropic non-object input also flags argError.
+        val badAnthropic = json.parseToJsonElement(
+            """{"content":[{"type":"tool_use","id":"a1","name":"send_message","input":["oops"]}]}""",
+        ).jsonObject
+        val badAnthropicCall = (parseAnthropicTurn(badAnthropic) as AgentTurn.Calls).calls.single()
+        assertTrue(badAnthropicCall.argError != null, "non-object Anthropic input must flag argError")
+    }
 }

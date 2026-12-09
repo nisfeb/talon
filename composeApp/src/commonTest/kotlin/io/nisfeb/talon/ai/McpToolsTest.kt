@@ -3,10 +3,16 @@ package io.nisfeb.talon.ai
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -166,5 +172,58 @@ class McpToolsTest {
         assertFalse(McpClient.isLoopbackHost("ship.example.com"))
         assertFalse(McpClient.isLoopbackHost("192.168.1.50"))
         assertFalse(McpClient.isLoopbackHost("10.0.0.5"))
+    }
+
+    @Test
+    fun `listTools follows nextCursor pagination`() = runTest {
+        val cursorsSeen = mutableListOf<String?>()
+        val client = McpClient(
+            HttpClient(MockEngine { req ->
+                val body = Json.parseToJsonElement(req.body.toByteArray().decodeToString()).jsonObject
+                val cursor = (body["params"] as? JsonObject)?.get("cursor")?.jsonPrimitive?.content
+                cursorsSeen += cursor
+                val reply = when (cursor) {
+                    null -> """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"scry-a","description":"a","inputSchema":{"type":"object"}}],"nextCursor":"p2"}}"""
+                    "p2" -> """{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"scry-b","description":"b","inputSchema":{"type":"object"}}]}}"""
+                    else -> error("unexpected cursor $cursor")
+                }
+                respond(reply, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }),
+            "https://ship.example",
+        )
+        val defs = client.listTools()
+        assertEquals(listOf("scry-a", "scry-b"), defs.map { it.name })
+        assertEquals(listOf(null, "p2"), cursorsSeen)
+    }
+
+    @Test
+    fun `listTools expands Grubbery dispatcher via registry and degrades cleanly on 404`() = runTest {
+        var registryStatus = HttpStatusCode.OK
+        val client = McpClient(
+            HttpClient(MockEngine { req ->
+                if (req.method == HttpMethod.Get && req.url.encodedPath.endsWith("/mcp/api/tools")) {
+                    if (registryStatus == HttpStatusCode.OK) {
+                        respond(
+                            """{"result":{"tools":[{"name":"scry-desk","description":"read desk","inputSchema":{"type":"object"}},{"name":"poke-desk","description":"poke desk","inputSchema":{"type":"object"}}]}}""",
+                            HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    } else {
+                        respond("not found", registryStatus)
+                    }
+                } else {
+                    respond(
+                        """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"call_tool","description":"dispatch","inputSchema":{}},{"name":"list_tools","description":"list","inputSchema":{}},{"name":"echo","description":"echo","inputSchema":{}}]}}""",
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }),
+            "https://ship.example",
+        )
+        assertEquals(listOf("scry-desk", "poke-desk"), client.listTools().map { it.name })
+
+        registryStatus = HttpStatusCode.NotFound
+        assertEquals(listOf("call_tool", "list_tools", "echo"), client.listTools().map { it.name })
     }
 }

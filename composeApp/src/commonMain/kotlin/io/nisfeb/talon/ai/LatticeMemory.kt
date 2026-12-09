@@ -157,7 +157,12 @@ object LatticeMemory {
             }
     }
 
-    /** The fourteen tools over [lattice], named and worded as the plugin's. */
+    /**
+     * The fourteen tools over [lattice], named and worded as the plugin's.
+     * Only `wiki_write` sets `write = true` (prompting for confirmation in
+     * the typed assistant), matching Claude Code's automatic memory writes;
+     * [WRITES] additionally gates locked-phone and read-only voice questions.
+     */
     fun tools(lattice: LatticeClient): List<Tool> {
         fun tool(name: String, description: String, schema: JsonObject, write: Boolean = false, run: suspend (JsonObject) -> String) =
             Tool(ToolSpec(name, description, schema), write) { args ->

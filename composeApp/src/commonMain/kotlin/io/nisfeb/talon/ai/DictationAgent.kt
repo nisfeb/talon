@@ -379,12 +379,14 @@ class DictationRun(
         /**
          * What stops a dictation before it records, in words for the owner;
          * null when nothing does. With Orrery on, a note needs no model of
-         * Talon's: only a question does, and it says so itself.
+         * Talon's: only a question does, and it says so itself. When
+         * [hasLocalSpeech] is true (bundled offline Kroko / on-device STT),
+         * transcription does not require an Armillary speech model.
          */
-        fun blocker(cfg: AiSettings.Config, hasShip: Boolean): String? = when {
+        fun blocker(cfg: AiSettings.Config, hasShip: Boolean, hasLocalSpeech: Boolean = false): String? = when {
             !hasShip -> NO_SHIP
-            cfg.profile().armillary()?.apiKey.isNullOrBlank() -> NO_ARMILLARY
-            hearing(cfg) == null -> NO_SPEECH_TO_TEXT
+            cfg.profile().armillary()?.apiKey.isNullOrBlank() && !(hasLocalSpeech && cfg.orreryOn()) -> NO_ARMILLARY
+            hearing(cfg) == null && !hasLocalSpeech -> NO_SPEECH_TO_TEXT
             !cfg.loopsCanRun() && !cfg.orreryOn() -> NO_MODEL
             else -> null
         }
