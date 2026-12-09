@@ -753,6 +753,29 @@ class HomeListTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Noticed").fetchSemanticsNodes().isEmpty() }
     }
 
+    @Test
+    fun `expired temporary and stale contact status claims are hidden from the Noticed tray`() {
+        val now = io.nisfeb.talon.util.nowMs()
+        home(seed = {
+            orreryNoticed().insertIfNew(
+                noticed("expired-temp", "person/bus", "status", "\"sick\"", "I'm sick", at = now - 10L * 60 * 60 * 1000)
+                    .copy(untilMs = now - 60_000L),
+            )
+            orreryNoticed().insertIfNew(
+                noticed("stale-contact", "person/nec", "status", "\"in Rome\"", "In Rome", at = now - 5L * 24 * 60 * 60 * 1000)
+                    .copy(sourceKind = "contacts", atMs = now - 5L * 24 * 60 * 60 * 1000),
+            )
+            orreryNoticed().insertIfNew(
+                noticed("active", "person/bus", "birthday", "\"12 March\"", "mine's the 12th of March", at = now - 1_000L),
+            )
+        }) {
+            shows("Noticed")
+            shows("~bus: birthday is 12 March")
+            assertTrue(onAllNodesWithText("~bus: status is sick").fetchSemanticsNodes().isEmpty(), "expired temporary claim hidden")
+            assertTrue(onAllNodesWithText("~nec: status is in Rome").fetchSemanticsNodes().isEmpty(), "stale contact status hidden")
+        }
+    }
+
     // ─── mentions ──────────────────────────────────────────────────
 
     @Test

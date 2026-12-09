@@ -294,8 +294,15 @@ fun DmListScreen(
     }
     var heldOpen by remember { mutableStateOf(false) }
     // What the orrery triage noticed in what people said, waiting for a word.
+    // Drop already-expired temporary/status claims immediately so stale rows
+    // never linger in the tray between passes.
     val noticed by remember(activeShip, orreryOn) {
-        activeShip?.takeIf { orreryOn }?.let { db.orreryNoticed().pending(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList())
+        activeShip?.takeIf { orreryOn }?.let { ship ->
+            db.orreryNoticed().pending(ship).map { list ->
+                val now = nowMs()
+                list.filterNot { io.nisfeb.talon.orrery.OrreryRepo.isNoticedExpired(it, now) }
+            }
+        } ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
     val rows by remember {
         combine(

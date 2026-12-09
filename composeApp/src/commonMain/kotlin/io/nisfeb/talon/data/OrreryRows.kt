@@ -109,6 +109,18 @@ interface OrreryNoticedDao {
     @Query("SELECT snippet FROM orrery_noticed WHERE ship = :ship AND state = :state ORDER BY createdMs DESC LIMIT :limit")
     suspend fun snippets(ship: String, state: String, limit: Int): List<String>
 
+    /**
+     * Mark expired pending claims as `expired` (never `discarded`, so they do
+     * not poison trust counts or the pattern gate's negative examples).
+     */
+    @Query(
+        "UPDATE orrery_noticed SET state = 'expired' " +
+            "WHERE ship = :ship AND state = 'pending' " +
+            "AND ((untilMs IS NOT NULL AND untilMs <= :nowMs) " +
+            "OR (sourceKind = 'contacts' AND atMs < :statusCutoffMs))",
+    )
+    suspend fun expirePending(ship: String, nowMs: Long, statusCutoffMs: Long)
+
     @Query("DELETE FROM orrery_noticed WHERE ship = :ship")
     suspend fun clear(ship: String)
 }
