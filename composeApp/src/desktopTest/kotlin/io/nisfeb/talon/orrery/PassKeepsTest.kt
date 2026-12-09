@@ -15,6 +15,7 @@ import io.nisfeb.talon.data.OrrerySentEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -649,6 +650,110 @@ class PassKeepsTest {
         } finally {
             // Joined, not just cancelled: work still running on a closed db
             // fails a later test as an uncaught exception.
+            kotlinx.coroutines.runBlocking { scope.coroutineContext[kotlinx.coroutines.Job]!!.let { it.cancel(); it.join() } }
+            io.nisfeb.talon.urbit.closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `stale contact statuses and already-expired claims never land in the Noticed tray`() = runBlocking<Unit> {
+        val dir = createTempDirectory(prefix = "talon-pass-stale-status-").toFile()
+        val db = db(dir)
+        val scope = CoroutineScope(SupervisorJob())
+        var asked = 0
+        val model = object : LocalModel {
+            override val rung = "fake"
+            override suspend fun complete(system: String, user: String, grammar: String?, maxTokens: Int): String {
+                asked++
+                return """{"claims":[]}"""
+            }
+            override fun close() = Unit
+        }
+        try {
+            val now = io.nisfeb.talon.util.nowMs()
+            db.orreryAccounts().upsert(OrreryAccountEntity("~zod", "c1", "k1.secret"))
+            db.orrerySent().put(OrrerySentEntity("~zod", "scope:checked", now.toString(), now))
+            // 1. Stale status (5 days old): must not invoke the model or insert into orrery_noticed.
+            db.contacts().upsert(
+                io.nisfeb.talon.data.ContactEntity(
+                    "~sampel-palnet", "Rose", null, null,
+                    status = "I'm traveling in Rome", statusUpdatedMs = now - 5L * 24 * 60 * 60 * 1000,
+                ),
+            )
+            // 2. Recent status (12 hours old) whose 6-hour rule claim already expired: must not land in Noticed.
+            db.contacts().upsert(
+                io.nisfeb.talon.data.ContactEntity(
+                    "~nec", "Nec", null, null,
+                    status = "I'm sick today", statusUpdatedMs = now - 12L * 60 * 60 * 1000,
+                ),
+            )
+            // 3. Fresh status (1 minute old): still triaged and noticed normally.
+            db.contacts().upsert(
+                io.nisfeb.talon.data.ContactEntity(
+                    "~bus", "Bus", null, null,
+                    status = "I'm busy right now", statusUpdatedMs = now - 60_000L,
+                ),
+            )
+            // Pre-existing expired pending rows in orrery_noticed should be marked expired (not discarded).
+            db.orreryNoticed().insertIfNew(
+                io.nisfeb.talon.data.OrreryNoticedEntity(
+                    id = "old-temp", ship = "~zod", subject = "person/nec", attr = "status",
+                    valueJson = "\"sick\"", atMs = now - 10L * 60 * 60 * 1000, untilMs = now - 4L * 60 * 60 * 1000,
+                    conf = 70, sourceKind = "contacts", sourceId = "talon://profile/~nec", bodyJson = null,
+                    whom = "contact:~nec", postId = "~nec", snippet = "I'm sick", state = "pending", createdMs = now - 10L * 60 * 60 * 1000,
+                ),
+            )
+            db.orreryNoticed().insertIfNew(
+                io.nisfeb.talon.data.OrreryNoticedEntity(
+                    id = "old-contact-null-until", ship = "~zod", subject = "person/sampel-palnet", attr = "status",
+                    valueJson = "\"in Rome\"", atMs = now - 5L * 24 * 60 * 60 * 1000, untilMs = null,
+                    conf = 70, sourceKind = "contacts", sourceId = "talon://profile/~sampel-palnet", bodyJson = null,
+                    whom = "contact:~sampel-palnet", postId = "~sampel-palnet", snippet = "In Rome", state = "pending",
+                    createdMs = now - 5L * 24 * 60 * 60 * 1000,
+                ),
+            )
+            db.orreryNoticed().insertIfNew(
+                io.nisfeb.talon.data.OrreryNoticedEntity(
+                    id = "permanent-fact", ship = "~zod", subject = "person/bus", attr = "birthday",
+                    valueJson = "\"12 March\"", atMs = now - 10L * 24 * 60 * 60 * 1000, untilMs = null,
+                    conf = 80, sourceKind = "talon-call", sourceId = "call/1#0", bodyJson = null,
+                    whom = "call/1", postId = "0", snippet = "my birthday is 12 March", state = "pending",
+                    createdMs = now - 10L * 24 * 60 * 60 * 1000,
+                ),
+            )
+
+            val http = HttpClient(
+                MockEngine { req ->
+                    val url = req.url.toString()
+                    val body = when {
+                        "/api/observe" in url -> """{"bodies":[],"observations":[]}"""
+                        "/apps/orrery/api/state" in url -> state
+                        else -> "[]"
+                    }
+                    respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                },
+            )
+            OrreryRepo(
+                http, scope, db, "test",
+                book = { setOf("~sampel-palnet", "~nec", "~bus") },
+                bareClient = http,
+                readWith = model,
+            ).pass("https://ship.test", "~zod")
+
+            assertEquals(2, asked, "only the two recent statuses (not the 5-day-old one) reached the model")
+            assertNotNull(db.orrerySent().get("~zod", "status:~sampel-palnet"), "stale status recorded as read so later passes skip it")
+            assertEquals("expired", db.orreryNoticed().get("old-temp")?.state)
+            assertEquals("expired", db.orreryNoticed().get("old-contact-null-until")?.state)
+            assertEquals("pending", db.orreryNoticed().get("permanent-fact")?.state, "permanent facts stay pending")
+            assertEquals(0, db.orreryNoticed().countByState("~zod", "status", "discarded"), "expiry must not poison discarded counts")
+            val pending = db.orreryNoticed().pending("~zod").first()
+            assertEquals(
+                setOf("permanent-fact", noticedId("talon://profile/~bus", "person/bus", "status", kotlinx.serialization.json.JsonPrimitive("busy"))),
+                pending.map { it.id }.toSet(),
+                "only the permanent fact and the fresh ~bus status remain pending",
+            )
+        } finally {
             kotlinx.coroutines.runBlocking { scope.coroutineContext[kotlinx.coroutines.Job]!!.let { it.cancel(); it.join() } }
             io.nisfeb.talon.urbit.closeAfter(db)
             dir.deleteRecursively()

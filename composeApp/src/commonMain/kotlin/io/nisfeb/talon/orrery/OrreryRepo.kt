@@ -1260,6 +1260,7 @@ class OrreryRepo(
             val row = db.orreryAccounts().get(s) ?: return
             token = row.token
             val nowMs = now()
+            db.orreryNoticed().expirePending(s, nowMs, nowMs - STATUS_MAX_AGE_MS)
             var facts = Facts()
             // Claims the owner confirmed in the tray. They wait in the
             // table, not in memory, until a pass has put them on the
@@ -1721,7 +1722,14 @@ class OrreryRepo(
         val lines = contacts.mapNotNull { c -> contactStatus(c)?.let { (line, at) -> Triple(c.ship, line, at) } }
         val read = db.orrerySent().some(s, lines.map { "status:${it.first}" }).associate { it.key to it.value }
         val fresh = lines.filter { (ship, line, _) -> read["status:$ship"] != line.hashCode().toString(16) }
-        if (spoken.isEmpty() && fresh.isEmpty()) return Triaged()
+        // Historical status lines (older than STATUS_MAX_AGE_MS) are marked read
+        // without triaging so a fresh DB, re-enable, or newly added contact never
+        // floods the Noticed tray with old status update suggestions.
+        val (recent, stale) = fresh.partition { (_, _, at) -> nowMs - at <= STATUS_MAX_AGE_MS }
+        for ((ship, line, _) in stale) {
+            remember("status:$ship", line.hashCode().toString(16))
+        }
+        if (spoken.isEmpty() && recent.isEmpty()) return Triaged()
         // A phone with a computer on the job leaves the reading to it. The
         // phone's cursor still moves; the computer reads these from its
         // own, which did not. ponytail: a computer that never returns
@@ -1730,12 +1738,19 @@ class OrreryRepo(
         val yielded = io.nisfeb.talon.ui.isTouchPrimary &&
             runCatching { computerActive(a.clients(), nowMs) }.getOrDefault(false)
         _yielding.value = yielded
+        if (yielded) {
+            // Advance this phone's status markers while yielding so it does not
+            // replay old contact statuses later if the computer goes offline.
+            for ((ship, line, _) in recent) {
+                remember("status:$ship", line.hashCode().toString(16))
+            }
+        }
         // A call recorded here is this phone's alone: the computer never
         // has its words, so the phone reads those itself.
         if (yielded && spoken.isEmpty()) return Triaged()
         val r = reading(s, view)
         // Yielding, the calls are all this phone reads.
-        val readStatus = if (yielded) emptyList() else fresh
+        val readStatus = if (yielded) emptyList() else recent
         r.remember = remember
         var up = Facts()
         // A call's words, by speaker: each run of one voice is one message.
@@ -1920,6 +1935,8 @@ class OrreryRepo(
             }
         }
         for (n in kept) {
+            // Drop temporary claims whose validity window already passed.
+            if (n.untilMs != null && n.untilMs <= nowMs) continue
             val trusted = trusted(s, n.attr)
             val entity = OrreryNoticedEntity(
                 id = noticedId(sourceId, n.subject, n.attr, n.value), ship = s, subject = n.subject, attr = n.attr,
@@ -2297,7 +2314,14 @@ class OrreryRepo(
 
         /** Status lines read in one pass, so a first run does not spend every model run on them. */
         const val STATUS_PER_PASS = 5
+        /** Maximum age of a contact status line that Orrery will triage into the Noticed tray. */
+        const val STATUS_MAX_AGE_MS = 48L * 60 * 60 * 1000
         const val GATE_EXAMPLES = 50
+
+        /** Whether a pending noticed claim has expired and should not be shown in the Noticed tray. */
+        fun isNoticedExpired(n: OrreryNoticedEntity, nowMs: Long): Boolean =
+            (n.untilMs != null && n.untilMs <= nowMs) ||
+                (n.sourceKind == "contacts" && nowMs - n.atMs > STATUS_MAX_AGE_MS)
 
         /** A noticed row as the facts it stands for. */
         fun factsOf(n: OrreryNoticedEntity): Facts = Facts(
