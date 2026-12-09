@@ -9,10 +9,30 @@ import kotlinx.serialization.json.JsonObject
  * turn-by-turn loop.
  */
 
+/** An image attached to a user turn (gallery, camera, desktop drop/paste, or Meta glasses). */
+data class AgentImage(
+    val mimeType: String,
+    val bytes: ByteArray,
+    val name: String = "image.jpg",
+) {
+    override fun equals(other: Any?): Boolean =
+        other is AgentImage && mimeType == other.mimeType && name == other.name && bytes.contentEquals(other.bytes)
+
+    override fun hashCode(): Int {
+        var result = mimeType.hashCode()
+        result = 31 * result + bytes.contentHashCode()
+        result = 31 * result + name.hashCode()
+        return result
+    }
+}
+
 /** One message in the running agent conversation, replayed to the model
  *  on each turn so it keeps full context. */
 sealed interface AgentMessage {
-    data class User(val text: String) : AgentMessage
+    data class User(
+        val text: String,
+        val images: List<AgentImage> = emptyList(),
+    ) : AgentMessage
 
     /** What the model produced: optional prose plus zero or more tool
      *  calls. Echoed back verbatim so the provider sees its own turn. */

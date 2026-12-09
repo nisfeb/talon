@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -37,6 +38,7 @@ import io.nisfeb.talon.DictationWidgetProvider
 import io.nisfeb.talon.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 
 /**
  * Android speech-to-text engine: uses Talon's built-in offline Kroko model
@@ -48,6 +50,7 @@ private class AndroidDictation(
     private val context: Context,
     private val permit: (granted: (Boolean) -> Unit) -> Unit,
     private val prompt: (Intent, (String?) -> Unit) -> Unit,
+    private val headset: () -> Boolean = { false },
 ) : Dictation {
     private val builtIn = BuiltInSpeech.forContext(context)
     private val hasSystemPrompt: Boolean = runCatching {
@@ -59,12 +62,32 @@ private class AndroidDictation(
     private val _state = MutableStateFlow<DictationState>(DictationState.Idle)
     override val state: StateFlow<DictationState> = _state
     private val main = Handler(Looper.getMainLooper())
+    private val audio: AudioManager? = context.getSystemService(AudioManager::class.java)
+    private val focusJob = VoiceFocus.follow(context, state.map { it.active })
     private var session: BuiltInSpeech.Session? = null
     private var asking = false
+    private var routed = false
     private var generation = 0
 
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
+    }
+
+    private fun routeToHeadset(): Boolean {
+        if (!headset()) {
+            HeadsetRoute.drop()
+            routed = false
+            return false
+        }
+        val fresh = HeadsetRoute.take(context)
+        routed = HeadsetRoute.held
+        return fresh
+    }
+
+    private fun unroute() {
+        if (!routed) return
+        routed = false
+        HeadsetRoute.drop()
     }
 
     override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) = onMain {
@@ -75,7 +98,7 @@ private class AndroidDictation(
             return@onMain
         }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            beginBuiltIn(onPartial, onFinal)
+            beginWithRoute(onPartial, onFinal)
             return@onMain
         }
         asking = true
@@ -83,7 +106,7 @@ private class AndroidDictation(
             permit { granted ->
                 onMain {
                     asking = false
-                    if (granted) beginBuiltIn(onPartial, onFinal)
+                    if (granted) beginWithRoute(onPartial, onFinal)
                     else _state.value = DictationState.Error("Dictation needs the microphone permission")
                 }
             }
@@ -93,13 +116,38 @@ private class AndroidDictation(
         }
     }
 
+    private fun beginWithRoute(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+        // Go active immediately so VoiceFocus pauses music before SCO engages.
+        _state.value = DictationState.Starting
+        if (!routeToHeadset()) {
+            beginBuiltIn(onPartial, onFinal)
+            return
+        }
+        val mine = ++generation
+        main.postDelayed({
+            if (mine != generation || session != null) return@postDelayed
+            if (_state.value == DictationState.Starting) {
+                beginBuiltIn(onPartial, onFinal)
+            } else {
+                unroute()
+                _state.value = DictationState.Idle
+            }
+        }, HEADSET_LINK_MS)
+    }
+
     private fun beginBuiltIn(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+        val mic = if (routed) {
+            audio?.getDevices(AudioManager.GET_DEVICES_INPUTS)?.firstOrNull { it.type in HeadsetRoute.MICS }
+        } else null
         lateinit var s: BuiltInSpeech.Session
         s = builtIn.Session(
+            mic = mic,
+            handsFree = headset(),
             onHearing = {
                 onMain {
                     if (session === s && _state.value == DictationState.Starting) {
                         _state.value = DictationState.Listening
+                        if (mic != null) Earcon.play(Cue.Listening)
                     }
                 }
             },
@@ -110,6 +158,7 @@ private class AndroidDictation(
                 onMain {
                     if (session !== s) return@onMain
                     session = null
+                    unroute()
                     if (error != null) {
                         _state.value = DictationState.Error(error)
                         return@onMain
@@ -160,12 +209,30 @@ private class AndroidDictation(
         generation++
         session?.cancel()
         session = null
+        unroute()
         _state.value = DictationState.Idle
     }
 
     override fun prepare() {
         builtIn.warm()
     }
+
+    fun shutdown() {
+        cancel()
+        onMain {
+            focusJob?.cancel()
+            HeadsetRoute.drop()
+        }
+    }
+
+    private companion object {
+        const val HEADSET_LINK_MS = 800L
+    }
+}
+
+/** Whether hands-free Bluetooth headset routing is active for dictation. */
+internal object HandsFreeRouting {
+    @Volatile var enabled: Boolean = false
 }
 
 @Composable
@@ -197,10 +264,11 @@ actual fun rememberDictationEngine(): Dictation? {
                 pendingPrompt[0] = cb
                 promptLauncher.launch(intent)
             },
+            headset = { HandsFreeRouting.enabled },
         )
     }
     DisposableEffect(engine) {
-        onDispose { engine.cancel() }
+        onDispose { engine.shutdown() }
     }
     return engine
 }

@@ -25,6 +25,17 @@ class DictationFlowTest {
         // A first word alone is not a question.
         assertEquals(DictationRoute.Tell, DictationFlow.route("Have Andrea pick up Linus."))
         assertEquals(DictationRoute.Tell, DictationFlow.route("When Linus is done, remind me to call the coach."))
+        // On-device Kroko emits no trailing '?': clear interrogative structures still route to Ask.
+        listOf(
+            "What's on my calendar today",
+            "Is Linus's game at two",
+            "What should I do this evening",
+            "Where is my flight",
+            "When does the meeting start",
+            "Who emailed me today",
+            "How many unread messages do I have",
+            "Did Andrea reply",
+        ).forEach { assertEquals(DictationRoute.Ask, DictationFlow.route(it), it) }
     }
 
     @Test

@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
  * real parser would be a dependency we don't want.
  */
 internal sealed interface MdBlock {
-    data class Code(val text: String) : MdBlock
+    data class Code(val text: String, val lang: String = "") : MdBlock
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Bullet(val text: String) : MdBlock
     data class Ordered(val number: Int, val text: String) : MdBlock
@@ -61,6 +61,7 @@ internal fun parseMarkdownBlocks(src: String): List<MdBlock> {
         when {
             trimmed.startsWith("```") -> {
                 flushPara()
+                val lang = trimmed.removePrefix("```").trim().substringBefore(' ')
                 val sb = StringBuilder()
                 i++
                 while (i < lines.size && !lines[i].trimStart().startsWith("```")) {
@@ -68,7 +69,7 @@ internal fun parseMarkdownBlocks(src: String): List<MdBlock> {
                     i++
                 }
                 if (i < lines.size) i++ // consume the closing fence
-                out.add(MdBlock.Code(sb.toString().trimEnd('\n')))
+                out.add(MdBlock.Code(sb.toString().trimEnd('\n'), lang))
                 continue
             }
             trimmed.startsWith("#") -> {

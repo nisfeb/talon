@@ -259,4 +259,29 @@ class AgentClientTest {
         val badAnthropicCall = (parseAnthropicTurn(badAnthropic) as AgentTurn.Calls).calls.single()
         assertTrue(badAnthropicCall.argError != null, "non-object Anthropic input must flag argError")
     }
+
+    @Test
+    fun `multimodal user messages encode base64 images in both Anthropic and OpenAI dialects`() {
+        val img = AgentImage("image/jpeg", byteArrayOf(1, 2, 3, 4), "glasses.jpg")
+        val msgs = listOf(AgentMessage.User("What am I looking at?", listOf(img)))
+
+        val anthropic = buildAnthropicRequest("m", "SYS", msgs, emptyList(), 256)
+        val aContent = anthropic["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonArray
+        assertEquals("image", aContent[0].jsonObject["type"]!!.jsonPrimitive.content)
+        val source = aContent[0].jsonObject["source"]!!.jsonObject
+        assertEquals("base64", source["type"]!!.jsonPrimitive.content)
+        assertEquals("image/jpeg", source["media_type"]!!.jsonPrimitive.content)
+        assertEquals("AQIDBA==", source["data"]!!.jsonPrimitive.content)
+        assertEquals("text", aContent[1].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("What am I looking at?", aContent[1].jsonObject["text"]!!.jsonPrimitive.content)
+
+        val openai = buildOpenAiRequest("m", "SYS", msgs, emptyList(), 256)
+        val oContent = openai["messages"]!!.jsonArray[1].jsonObject["content"]!!.jsonArray
+        assertEquals("text", oContent[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("image_url", oContent[1].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals(
+            "data:image/jpeg;base64,AQIDBA==",
+            oContent[1].jsonObject["image_url"]!!.jsonObject["url"]!!.jsonPrimitive.content,
+        )
+    }
 }

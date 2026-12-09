@@ -34,6 +34,7 @@ pty4j = "0.14.0"  # pseudo-terminal for the local comet runtime
 coreTelecom = "1.1.0-beta01"
 androidxWork = "2.12.0"
 unifiedpush = "3.3.5"
+mwdat = "1.1.0"
 
 # Relay subproject (relay/) — Talon's notification push relay. Pulls
 # Ktor 3 for the HTTP server, sqlite-jdbc for the per-user device
@@ -64,6 +65,9 @@ androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = 
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "androidxWork" }
 androidx-health-connect = { group = "androidx.health.connect", name = "connect-client", version = "1.1.0" }
 unifiedpush-connector = { group = "org.unifiedpush.android", name = "connector", version.ref = "unifiedpush" }
+# Meta Wearables Device Access Toolkit: camera capture from Ray-Ban Meta glasses
+mwdat-core = { group = "com.meta.wearable", name = "mwdat-core", version.ref = "mwdat" }
+mwdat-camera = { group = "com.meta.wearable", name = "mwdat-camera", version.ref = "mwdat" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 androidx-sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "sqliteBundled" }
 

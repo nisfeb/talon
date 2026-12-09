@@ -25,7 +25,7 @@ kotlin {
     androidLibrary {
         namespace = "io.nisfeb.talon.core"
         compileSdk = 37
-        minSdk = 26
+        minSdk = 29
     }
     jvm("desktop") {
         compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }

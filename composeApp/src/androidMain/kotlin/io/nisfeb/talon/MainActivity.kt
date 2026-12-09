@@ -22,6 +22,15 @@ import io.nisfeb.talon.ui.TalonApp
 
 class MainActivity : ComponentActivity() {
 
+    /** Ray-Ban Meta glasses camera; initialized with the activity so its
+     *  permission launchers register before STARTED. */
+    private lateinit var metaGlasses: MetaGlasses
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (io.nisfeb.talon.ui.Headset.key(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
     /** Which ship the tapped notification belonged to, so the app can
      *  go there before it opens anything. */
     private val deepLinkForShip = mutableStateOf<String?>(null)
@@ -70,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        metaGlasses = MetaGlasses(this)
         enableEdgeToEdge()
         showOverLockScreenIfRinging(intent)
         // Only consume the launch intent's deep-link extras on a genuine
@@ -132,6 +142,7 @@ class MainActivity : ComponentActivity() {
             io.nisfeb.talon.ui.theme.TalonAppTheme(app) {
                 CompositionLocalProvider(
                     LocalImageDownloader provides imageDownloader,
+                    io.nisfeb.talon.ui.LocalGlassesCamera provides metaGlasses,
                     // The system share sheet, for inviting a friend.
                     io.nisfeb.talon.ui.LocalTextSharer provides io.nisfeb.talon.ui.TextSharer { text, subject ->
                         runCatching {

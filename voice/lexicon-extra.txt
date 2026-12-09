@@ -1,0 +1,43 @@
+# Words added to the voice's pronunciation dictionary (one per line,
+# "word || phonemes", the dictionary's own phoneme set). Everyday words
+# it lacks, and Urbit/Talon names it hears daily that it would otherwise
+# spell out letter by letter. A line here replaces the dictionary's own.
+or || ˈ ɔː ɹ
+her || hˈ ɜː
+urbit || ˈ ɜː b ɪ t
+grubbery || ɡ ɹˈ ʌ b ɚ ɹ i
+ricsul || ɹˈ ɪ k s ʌ l
+bilwyt || bˈ ɪ l w ɪ t
+nisfeb || nˈ ɪ s f ɛ b
+sneagan || s nˈ iː ɡ ə n
+auspex || ˈ ɔː s p ɛ k s
+sherpa || ʃˈ ɜː p ə
+kotlin || kˈ ɑː t l ɪ n
+gradle || ɡ ɹˈ e ɪ d ə l
+groundwire || ɡ ɹˈ a ʊ n d w a ɪ ɚ
+armillary || ɑː ɹ mˈ ɪ l ɚ ɹ i
+cursus || kˈ ɜː s ə s
+anthropic || æ n θ ɹˈ ɑː p ɪ k
+json || d ʒˈ e ɪ s ə n
+arvo || ˈ ɑː ɹ v o ʊ
+zod || zˈ ɑː d
+kroko || k ɹˈ o ʊ k o ʊ
+npm || ˌ ɛ n pˌ iːˈ ɛ m
+apk || ˌ e ɪ pˌ iːˈ k e ɪ
+onnx || ˈ ɑː n ɪ k s
+grapheneos || ɡ ɹˈ æ f iː n ˌ o ʊ ˈ ɛ s
+tailscale || tˈ e ɪ l s k e ɪ l
+furum || fˈ oː ɹ ə m
+talon || tˈ æ l ə n
+orrery || ˈ ɔː ɹ ɚ ɹ i
+lattice || lˈ æ t ɪ s
+tlon || t lˈ ɑː n
+hoon || hˈ uː n
+scry || s k ɹˈ a ɪ
+patp || pˈ æ t p iː
+eyre || ˈ ɛ ɚ
+gall || ɡˈ ɔː l
+mcp || ˌ ɛ m sˌ iːˈ p iː
+archie || ˈ ɑː ɹ t ʃ i
+azimuth || ˈ æ z ɪ m ə θ
+reins || ɹˈ e ɪ n z

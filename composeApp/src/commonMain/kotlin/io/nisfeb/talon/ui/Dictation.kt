@@ -166,5 +166,7 @@ class SpeechEnd(
     companion object {
         /** Tap-to-stop dictation: generous pause so thinking mid-sentence does not cut off. */
         fun tapped(rate: Int) = SpeechEnd(rate, noSpeechS = 10f, pauseS = 3.5f, longestS = 120f)
+        /** Hands-free voice mode: a pause is the only way to finish an utterance. */
+        fun handsFree(rate: Int) = SpeechEnd(rate, noSpeechS = 8f, pauseS = 2f, longestS = 120f)
     }
 }

@@ -33,13 +33,17 @@ android {
 
     defaultConfig {
         applicationId = "io.nisfeb.talon"
-        minSdk = 26
+        // 29: Meta Wearables Device Access Toolkit (Ray-Ban Meta glasses) requires Android 10
+        minSdk = 29
         // Play requires new apps to target "latest API - 1"; 36 opts us
         // into Android 15 behaviour (16 KB pages, edge-to-edge) without
         // taking Android 17 changes in the same bump.
         targetSdk = 36
         versionCode = talonVersionCode
         versionName = talonVersionName
+        // Meta glasses toolkit Developer Mode IDs (same as Reins).
+        manifestPlaceholders["mwdat_application_id"] = "0"
+        manifestPlaceholders["mwdat_client_token"] = ""
     }
 
     signingConfigs {

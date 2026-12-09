@@ -114,6 +114,52 @@ if (!File(speechAssets, "stt/encoder.onnx").exists()) {
     }
 }
 
+// Talon's built-in offline voice, for phones without a system TTS engine
+// (GrapheneOS) and for consistent desktop TTS: Piper's hfc_male (medium)
+// with sherpa-onnx's English pronunciation dictionary, as assets under tts/.
+val voiceModel = "vits-piper-en_US-hfc_male-medium"
+val voiceTar = File(speechDir, "$voiceModel.tar.bz2")
+fetchChecked(
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$voiceModel.tar.bz2",
+    "76388f84acfca8ba5c0ed1636a26ada14c598abd52e76f110d4756fe326fc5f2",
+    voiceTar,
+)
+val voiceLexicon = File(speechDir, "lexicon-en-us.txt")
+fetchChecked(
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-en-us.txt",
+    "8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a",
+    voiceLexicon,
+)
+if (!File(speechAssets, "tts/voice.onnx").exists()) {
+    copy {
+        from(tarTree(resources.bzip2(voiceTar))) {
+            include(
+                "$voiceModel/en_US-hfc_male-medium.onnx",
+                "$voiceModel/tokens.txt",
+                "$voiceModel/MODEL_CARD",
+            )
+            eachFile { path = "tts/" + (if (name.endsWith(".onnx")) "voice.onnx" else name) }
+            includeEmptyDirs = false
+        }
+        into(speechAssets)
+    }
+}
+// Merge Talon's custom Urbit/app pronunciation overrides into tts/lexicon.txt;
+// rewritten only when contents change so build caches stay warm.
+run {
+    val extraFile = layout.projectDirectory.file("voice/lexicon-extra.txt").asFile
+    val extra = if (extraFile.exists()) {
+        extraFile.readLines().filter { it.isNotBlank() && !it.startsWith("#") }
+    } else emptyList()
+    val ours = extra.map { it.substringBefore(" || ") }.toSet()
+    val merged = voiceLexicon.readLines()
+        .filter { it.startsWith("#") || it.substringBefore(" || ") !in ours } + extra
+    val text = merged.joinToString("\n", postfix = "\n")
+    val out = File(speechAssets, "tts/lexicon.txt")
+    out.parentFile.mkdirs()
+    if (!out.exists() || out.readText() != text) out.writeText(text)
+}
+
 extra["sherpaAar"] = sherpaAar
 extra["sherpaClasses"] = sherpaClasses
 extra["sherpaJvm"] = sherpaJvm
