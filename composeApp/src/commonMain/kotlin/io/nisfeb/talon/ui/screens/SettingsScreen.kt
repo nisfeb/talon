@@ -62,10 +62,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import io.nisfeb.talon.ui.DestructiveTextButton
 import androidx.compose.material3.FilterChip
 import io.nisfeb.talon.ai.AgentPrompt
 import io.nisfeb.talon.ai.AiSettings
@@ -2820,6 +2825,21 @@ private fun StickersSection(uiSettings: UiSettings) {
     val packs = if (stickerRepo != null) {
         stickerRepo.packs.collectAsState(initial = emptyList()).value
     } else emptyList()
+    val stickersByPack = if (stickerRepo != null) {
+        stickerRepo.stickersByPack.collectAsState(initial = emptyMap()).value
+    } else emptyMap()
+    var pendingDeletePack by remember { mutableStateOf<io.nisfeb.talon.data.StickerPackEntity?>(null) }
+
+    pendingDeletePack?.let { pack ->
+        io.nisfeb.talon.ui.ConfirmDeleteStickerPackDialog(
+            packTitle = pack.title,
+            isOwned = stickerRepo?.isOwnedByUs(pack) == true,
+            onConfirm = {
+                stickerRepo?.launchUninstallPack(pack.packId)
+            },
+            onDismiss = { pendingDeletePack = null },
+        )
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -2850,6 +2870,46 @@ private fun StickersSection(uiSettings: UiSettings) {
                 }
                 OutlinedButton(onClick = { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.Creator()) }) {
                     Text("Create pack")
+                }
+            }
+            if (packs.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    packs.forEach { pack ->
+                        val count = stickersByPack[pack.packId]?.size ?: 0
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { openSheet(io.nisfeb.talon.ui.StickerSheetTarget.FromManifestUrl(pack.manifestUrl)) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AsyncImage(
+                                model = pack.coverUrl,
+                                contentDescription = pack.title,
+                                contentScale = ContentScale.Fit,
+                                error = rememberVectorPainter(TalonIcons.BrokenImage),
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    pack.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "$count sticker${if (count == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            DestructiveTextButton(onClick = { pendingDeletePack = pack }) {
+                                Text("Delete")
+                            }
+                        }
+                    }
                 }
             }
         }

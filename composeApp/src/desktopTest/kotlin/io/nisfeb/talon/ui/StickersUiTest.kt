@@ -2,9 +2,13 @@ package io.nisfeb.talon.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -252,6 +256,188 @@ class StickersUiTest {
             assertEquals("🐱", decoded?.emoji)
             assertEquals("https://cdn.example.com/cats/s1.webp", decoded?.src)
             assertEquals("https://cdn.example.com/cats/pack.json", decoded?.packRef)
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `StickerPickerPanel tab long-press lets the user delete a pack with confirmation`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-sticker-del-picker-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(samplePack, sampleStickers)
+        }
+        try {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    StickerPickerPanel(
+                        stickerRepo = repo,
+                        onSendSticker = { _, _ -> },
+                        onClose = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithContentDescription("Cool Cats").fetchSemanticsNodes().isNotEmpty()
+            }
+            // Long-press pack tab → Delete pack → Cancel preserves pack.
+            onNodeWithContentDescription("Cool Cats").performTouchInput { longClick() }
+            onNodeWithText("Delete pack").performClick()
+            onNodeWithText("Delete \"Cool Cats\"?").assertExists()
+            onNodeWithText("Uploaded files stay hosted", substring = true).assertExists()
+            onNodeWithText("Cancel").performClick()
+            assertEquals(1, kotlinx.coroutines.runBlocking { db.stickers().allPacks().size })
+
+            // Confirm uninstalls the pack and returns to the empty state.
+            onNodeWithContentDescription("Cool Cats").performTouchInput { longClick() }
+            onNodeWithText("Delete pack").performClick()
+            onNodeWithText("Delete").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText("No sticker packs yet").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(0, kotlinx.coroutines.runBlocking { db.stickers().allPacks().size })
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `StickerPackPreviewDialog still lets the user delete an installed pack when manifest fetch fails`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-sticker-del-offline-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~bus" }, null, scope = scope)
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(samplePack, sampleStickers)
+        }
+        try {
+            var dismissed = false
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    StickerPackPreviewDialog(
+                        manifestUrl = samplePack.manifestUrl,
+                        fallbackTitle = samplePack.title,
+                        fallbackStickerSrc = null,
+                        stickerRepo = repo,
+                        onDismiss = { dismissed = true },
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText("Delete pack").fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Delete pack").performClick()
+            onNodeWithText("Delete \"Cool Cats\"?").assertExists()
+            onNodeWithText("Delete").performClick()
+            waitUntil(timeoutMillis = 5_000) { dismissed }
+            waitUntil(timeoutMillis = 5_000) {
+                kotlinx.coroutines.runBlocking { db.stickers().allPacks().isEmpty() }
+            }
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `StickerManagerDialog shows a single Delete action and removes the pack on confirm`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-sticker-del-mgr-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(samplePack, sampleStickers)
+        }
+        try {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    StickerManagerDialog(
+                        stickerRepo = repo,
+                        onDismiss = {},
+                        onOpenTarget = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText("Cool Cats").fetchSemanticsNodes().isNotEmpty()
+            }
+            // No duplicate trash icon beside the Delete text button.
+            assertEquals(0, onAllNodesWithContentDescription("Delete pack").fetchSemanticsNodes().size)
+            assertEquals(1, onAllNodesWithText("Delete").fetchSemanticsNodes().size)
+
+            onNodeWithText("Delete").performClick()
+            onNodeWithText("Delete \"Cool Cats\"?").assertExists()
+            onNodeWithText("Cancel").performClick()
+            assertEquals(1, kotlinx.coroutines.runBlocking { db.stickers().allPacks().size })
+
+            onNodeWithText("Delete").performClick()
+            onAllNodesWithText("Delete")[1].performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText("No sticker packs installed yet.").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(0, kotlinx.coroutines.runBlocking { db.stickers().allPacks().size })
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `StickerPackCreatorDialog in edit mode offers Delete pack with confirmation`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-sticker-del-edit-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(db, http, { _, _, _, _, _, _ -> "" }, { "~zod" }, null, scope = scope)
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(samplePack, sampleStickers)
+        }
+        try {
+            var dismissed = false
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    StickerPackCreatorDialog(
+                        editPackId = samplePack.packId,
+                        stickerRepo = repo,
+                        onDismiss = { dismissed = true },
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText("Delete pack").fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Delete pack").performClick()
+            onNodeWithText("Delete \"Cool Cats\"?").assertExists()
+            onNodeWithText("Uploaded files stay hosted", substring = true).assertExists()
+            onNodeWithText("Delete").performClick()
+            waitUntil(timeoutMillis = 5_000) { dismissed }
+            waitUntil(timeoutMillis = 5_000) {
+                kotlinx.coroutines.runBlocking { db.stickers().allPacks().isEmpty() }
+            }
         } finally {
             scope.cancel()
             closeAfter(db)

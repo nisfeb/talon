@@ -216,6 +216,19 @@ fun StickerPickerPanel(
 
     var selectedTab by remember { mutableStateOf(TAB_RECENTS) }
     var search by remember { mutableStateOf("") }
+    var pendingDeletePack by remember { mutableStateOf<StickerPackEntity?>(null) }
+
+    pendingDeletePack?.let { pack ->
+        ConfirmDeleteStickerPackDialog(
+            packTitle = pack.title,
+            isOwned = stickerRepo.isOwnedByUs(pack),
+            onConfirm = {
+                stickerRepo.launchUninstallPack(pack.packId)
+                if (selectedTab == pack.packId) selectedTab = TAB_RECENTS
+            },
+            onDismiss = { pendingDeletePack = null },
+        )
+    }
 
     // Default to the first pack when there are no recents yet.
     LaunchedEffect(packs, usage) {
@@ -330,23 +343,46 @@ fun StickerPickerPanel(
                     Icon(Icons.Filled.Star, contentDescription = "Favorite stickers", modifier = Modifier.size(20.dp))
                 }
                 packs.forEach { pack ->
-                    StickerTabChip(
-                        selected = search.isBlank() && selectedTab == pack.packId,
-                        onClick = { search = ""; selectedTab = pack.packId },
-                    ) {
-                        if (!pack.coverUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = pack.coverUrl,
-                                contentDescription = pack.title,
-                                contentScale = ContentScale.Fit,
-                                error = rememberVectorPainter(TalonIcons.BrokenImage),
-                                modifier = Modifier.size(26.dp),
+                    var tabMenuOpen by remember(pack.packId) { mutableStateOf(false) }
+                    Box {
+                        StickerTabChip(
+                            selected = search.isBlank() && selectedTab == pack.packId,
+                            onClick = { search = ""; selectedTab = pack.packId },
+                            onSecondaryAction = { tabMenuOpen = true },
+                        ) {
+                            if (!pack.coverUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = pack.coverUrl,
+                                    contentDescription = pack.title,
+                                    contentScale = ContentScale.Fit,
+                                    error = rememberVectorPainter(TalonIcons.BrokenImage),
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            } else {
+                                Text(
+                                    pack.title.take(2).uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = tabMenuOpen,
+                            onDismissRequest = { tabMenuOpen = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("View pack") },
+                                onClick = {
+                                    tabMenuOpen = false
+                                    openSheet(StickerSheetTarget.FromManifestUrl(pack.manifestUrl))
+                                },
                             )
-                        } else {
-                            Text(
-                                pack.title.take(2).uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
+                            DropdownMenuItem(
+                                text = { Text("Delete pack", color = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    tabMenuOpen = false
+                                    pendingDeletePack = pack
+                                },
                             )
                         }
                     }
@@ -469,6 +505,7 @@ fun StickerPickerPanel(
 private fun StickerTabChip(
     selected: Boolean,
     onClick: () -> Unit,
+    onSecondaryAction: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
@@ -477,11 +514,34 @@ private fun StickerTabChip(
             .size(36.dp)
             .clip(MaterialTheme.shapes.small)
             .background(bg)
-            .clickable(onClick = onClick),
+            .combinedClickableWithSecondary(
+                onClick = onClick,
+                onLongClick = onSecondaryAction,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         content()
     }
+}
+
+@Composable
+internal fun ConfirmDeleteStickerPackDialog(
+    packTitle: String,
+    isOwned: Boolean = false,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ConfirmDestructive(
+        title = "Delete \"$packTitle\"?",
+        text = if (isOwned) {
+            "This removes the sticker pack from your library across your synced devices. Uploaded files stay hosted and anyone who already installed it keeps their copy."
+        } else {
+            "This removes the sticker pack from your library across your synced devices."
+        },
+        confirm = "Delete",
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable
@@ -598,8 +658,6 @@ fun StickerModalHost(
         )
         StickerSheetTarget.Manager -> StickerManagerDialog(
             stickerRepo = stickerRepo,
-            chatRepo = chatRepo,
-            db = db,
             onDismiss = { onNavigate(null) },
             onOpenTarget = onNavigate,
         )
@@ -613,15 +671,15 @@ fun StickerModalHost(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StickerPackPreviewDialog(
+internal fun StickerPackPreviewDialog(
     manifestUrl: String?,
     fallbackTitle: String,
     fallbackStickerSrc: String?,
     stickerRepo: StickerRepo,
-    chatRepo: TlonChatRepo,
-    db: AppDatabase,
+    chatRepo: TlonChatRepo? = null,
+    db: AppDatabase? = null,
     onDismiss: () -> Unit,
-    onEdit: (String) -> Unit,
+    onEdit: (String) -> Unit = {},
 ) {
     val packs by stickerRepo.packs.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
@@ -646,13 +704,28 @@ private fun StickerPackPreviewDialog(
         loading = false
     }
 
-    val installed = remember(packs, manifest) {
+    val installed = remember(packs, manifest, manifestUrl) {
         manifest?.let { m -> packs.firstOrNull { it.packId == m.id } }
+            ?: manifestUrl?.let { url -> packs.firstOrNull { it.manifestUrl == url } }
     }
     val hasUpdate = manifest != null && installed != null && manifest!!.version > installed.version
-    val isMine = manifest?.author != null && manifest?.author == chatRepo.ownShip
+    val isMine = installed?.let { stickerRepo.isOwnedByUs(it) }
+        ?: (manifest?.author != null && manifest?.author == chatRepo?.ownShip)
+    var confirmDelete by remember { mutableStateOf(false) }
 
-    if (sharePickOpen && manifest != null && manifestUrl != null) {
+    if (confirmDelete && installed != null) {
+        ConfirmDeleteStickerPackDialog(
+            packTitle = manifest?.title ?: installed.title,
+            isOwned = isMine,
+            onConfirm = {
+                stickerRepo.launchUninstallPack(installed.packId)
+                onDismiss()
+            },
+            onDismiss = { confirmDelete = false },
+        )
+    }
+
+    if (sharePickOpen && manifest != null && manifestUrl != null && db != null && chatRepo != null) {
         val m = manifest!!
         val cover = m.stickers.firstOrNull { it.id == m.coverId } ?: m.stickers.first()
         PickConversationDialog(
@@ -792,6 +865,11 @@ private fun StickerPackPreviewDialog(
                                         Text("Mirror to my storage")
                                     }
                                 }
+                                if (installed != null) {
+                                    DestructiveTextButton(onClick = { confirmDelete = true }) {
+                                        Text("Delete pack")
+                                    }
+                                }
                             }
                         }
                     }
@@ -800,26 +878,23 @@ private fun StickerPackPreviewDialog(
         },
         confirmButton = {
             val m = manifest
-            if (m != null && manifestUrl != null) {
-                when {
-                    installed == null -> Button(onClick = {
-                        stickerRepo.launchAction {
-                            stickerRepo.installFromManifest(manifestUrl, m)
-                                .onSuccess { onDismiss() }
-                                .onFailure { error = it.message ?: "Install failed." }
-                        }
-                    }) { Text("Install pack") }
-                    hasUpdate -> Button(onClick = {
-                        stickerRepo.launchAction {
-                            stickerRepo.installFromManifest(manifestUrl, m)
-                                .onSuccess { onDismiss() }
-                                .onFailure { error = it.message ?: "Update failed." }
-                        }
-                    }) { Text("Update pack") }
-                    else -> OutlinedButton(onClick = {
-                        stickerRepo.launchUninstallPack(installed.packId)
-                        onDismiss()
-                    }) { Text("Remove pack") }
+            when {
+                m != null && manifestUrl != null && installed == null -> Button(onClick = {
+                    stickerRepo.launchAction {
+                        stickerRepo.installFromManifest(manifestUrl, m)
+                            .onSuccess { onDismiss() }
+                            .onFailure { error = it.message ?: "Install failed." }
+                    }
+                }) { Text("Install pack") }
+                m != null && manifestUrl != null && hasUpdate -> Button(onClick = {
+                    stickerRepo.launchAction {
+                        stickerRepo.installFromManifest(manifestUrl, m)
+                            .onSuccess { onDismiss() }
+                            .onFailure { error = it.message ?: "Update failed." }
+                    }
+                }) { Text("Update pack") }
+                installed != null && m == null && !loading -> DestructiveTextButton(onClick = { confirmDelete = true }) {
+                    Text("Delete pack")
                 }
             }
         },
@@ -831,20 +906,29 @@ private fun StickerPackPreviewDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StickerManagerDialog(
+internal fun StickerManagerDialog(
     stickerRepo: StickerRepo,
-    chatRepo: TlonChatRepo,
-    db: AppDatabase,
     onDismiss: () -> Unit,
     onOpenTarget: (StickerSheetTarget?) -> Unit,
 ) {
     val packs by stickerRepo.packs.collectAsState(initial = emptyList())
     val stickersByPack by stickerRepo.stickersByPack.collectAsState(initial = emptyMap())
     val jobState by stickerRepo.jobState.collectAsState()
-    val scope = rememberCoroutineScope()
 
     var linkInput by remember { mutableStateOf("") }
     var linkError by remember { mutableStateOf<String?>(null) }
+    var pendingDeletePack by remember { mutableStateOf<StickerPackEntity?>(null) }
+
+    pendingDeletePack?.let { pack ->
+        ConfirmDeleteStickerPackDialog(
+            packTitle = pack.title,
+            isOwned = stickerRepo.isOwnedByUs(pack),
+            onConfirm = {
+                stickerRepo.launchUninstallPack(pack.packId)
+            },
+            onDismiss = { pendingDeletePack = null },
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -912,64 +996,76 @@ private fun StickerManagerDialog(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         itemsIndexed(packs, key = { _, p -> p.packId }) { idx, pack ->
                             val count = stickersByPack[pack.packId]?.size ?: 0
-                            Row(
+                            // Two-line card so Delete never clips off the right edge on phones.
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(MaterialTheme.shapes.small)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                                     .clickable { onOpenTarget(StickerSheetTarget.FromManifestUrl(pack.manifestUrl)) }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                AsyncImage(
-                                    model = pack.coverUrl,
-                                    contentDescription = pack.title,
-                                    contentScale = ContentScale.Fit,
-                                    error = rememberVectorPainter(TalonIcons.BrokenImage),
-                                    modifier = Modifier.size(36.dp),
-                                )
-                                Column(Modifier.weight(1f)) {
-                                    Text(pack.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        "$count sticker${if (count == 1) "" else "s"}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    AsyncImage(
+                                        model = pack.coverUrl,
+                                        contentDescription = pack.title,
+                                        contentScale = ContentScale.Fit,
+                                        error = rememberVectorPainter(TalonIcons.BrokenImage),
+                                        modifier = Modifier.size(36.dp),
                                     )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(pack.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "$count sticker${if (count == 1) "" else "s"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
-                                IconButton(
-                                    tip = "Move up",
-                                    enabled = idx > 0,
-                                    onClick = {
-                                        val ids = packs.map { it.packId }.toMutableList()
-                                        val moved = ids.removeAt(idx)
-                                        ids.add(idx - 1, moved)
-                                        stickerRepo.launchReorderPacks(ids)
-                                    },
-                                ) { Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up", modifier = Modifier.size(18.dp)) }
-                                IconButton(
-                                    tip = "Move down",
-                                    enabled = idx < packs.lastIndex,
-                                    onClick = {
-                                        val ids = packs.map { it.packId }.toMutableList()
-                                        val moved = ids.removeAt(idx)
-                                        ids.add(idx + 1, moved)
-                                        stickerRepo.launchReorderPacks(ids)
-                                    },
-                                ) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down", modifier = Modifier.size(18.dp)) }
-                                if (pack.author == chatRepo.ownShip) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
                                     IconButton(
-                                        tip = "Edit pack",
-                                        onClick = { onOpenTarget(StickerSheetTarget.Creator(editPackId = pack.packId)) },
-                                    ) { Icon(Icons.Filled.Edit, contentDescription = "Edit pack", modifier = Modifier.size(18.dp)) }
+                                        tip = "Move up",
+                                        enabled = idx > 0,
+                                        onClick = {
+                                            val ids = packs.map { it.packId }.toMutableList()
+                                            val moved = ids.removeAt(idx)
+                                            ids.add(idx - 1, moved)
+                                            stickerRepo.launchReorderPacks(ids)
+                                        },
+                                    ) { Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up", modifier = Modifier.size(18.dp)) }
+                                    IconButton(
+                                        tip = "Move down",
+                                        enabled = idx < packs.lastIndex,
+                                        onClick = {
+                                            val ids = packs.map { it.packId }.toMutableList()
+                                            val moved = ids.removeAt(idx)
+                                            ids.add(idx + 1, moved)
+                                            stickerRepo.launchReorderPacks(ids)
+                                        },
+                                    ) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down", modifier = Modifier.size(18.dp)) }
+                                    if (stickerRepo.isOwnedByUs(pack)) {
+                                        TextButton(
+                                            onClick = { onOpenTarget(StickerSheetTarget.Creator(editPackId = pack.packId)) },
+                                        ) { Text("Edit") }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    DestructiveTextButton(
+                                        onClick = { pendingDeletePack = pack },
+                                    ) { Text("Delete") }
                                 }
-                                IconButton(
-                                    tip = "Remove pack",
-                                    onClick = { stickerRepo.launchUninstallPack(pack.packId) },
-                                ) { Icon(Icons.Filled.Delete, contentDescription = "Remove pack", modifier = Modifier.size(18.dp)) }
                             }
                         }
                     }
@@ -1322,6 +1418,30 @@ internal fun StickerPackCreatorDialog(
                 Text(if (editPackId != null) "Save & upload" else "Create & upload")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (editPackId != null) {
+                    var confirmDelete by remember { mutableStateOf(false) }
+                    if (confirmDelete) {
+                        ConfirmDeleteStickerPackDialog(
+                            packTitle = title.ifBlank { "this pack" },
+                            isOwned = true,
+                            onConfirm = {
+                                stickerRepo.launchUninstallPack(editPackId)
+                                onDismiss()
+                            },
+                            onDismiss = { confirmDelete = false },
+                        )
+                    }
+                    DestructiveTextButton(
+                        enabled = jobState !is StickerJobState.Running,
+                        onClick = { confirmDelete = true },
+                    ) {
+                        Text("Delete pack")
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
     )
 }
