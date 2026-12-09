@@ -1993,8 +1993,10 @@ fun App(
           // Live location rides orrery: none where the ship has none, or Orrery is off.
           val liveLocation = orreryRepo.live.takeIf { orreryRepo.availability.collectAsState().value == io.nisfeb.talon.orrery.OrreryAvailability.PRESENT }
           val dictationEngine = io.nisfeb.talon.ui.rememberDictationEngine()
+          val speechEngine = io.nisfeb.talon.ui.rememberSpeech()
           androidx.compose.runtime.CompositionLocalProvider(
               io.nisfeb.talon.ui.LocalDictation provides dictationEngine,
+              io.nisfeb.talon.ui.LocalSpeech provides speechEngine,
               io.nisfeb.talon.orrery.LocalLiveLocation provides liveLocation,
               io.nisfeb.talon.ui.LocalImageDownloader provides imageDownloader,
               io.nisfeb.talon.ui.LocalInlineMediaPlayer provides io.nisfeb.talon.ui.platformInlineMediaPlayer(),

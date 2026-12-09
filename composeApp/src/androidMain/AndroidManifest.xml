@@ -22,6 +22,9 @@
         <package android:name="net.osmand.plus" />
         <!-- Health Connect before Android 14, where it is an app (orrery/HealthWatch.kt). -->
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- Meta AI app for Ray-Ban Meta glasses camera capture (MetaGlasses.kt). -->
+        <package android:name="com.facebook.stella" />
+        <package android:name="com.facebook.stella_debug" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.DEFAULT" />
@@ -78,6 +81,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Ray-Ban Meta glasses camera capture via Meta AI toolkit (MetaGlasses.kt). -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- setMode(MODE_IN_COMMUNICATION) is refused without this, so the
          volume keys target ring/media while the call plays on
          STREAM_VOICE_CALL. protectionLevel=normal, install-granted. -->
@@ -262,6 +268,35 @@
             android:name="io.nisfeb.talon.DictationService"
             android:exported="false"
             android:foregroundServiceType="microphone|dataSync" />
+
+        <!-- Hands-free voice assistant service for screen-off microphone access (VoiceService.kt). -->
+        <service
+            android:name="io.nisfeb.talon.VoiceService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Meta Wearables Device Access Toolkit (Developer Mode, see :androidApp). -->
+        <meta-data
+            android:name="com.meta.wearable.mwdat.APPLICATION_ID"
+            android:value="${mwdat_application_id}" />
+        <meta-data
+            android:name="com.meta.wearable.mwdat.CLIENT_TOKEN"
+            android:value="${mwdat_client_token}" />
+        <meta-data
+            android:name="com.meta.wearable.mwdat.ANALYTICS_OPT_OUT"
+            android:value="true" />
+        <activity
+            android:name="io.nisfeb.talon.GlassesReturnActivity"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="talon-glasses" />
+            </intent-filter>
+        </activity>
 
         <receiver
             android:name="io.nisfeb.talon.DictationCopyReceiver"

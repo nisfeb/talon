@@ -1109,69 +1109,85 @@ private fun m4aOf(cacheDir: File, pcm: ByteArray, sampleRate: Int): ByteArray? {
  * still shows it.
  */
 private class Voice(ctx: Context) {
+    private val builtIn = io.nisfeb.talon.ui.BuiltInVoice(ctx.applicationContext).takeIf { it.present }
     private val ready = kotlinx.coroutines.CompletableDeferred<Boolean>()
-    private val tts = android.speech.tts.TextToSpeech(ctx.applicationContext) { ready.complete(it == android.speech.tts.TextToSpeech.SUCCESS) }
+    private val tts = if (builtIn == null) {
+        android.speech.tts.TextToSpeech(ctx.applicationContext) { ready.complete(it == android.speech.tts.TextToSpeech.SUCCESS) }
+    } else null
     private val audio = ctx.getSystemService(android.media.AudioManager::class.java)
     private val attributes = android.media.AudioAttributes.Builder()
         .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
-    private val focus = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+    private val focus = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
         .setAudioAttributes(attributes)
         .build()
     @Volatile private var saying: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     private var tuned = false
 
     /** Archie's voice, once the engine is up: a man's where there is one, and older. */
-    private fun tune() {
+    private fun tune(engine: android.speech.tts.TextToSpeech) {
         tuned = true
         val wanted = java.util.Locale.getDefault().toLanguageTag()
-        val voices = runCatching { tts.voices }.getOrNull().orEmpty()
+        val voices = runCatching { engine.voices }.getOrNull().orEmpty()
         val options = voices.map {
             io.nisfeb.talon.ai.ArchieVoice.Option(it.name, it.locale.toLanguageTag(), it.features.orEmpty(), it.isNetworkConnectionRequired, it.quality)
         }
         val pick = io.nisfeb.talon.ai.ArchieVoice.pick(options, wanted)
-        pick?.let { name -> voices.firstOrNull { it.name == name }?.let { runCatching { tts.voice = it } } }
-        tts.setPitch(io.nisfeb.talon.ai.ArchieVoice.PITCH)
-        tts.setSpeechRate(io.nisfeb.talon.ai.ArchieVoice.RATE)
-        // Which voices this phone has, so a missed man's voice can be named in ArchieVoice.
+        pick?.let { name -> voices.firstOrNull { it.name == name }?.let { runCatching { engine.voice = it } } }
+        engine.setPitch(io.nisfeb.talon.ai.ArchieVoice.PITCH)
+        engine.setSpeechRate(io.nisfeb.talon.ai.ArchieVoice.RATE)
         val mine = options.filter { it.languageTag.substringBefore('-') == wanted.substringBefore('-') }
         Log.i("Dictation", "voice: ${pick ?: "the engine's own (no man's voice found)"}, of ${mine.size} for $wanted: " +
             mine.joinToString { "${it.name}${if (it.network) " (network)" else ""}${if (it.features.isNotEmpty()) " ${it.features}" else ""}" })
     }
 
     init {
-        tts.setAudioAttributes(attributes)
-        tts.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-            override fun onStart(id: String?) = Unit
-            override fun onDone(id: String?) { saying?.complete(Unit) }
-            @Deprecated("the platform's own")
-            override fun onError(id: String?) { saying?.complete(Unit) }
-            override fun onStop(id: String?, interrupted: Boolean) { saying?.complete(Unit) }
-        })
+        tts?.let { engine ->
+            engine.setAudioAttributes(attributes)
+            engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(id: String?) = Unit
+                override fun onDone(id: String?) { saying?.complete(Unit) }
+                @Deprecated("the platform's own")
+                override fun onError(id: String?) { saying?.complete(Unit) }
+                override fun onStop(id: String?, interrupted: Boolean) { saying?.complete(Unit) }
+            })
+        }
     }
 
     /** Say [text] and return once it is said, stopped, or its time ([DictationSpeech.sayBudgetMs]) has gone, which stops it. */
     suspend fun say(text: String) {
+        builtIn?.let { voice ->
+            val budget = DictationSpeech.sayBudgetMs(text)
+            if (kotlinx.coroutines.withTimeoutOrNull(budget) { io.nisfeb.talon.ui.saySpeechAndWait(voice, text, budget) } == null) {
+                voice.stop()
+            }
+            return
+        }
+        val engine = tts ?: return
         val ok = kotlinx.coroutines.withTimeoutOrNull(3_000) { ready.await() } == true
         if (!ok) return Log.w("Dictation", "no text to speech engine answered; the card shows it only")
-        if (!tuned) tune()
+        if (!tuned) tune(engine)
         val done = kotlinx.coroutines.CompletableDeferred<Unit>().also { saying = it }
         audio?.requestAudioFocus(focus)
         try {
-            tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "dictation-${System.nanoTime()}")
-            if (kotlinx.coroutines.withTimeoutOrNull(DictationSpeech.sayBudgetMs(text)) { done.await() } == null) tts.stop()
+            engine.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "dictation-${System.nanoTime()}")
+            if (kotlinx.coroutines.withTimeoutOrNull(DictationSpeech.sayBudgetMs(text)) { done.await() } == null) engine.stop()
         } finally {
             audio?.abandonAudioFocusRequest(focus)
         }
     }
 
     fun hush() {
-        tts.stop()
+        builtIn?.stop()
+        tts?.stop()
         saying?.complete(Unit)
     }
 
-    fun shutdown() = tts.shutdown()
+    fun shutdown() {
+        builtIn?.shutdown()
+        tts?.shutdown()
+    }
 }
 
 /** A failed dictation's error, whole, to the clipboard: "Copy error details" for a notification. */

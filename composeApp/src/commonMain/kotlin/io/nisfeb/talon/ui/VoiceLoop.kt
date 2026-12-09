@@ -1,0 +1,459 @@
+package io.nisfeb.talon.ui
+
+import io.nisfeb.talon.ai.AgentImage
+import io.nisfeb.talon.util.Log
+import io.nisfeb.talon.util.nowMs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/*
+ * Cross-platform hands-free voice conversation loop for Talon's Assistant
+ * (ported from Reins's VoiceLoop). Works identically on Android, Desktop,
+ * and iOS over [Speech] + [Dictation] + optional [GlassesCamera].
+ *
+ * Key invariants learned from Reins:
+ *  - Never speak unasked: entering Assistant stays quiet until tapped or
+ *    triggered by a headset button.
+ *  - Long replies (>600 chars) are cut cleanly at ~400 chars on a sentence
+ *    boundary ("There's more. Say more to hear it.").
+ *  - Spoken commands control playback/pace/confirmation without reaching the model.
+ *  - Spoken "look" / "what am I looking at?" captures a photo from Meta glasses
+ *    and sends it directly with the question.
+ *  - Night mode (screen off + Do Not Disturb) stays completely silent once
+ *    [QUIET_GRACE_MS] passes after the user last spoke.
+ */
+
+/** Voice preferences read and updated by hands-free mode. */
+interface VoicePrefs {
+    val confirmBeforeSend: Boolean
+    var voiceSpeed: Float
+}
+
+/** What hands-free mode is currently doing. */
+enum class VoiceDoing { Idle, Speaking, Listening, Waiting }
+
+/** Spoken commands intercepted before reaching the assistant model. */
+enum class VoiceCommand { Send, Cancel, StartOver, Again, Skip, More, Slower, Faster, Stop }
+
+/** Where in the voice conversation words were heard. */
+enum class VoiceStage {
+    /** Listening for the next message. */
+    Talk,
+    /** A long reply was cut short: "more" hears the rest. */
+    More,
+    /** A dictation was read back: "send" sends it. */
+    Confirm,
+}
+
+private fun phrases(vararg p: String) = p.toSet()
+
+private val TALK = mapOf(
+    VoiceCommand.Again to phrases("read that again", "say that again", "repeat that", "read it again", "what was that", "come again"),
+    VoiceCommand.Slower to phrases("slower", "slow down", "speak slower", "talk slower", "read slower"),
+    VoiceCommand.Faster to phrases("faster", "speed up", "speak faster", "talk faster", "read faster"),
+    VoiceCommand.Stop to phrases(
+        "stop", "stop it", "stop listening", "stop talking", "quit listening", "that's all", "thats all",
+        "that's it", "thats it", "that's it for now", "i'm done", "im done", "we're done", "were done", "all done",
+        "done", "quiet", "be quiet", "shut up", "go to sleep", "hang up", "exit", "goodbye", "good bye", "bye",
+        "never mind", "nevermind", "end conversation", "hands free off",
+    ),
+)
+private val MORE = mapOf(
+    VoiceCommand.More to phrases("more", "say more", "tell me more", "read more", "the rest", "read the rest", "yes", "yeah", "go on", "keep going", "continue"),
+    VoiceCommand.Skip to phrases("skip", "skip it", "skip that", "no", "nope", "no thanks"),
+)
+private val CONFIRM = mapOf(
+    VoiceCommand.Send to phrases("send", "send it", "send that", "yes", "yeah", "yep", "go ahead", "okay", "ok", "sure", "yes send it"),
+    VoiceCommand.Cancel to phrases("cancel", "cancel that", "cancel it", "no", "nope", "don't send", "dont send", "don't send it", "never mind", "nevermind", "scratch that"),
+    VoiceCommand.StartOver to phrases("start over", "start again", "say it again", "again", "redo", "try again"),
+)
+
+private val ALLOW_WORDS = phrases("allow", "yes", "yeah", "yep", "approve", "go ahead", "do it", "okay", "ok", "sure", "send", "send it")
+private val DENY_WORDS = phrases("deny", "no", "nope", "cancel", "don't", "dont", "stop", "reject", "never mind", "nevermind")
+
+private fun normalized(heard: String): String =
+    heard.lowercase()
+        .replace('\u2019', '\'')
+        .replace(Regex("[^a-z0-9' ]"), " ")
+        .split(Regex("\\s+"))
+        .filter { it.isNotEmpty() }
+        .joinToString(" ")
+        .removePrefix("okay ")
+        .removePrefix("ok ")
+        .removePrefix("please ")
+        .removeSuffix(" please")
+
+/** The spoken command [heard] maps to at [stage], or null if it is a message. */
+fun voiceCommand(heard: String, stage: VoiceStage = VoiceStage.Talk): VoiceCommand? {
+    val s = normalized(heard)
+    val table = when (stage) {
+        VoiceStage.Talk -> TALK
+        VoiceStage.More -> MORE + TALK
+        VoiceStage.Confirm -> CONFIRM + TALK.filterKeys {
+            it == VoiceCommand.Slower || it == VoiceCommand.Faster || it == VoiceCommand.Stop
+        }
+    }
+    return table.entries.firstOrNull { s in it.value }?.key
+}
+
+/** Spoken allow/deny answer to a write-tool confirmation card; null if ambiguous. */
+fun voicePermissionAnswer(heard: String): Boolean? = when (normalized(heard)) {
+    in ALLOW_WORDS -> true
+    in DENY_WORDS -> false
+    else -> null
+}
+
+/** A reply longer than this is read as its gist, the rest on asking "more". */
+const val LONG_REPLY_CHARS = 600
+
+/** How much of a long reply is read before asking. */
+const val REPLY_GIST_CHARS = 400
+
+/** [text] as heard by ear: all of it, or for a long one its start and the rest held back. */
+fun forEar(text: String, long: Int = LONG_REPLY_CHARS, head: Int = REPLY_GIST_CHARS): Pair<String, String?> {
+    val t = text.trim()
+    if (t.length <= long) return t to null
+    val cut = t.substring(0, head)
+    val end = Regex("[.!?](\\s|$)").findAll(cut).lastOrNull()?.range?.first
+    val at = if (end != null && end >= head / 3) end + 1 else cut.lastIndexOf(' ').takeIf { it > 0 } ?: head
+    return t.substring(0, at).trim() to t.substring(at).trim().takeIf { it.isNotEmpty() }
+}
+
+/** Pause before opening the microphone after TTS ends so our own voice isn't re-heard. */
+const val HANDS_FREE_LISTEN_DELAY_MS = 350L
+
+/** Longest single dictation before giving up. */
+const val VOICE_LISTEN_MAX_MS = 120_000L
+
+/** At night (screen off + DND), how long after the user last spoke a reply may still be read. */
+const val QUIET_GRACE_MS = 2 * 60_000L
+
+/** Pending confirmation awaiting spoken allow/deny. */
+data class VoicePendingAction(val id: String, val summary: String)
+
+/** Outcome of sending one spoken turn to the assistant. */
+sealed interface VoiceTurnOutcome {
+    data class Answer(val text: String) : VoiceTurnOutcome
+    data class Error(val message: String) : VoiceTurnOutcome
+}
+
+/** Bridge between [AssistantVoiceLoop] and Talon's Assistant screen/session. */
+interface AssistantVoiceDesk {
+    /** Send a user turn (with optional images, e.g. from Meta glasses) and suspend until it completes. */
+    suspend fun ask(text: String, images: List<AgentImage> = emptyList()): VoiceTurnOutcome
+
+    /** Current pending write confirmation, if any, observed while a turn is running. */
+    val pending: StateFlow<VoicePendingAction?>
+
+    /** Answer the pending write confirmation. */
+    fun answerPending(allow: Boolean)
+}
+
+/**
+ * Host-scoped cross-platform hands-free conversation engine for Talon's Assistant.
+ */
+class AssistantVoiceLoop(
+    private val desk: AssistantVoiceDesk,
+    private val speech: Speech,
+    private val dictation: Dictation,
+    private val prefs: VoicePrefs,
+    private val scope: CoroutineScope,
+    private val night: () -> Boolean = { false },
+    private val clock: () -> Long = { nowMs() },
+    private val glasses: GlassesCamera? = null,
+    private val listenDelayMs: Long = HANDS_FREE_LISTEN_DELAY_MS,
+) {
+    private val _doing = MutableStateFlow(VoiceDoing.Idle)
+    val doing: StateFlow<VoiceDoing> = _doing
+
+    private val _heard = MutableStateFlow("")
+    val heard: StateFlow<String> = _heard
+
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running
+
+    private var job: Job? = null
+    private var lastReplies: List<String> = emptyList()
+    private var more: List<String> = emptyList()
+    private var lastAsked = Long.MIN_VALUE / 2
+
+    /** Headset tap or Voice button tap: toggle/barge-in/finish cleanly. */
+    fun tap() {
+        lastAsked = clock()
+        val d = dictation.state.value
+        when {
+            speech.speaking.value -> quiet()
+            d is DictationState.Listening && _heard.value.isBlank() -> quiet()
+            d is DictationState.Listening -> dictation.stop()
+            d.active -> quiet()
+            _running.value -> quiet()
+            else -> start()
+        }
+    }
+
+    /** Start a hands-free conversation turn (never called automatically on screen open). */
+    fun start() {
+        lastAsked = clock()
+        launch { converse() }
+    }
+
+    /** Stop speaking, listening, and the voice loop immediately. */
+    fun quiet() {
+        job?.cancel()
+        job = null
+        _running.value = false
+        _doing.value = VoiceDoing.Idle
+        _heard.value = ""
+        more = emptyList()
+        speech.stop()
+        if (dictation.state.value.active) dictation.cancel()
+    }
+
+    private fun launch(block: suspend () -> Unit) {
+        job?.cancel()
+        if (dictation.state.value.active) dictation.cancel()
+        val me = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "voice loop failed: ${t.message ?: t}")
+                speech.cue(Cue.Error)
+            } finally {
+                if (job === coroutineContext[Job]) {
+                    job = null
+                    _running.value = false
+                    _doing.value = VoiceDoing.Idle
+                    _heard.value = ""
+                }
+            }
+        }
+        job = me
+        _running.value = true
+        me.start()
+    }
+
+    private fun hushed(): Boolean = night() && clock() - lastAsked > QUIET_GRACE_MS
+
+    private suspend fun say(text: String) {
+        if (text.isBlank()) return
+        _doing.value = VoiceDoing.Speaking
+        speech.sayAndWait(text)
+        _doing.value = VoiceDoing.Idle
+    }
+
+    private suspend fun listen(): String? {
+        if (listenDelayMs > 0) delay(listenDelayMs)
+        if (withTimeoutOrNull(3_000) { dictation.state.first { !it.active } } == null) return null
+        _heard.value = ""
+        _doing.value = VoiceDoing.Listening
+        val got = CompletableDeferred<String>()
+        dictation.start(onPartial = { _heard.value = it }, onFinal = { got.complete(it) })
+        if (!got.isCompleted) {
+            if (!dictation.state.value.active) {
+                if (withTimeoutOrNull(5_000) { dictation.state.first { it.active } } == null && !got.isCompleted) {
+                    _doing.value = VoiceDoing.Idle
+                    return null
+                }
+            }
+            if (!got.isCompleted && dictation.state.value.active) {
+                if (withTimeoutOrNull(VOICE_LISTEN_MAX_MS) { dictation.state.first { !it.active } } == null) {
+                    dictation.cancel()
+                    _doing.value = VoiceDoing.Idle
+                    return null
+                }
+            }
+        }
+        _doing.value = VoiceDoing.Idle
+        val words = if (got.isCompleted) got.await().trim() else ""
+        if (words.isNotEmpty()) lastAsked = clock()
+        return words.takeIf { it.isNotEmpty() }
+    }
+
+    private suspend fun converse() {
+        more = emptyList()
+        while (true) {
+            val heard = listen() ?: return
+            if (more.isNotEmpty()) {
+                val rest = more
+                more = emptyList()
+                when (voiceCommand(heard, VoiceStage.More)) {
+                    VoiceCommand.More -> {
+                        readList(rest)
+                        speech.cue(Cue.Done)
+                        continue
+                    }
+                    VoiceCommand.Skip -> continue
+                    else -> Unit
+                }
+            }
+            when (voiceCommand(heard)) {
+                VoiceCommand.Again -> { readAgain(); continue }
+                VoiceCommand.Slower -> { pace(-1); continue }
+                VoiceCommand.Faster -> { pace(1); continue }
+                VoiceCommand.Stop -> { say("Okay."); return }
+                else -> Unit
+            }
+            val looked = lookVoiceTurn(heard)
+            if (looked != null) {
+                if (!handleLook(looked)) return
+                continue
+            }
+            val text = if (prefs.confirmBeforeSend) {
+                when (val c = confirmDraft(heard)) {
+                    is Confirmed.Send -> c.text
+                    Confirmed.Cancelled -> { say("Cancelled."); continue }
+                    Confirmed.Silence -> { say("Not sent."); return }
+                }
+            } else heard
+
+            if (!sendAndSpeak(text, emptyList())) return
+        }
+    }
+
+    private suspend fun handleLook(prompt: String): Boolean {
+        val cam = glasses?.takeIf { it.available }
+        if (cam == null) {
+            say("There's no glasses camera here.")
+            return true
+        }
+        say("Looking.")
+        val bytes = cam.capture(interactive = false).getOrElse { e ->
+            say("No picture: ${e.message ?: "the glasses didn't answer"}.")
+            return true
+        }
+        return sendAndSpeak(prompt, listOf(AgentImage("image/jpeg", bytes, "glasses.jpg")))
+    }
+
+    private suspend fun sendAndSpeak(text: String, images: List<AgentImage>): Boolean {
+        speech.cue(Cue.Sent)
+        _doing.value = VoiceDoing.Waiting
+        // Watch for write-tool confirmation prompts concurrently while the assistant runs.
+        val askedIds = mutableSetOf<String>()
+        val pendingWatcher = scope.launch {
+            desk.pending.collect { p ->
+                if (p == null || !askedIds.add(p.id)) return@collect
+                if (hushed()) return@collect
+                askPermissionAloud(p)
+            }
+        }
+        val outcome = try {
+            desk.ask(text, images)
+        } finally {
+            pendingWatcher.cancel()
+        }
+        return when (outcome) {
+            is VoiceTurnOutcome.Error -> {
+                if (hushed()) return false
+                speech.cue(Cue.Error)
+                say("That didn't work: ${outcome.message.take(180)}")
+                false
+            }
+            is VoiceTurnOutcome.Answer -> {
+                val spoken = speechText(outcome.text, codeSaid = true)
+                if (spoken.isBlank()) {
+                    speech.cue(Cue.Done)
+                    return true
+                }
+                lastReplies = listOf(spoken)
+                if (hushed()) {
+                    Log.i(TAG, "hushed (screen off + DND): reply kept for 'read that again'")
+                    return false
+                }
+                val (head, rest) = forEar(spoken)
+                say(head)
+                if (rest != null) {
+                    more = listOf(rest)
+                    say("There's more. Say more to hear it.")
+                }
+                speech.cue(Cue.Done)
+                true
+            }
+        }
+    }
+
+    private suspend fun askPermissionAloud(p: VoicePendingAction) {
+        speech.cue(Cue.NeedsYou)
+        for (again in listOf(false, true)) {
+            say(if (!again) "${p.summary}. Say allow or deny." else "Allow or deny?")
+            if (desk.pending.value?.id != p.id) return
+            val h = listen() ?: break
+            if (desk.pending.value?.id != p.id) return
+            val allow = voicePermissionAnswer(h) ?: continue
+            desk.answerPending(allow)
+            say(if (allow) "Allowed." else "Denied.")
+            return
+        }
+        say("Answer on the screen.")
+    }
+
+    private sealed interface Confirmed {
+        data class Send(val text: String) : Confirmed
+        data object Cancelled : Confirmed
+        data object Silence : Confirmed
+    }
+
+    private suspend fun confirmDraft(heard: String): Confirmed {
+        var text = heard
+        var first = true
+        while (true) {
+            say(if (first) "$text. Say send, cancel, or say it again." else "$text. Send it?")
+            first = false
+            val h = listen() ?: return Confirmed.Silence
+            when (voiceCommand(h, VoiceStage.Confirm)) {
+                VoiceCommand.Send -> return Confirmed.Send(text)
+                VoiceCommand.Cancel -> return Confirmed.Cancelled
+                VoiceCommand.Stop -> return Confirmed.Silence
+                VoiceCommand.StartOver -> {
+                    say("Go ahead.")
+                    text = listen() ?: return Confirmed.Silence
+                }
+                VoiceCommand.Slower -> pace(-1)
+                VoiceCommand.Faster -> pace(1)
+                else -> text = h
+            }
+        }
+    }
+
+    private suspend fun readList(texts: List<String>) {
+        if (texts.isEmpty()) return
+        _doing.value = VoiceDoing.Speaking
+        texts.forEach { speech.enqueue(it) }
+        withTimeoutOrNull(5 * 60_000L) { speech.speaking.first { !it } }
+        _doing.value = VoiceDoing.Idle
+    }
+
+    private suspend fun readAgain() {
+        if (lastReplies.isEmpty()) say("Nothing to read yet.") else readList(lastReplies)
+    }
+
+    private suspend fun pace(step: Int) {
+        if (!speech.paced) {
+            say("This voice's speed can't be changed here.")
+            return
+        }
+        val speeds = VOICE_SPEEDS.map { it.first }
+        val now = speeds.indexOfFirst { it >= prefs.voiceSpeed }.takeIf { it >= 0 } ?: speeds.lastIndex
+        val to = (now + step).coerceIn(speeds.indices)
+        if (to == now) {
+            say(if (step < 0) "That's the slowest." else "That's the fastest.")
+            return
+        }
+        prefs.voiceSpeed = speeds[to]
+        say(if (step < 0) "Slower." else "Faster.")
+    }
+
+    private companion object {
+        const val TAG = "AssistantVoiceLoop"
+    }
+}
