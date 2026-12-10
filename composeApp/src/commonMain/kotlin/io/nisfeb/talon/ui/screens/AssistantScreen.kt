@@ -523,15 +523,25 @@ fun AssistantScreen(
     }
     val calendarZone by (calendar?.zone ?: remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }).collectAsState()
     val embedderProgress by (embedder?.progress ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.nisfeb.talon.ai.IndexProgress()) }).collectAsState()
-    val armillaryModels = remember(aiState) {
-        aiState.profile().providers
-            .firstOrNull { it.kind == io.nisfeb.talon.ai.ProviderKind.Armillary }
-            ?.models
+    val resolvedAssistant = remember(aiState) {
+        aiState.profile().resolve(io.nisfeb.talon.ai.AiFeature.Assistant)
+    }
+    val availableModels = remember(aiState, resolvedAssistant) {
+        val provider = resolvedAssistant?.provider
+            ?: aiState.profile().providers.firstOrNull { it.kind == io.nisfeb.talon.ai.ProviderKind.Armillary }
+        provider?.models
             ?.filterNot { it.speech }
             .orEmpty()
     }
-    val defaultModelLabel = remember(aiState) {
-        aiState.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant).model.orEmpty()
+    val defaultModelLabel = remember(aiState, resolvedAssistant, availableModels) {
+        val raw = resolvedAssistant?.model
+            ?: aiState.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant).model.orEmpty()
+        availableModels.firstOrNull { it.id == raw }?.name?.ifBlank { raw } ?: raw
+    }
+    val defaultBackendLabel = if (resolvedAssistant?.provider?.kind == io.nisfeb.talon.ai.ProviderKind.Reins) {
+        "Reins"
+    } else {
+        "Armillary"
     }
     // The time is appended per call rather than baked in, so a
     // conversation that runs past midnight still says today.
@@ -1229,11 +1239,12 @@ fun AssistantScreen(
                             }
                         },
                         actions = {
-                            if (armillaryModels.size > 1) {
+                            if (availableModels.size > 1) {
                                 ModelSwitcherChip(
-                                    models = armillaryModels,
+                                    models = availableModels,
                                     selectedModelId = session.selectedModelId,
                                     defaultModelLabel = defaultModelLabel,
+                                    defaultBackendLabel = defaultBackendLabel,
                                     onSelect = { modelId ->
                                         session.selectedModelId = modelId
                                         currentConvId?.let { cid ->

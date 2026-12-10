@@ -378,13 +378,14 @@ private fun ToolStepRow(step: ToolStep) {
     }
 }
 
-/** Per-conversation Armillary model switcher in the Assistant header. */
+/** Per-conversation model switcher in the Assistant header (Armillary or Reins). */
 @Composable
 internal fun ModelSwitcherChip(
     models: List<ModelInfo>,
     selectedModelId: String,
     defaultModelLabel: String,
     onSelect: (String) -> Unit,
+    defaultBackendLabel: String = "Armillary",
 ) {
     if (models.isEmpty()) return
     var menuOpen by remember { mutableStateOf(false) }
@@ -424,7 +425,7 @@ internal fun ModelSwitcherChip(
             DropdownMenuItem(
                 text = {
                     Text(
-                        "Default (${defaultModelLabel.substringAfterLast('/').ifBlank { "Armillary" }})",
+                        "Default (${defaultModelLabel.substringAfterLast('/').ifBlank { defaultBackendLabel }})",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 },

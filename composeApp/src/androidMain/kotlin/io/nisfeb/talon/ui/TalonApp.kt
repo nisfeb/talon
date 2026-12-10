@@ -507,19 +507,37 @@ fun TalonApp(
             noticeRepo = noticeRepo,
         )
     }
-    DisposableEffect(armillaryRepo) {
-        onDispose { runCatching { armillaryRepo.detach() } }
+    val reinsRepo = remember(app.session) {
+        io.nisfeb.talon.reins.ReinsAiRepo(
+            app.session.http, appScope, app.aiSettings,
+            sessionProvider = { app.session },
+        )
     }
-    LaunchedEffect(armillaryRepo, mailShipUrl, loggedInShip) {
-        if (mailShipUrl != null && loggedInShip != null) armillaryRepo.attach(mailShipUrl, loggedInShip)
-        else armillaryRepo.detach()
+    DisposableEffect(armillaryRepo, reinsRepo) {
+        onDispose {
+            runCatching { armillaryRepo.detach() }
+            runCatching { reinsRepo.detach() }
+        }
+    }
+    LaunchedEffect(armillaryRepo, reinsRepo, mailShipUrl, loggedInShip) {
+        if (mailShipUrl != null && loggedInShip != null) {
+            armillaryRepo.attach(mailShipUrl, loggedInShip)
+            reinsRepo.attach(mailShipUrl, loggedInShip)
+        } else {
+            armillaryRepo.detach()
+            reinsRepo.detach()
+        }
     }
     // Back in front: the vendor's picks and the account read again. The
     // process outlives the screen by days, so its start is not enough.
-    DisposableEffect(armillaryRepo) {
+    DisposableEffect(armillaryRepo, reinsRepo) {
         val back = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_START) armillaryRepo.resumed()
-            else if (e == Lifecycle.Event.ON_STOP) armillaryRepo.paused()
+            if (e == Lifecycle.Event.ON_START) {
+                armillaryRepo.resumed()
+                reinsRepo.resumed()
+            } else if (e == Lifecycle.Event.ON_STOP) {
+                armillaryRepo.paused()
+            }
         }
         ProcessLifecycleOwner.get().lifecycle.addObserver(back)
         onDispose { ProcessLifecycleOwner.get().lifecycle.removeObserver(back) }
@@ -2618,6 +2636,7 @@ fun TalonApp(
                     onSetAllGroupsNotify = { level -> app.repo.setEveryGroupLevel(level) },
                     orrery = orreryRepo,
                     armillary = armillaryRepo,
+                    reins = reinsRepo,
                     mailRepo = mailRepo,
                     shipHttp = app.repo.shipHttp,
                     shipBaseUrl = app.repo.shipBaseUrl,

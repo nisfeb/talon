@@ -1284,14 +1284,30 @@ fun App(
         val armillaryRepo = remember(session, aiSettings, notifier, noticeRepo) {
             io.nisfeb.talon.armillary.ArmillaryRepo(session.http, loopScope, aiSettings, notifier, noticeRepo)
         }
-        LaunchedEffect(armillaryRepo, mailShipUrl, loggedInShip) {
+        val reinsRepo = remember(session, aiSettings) {
+            io.nisfeb.talon.reins.ReinsAiRepo(session.http, loopScope, aiSettings, sessionProvider = { session })
+        }
+        LaunchedEffect(armillaryRepo, reinsRepo, mailShipUrl, loggedInShip) {
             val ship = loggedInShip
-            if (mailShipUrl != null && ship != null) armillaryRepo.attach(mailShipUrl, ship) else armillaryRepo.detach()
+            if (mailShipUrl != null && ship != null) {
+                armillaryRepo.attach(mailShipUrl, ship)
+                reinsRepo.attach(mailShipUrl, ship)
+            } else {
+                armillaryRepo.detach()
+                reinsRepo.detach()
+            }
         }
         // Back in front: the vendor's picks and the account read again.
         val armillaryWindow = androidx.compose.ui.platform.LocalWindowInfo.current
-        LaunchedEffect(armillaryRepo) {
-            androidx.compose.runtime.snapshotFlow { armillaryWindow.isWindowFocused }.collect { if (it) armillaryRepo.resumed() else armillaryRepo.paused() }
+        LaunchedEffect(armillaryRepo, reinsRepo) {
+            androidx.compose.runtime.snapshotFlow { armillaryWindow.isWindowFocused }.collect {
+                if (it) {
+                    armillaryRepo.resumed()
+                    reinsRepo.resumed()
+                } else {
+                    armillaryRepo.paused()
+                }
+            }
         }
         val orreryActions by orreryRepo.actions.collectAsState()
         // Whether the menu offers Orrery: on, and not known to be missing.
@@ -2884,6 +2900,7 @@ fun App(
                             onSetAllGroupsNotify = { level -> repo.setEveryGroupLevel(level) },
                             orrery = orreryRepo,
                             armillary = armillaryRepo,
+                            reins = reinsRepo,
                             mailRepo = mailRepo,
                             shipHttp = repo.shipHttp,
                             shipBaseUrl = repo.shipBaseUrl,

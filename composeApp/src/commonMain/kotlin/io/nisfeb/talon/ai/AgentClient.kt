@@ -61,6 +61,10 @@ class AgentClient(
     private val feature: AiFeature? = null,
     /** Its own by default; a test hands in one that answers for the providers. */
     private val http: io.ktor.client.HttpClient = createAppHttpClient(),
+    /** Reins Eyre session adapter; defaults to the attached ship's [io.nisfeb.talon.reins.ReinsAiRepo]. */
+    private val reinsClient: () -> io.nisfeb.talon.reins.ReinsInferenceClient? = {
+        io.nisfeb.talon.reins.ReinsAiRepo.attached()?.inferenceClient()
+    },
     private val settingsProvider: () -> AiSettings.Config,
 ) {
 
@@ -146,6 +150,23 @@ class AgentClient(
                     override ?: cfg.model ?: error("Custom provider requires a model name"),
                     stream, onTextDelta, onThinkingDelta,
                 )
+            }
+            AiSettings.Provider.Reins -> {
+                val reins = reinsClient()
+                    ?: error("Reins is not connected on this Groundwire node.")
+                val model = override ?: cfg.model ?: "claude-code/default"
+                val wait = maxOf(120_000L, cfg.upstreamTimeoutMs)
+                val turn = reins.runAgentTurn(
+                    modelId = model,
+                    system = system,
+                    messages = messages,
+                    tools = tools,
+                    timeoutMs = wait,
+                    onTextDelta = if (stream) onTextDelta else ({}),
+                    onThinkingDelta = if (stream) onThinkingDelta else ({}),
+                )
+                turn.usage?.costUsd?.let { cost -> feature?.let { AiSpend.add(it.name, cost) } }
+                turn
             }
         }
     }
