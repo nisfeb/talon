@@ -178,20 +178,41 @@ internal class SentenceBuffer(private val minChars: Int = 18) {
         return speechText(raw, codeSaid = true).trim().takeIf { it.isNotEmpty() }
     }
 
+    fun clear() {
+        buf.clear()
+    }
+
     private fun findBoundary(s: String): Int? {
         // Paragraph break always flushes once we have something meaningful.
         val para = s.indexOf("\n\n")
         if (para >= minChars) return para + 2
-        // Sentence-ending punctuation followed by whitespace (avoiding short abbreviations like "Dr." / "1.").
+        // Sentence-ending punctuation followed by whitespace (avoiding abbreviations & numbered lists).
         for (i in minChars until s.length - 1) {
             val c = s[i]
             if ((c == '.' || c == '!' || c == '?') && s[i + 1].isWhitespace()) {
-                // Skip decimal numbers like "3.14" or single-letter initials.
-                if (c == '.' && i > 0 && s[i - 1].isDigit() && i + 1 < s.length && s[i + 1].isDigit()) continue
+                if (c == '.' && isNonTerminalPeriod(s, i)) continue
                 return i + 1
             }
         }
         return null
+    }
+
+    private fun isNonTerminalPeriod(s: String, dot: Int): Boolean {
+        // Numbered list item like "1. " or "12. " at line/word start.
+        var start = dot - 1
+        while (start >= 0 && !s[start].isWhitespace()) start--
+        val token = s.substring(start + 1, dot)
+        if (token.isEmpty()) return false
+        if (token.all { it.isDigit() } && (start < 0 || s[start] == '\n')) return true
+        // Single-letter initial ("J. ") or common abbreviation ("Dr. ", "e.g. ").
+        if (token.length == 1 && token[0].isUpperCase()) return true
+        return token.lowercase() in ABBREVIATIONS
+    }
+
+    private companion object {
+        val ABBREVIATIONS = setOf(
+            "dr", "mr", "mrs", "ms", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "approx", "no",
+        )
     }
 }
 
@@ -204,6 +225,7 @@ interface AssistantVoiceDesk {
     suspend fun askStreaming(
         text: String,
         images: List<AgentImage> = emptyList(),
+        onStepReset: () -> Unit = {},
         onTextDelta: (String) -> Unit,
     ): VoiceTurnOutcome = ask(text, images)
 
@@ -408,7 +430,17 @@ class AssistantVoiceLoop(
         var streamedAny = false
         val overflow = StringBuilder()
         val outcome = try {
-            desk.askStreaming(text, images) { delta ->
+            desk.askStreaming(
+                text = text,
+                images = images,
+                onStepReset = {
+                    // Tool calls are about to run: drop any un-flushed preamble fragment so it
+                    // never glues onto the final answer, and give the final answer a fresh gist budget.
+                    sentenceBuf.clear()
+                    overflow.clear()
+                    streamedChars = 0
+                },
+            ) { delta ->
                 if (hushed() || desk.pending.value != null) return@askStreaming
                 for (sentence in sentenceBuf.push(delta)) {
                     if (streamedChars < REPLY_GIST_CHARS) {

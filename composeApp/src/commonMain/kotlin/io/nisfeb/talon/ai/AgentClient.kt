@@ -273,12 +273,14 @@ class AgentClient(
             val channel = resp.bodyAsChannel()
             val turn: AgentTurn
             val usageObj: JsonObject?
+            val streamErr: String?
             if (isAnthropic) {
                 val asm = AnthropicSseAssembler(cfg.provider, model, onTextDelta, onThinkingDelta)
                 while (!channel.isClosedForRead) {
                     val line = channel.readUTF8Line() ?: break
                     asm.onLine(line)
                 }
+                streamErr = asm.streamError
                 usageObj = asm.usageBody()
                 turn = asm.finish()
             } else {
@@ -287,8 +289,12 @@ class AgentClient(
                     val line = channel.readUTF8Line() ?: break
                     asm.onLine(line)
                 }
+                streamErr = asm.streamError
                 usageObj = asm.usageBody()
                 turn = asm.finish()
+            }
+            if (streamErr != null) {
+                throw IllegalStateException("$host stream error: $streamErr")
             }
             val ms = started.elapsedNow().inWholeMilliseconds
             usageObj?.let { uObj -> feature?.let { AiSpend.add(it.name, usageCost(cfg.provider, model, uObj)) } }
@@ -352,6 +358,20 @@ internal fun extractUsage(provider: AiSettings.Provider, model: String, body: Js
 
 private val EPHEMERAL_CACHE = buildJsonObject { put("type", "ephemeral") }
 
+/**
+ * Splits a system prompt into `(staticPrefix, dynamicTimeSuffix)` when callers
+ * append `nowHere(...)` (`"NOW: ..."`). Keeping the per-minute clock in a
+ * separate uncached block prevents busting the prompt cache every minute.
+ */
+internal fun splitSystemPromptForCache(system: String): Pair<String, String?> {
+    val idx = system.lastIndexOf("\n\nNOW:").takeIf { it >= 0 }
+        ?: system.lastIndexOf("\nNOW:").takeIf { it >= 0 }
+        ?: return system to null
+    val staticPart = system.substring(0, idx).trimEnd()
+    val dynamicPart = system.substring(idx).trimStart()
+    return if (staticPart.isBlank() || dynamicPart.isBlank()) system to null else staticPart to dynamicPart
+}
+
 // ───────── pure wire translation (testable) ─────────
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -365,13 +385,21 @@ internal fun buildAnthropicRequest(
     put("model", model)
     put("max_tokens", maxTokens)
     if (system.isNotBlank()) {
-        // Ephemeral prompt-cache breakpoint on the static system prompt + Lattice index.
+        // Ephemeral prompt-cache breakpoint on the static system prompt + Lattice index;
+        // any per-minute `NOW:` suffix goes into a separate uncached block.
+        val (staticSys, dynamicSys) = splitSystemPromptForCache(system)
         putJsonArray("system") {
             add(buildJsonObject {
                 put("type", "text")
-                put("text", system)
+                put("text", staticSys)
                 put("cache_control", EPHEMERAL_CACHE)
             })
+            if (dynamicSys != null) {
+                add(buildJsonObject {
+                    put("type", "text")
+                    put("text", dynamicSys)
+                })
+            }
         }
     }
     if (tools.isNotEmpty()) {
@@ -527,12 +555,19 @@ internal fun buildOpenAiRequest(
         add(buildJsonObject {
             put("role", "system")
             if (cacheControl && system.isNotBlank()) {
+                val (staticSys, dynamicSys) = splitSystemPromptForCache(system)
                 putJsonArray("content") {
                     add(buildJsonObject {
                         put("type", "text")
-                        put("text", system)
+                        put("text", staticSys)
                         put("cache_control", EPHEMERAL_CACHE)
                     })
+                    if (dynamicSys != null) {
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put("text", dynamicSys)
+                        })
+                    }
                 }
             } else {
                 put("content", system)
@@ -641,6 +676,8 @@ internal class OpenAiSseAssembler(
     private class PendingCall(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder())
     private val calls = LinkedHashMap<Int, PendingCall>()
     private var lastUsage: JsonObject? = null
+    var streamError: String? = null
+        private set
 
     fun onLine(rawLine: String) {
         val line = rawLine.trimEnd('\r')
@@ -648,6 +685,13 @@ internal class OpenAiSseAssembler(
         val data = line.removePrefix("data:").trim()
         if (data.isEmpty() || data == "[DONE]") return
         val obj = runCatching { AgentClient.JSON.parseToJsonElement(data).jsonObject }.getOrNull() ?: return
+        obj["error"]?.let { errEl ->
+            val msg = (errEl as? JsonObject)?.get("message").asText()
+                ?: errEl.asText()
+                ?: errEl.toString()
+            if (msg.isNotBlank()) streamError = msg
+            return
+        }
         (obj["usage"] as? JsonObject)?.let { lastUsage = obj }
         val delta = (obj["choices"] as? JsonArray)?.firstOrNull()
             ?.let { it as? JsonObject }?.get("delta") as? JsonObject ?: return
@@ -710,6 +754,8 @@ internal class AnthropicSseAssembler(
     private var cacheRead: Long = 0
     private var cacheWrite: Long = 0
     private var sawUsage = false
+    var streamError: String? = null
+        private set
 
     fun onLine(rawLine: String) {
         val line = rawLine.trimEnd('\r')
@@ -718,6 +764,14 @@ internal class AnthropicSseAssembler(
         if (data.isEmpty() || data == "[DONE]") return
         val obj = runCatching { AgentClient.JSON.parseToJsonElement(data).jsonObject }.getOrNull() ?: return
         when (obj["type"].asText()) {
+            "error" -> {
+                val errEl = obj["error"]
+                val msg = (errEl as? JsonObject)?.get("message").asText()
+                    ?: errEl.asText()
+                    ?: errEl?.toString()
+                    ?: "Stream error"
+                if (msg.isNotBlank()) streamError = msg
+            }
             "message_start" -> {
                 val u = (obj["message"] as? JsonObject)?.get("usage") as? JsonObject ?: return
                 sawUsage = true
@@ -784,7 +838,8 @@ internal class AnthropicSseAssembler(
 
     fun finish(): AgentTurn {
         val usage = usageBody()?.let { extractUsage(provider, model, it) }
-        val thinkStr = thinking.toString().trim().ifBlank { null }
+        // Preserve exact whitespace — Anthropic verifies the cryptographic signature against the raw thinking text.
+        val thinkStr = thinking.toString().ifBlank { null }
         val sigStr = signature.toString().ifBlank { null }
         val calls = blocks.entries.sortedBy { it.key }
             .map { it.value }

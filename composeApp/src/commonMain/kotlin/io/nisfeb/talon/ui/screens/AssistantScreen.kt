@@ -169,11 +169,10 @@ internal sealed interface Line {
 }
 
 /**
- * Split the flat transcript into exchanges, each starting at a [Line.You].
- * Used to render newest-exchange-first (so the latest answer sits at the
- * top, under the input) while preserving question→log→answer order WITHIN
- * an exchange — a naive reverse of the line list would scramble that.
- * A leading run with no [Line.You] (unusual) becomes its own group.
+ * Split the flat transcript into chronological exchanges, each starting at a
+ * [Line.You], preserving question→thinking→tools→answer→card order within each
+ * exchange for the bottom-anchored `LazyColumn`. A leading run with no
+ * [Line.You] (unusual) becomes its own group.
  */
 internal fun toExchanges(lines: List<Line>): List<List<Line>> {
     val out = ArrayList<List<Line>>()
@@ -665,6 +664,7 @@ fun AssistantScreen(
         asked: String? = null,
         images: List<io.nisfeb.talon.ai.AgentImage> = emptyList(),
         onFinished: ((io.nisfeb.talon.ui.VoiceTurnOutcome) -> Unit)? = null,
+        onStepReset: (() -> Unit)? = null,
         onTextDelta: ((String) -> Unit)? = null,
         quick: (suspend (List<io.nisfeb.talon.ai.DictationFlow.Earlier>) -> String?)? = null,
     ) {
@@ -716,7 +716,7 @@ fun AssistantScreen(
                             turnCount = snapTurnCount + 1,
                             centroid = packEmbedding(merged),
                             dim = merged.size,
-                            modelId = snapModelId.ifBlank { base.modelId },
+                            modelId = snapModelId,
                         )
                         convDao.update(updated)
                         updated
@@ -880,6 +880,7 @@ fun AssistantScreen(
                             }
                             is AgentLoop.Event.ToolStarted -> {
                                 finishStreamingLines()
+                                onStepReset?.invoke()
                                 // If streaming prose preceded tool calls, convert it to a finalized step note.
                                 streamingSaidIdx?.let { idx ->
                                     val cur = transcript.getOrNull(idx) as? Line.Said
@@ -1089,15 +1090,27 @@ fun AssistantScreen(
             val clipboard = LocalClipboardManager.current
             val allMcpPrompts = remember(mcpServers) { io.nisfeb.talon.ai.McpHub.allPrompts(mcpServers) }
             val listState = rememberLazyListState()
+            val exchangeCount = remember(transcript.size) { toExchanges(transcript).size }
             val lastLineChars = when (val last = transcript.lastOrNull()) {
                 is Line.Said -> last.text.length
                 is Line.Thinking -> last.text.length
                 else -> 0
             }
+            val isNearBottom by remember(listState) {
+                androidx.compose.runtime.derivedStateOf {
+                    val info = listState.layoutInfo
+                    val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf true
+                    info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 1
+                }
+            }
+            LaunchedEffect(exchangeCount) {
+                if (exchangeCount > 0) {
+                    runCatching { listState.animateScrollToItem(exchangeCount - 1, Int.MAX_VALUE) }
+                }
+            }
             LaunchedEffect(transcript.size, lastLineChars) {
-                if (transcript.isNotEmpty()) {
-                    val target = (toExchanges(transcript).size - 1).coerceAtLeast(0)
-                    runCatching { listState.animateScrollToItem(target) }
+                if (exchangeCount > 0 && isNearBottom) {
+                    runCatching { listState.scrollToItem(exchangeCount - 1, Int.MAX_VALUE) }
                 }
             }
 
@@ -1275,13 +1288,16 @@ fun AssistantScreen(
                 var capturingGlasses by remember { mutableStateOf(false) }
 
                 val quietNow = io.nisfeb.talon.ui.rememberQuietNow()
-                val voicePrefs = remember {
+                val voiceSpeedState = io.nisfeb.talon.ui.LocalVoiceSpeed.current
+                val voicePrefs = remember(voiceSpeedState) {
                     object : io.nisfeb.talon.ui.VoicePrefs {
                         override val confirmBeforeSend: Boolean = false
-                        override var voiceSpeed: Float = 1.0f
+                        override var voiceSpeed: Float
+                            get() = voiceSpeedState.value
+                            set(value) { voiceSpeedState.value = value }
                     }
                 }
-                val voiceLoop = remember(dictation, speech, glasses, session) {
+                val voiceLoop = remember(dictation, speech, glasses, session, voicePrefs) {
                     if (dictation != null && speech != null) {
                         io.nisfeb.talon.ui.AssistantVoiceLoop(
                             desk = object : io.nisfeb.talon.ui.AssistantVoiceDesk {
@@ -1296,6 +1312,7 @@ fun AssistantScreen(
                                 override suspend fun askStreaming(
                                     text: String,
                                     images: List<io.nisfeb.talon.ai.AgentImage>,
+                                    onStepReset: () -> Unit,
                                     onTextDelta: (String) -> Unit,
                                 ): io.nisfeb.talon.ui.VoiceTurnOutcome {
                                     val done = CompletableDeferred<io.nisfeb.talon.ui.VoiceTurnOutcome>()
@@ -1303,6 +1320,7 @@ fun AssistantScreen(
                                         asked = text,
                                         images = images,
                                         onFinished = { done.complete(it) },
+                                        onStepReset = onStepReset,
                                         onTextDelta = onTextDelta,
                                     )
                                     return done.await()

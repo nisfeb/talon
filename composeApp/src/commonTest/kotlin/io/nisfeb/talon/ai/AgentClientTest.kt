@@ -394,4 +394,68 @@ class AgentClientTest {
         assertEquals("plain json", fTurn.text)
         assertEquals(listOf("plain json"), fallbackDeltas)
     }
+
+    @Test
+    fun `Anthropic SSE preserves raw thinking whitespace for signature verification and surfaces stream errors`() = kotlinx.coroutines.test.runTest {
+        val sse = listOf(
+            """data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}""",
+            """data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"\n  step 1\n"}}""",
+            """data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-raw"}}""",
+            """data: {"type":"content_block_start","index":1,"content_block":{"type":"text"}}""",
+            """data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"ok"}}""",
+        ).joinToString("\n")
+        val client = AgentClient(
+            http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine {
+                respond(sse, io.ktor.http.HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "text/event-stream"))
+            }) { install(io.ktor.client.plugins.HttpTimeout) },
+        ) { AiSettings.Config(provider = AiSettings.Provider.Anthropic, apiKey = "k", model = "claude-sonnet-4-5") }
+        val turn = client.streamWithTools("SYS", listOf(AgentMessage.User("hi")), emptyList()) as AgentTurn.Final
+        assertEquals("\n  step 1\n", turn.thinking)
+        assertEquals("sig-raw", turn.thinkingSignature)
+
+        // Mid-stream Anthropic error frame throws instead of returning empty Final("").
+        val errSse = """data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"""
+        val errClient = AgentClient(
+            http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine {
+                respond(errSse, io.ktor.http.HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "text/event-stream"))
+            }) { install(io.ktor.client.plugins.HttpTimeout) },
+        ) { AiSettings.Config(provider = AiSettings.Provider.Anthropic, apiKey = "k", model = "claude-sonnet-4-5") }
+        val err = kotlin.runCatching {
+            errClient.streamWithTools("SYS", listOf(AgentMessage.User("hi")), emptyList())
+        }.exceptionOrNull()
+        assertTrue(err != null && "Overloaded" in err.message.orEmpty(), "expected stream error, got $err")
+
+        // Mid-stream OpenAI error frame throws too.
+        val oErrSse = """data: {"error":{"message":"Rate limit exceeded"}}"""
+        val oErrClient = AgentClient(
+            http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine {
+                respond(oErrSse, io.ktor.http.HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "text/event-stream"))
+            }) { install(io.ktor.client.plugins.HttpTimeout) },
+        ) { AiSettings.Config(provider = AiSettings.Provider.OpenRouter, apiKey = "k", model = "anthropic/claude-sonnet-4") }
+        val oErr = kotlin.runCatching {
+            oErrClient.streamWithTools("SYS", listOf(AgentMessage.User("hi")), emptyList())
+        }.exceptionOrNull()
+        assertTrue(oErr != null && "Rate limit exceeded" in oErr.message.orEmpty(), "expected OpenAI stream error, got $oErr")
+    }
+
+    @Test
+    fun `prompt caching splits per-minute NOW suffix into uncached system block`() {
+        val sys = "Static instructions and Lattice index.\n\nNOW: 2026-12-10 (Thursday) 09:30 EST"
+        val anth = buildAnthropicRequest("claude-sonnet-4-5", sys, listOf(AgentMessage.User("hi")), emptyList(), 1024)
+        val anthSys = anth["system"]!!.jsonArray
+        assertEquals(2, anthSys.size)
+        assertEquals("Static instructions and Lattice index.", anthSys[0].jsonObject["text"]!!.jsonPrimitive.content)
+        assertTrue(anthSys[0].jsonObject.containsKey("cache_control"))
+        assertEquals("NOW: 2026-12-10 (Thursday) 09:30 EST", anthSys[1].jsonObject["text"]!!.jsonPrimitive.content)
+        assertTrue(!anthSys[1].jsonObject.containsKey("cache_control"))
+
+        val oa = buildOpenAiRequest(
+            "anthropic/claude-sonnet-4", sys, listOf(AgentMessage.User("hi")), emptyList(), 1024,
+            endpoint = "https://openrouter.ai/api/v1/chat/completions", cacheControl = true,
+        )
+        val oaSys = oa["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonArray
+        assertEquals(2, oaSys.size)
+        assertTrue(oaSys[0].jsonObject.containsKey("cache_control"))
+        assertTrue(!oaSys[1].jsonObject.containsKey("cache_control"))
+    }
 }

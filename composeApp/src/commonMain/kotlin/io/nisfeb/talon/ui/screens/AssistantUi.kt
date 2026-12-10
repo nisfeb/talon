@@ -24,6 +24,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,27 +69,39 @@ internal fun formatUsageBadge(usage: TurnUsage): String {
         n >= 1_000 -> "${round(n / 100.0) / 10.0}k"
         else -> n.toString()
     }
+    fun usd(d: Double): String {
+        val scaled = round(d * 10_000.0).toLong().coerceAtLeast(0L)
+        val whole = scaled / 10_000L
+        val frac = (scaled % 10_000L).toString().padStart(4, '0').trimEnd('0')
+        return if (frac.isEmpty()) "$$whole" else "$$whole.$frac"
+    }
     val tok = "${k(usage.totalTokens)} tok"
-    val cost = usage.costUsd?.let { d ->
-        val cents = round(d * 10_000.0) / 10_000.0
-        " · $$cents"
-    }.orEmpty()
+    val cost = usage.costUsd?.let { d -> " · ${usd(d)}" }.orEmpty()
     return tok + cost
 }
+
+private val PERSISTED_MS_RE = Regex("""^(\d+)ms\b""")
 
 /** Parse a persisted `AssistantHistoryEntity.log` into compact [ToolStep]s for replay. */
 internal fun parsePersistedToolLog(log: String): List<ToolStep> {
     if (log.isBlank()) return emptyList()
     return log.lineSequence()
         .map { it.trim() }
-        .filter { it.isNotEmpty() && !it.startsWith("answer ") && !it.startsWith("answered with no agent loop") }
+        .filter {
+            it.isNotEmpty() &&
+                !it.startsWith("answer ") &&
+                !it.startsWith("answered with no agent loop") &&
+                !it.startsWith("usage:") &&
+                !it.startsWith("thinking:")
+        }
         .map { line ->
             when {
                 line.startsWith("✓ ") -> {
                     val rest = line.removePrefix("✓ ")
                     val name = rest.substringBefore(' ')
                     val detail = rest.substringAfter(' ', "")
-                    ToolStep(name = name, resultPreview = detail)
+                    val ms = PERSISTED_MS_RE.find(detail)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                    ToolStep(name = name, resultPreview = detail, durationMs = ms)
                 }
                 line.startsWith("✗ declined ") -> {
                     ToolStep(name = line.removePrefix("✗ declined ").trim(), declined = true)
@@ -120,7 +133,11 @@ internal fun ThinkingDrawer(
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(streaming) }
-    val shown = expanded || streaming
+    var userToggled by remember { mutableStateOf(false) }
+    LaunchedEffect(streaming) {
+        if (!userToggled) expanded = streaming
+    }
+    val shown = expanded
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
@@ -130,7 +147,10 @@ internal fun ThinkingDrawer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .clickable {
+                        userToggled = true
+                        expanded = !expanded
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {

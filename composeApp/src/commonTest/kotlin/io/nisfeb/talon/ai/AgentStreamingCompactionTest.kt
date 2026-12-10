@@ -99,6 +99,13 @@ class AgentStreamingCompactionTest {
         val buf2 = SentenceBuffer(minChars = 12)
         buf2.push("First sentence is ready. Second tail")
         assertEquals("Second tail", buf2.flush())
+
+        // Abbreviations and numbered list markers do not split prematurely.
+        val buf3 = SentenceBuffer(minChars = 12)
+        assertEquals(emptyList(), buf3.push("Meet with Dr. Smith at noon"))
+        assertEquals(listOf("Meet with Dr. Smith at noon."), buf3.push(". Next item"))
+        buf3.clear()
+        assertEquals(null, buf3.flush())
     }
 
     @Test
@@ -120,9 +127,14 @@ class AgentStreamingCompactionTest {
     @Test
     fun `formatUsageBadge and parsePersistedToolLog format cleanly`() {
         assertEquals("1.5k tok · $0.0025", formatUsageBadge(TurnUsage(1_200, 300, costUsd = 0.0025)))
+        // Sub-millicent costs must never render in scientific notation ("$5.0E-4").
+        assertEquals("500 tok · $0.0005", formatUsageBadge(TurnUsage(300, 200, costUsd = 0.0005)))
+        assertEquals("100 tok · $0", formatUsageBadge(TurnUsage(60, 40, costUsd = 0.0)))
         val log = """
+            thinking: checking history first
             → search_history args 20 chars
             ✓ search_history 45ms, result 300 chars
+            usage: 500 tok
             → send_message (write) args 40 chars
             ✗ declined send_message
             answer 120 chars
@@ -130,7 +142,23 @@ class AgentStreamingCompactionTest {
         val steps = parsePersistedToolLog(log)
         assertEquals(2, steps.size)
         assertEquals("search_history", steps[0].name)
+        assertEquals(45L, steps[0].durationMs)
         assertEquals("send_message", steps[1].name)
         assertTrue(steps[1].declined)
+    }
+
+    @Test
+    fun `DictationAgent toolsForWithMcpNames tracks post-dedup renamed MCP tool names`() {
+        val builtIn = Tool(ToolSpec("list_events", "built-in", toolSchema(required = emptyList())), write = false) { "ok" }
+        val collidingMcp = Tool(ToolSpec("list_events", "external mcp", toolSchema(required = emptyList())), write = false) { "mcp" }
+        val (offered, mcpNames) = DictationAgent.toolsForWithMcpNames(
+            all = listOf(builtIn),
+            locked = true,
+            mcpTools = listOf(collidingMcp),
+        )
+        assertEquals(2, offered.size)
+        val renamed = offered[1].spec.name
+        assertTrue(renamed != "list_events" && renamed.startsWith("list_events"), "expected deduped name, got $renamed")
+        assertEquals(setOf(renamed), mcpNames)
     }
 }

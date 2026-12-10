@@ -1314,7 +1314,11 @@ fun App(
         // rather than hand a scheduled run a tool it can only fail with.
         val loopWebOn = aiState.assistantOn()
         val loopBraveOn = loopWebOn && aiState.braveSearch() != null
-        val loopRunner = remember(db, repo, searchEmbedderClient, loopWebOn, loopBraveOn, mailRepo, calendarRepo) {
+        val loopBareHttp = remember { io.nisfeb.talon.util.createAppHttpClient() }
+        androidx.compose.runtime.DisposableEffect(loopBareHttp) {
+            onDispose { loopBareHttp.close() }
+        }
+        val loopRunner = remember(db, repo, searchEmbedderClient, loopWebOn, loopBraveOn, mailRepo, calendarRepo, loopBareHttp) {
             val agentClient = io.nisfeb.talon.ai.AgentClient(io.nisfeb.talon.ai.AiFeature.Assistant) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant) }
             io.nisfeb.talon.ai.LoopRunner(
                 loops = db.loops(),
@@ -1363,7 +1367,6 @@ fun App(
                     )
                 },
                 extraTools = {
-                    val bareHttp = io.nisfeb.talon.util.createAppHttpClient()
                     val mcp = runCatching {
                         io.nisfeb.talon.ai.McpHub.allTools(
                             io.nisfeb.talon.ai.McpHub.connectAll(
@@ -1371,7 +1374,7 @@ fun App(
                                 io.nisfeb.talon.ai.McpSurface.Loops,
                                 repo.shipHttp,
                                 repo.shipBaseUrl,
-                                bareHttp,
+                                loopBareHttp,
                             ),
                         )
                     }.getOrDefault(emptyList())
@@ -1383,7 +1386,7 @@ fun App(
                             io.nisfeb.talon.ai.LatticeKeys(
                                 db.latticeKeys(),
                                 ship,
-                                io.nisfeb.talon.ai.LatticeApi(shipHttp, bareHttp, shipBase),
+                                io.nisfeb.talon.ai.LatticeApi(shipHttp, loopBareHttp, shipBase),
                                 io.nisfeb.talon.ui.platformLabel,
                             ).mind().tools
                         }.getOrDefault(emptyList())
@@ -2021,10 +2024,12 @@ fun App(
           // Live location rides orrery: none where the ship has none, or Orrery is off.
           val liveLocation = orreryRepo.live.takeIf { orreryRepo.availability.collectAsState().value == io.nisfeb.talon.orrery.OrreryAvailability.PRESENT }
           val dictationEngine = io.nisfeb.talon.ui.rememberDictationEngine()
-          val speechEngine = io.nisfeb.talon.ui.rememberSpeech()
+          val voiceSpeedState = remember { mutableStateOf(1.0f) }
+          val speechEngine = io.nisfeb.talon.ui.rememberSpeech(voiceSpeed = { voiceSpeedState.value })
           androidx.compose.runtime.CompositionLocalProvider(
               io.nisfeb.talon.ui.LocalDictation provides dictationEngine,
               io.nisfeb.talon.ui.LocalSpeech provides speechEngine,
+              io.nisfeb.talon.ui.LocalVoiceSpeed provides voiceSpeedState,
               io.nisfeb.talon.orrery.LocalLiveLocation provides liveLocation,
               io.nisfeb.talon.ui.LocalImageDownloader provides imageDownloader,
               io.nisfeb.talon.ui.LocalInlineMediaPlayer provides io.nisfeb.talon.ui.platformInlineMediaPlayer(),
@@ -2858,6 +2863,8 @@ fun App(
                             orrery = orreryRepo,
                             armillary = armillaryRepo,
                             mailRepo = mailRepo,
+                            shipHttp = repo.shipHttp,
+                            shipBaseUrl = repo.shipBaseUrl,
                             updateState = updateState,
                             // Anyone who has ever posted a status, plus
                             // whoever is already pinned so a pin can be

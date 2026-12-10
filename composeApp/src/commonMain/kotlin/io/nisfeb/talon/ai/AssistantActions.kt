@@ -290,7 +290,9 @@ fun actionTools(a: AssistantActions): List<Tool> = buildList {
             val ids = args.text("threads").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
             if (ids.isEmpty()) return@Tool "Error: threads is required."
             val read = args.text("read")?.equals("false", ignoreCase = true) != true
+            mail.clearProblem()
             mail.markManyRead(ids, read).join()
+            mail.problem.value?.let { return@Tool "Error: $it" }
             "Marked ${ids.size} mail thread(s) ${if (read) "read" else "unread"}."
         })
         add(Tool(
@@ -308,7 +310,9 @@ fun actionTools(a: AssistantActions): List<Tool> = buildList {
             val ids = args.text("threads").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
             if (ids.isEmpty()) return@Tool "Error: threads is required."
             val archived = args.text("archived")?.equals("false", ignoreCase = true) != true
+            mail.clearProblem()
             mail.archiveMany(ids, archived).join()
+            mail.problem.value?.let { return@Tool "Error: $it" }
             "${if (archived) "Archived" else "Unarchived"} ${ids.size} mail thread(s)."
         })
         add(Tool(
@@ -325,7 +329,9 @@ fun actionTools(a: AssistantActions): List<Tool> = buildList {
         ) { args ->
             val ids = args.text("threads").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
             if (ids.isEmpty()) return@Tool "Error: threads is required."
+            mail.clearProblem()
             mail.deleteMany(ids).join()
+            mail.problem.value?.let { return@Tool "Error: $it" }
             "Deleted ${ids.size} mail thread(s)."
         })
     }

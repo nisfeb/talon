@@ -341,10 +341,13 @@ class Loops(
             // it is put before whoever is speaking.
             val mind = recalled().let { if (locked) it.locked() else it }
             val mcp = voiceMcpTools()
-            val mcpNames = mcp.map { it.spec.name }.toSet()
             return withOrrery(cfg) { orrery ->
-                val offered = DictationAgent.toolsFor(tools + orrery?.let { orreryTools(it) }.orEmpty() + mind.tools, locked, mcpTools = mcp)
-                    .waitingFor(DictationAgent.CALENDAR_TOOLS) { read.await() }
+                val (rawOffered, mcpNames) = DictationAgent.toolsForWithMcpNames(
+                    tools + orrery?.let { orreryTools(it) }.orEmpty() + mind.tools,
+                    locked,
+                    mcpTools = mcp,
+                )
+                val offered = rawOffered.waitingFor(DictationAgent.CALENDAR_TOOLS) { read.await() }
                 // What a locked phone was allowed, readable in a release logcat.
                 io.nisfeb.talon.util.Log.i("Dictation", "locked=$locked, ${offered.size} tools, calendar read ${if (read.isCompleted) "done" else "pending"}, writes: " + offered.filter { it.write }.joinToString { it.spec.name })
                 DictationAgent(
@@ -416,9 +419,12 @@ class Loops(
             // Every dictation tool; the conversation drops the locked ones turn by turn.
             val mind = recalled()
             val mcp = voiceMcpTools()
-            val mcpNames = mcp.map { it.spec.name }.toSet()
-            val offered = DictationAgent.toolsFor(tools + orrery?.let { orreryTools(it) }.orEmpty() + mind.tools, locked = false, mcpTools = mcp)
-                .waitingFor(DictationAgent.CALENDAR_TOOLS) { read.await() }
+            val (rawOffered, mcpNames) = DictationAgent.toolsForWithMcpNames(
+                tools + orrery?.let { orreryTools(it) }.orEmpty() + mind.tools,
+                locked = false,
+                mcpTools = mcp,
+            )
+            val offered = rawOffered.waitingFor(DictationAgent.CALENDAR_TOOLS) { read.await() }
             return VoiceConversation(
                 completer = { sys, msgs, t -> dictationClient.completeWithTools(sys + "\n\n" + nowHere(zone()), msgs, t) },
                 tools = offered,
@@ -498,9 +504,12 @@ class Loops(
             )
             val mind = recalled().let { if (locked()) it.locked() else it }
             val mcp = voiceMcpTools()
-            val mcpNames = mcp.map { it.spec.name }.toSet()
-            val tools = DictationAgent.readsFor(ToolCatalog.default(getRepo(), getDb(), getEmbedder(), braveSearch = placesClient(), places = placesClient(), open = ::openOnScreen, dials = true, onMessages = seen::messages, conversationLabel = known::conversationLabel) { known.displayName(it) } + actionTools(actions) + mind.tools, orrery?.asTap(), mcpTools = mcp)
-                .waitingFor(DictationAgent.CALENDAR_TOOLS) { read.await() }
+            val (rawTools, mcpNames) = DictationAgent.readsForWithMcpNames(
+                ToolCatalog.default(getRepo(), getDb(), getEmbedder(), braveSearch = placesClient(), places = placesClient(), open = ::openOnScreen, dials = true, onMessages = seen::messages, conversationLabel = known::conversationLabel) { known.displayName(it) } + actionTools(actions) + mind.tools,
+                orrery?.asTap(),
+                mcpTools = mcp,
+            )
+            val tools = rawTools.waitingFor(DictationAgent.CALENDAR_TOOLS) { read.await() }
             io.nisfeb.talon.util.Log.i("Dictation", "route=ask, ${tools.size} tools, calendar read ${if (read.isCompleted) "done" else "pending"}")
             return DictationAgent(
                 completer = { sys, msgs, t -> dictationClient.completeWithTools(sys + "\n\n" + nowHere(actions.zone()), msgs, t) },

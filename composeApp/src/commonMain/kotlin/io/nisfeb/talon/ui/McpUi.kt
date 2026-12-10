@@ -263,7 +263,11 @@ fun McpServersSettingsSection(
     var adding by remember { mutableStateOf(false) }
     var pendingApprove by remember { mutableStateOf<Pair<McpServerConfig, McpSurface>?>(null) }
     var testStatus by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    val testClient = bareHttp ?: remember { io.nisfeb.talon.util.createAppHttpClient() }
+    val ownedClient = remember(bareHttp) { if (bareHttp == null) io.nisfeb.talon.util.createAppHttpClient() else null }
+    androidx.compose.runtime.DisposableEffect(ownedClient) {
+        onDispose { ownedClient?.close() }
+    }
+    val testClient = bareHttp ?: ownedClient!!
 
     fun saveServer(updated: McpServerConfig) {
         val next = if (servers.any { it.id == updated.id }) {
