@@ -2,21 +2,24 @@ package io.nisfeb.talon.reins
 
 import io.ktor.client.HttpClient
 import io.nisfeb.talon.ai.AiProfile
-import io.nisfeb.talon.ai.AiProvider
 import io.nisfeb.talon.ai.AiSettingsRepository
 import io.nisfeb.talon.ai.ModelInfo
-import io.nisfeb.talon.ai.ProviderKind
 import io.nisfeb.talon.ai.REINS_PROVIDER
-import io.nisfeb.talon.ai.profile
-import io.nisfeb.talon.ai.without
 import io.nisfeb.talon.urbit.UrbitSession
 import io.nisfeb.talon.util.Log
 import io.nisfeb.talon.util.nowMs
 import io.nisfeb.talon.util.runSuspendCatching
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,8 +29,8 @@ import kotlinx.coroutines.sync.withLock
  *
  * Mirrors [io.nisfeb.talon.armillary.ArmillaryRepo]: probes `/~/scry/reins/dispatch.json`
  * and `/~/scry/reins/inventory*.json` over the owner's Eyre session, exposes
- * [availability] (`UNKNOWN` / `ABSENT` / `PRESENT`) and discovered [models],
- * keeps the `reins` provider row in [AiSettingsRepository] up to date when
+ * [availability] (`UNKNOWN` / `ABSENT` / `PRESENT` / `SIGNED_OUT`) and discovered
+ * [models], keeps the `reins` provider row in [AiSettingsRepository] up to date when
  * enabled by the user, and constructs a [ReinsInferenceClient] for Eyre poke/SSE
  * inference turns.
  */
@@ -68,21 +71,40 @@ class ReinsAiRepo(
     private var shipUrl: String? = null
     private var ship: String? = null
     @kotlin.concurrent.Volatile private var resumedAtMs = 0L
+    @kotlin.concurrent.Volatile private var generation = 0L
+    private var attachJob: CompletableJob? = null
+    private var refreshJob: Job? = null
 
     private val lock = Mutex()
 
-    /** Attach to an authenticated ship and kick off an initial `%reins` probe. Idempotent. */
-    fun attach(shipUrl: String, ship: String) {
-        if (this.shipUrl == shipUrl && this.ship == ship) return
+    private fun launchRefresh(parent: CompletableJob) {
+        refreshJob?.cancel()
+        refreshJob = CoroutineScope(scope.coroutineContext + parent).launch { refresh() }
+    }
+
+    /** Attach to an authenticated ship and kick off an initial `%reins` probe. Idempotent unless [forceRefresh]. */
+    fun attach(shipUrl: String, ship: String, forceRefresh: Boolean = false) {
+        if (this.shipUrl == shipUrl && this.ship == ship) {
+            if (forceRefresh) resumed(force = true)
+            return
+        }
         detach()
+        generation++
         this.shipUrl = shipUrl
         this.ship = ship
         api = ReinsApi(http, shipUrl)
         resumedAtMs = now()
-        scope.launch { refresh() }
+        val job = SupervisorJob(scope.coroutineContext[Job])
+        attachJob = job
+        launchRefresh(job)
     }
 
     fun detach() {
+        generation++
+        refreshJob?.cancel()
+        refreshJob = null
+        attachJob?.cancel()
+        attachJob = null
         api = null
         shipUrl = null
         ship = null
@@ -97,100 +119,132 @@ class ReinsAiRepo(
         _error.value = null
     }
 
-    /** Re-probe `%reins` when returning to the foreground (rate-limited). */
-    fun resumed() {
+    /** Re-probe `%reins` when returning to the foreground (rate-limited unless [force] is true). */
+    fun resumed(force: Boolean = false) {
         val at = now()
-        if (api == null || at - resumedAtMs < RESUME_GAP_MS) return
+        val parent = attachJob ?: return
+        if (api == null || (!force && at - resumedAtMs < RESUME_GAP_MS)) return
         resumedAtMs = at
-        scope.launch { refresh() }
+        launchRefresh(parent)
     }
 
     /**
      * Probe `%reins` dispatch and all reachable host inventories, updating
      * [availability], [models], and (if enabled) the `reins` provider row in
      * [aiSettings].
+     *
+     * Cancelled immediately if [detach] runs mid-flight so an old ship's probe
+     * can never overwrite state after a ship switch.
      */
     suspend fun refresh(): Result<Unit> = lock.withLock {
+        val gen = generation
         val a = api ?: return Result.failure(IllegalStateException("Not attached to a Groundwire node."))
         val ourShip = ship.orEmpty()
+        val currentAttachJob = attachJob
         _refreshing.value = true
         try {
-            val probeResult = runSuspendCatching { a.probeDispatch() }
-            val (avail, disp) = probeResult.getOrElse { err ->
-                _availability.value = ReinsAvailability.UNKNOWN
-                _error.value = err.message ?: "Could not reach your Groundwire node."
-                return Result.failure(err)
-            }
-            _availability.value = avail
+            try {
+                coroutineScope {
+                    val bodyJob = coroutineContext[Job]!!
+                    val detachHandle = currentAttachJob?.invokeOnCompletion {
+                        bodyJob.cancel(CancellationException("Detached from Groundwire node."))
+                    }
+                    try {
+                        val probeResult = runSuspendCatching { a.probeDispatch() }
+                        if (generation != gen) return@coroutineScope Result.failure(IllegalStateException("Detached from Groundwire node."))
+                        val (avail, disp) = probeResult.getOrElse { err ->
+                            _availability.value = ReinsAvailability.UNKNOWN
+                            _error.value = err.message ?: "Could not reach your Groundwire node."
+                            return@coroutineScope Result.failure(err)
+                        }
+                        _availability.value = avail
 
-            if (avail == ReinsAvailability.SIGNED_OUT) {
-                // Lapsed session cookie (401/403): preserve the user's Reins choice
-                // and surface a clear auth error instead of wiping the provider row.
-                _error.value = "Signed out of your Groundwire node. Sign in again to use %reins."
-                return Result.failure(ReinsError.Refused(403, "signed out"))
-            }
+                        if (avail == ReinsAvailability.SIGNED_OUT) {
+                            // Lapsed session cookie (401/403): preserve the user's Reins choice
+                            // and surface a clear auth error instead of wiping the provider row.
+                            _error.value = "Signed out of your Groundwire node. Sign in again to use %reins."
+                            return@coroutineScope Result.failure(ReinsError.Refused(403, "signed out"))
+                        }
 
-            _error.value = null
-            if (avail != ReinsAvailability.PRESENT || disp == null) {
-                _dispatch.value = null
-                _inventories.value = emptyMap()
-                _heldHosts.value = emptySet()
-                _deskProtocol.value = null
-                _models.value = emptyList()
-                if (avail == ReinsAvailability.ABSENT) clearProviderRow()
-                return Result.success(Unit)
-            }
+                        _error.value = null
+                        if (avail != ReinsAvailability.PRESENT || disp == null) {
+                            // Do NOT wipe the shared `aiSettings` Reins provider row on 404:
+                            // aiSettings is shared across ships, so switching to a secondary
+                            // ship without `%reins` must preserve the user's choice for their
+                            // primary ship while showing ABSENT for this ship.
+                            _dispatch.value = null
+                            _inventories.value = emptyMap()
+                            _heldHosts.value = emptySet()
+                            _deskProtocol.value = null
+                            _models.value = emptyList()
+                            return@coroutineScope Result.success(Unit)
+                        }
 
-            // Best-effort scry of /devices.json for desk protocol version and per-host
-            // paused/draining states. Missing /devices.json degrades gracefully.
-            val devs = runSuspendCatching { a.devices() }
-                .onFailure { Log.i(TAG, "devices scry skipped: ${it.message}") }
-                .getOrNull()
-            val proto = devs?.protocol
-            _deskProtocol.value = proto
-            val held = disp.heldHosts + devs?.heldHosts.orEmpty()
-            _heldHosts.value = held
-            _dispatch.value = disp
+                        // Best-effort scry of /devices.json for desk protocol version and per-host
+                        // paused/draining states. Missing /devices.json degrades gracefully.
+                        val devs = runSuspendCatching { a.devices() }
+                            .onFailure { Log.i(TAG, "devices scry skipped: ${it.message}") }
+                            .getOrNull()
+                        if (generation != gen) return@coroutineScope Result.failure(IllegalStateException("Detached from Groundwire node."))
+                        val proto = devs?.protocol
+                        _deskProtocol.value = proto
+                        val held = disp.heldHosts + devs?.heldHosts.orEmpty()
+                        _heldHosts.value = held
+                        _dispatch.value = disp
 
-            if (proto != null && proto < MIN_REINS_DESK_PROTOCOL) {
-                _inventories.value = emptyMap()
-                _models.value = emptyList()
-                val msg = "Your %reins desk (protocol $proto) is too old for Groundwire; " +
-                    "update %reins to protocol $MIN_REINS_DESK_PROTOCOL or newer."
-                _error.value = msg
-                return Result.failure(IllegalStateException(msg))
-            }
+                        if (proto != null && proto < MIN_REINS_DESK_PROTOCOL) {
+                            _inventories.value = emptyMap()
+                            _models.value = emptyList()
+                            val msg = "Your %reins desk (protocol $proto) is too old for Groundwire; " +
+                                "update %reins to protocol $MIN_REINS_DESK_PROTOCOL or newer."
+                            _error.value = msg
+                            return@coroutineScope Result.failure(IllegalStateException(msg))
+                        }
 
-            val orderedHosts = linkedMapOf<String, ReinsInventory>()
+                        val orderedHosts = linkedMapOf<String, ReinsInventory>()
 
-            // Read local ship inventory first.
-            val localInv = runSuspendCatching { a.inventory(null) }
-                .onFailure { Log.i(TAG, "local inventory skipped: ${it.message}") }
-                .getOrNull()
+                        // Read local ship inventory first.
+                        val localInv = runSuspendCatching { a.inventory(null) }
+                            .onFailure { Log.i(TAG, "local inventory skipped: ${it.message}") }
+                            .getOrNull()
+                        if (generation != gen) return@coroutineScope Result.failure(IllegalStateException("Detached from Groundwire node."))
 
-            // Preserve dispatch.machines ranking order so preferred hosts come first.
-            for (machine in disp.machines) {
-                val host = machine.ship
-                if (host == ourShip && localInv != null) {
-                    orderedHosts[host] = localInv
-                } else if (host !in orderedHosts) {
-                    runSuspendCatching { a.inventory(host) }
-                        .onSuccess { inv -> if (inv != null) orderedHosts[host] = inv }
-                        .onFailure { Log.i(TAG, "inventory($host) skipped: ${it.message}") }
+                        // Preserve dispatch.machines ranking order so preferred hosts come first.
+                        for (machine in disp.machines) {
+                            val host = machine.ship
+                            if (host == ourShip && localInv != null) {
+                                orderedHosts[host] = localInv
+                            } else if (host !in orderedHosts) {
+                                runSuspendCatching { a.inventory(host) }
+                                    .onSuccess { inv -> if (inv != null) orderedHosts[host] = inv }
+                                    .onFailure { Log.i(TAG, "inventory($host) skipped: ${it.message}") }
+                                if (generation != gen) return@coroutineScope Result.failure(IllegalStateException("Detached from Groundwire node."))
+                            }
+                        }
+                        // Include local ship if it wasn't in dispatch.machines (e.g. single-ship or older desk).
+                        if (localInv != null && ourShip.isNotBlank() && ourShip !in orderedHosts) {
+                            orderedHosts[ourShip] = localInv
+                        }
+
+                        val discovered = discoverReinsModels(orderedHosts, disp, heldHosts = held)
+                        if (generation != gen) return@coroutineScope Result.failure(IllegalStateException("Detached from Groundwire node."))
+                        _inventories.value = orderedHosts
+                        _models.value = discovered
+                        publishModels(discovered)
+                        Result.success(Unit)
+                    } finally {
+                        detachHandle?.dispose()
+                    }
+                }
+            } catch (c: CancellationException) {
+                if (generation != gen && currentCoroutineContext().isActive) {
+                    Result.failure(IllegalStateException("Detached from Groundwire node."))
+                } else {
+                    throw c
                 }
             }
-            // Include local ship if it wasn't in dispatch.machines (e.g. single-ship or older desk).
-            if (localInv != null && ourShip.isNotBlank() && ourShip !in orderedHosts) {
-                orderedHosts[ourShip] = localInv
-            }
-
-            val discovered = discoverReinsModels(orderedHosts, disp, heldHosts = held)
-            _inventories.value = orderedHosts
-            _models.value = discovered
-            publishModels(discovered)
-            return Result.success(Unit)
         } finally {
-            _refreshing.value = false
+            if (generation == gen) _refreshing.value = false
         }
     }
 
@@ -207,6 +261,12 @@ class ReinsAiRepo(
         if (_dispatch.value == null && _inventories.value.isEmpty() && api != null) {
             refresh()
         }
+        if (_availability.value == ReinsAvailability.ABSENT) {
+            error("%reins is not installed on this Groundwire node.")
+        }
+        if (_availability.value == ReinsAvailability.SIGNED_OUT) {
+            error("Signed out of your Groundwire node. Sign in again to use %reins.")
+        }
         val proto = _deskProtocol.value
         if (proto != null && proto < MIN_REINS_DESK_PROTOCOL) {
             error(
@@ -215,6 +275,9 @@ class ReinsAiRepo(
             )
         }
         val (agentId, model) = parseReinsModelRef(modelId)
+        require(agentId in REINS_CHAT_AGENTS) {
+            "Reins agent '$agentId' is not allowed for Groundwire chat."
+        }
         val disp = _dispatch.value ?: ReinsDispatch()
         val invs = _inventories.value
         val held = _heldHosts.value + disp.heldHosts
@@ -279,14 +342,6 @@ class ReinsAiRepo(
         val next = row.copy(baseUrl = base, models = models)
         val updated = profile.copy(providers = profile.providers.map { if (it.id == REINS_PROVIDER) next else it })
         if (updated != profile) ai.setProfile(updated)
-    }
-
-    /** Remove a stale `reins` provider row when `%reins` is confirmed absent (HTTP 404) on the ship. */
-    private fun clearProviderRow() {
-        val ai = aiSettings ?: return
-        val profile: AiProfile = ai.state.value.savedProfile ?: return
-        if (profile.provider(REINS_PROVIDER) == null) return
-        ai.setProfile(profile.without(REINS_PROVIDER))
     }
 
     companion object {

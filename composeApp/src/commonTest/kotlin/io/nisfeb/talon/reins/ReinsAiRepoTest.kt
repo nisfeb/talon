@@ -27,9 +27,12 @@ import io.nisfeb.talon.ai.keepingLocal
 import io.nisfeb.talon.ai.modelProblem
 import io.nisfeb.talon.ai.profile
 import io.nisfeb.talon.ui.screens.effectiveModelOverride
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -332,7 +335,7 @@ class ReinsAiRepoTest {
     }
 
     @Test
-    fun `404 on dispatch marks ABSENT and clears stale Reins provider row`() = runTest {
+    fun `404 on dispatch marks ABSENT while preserving shared Reins provider row and defaultModel`() = runTest {
         val http = mockHttp { HttpStatusCode.NotFound to "" }
         val armillary = AiProvider(
             id = ARMILLARY_PROVIDER,
@@ -342,28 +345,117 @@ class ReinsAiRepoTest {
             apiKey = "sk-arm",
             suggested = mapOf("default" to "a/1"),
         )
+        val reinsRow = AiProvider(
+            id = REINS_PROVIDER,
+            kind = ProviderKind.Reins,
+            label = "Reins",
+            models = listOf(ModelInfo("claude-code/default", "Claude Code · Default", tools = false)),
+        )
         val ai = FakeAiSettings(
             AiSettings.Config(
                 provider = AiSettings.Provider.Custom,
                 apiKey = "",
                 model = null,
                 savedProfile = AiProfile(
-                    providers = listOf(armillary, AiProvider(REINS_PROVIDER, ProviderKind.Reins, "Reins")),
+                    providers = listOf(armillary, reinsRow),
                     defaultModel = ModelRef(REINS_PROVIDER, "claude-code/default"),
                 ),
             ),
         )
         val repo = ReinsAiRepo(http, backgroundScope, ai)
-        repo.attach("https://zod.example", "~zod")
+        repo.attach("https://secondary.example", "~bus")
         val res = repo.refresh()
 
         assertTrue(res.isSuccess)
         assertEquals(ReinsAvailability.ABSENT, repo.availability.value)
         assertTrue(repo.models.value.isEmpty())
-        assertNull(ai.state.value.profile().reins(), "stale Reins row is removed on confirmed 404 ABSENT")
-        assertFalse(ai.state.value.profile().usingReins())
-        assertEquals(Resolved(armillary, "a/1"), ai.state.value.profile().resolve(AiFeature.Assistant))
+        // aiSettings is shared across ships: 404 on a secondary ship must NOT wipe the user's Reins config.
+        assertEquals(reinsRow, ai.state.value.profile().reins(), "404 ABSENT must preserve shared Reins row")
+        assertEquals(
+            ModelRef(REINS_PROVIDER, "claude-code/default"),
+            ai.state.value.profile().defaultModel,
+            "404 ABSENT must preserve shared Reins defaultModel",
+        )
+        assertTrue(ai.state.value.profile().usingReins())
+        val targetErr = assertFailsWith<IllegalStateException> { repo.resolveTarget("claude-code/default") }
+        assertTrue("%reins is not installed" in targetErr.message!!)
 
+        repo.detach()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `detach cancels in-flight refresh so old ship cannot overwrite state after ship switch`() = runTest {
+        val probeStarted = CompletableDeferred<Unit>()
+        val releaseProbe = CompletableDeferred<Unit>()
+        val http = HttpClient(MockEngine { _ ->
+            probeStarted.complete(Unit)
+            releaseProbe.await()
+            respond(
+                """{"projects":[],"machines":[{"ship":"~old-ship"}],"accounts":[],"hermes":[]}""",
+                HttpStatusCode.OK,
+                jsonHeaders,
+            )
+        })
+        val repo = ReinsAiRepo(http, backgroundScope)
+        repo.attach("https://old.example", "~old-ship")
+        probeStarted.await()
+
+        // Detach while the initial attach() refresh is suspended inside the HTTP probe.
+        repo.detach()
+        releaseProbe.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(ReinsAvailability.UNKNOWN, repo.availability.value)
+        assertTrue(repo.models.value.isEmpty())
+        assertNull(repo.dispatch.value)
+        assertFalse(repo.refreshing.value)
+
+        // Also verify a direct caller's in-flight refresh() is aborted by detach().
+        val directStarted = CompletableDeferred<Unit>()
+        val releaseDirect = CompletableDeferred<Unit>()
+        val slowHttp = HttpClient(MockEngine { _ ->
+            directStarted.complete(Unit)
+            releaseDirect.await()
+            respond(
+                """{"projects":[],"machines":[{"ship":"~old-ship"}],"accounts":[],"hermes":[]}""",
+                HttpStatusCode.OK,
+                jsonHeaders,
+            )
+        })
+        val repo2 = ReinsAiRepo(slowHttp, backgroundScope)
+        repo2.attach("https://old.example", "~old-ship")
+        val directRes = async { repo2.refresh() }
+        directStarted.await()
+        repo2.detach()
+        releaseDirect.complete(Unit)
+        val res = directRes.await()
+        assertTrue(res.isFailure, "direct refresh cancelled by detach() must not report success")
+        assertEquals(ReinsAvailability.UNKNOWN, repo2.availability.value)
+        assertFalse(repo2.refreshing.value)
+    }
+
+    @Test
+    fun `resolveTarget rejects non-allowlisted agents as defense in depth`() = runTest {
+        val dispatchJson = """{"projects":[],"machines":[{"ship":"~zod"}],"accounts":[],"hermes":[]}"""
+        val invJson = """{"harness":"up","agents":[{"id":"claude-code","type":"claude-code","name":"Claude","meta":"{}"}]}"""
+        val http = mockHttp { path ->
+            when (path) {
+                "/~/scry/reins/dispatch.json" -> HttpStatusCode.OK to dispatchJson
+                "/~/scry/reins/inventory.json" -> HttpStatusCode.OK to invJson
+                else -> HttpStatusCode.NotFound to ""
+            }
+        }
+        val repo = ReinsAiRepo(http, backgroundScope)
+        repo.attach("https://zod.example", "~zod")
+        assertTrue(repo.refresh().isSuccess)
+
+        for (disallowed in listOf("harness-config/default", "reclaim/default", "drain-scan/default", "custom-helper/x")) {
+            val err = assertFailsWith<IllegalArgumentException>("expected $disallowed to be rejected") {
+                repo.resolveTarget(disallowed)
+            }
+            assertTrue("not allowed" in err.message!!)
+        }
         repo.detach()
     }
 
@@ -518,16 +610,19 @@ class ReinsAiRepoTest {
         assertEquals(Resolved(armillary, "arm/catch"), armillaryDefault.resolve(AiFeature.CatchUp))
         assertTrue(armillaryDefault.followsVendor(AiFeature.Assistant))
 
-        // 2. Switch to Reins -> Assistant, CatchUp, Dictation route to Reins; Transcription stays on Armillary; Triage stays on ThisDevice.
+        // 2. Switch to Reins -> Assistant and CatchUp route to Reins; Dictation and Transcription stay on Armillary; Triage stays on ThisDevice.
         val usingReins = armillaryDefault.copy(defaultModel = ModelRef(REINS_PROVIDER, "claude-code/claude-sonnet-5-5"))
         assertTrue(usingReins.usingReins())
         assertEquals(Resolved(reins, "claude-code/claude-sonnet-5-5"), usingReins.resolve(AiFeature.Assistant))
         assertEquals(Resolved(reins, "claude-code/claude-sonnet-5-5"), usingReins.resolve(AiFeature.CatchUp))
-        assertEquals(Resolved(reins, "claude-code/claude-sonnet-5-5"), usingReins.resolve(AiFeature.Dictation))
+        assertNull(usingReins.reinsModel(AiFeature.Dictation), "Dictation must never resolve via reinsModel")
+        assertEquals(Resolved(armillary, "arm/asst"), usingReins.resolve(AiFeature.Dictation), "Dictation falls back to Armillary assistant model, never Reins")
         assertEquals(Resolved(armillary, "arm/def"), usingReins.resolve(AiFeature.Transcription))
         assertEquals(ProviderKind.ThisDevice, usingReins.resolve(AiFeature.OrreryTriage)?.provider?.kind)
         assertFalse(usingReins.followsVendor(AiFeature.Assistant))
         assertFalse(usingReins.vendorZdr(AiFeature.Assistant))
+        assertTrue(usingReins.followsVendor(AiFeature.Dictation))
+        assertTrue(usingReins.vendorZdr(AiFeature.Dictation))
 
         val cfg = AiSettings.Config(
             provider = AiSettings.Provider.Custom,
@@ -587,5 +682,70 @@ class ReinsAiRepoTest {
         assertTrue(synced.usingReins())
         assertEquals(reins, synced.reins())
         assertEquals(ModelRef(REINS_PROVIDER, "claude-code/claude-sonnet-5-5"), synced.defaultModel)
+    }
+
+    @Test
+    fun `Dictation never resolves to Reins even when Reins is active or explicitly referenced`() {
+        val device = AiProvider(DEVICE_PROVIDER, ProviderKind.ThisDevice, "On this device")
+        val reins = AiProvider(
+            id = REINS_PROVIDER,
+            kind = ProviderKind.Reins,
+            label = "Reins",
+            models = listOf(ModelInfo("claude-code/claude-sonnet-5-5", "Claude Code · Sonnet 5.5", tools = false)),
+        )
+        val armWithDictation = AiProvider(
+            id = ARMILLARY_PROVIDER,
+            kind = ProviderKind.Armillary,
+            label = "Armillary",
+            baseUrl = "https://openrouter.ai/api/v1",
+            apiKey = "sk-arm",
+            suggested = mapOf("default" to "arm/def", "assistant" to "arm/asst", "dictation" to "arm/dict"),
+        )
+        val armWithAssistantOnly = armWithDictation.copy(
+            suggested = mapOf("default" to "arm/def", "assistant" to "arm/asst"),
+        )
+        val armListOnly = armWithDictation.copy(
+            suggested = emptyMap(),
+            models = listOf(ModelInfo("arm/first")),
+        )
+
+        // With Armillary dictation model: picks Armillary dictation model.
+        val p1 = AiProfile(
+            providers = listOf(device, armWithDictation, reins),
+            defaultModel = ModelRef(REINS_PROVIDER, "claude-code/claude-sonnet-5-5"),
+            features = mapOf(
+                AiFeature.Dictation to FeatureSetting(on = true, model = ModelRef(REINS_PROVIDER, "claude-code/claude-sonnet-5-5")),
+            ),
+        )
+        assertTrue(p1.usingReins())
+        assertNull(p1.reinsModel(AiFeature.Dictation))
+        assertEquals(Resolved(armWithDictation, "arm/dict"), p1.resolve(AiFeature.Dictation))
+
+        // Without Armillary dictation model: falls back to Armillary assistant model (not Reins).
+        val p2 = p1.copy(providers = listOf(device, armWithAssistantOnly, reins))
+        assertEquals(Resolved(armWithAssistantOnly, "arm/asst"), p2.resolve(AiFeature.Dictation))
+
+        // With Armillary model list only (no suggested map): falls back to Armillary first chat model.
+        val p3 = p1.copy(providers = listOf(device, armListOnly, reins))
+        assertEquals(Resolved(armListOnly, "arm/first"), p3.resolve(AiFeature.Dictation))
+
+        // Reins-only (no Armillary configured): Dictation resolves to null, NEVER Reins!
+        val reinsOnly = AiProfile(
+            providers = listOf(device, reins),
+            defaultModel = ModelRef(REINS_PROVIDER, "claude-code/claude-sonnet-5-5"),
+            features = mapOf(
+                AiFeature.Dictation to FeatureSetting(on = true, model = ModelRef(REINS_PROVIDER, "claude-code/claude-sonnet-5-5")),
+            ),
+        )
+        assertTrue(reinsOnly.usingReins())
+        assertNull(reinsOnly.reinsModel(AiFeature.Dictation))
+        assertNull(reinsOnly.resolve(AiFeature.Dictation), "Dictation must return null rather than Reins when Armillary is absent")
+        val reinsOnlyCfg = AiSettings.Config(
+            provider = AiSettings.Provider.Reins,
+            apiKey = "",
+            model = "claude-code/claude-sonnet-5-5",
+            savedProfile = reinsOnly,
+        )
+        assertFalse(reinsOnlyCfg.hasModelFor(AiFeature.Dictation))
     }
 }

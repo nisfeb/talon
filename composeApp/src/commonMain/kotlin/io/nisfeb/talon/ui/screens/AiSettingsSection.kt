@@ -139,7 +139,7 @@ fun AiSettingsSection(
     val row = profile.armillary()
     val reinsRow = profile.reins()
     val usingReins = profile.usingReins()
-    val offeredReinsModels = liveReinsModels.ifEmpty { reinsRow?.models.orEmpty() }
+    val offeredReinsModels = if (reinsAvailability == ReinsAvailability.ABSENT) emptyList() else liveReinsModels.ifEmpty { reinsRow?.models.orEmpty() }
     val showReins = reinsAvailability == ReinsAvailability.PRESENT || reinsRow != null
 
     Heading("Armillary")
@@ -195,7 +195,11 @@ fun AiSettingsSection(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (usingReins) "Reins · Active backend" else "Reins · Available on your node",
+                        when {
+                            reinsAvailability == ReinsAvailability.ABSENT -> "Reins · Not installed on this node"
+                            usingReins -> "Reins · Active backend"
+                            else -> "Reins · Available on your node"
+                        },
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
                     )
@@ -207,6 +211,7 @@ fun AiSettingsSection(
                     }
                 }
                 val summary = when {
+                    reinsAvailability == ReinsAvailability.ABSENT -> "%reins is not installed on this Groundwire node. Switch back to Armillary here, or switch to a node with %reins."
                     reinsAvailability == ReinsAvailability.SIGNED_OUT -> "Sign in to your Groundwire node to reach %reins harnesses."
                     reinsRefreshing && offeredReinsModels.isEmpty() -> "Checking %reins harnesses on your fleet…"
                     offeredReinsModels.isEmpty() -> "%reins is installed on your node, but no active harness is currently online."
@@ -295,7 +300,12 @@ fun AiSettingsSection(
         else -> null
     }
     val chatWaiting: String? = if (usingReins) {
-        if (offeredReinsModels.isEmpty()) "No Reins harness is currently online." else null
+        when {
+            reinsAvailability == ReinsAvailability.ABSENT -> "%reins is not installed on this Groundwire node."
+            reinsAvailability == ReinsAvailability.SIGNED_OUT -> "Sign in to your Groundwire node to reach %reins."
+            offeredReinsModels.isEmpty() -> "No Reins harness is currently online."
+            else -> null
+        }
     } else {
         waiting
     }

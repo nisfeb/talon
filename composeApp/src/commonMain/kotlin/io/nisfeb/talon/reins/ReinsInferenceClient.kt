@@ -23,6 +23,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
@@ -82,7 +84,7 @@ class UrbitReinsChannelTransport(
  *    pollution remains in the Reins app, then cancels the collector and deletes the
  *    ephemeral Eyre channel (`channel.delete()` tears down every subscription).
  *
- * Ephemeral turns are intentionally used across Catch-up, Loops, Dictation, and
+ * Ephemeral turns are intentionally used across Catch-up, Loops, and
  * Assistant rather than holding a long-lived `sid` open between Assistant turns:
  * keeping a harness process alive across idle mobile/desktop turns risks leaking
  * host processes on Android/iOS background kills and desyncing on conversation
@@ -100,6 +102,7 @@ class ReinsInferenceClient(
     private val defaultTimeoutMs: Long = REINS_WAIT_MS,
     private val terminalWaitMs: Long = DEFAULT_TERMINAL_WAIT_MS,
     private val cleanupPokeTimeoutMs: Long = DEFAULT_CLEANUP_POKE_TIMEOUT_MS,
+    private val deleteTimeoutMs: Long = DEFAULT_DELETE_TIMEOUT_MS,
 ) {
     constructor(
         session: UrbitSession,
@@ -198,11 +201,10 @@ class ReinsInferenceClient(
             val thinkingBuf = StringBuilder()
             var usage: TurnUsage? = null
             val seenSeq = mutableSetOf<Long>()
-            var turnSent = false
+            val flags = TurnFlags()
             var sawWorking = false
             var sawOutput = false
-            var tearingDown = false
-            var streamEndedUnexpectedly = false
+            val sidePokesLock = Mutex()
             val sidePokes = mutableListOf<Job>()
 
             // Batch Eyre acks so short turns avoid per-fact PUTs while long
@@ -307,7 +309,7 @@ class ReinsInferenceClient(
                                 is ReinsOutputContent.Turn -> {
                                     if (content.working == true) {
                                         sawWorking = true
-                                    } else if (content.working == false && turnSent && (sawWorking || sawOutput || usage != null)) {
+                                    } else if (content.working == false && flags.turnSent && (sawWorking || sawOutput || usage != null)) {
                                         finishSuccess()
                                     }
                                 }
@@ -322,19 +324,21 @@ class ReinsInferenceClient(
                                 // Deny unprompted host permission requests in headless Talon turns
                                 // rather than hanging indefinitely or allowing host mutations.
                                 appendThinking("Denied permission request for ${event.tool} in headless turn.")
-                                if (!tearingDown) {
-                                    sidePokes += turnScope.launch {
-                                        runSuspendCatching {
-                                            withTimeoutOrNull(cleanupPokeTimeoutMs) {
-                                                channel.poke(
-                                                    app = "reins",
-                                                    mark = "reins-do",
-                                                    payload = reinsDo(
-                                                        target.host,
-                                                        reinsAnswerPermission(sid, event.reqId, allow = false),
-                                                    ),
-                                                    confirm = false,
-                                                )
+                                sidePokesLock.withLock {
+                                    if (!flags.tearingDown) {
+                                        sidePokes += turnScope.launch {
+                                            runSuspendCatching {
+                                                withTimeoutOrNull(cleanupPokeTimeoutMs) {
+                                                    channel.poke(
+                                                        app = "reins",
+                                                        mark = "reins-do",
+                                                        payload = reinsDo(
+                                                            target.host,
+                                                            reinsAnswerPermission(sid, event.reqId, allow = false),
+                                                        ),
+                                                        confirm = false,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -363,7 +367,7 @@ class ReinsInferenceClient(
                             is ReinsSessionEvent.Unknown -> Unit
                         }
                     }
-                    streamEndedUnexpectedly = true
+                    flags.streamEndedUnexpectedly = true
                     if (!finished.isCompleted) {
                         if (textBuf.isNotBlank()) finishSuccess()
                         else finished.completeExceptionally(
@@ -373,7 +377,7 @@ class ReinsInferenceClient(
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
-                    streamEndedUnexpectedly = true
+                    flags.streamEndedUnexpectedly = true
                     if (!finished.isCompleted) finished.completeExceptionally(t)
                 }
             }
@@ -395,7 +399,7 @@ class ReinsInferenceClient(
                 started = true
 
                 if (finished.isCompleted) return@withContext finished.await()
-                turnSent = true
+                flags.turnSent = true
                 channel.poke(
                     app = "reins",
                     mark = "reins-do",
@@ -414,9 +418,12 @@ class ReinsInferenceClient(
                 // the SSE stream stays live to settle Eyre poke acks immediately
                 // (avoiding awaitStream + POKE_ACK_TIMEOUT_MS stalls).
                 withContext(NonCancellable) {
-                    tearingDown = true
-                    sidePokes.forEach { it.cancel() }
-                    if (started && !streamEndedUnexpectedly) {
+                    val toCancel = sidePokesLock.withLock {
+                        flags.tearingDown = true
+                        sidePokes.toList().also { sidePokes.clear() }
+                    }
+                    toCancel.forEach { it.cancel() }
+                    if (started && !flags.streamEndedUnexpectedly) {
                         if (!terminalStatus.isCompleted) {
                             runSuspendCatching {
                                 withTimeoutOrNull(cleanupPokeTimeoutMs) {
@@ -452,9 +459,17 @@ class ReinsInferenceClient(
             // Cancel turnScope and delete channel (hold = false; ends every subscription on Eyre).
             withContext(NonCancellable) {
                 turnScope.cancel()
-                runSuspendCatching { channel.delete() }
+                runSuspendCatching {
+                    withTimeoutOrNull(deleteTimeoutMs) { channel.delete() }
+                }
             }
         }
+    }
+
+    private class TurnFlags {
+        @kotlin.concurrent.Volatile var turnSent: Boolean = false
+        @kotlin.concurrent.Volatile var tearingDown: Boolean = false
+        @kotlin.concurrent.Volatile var streamEndedUnexpectedly: Boolean = false
     }
 
     companion object {
@@ -468,6 +483,9 @@ class ReinsInferenceClient(
 
         /** Per-poke cap on best-effort teardown pokes (`end-session`, `forget-session`). */
         const val DEFAULT_CLEANUP_POKE_TIMEOUT_MS = 3_000L
+
+        /** Cap on ephemeral Eyre channel deletion so a wedged server cannot stall teardown. */
+        const val DEFAULT_DELETE_TIMEOUT_MS = 5_000L
     }
 }
 

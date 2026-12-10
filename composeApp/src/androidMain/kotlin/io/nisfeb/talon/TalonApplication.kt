@@ -888,6 +888,12 @@ class TalonApplication : Application() {
         if (ship == _activeShip.value) {
             runCatching { session.tryRestore(ship) }
             repo.forceReconnect()
+            if (::reinsRepo.isInitialized) {
+                val url = sessionStore.all().firstOrNull { it.ship == ship }?.shipUrl
+                    ?: sessionStore.active()?.takeIf { it.ship == ship }?.shipUrl
+                if (!url.isNullOrBlank()) reinsRepo.attach(url, ship, forceRefresh = true)
+                else reinsRepo.resumed(force = true)
+            }
             return
         }
         runCatching { repo.stop() }

@@ -145,10 +145,11 @@ data class AiProfile(
      * (docs/superpowers/specs/2026-10-16-armillary-only-design.md): the
      * vendor's model for the feature, else its default, else the row's
      * first chat model. When `%reins` is present on the ship and the owner
-     * chose Reins as the active backend ([usingReins]), chat features
-     * (Assistant, Catch-up, Dictation, OrreryGenerator) route through Reins
-     * instead; Call transcripts ([AiFeature.Transcription]) stay on Armillary
-     * and Triage stays on this device.
+     * chose Reins as the active backend ([usingReins]), text chat features
+     * (Assistant, Catch-up, OrreryGenerator) route through Reins instead;
+     * Dictation / Archie ([AiFeature.Dictation], which relies on Talon's
+     * in-app tool loop) and Call transcripts ([AiFeature.Transcription])
+     * stay on Armillary, and Triage stays on this device.
      */
     fun resolve(f: AiFeature): Resolved? = when (f) {
         AiFeature.OrreryTriage -> Resolved(
@@ -156,7 +157,12 @@ data class AiProfile(
             features[f]?.model?.takeIf { it.provider == DEVICE_PROVIDER }?.model.orEmpty(),
         )
         AiFeature.Transcription -> vendorModel(f) ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
-        AiFeature.Dictation -> reinsModel(f) ?: vendorModel(f) ?: resolve(AiFeature.Assistant)
+        // Dictation / Archie relies on Talon's in-app tools, which `%reins` does not run.
+        // Fall back to Armillary's dictation model, else Armillary's assistant/default model,
+        // never to Reins.
+        AiFeature.Dictation -> vendorModel(f)
+            ?: vendorModel(AiFeature.Assistant)
+            ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
         else -> reinsModel(f) ?: vendorModel(f) ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
     }
 
@@ -172,7 +178,7 @@ data class AiProfile(
     /** The Reins model for [f] when [usingReins] is active, or null otherwise. */
     fun reinsModel(f: AiFeature): Resolved? {
         if (!usingReins()) return null
-        if (f == AiFeature.OrreryTriage || f == AiFeature.Transcription) return null
+        if (f == AiFeature.OrreryTriage || f == AiFeature.Transcription || f == AiFeature.Dictation) return null
         val ref = features[f]?.model?.takeIf { it.provider == REINS_PROVIDER } ?: defaultModel
         return resolve(ref)
     }

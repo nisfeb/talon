@@ -119,6 +119,7 @@ class ReinsInferenceTest {
 
     private class FakeTransport(
         private val onSubscribe: ((emitFrame: (JsonObject) -> Unit) -> Unit)? = null,
+        private val onDelete: (suspend () -> Unit)? = null,
         private val onPoke: suspend (app: String, mark: String, payload: JsonObject, emitFact: (JsonElement) -> Unit) -> Unit = { _, _, _, _ -> },
     ) : ReinsChannelTransport {
         val log = mutableListOf<String>()
@@ -165,6 +166,7 @@ class ReinsInferenceTest {
 
         override suspend fun delete() {
             log += "delete"
+            onDelete?.invoke()
             deleted = true
             inbox.close()
         }
@@ -547,5 +549,31 @@ class ReinsInferenceTest {
         assertTrue("chunk 25" in res.text)
         // 26 facts -> ACK_EVERY = 20 -> at most 1 batched ack (NOT 26!).
         assertTrue(transport.ackedIds.size <= 2, "expected batched acks, got ${transport.ackedIds}")
+    }
+
+    @Test
+    fun `wedged channel delete is bounded by deleteTimeoutMs so teardown does not hang`() = runTest {
+        val sid = ReinsSid("~zod", "0va.12345.67890")
+        val stuckDelete = CompletableDeferred<Unit>()
+        val transport = FakeTransport(
+            onDelete = { stuckDelete.await() },
+            onPoke = { _, _, payload, emit ->
+                if (payload["command"]!!.jsonObject["action"]!!.jsonPrimitive.content == "send-turn") {
+                    emit(updateFact(sid, 1, outputEvent("""{"text":"Done!"}""")))
+                    emit(updateFact(sid, 2, statusEvent("done")))
+                }
+            },
+        )
+        val reinsClient = ReinsInferenceClient(
+            ourShip = { "~zod" },
+            channelFactory = ReinsChannelFactory { transport },
+            targetResolver = { ReinsTarget(host = "~zod", agentId = "claude-code", model = "default") },
+            keyGenerator = { sid.key },
+            deleteTimeoutMs = 100L,
+        )
+        val res = reinsClient.complete("claude-code/default", null, "hi")
+        assertEquals("Done!", res.text)
+        assertTrue("delete" in transport.log)
+        assertFalse(transport.deleted, "wedged delete timed out cleanly instead of hanging")
     }
 }
