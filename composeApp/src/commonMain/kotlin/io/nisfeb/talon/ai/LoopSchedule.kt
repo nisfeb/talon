@@ -76,6 +76,29 @@ object LoopSchedule {
         now >= nextFireMs(loop, zone)
 
     /**
+     * Earliest next-fire epoch-ms across all enabled [loops], or null when
+     * [loopsCanRun] is false or no loop is enabled.
+     *
+     * When [nowMs] is provided, the result is clamped to at least
+     * `nowMs + minDelayFromNowMs` so overdue or never-run loops (whose raw
+     * `nextFireMs` is in the past, e.g. epoch + interval) still schedule a
+     * valid near-future wake on platforms like iOS `BGTaskScheduler`.
+     */
+    fun earliestNextFireMs(
+        loops: List<LoopEntity>,
+        zone: TimeZone,
+        loopsCanRun: Boolean = true,
+        nowMs: Long? = null,
+        minDelayFromNowMs: Long = 0L,
+    ): Long? {
+        if (!loopsCanRun) return null
+        val enabled = loops.filter { it.enabled }
+        if (enabled.isEmpty()) return null
+        val earliest = enabled.minOf { nextFireMs(it, zone) }
+        return if (nowMs != null) earliest.coerceAtLeast(nowMs + minDelayFromNowMs) else earliest
+    }
+
+    /**
      * First epoch-ms strictly after [afterMs] whose local (weekday, time)
      * matches [daysMask] at [atMinuteOfDay]. Scans day-by-day so DST is
      * handled by kotlinx-datetime's `toInstant` (gaps resolve forward,

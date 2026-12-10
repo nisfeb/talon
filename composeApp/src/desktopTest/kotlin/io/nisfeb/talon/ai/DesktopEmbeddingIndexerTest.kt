@@ -172,4 +172,43 @@ class DesktopEmbeddingIndexerTest {
         assertTrue(stalled.progress.value.running, "a pass runs again after a stop")
         stalledClient.stop()
     }
+
+    @Test
+    fun `semanticSearch and computeHighlights handle 512-dim iOS vectors and skip off-dim rows`() = runBlocking<Unit> {
+        fun vec512(hotBucket: Int): FloatArray = l2Normalize(
+            FloatArray(512) { i -> if (i in (hotBucket * 64) until ((hotBucket + 1) * 64)) 1f else 0f },
+        )!!
+        fun vec384(): FloatArray = l2Normalize(FloatArray(384) { 1f })!!
+
+        val messages = (1..7).map { i -> msg(i.toString(), "message $i") }
+        db.messages().upsertAll(messages)
+
+        // Store 5 bookmarked 512-dim messages in bucket 0, one 512-dim candidate in bucket 0,
+        // one 512-dim unrelated message in bucket 3, plus an off-dim 384-dim row and truncated blob.
+        val rows = listOf(
+            MessageEmbeddingEntity("~bus", "1", packEmbedding(vec512(0)), 512, 1L),
+            MessageEmbeddingEntity("~bus", "2", packEmbedding(vec512(0)), 512, 2L),
+            MessageEmbeddingEntity("~bus", "3", packEmbedding(vec512(0)), 512, 3L),
+            MessageEmbeddingEntity("~bus", "4", packEmbedding(vec512(0)), 512, 4L),
+            MessageEmbeddingEntity("~bus", "5", packEmbedding(vec512(0)), 512, 5L),
+            MessageEmbeddingEntity("~bus", "6", packEmbedding(vec512(0)), 512, 6L),
+            MessageEmbeddingEntity("~bus", "7", packEmbedding(vec512(3)), 512, 7L),
+            MessageEmbeddingEntity("~nec", "98", packEmbedding(vec384()), 384, 98L),
+            MessageEmbeddingEntity("~nec", "99", byteArrayOf(1, 2, 3), 512, 99L),
+        )
+        db.embeddings().upsertAll(rows)
+
+        val hits = semanticSearch(vec512(0), db.embeddings(), k = 10, minScore = 0.5f)
+        assertEquals(listOf("1", "2", "3", "4", "5", "6"), hits.map { it.id }.sorted())
+
+        // Bookmark 1..5 (512-dim) plus the 384-dim row: highlights must skip the off-dim bookmark
+        // without crashing and surface message 6 (same bucket as bookmarks 1..5).
+        for (id in listOf("1", "2", "3", "4", "5")) {
+            db.bookmarks().upsert(io.nisfeb.talon.data.BookmarkEntity("~bus", id, 100L))
+        }
+        db.bookmarks().upsert(io.nisfeb.talon.data.BookmarkEntity("~nec", "98", 100L))
+
+        val highlights = computeHighlights(db)
+        assertEquals(listOf("6"), highlights.map { it.id })
+    }
 }

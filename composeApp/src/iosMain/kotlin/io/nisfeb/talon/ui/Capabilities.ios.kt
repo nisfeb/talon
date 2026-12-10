@@ -4,19 +4,19 @@ import platform.StoreKit.SKPaymentQueue
 import platform.UIKit.UIDevice
 import platform.UIKit.UIUserInterfaceIdiomPhone
 
-// iOS capability matrix. The semantic-search embedder (isOnDeviceAiSupported,
-// MediaPipe / DJL-ONNX) has no iOS backend and gates off, but local triage
-// (isLocalTriageSupported) runs on Apple's system model and the cloud Assistant
-// is pure HTTP, so both are on. Loops run while the app is up
-// (isLoopsSupported); running them with the app closed would need
-// BGTaskScheduler wiring that doesn't exist yet, so that gates off. Touch
-// affordances (swipe-nav, tap-to-open-menu) are on.
+// iOS capability matrix. On-device embeddings (isOnDeviceAiSupported) run on
+// Apple's built-in NaturalLanguage NLEmbedding (512-dim, zero binary cost),
+// local triage (isLocalTriageSupported) runs on Apple's system model / llama.cpp,
+// and the cloud Assistant is pure HTTP. Loops run both while the app is open
+// and in the background via BGTaskScheduler (BGAppRefreshTask,
+// isBackgroundSchedulingSupported = true). Touch affordances (swipe-nav,
+// tap-to-open-menu) are on.
 
 actual val isVoiceMessagesSupported: Boolean = true
-actual val isOnDeviceAiSupported: Boolean = false
+actual val isOnDeviceAiSupported: Boolean = true
 actual val isAssistantSupported: Boolean = true
 actual val isLoopsSupported: Boolean = true
-actual val isBackgroundSchedulingSupported: Boolean = false
+actual val isBackgroundSchedulingSupported: Boolean = true
 actual val isQrScanSupported: Boolean = true
 actual val isLocalTriageSupported: Boolean = true
 actual val isLocalCometSupported: Boolean = false
@@ -35,7 +35,7 @@ actual val iosDeviceName: String =
 
 actual fun isOnDeviceAiFeatureSupported(
     @Suppress("UNUSED_PARAMETER") feature: io.nisfeb.talon.ai.AiSettings.Feature,
-): Boolean = false
+): Boolean = true
 
 // Trunkline calls: WebRTC lives in the Xcode target as a Swift Package,
 // bridged through NativeRtcFactory. The flag says the platform is

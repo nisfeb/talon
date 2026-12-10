@@ -2,6 +2,10 @@ package io.nisfeb.talon
 
 import androidx.compose.ui.window.ComposeUIViewController
 import androidx.compose.ui.uikit.OnFocusBehavior
+import io.nisfeb.talon.ai.IosEmbedder
+import io.nisfeb.talon.ai.IosEmbeddingIndexer
+import io.nisfeb.talon.ai.IosLoopScheduler
+import io.nisfeb.talon.ai.IosSearchEmbedderClient
 import io.nisfeb.talon.ai.createAiSettings
 import io.nisfeb.talon.call.IosAudioDevices
 import io.nisfeb.talon.call.IosCallEngineProvider
@@ -40,8 +44,10 @@ import platform.UIKit.UIViewController
  * restart (JSON under Application Support). UI settings use the in-memory default
  * (persistence pending — it needs the per-ship rail-visibility DB
  * projection). Update install is a no-op — App Store owns updates.
- * The semantic-search embedder and background digest gate off in
- * Capabilities.ios.kt; local triage and loops (while the app is up) are on.
+ * The semantic-search embedder uses Apple's built-in NaturalLanguage
+ * `NLEmbedding` (512-dim, zero binary cost), local triage uses Apple's
+ * system model / llama.cpp, and scheduled loops run both while open and in
+ * the background via `IosLoopScheduler` (`BGTaskScheduler`).
  */
 fun MainViewController(rtc: NativeRtcFactory?, models: io.nisfeb.talon.orrery.NativeModelFactory?): UIViewController {
     // The orrery triage's models live in Swift; the ladder asks this.
@@ -110,6 +116,9 @@ fun MainViewController(rtc: NativeRtcFactory?, models: io.nisfeb.talon.orrery.Na
     val callSounds = IosCallSoundPlayer()
     val pushTokenProvider = IosPushTokenProvider()
     val notifier = IosNotifier()
+    val embedder = IosEmbedder()
+    IosLoopScheduler.attach(sessionStore = sessionStore, aiSettings = aiSettings, embedder = embedder)
+    IosLoopScheduler.reschedule()
     IosAppLifecycle.observe()
     // Moves are heard with the app closed: listen again as it starts.
     io.nisfeb.talon.orrery.IosLocationWatch.resume()
@@ -154,6 +163,14 @@ fun MainViewController(rtc: NativeRtcFactory?, models: io.nisfeb.talon.orrery.Na
             appIconBadge = io.nisfeb.talon.notify.IosAppIconBadge,
             appForeground = IosAppLifecycle.foreground,
             notifier = notifier,
+            createSearchEmbedderClient = { db ->
+                IosSearchEmbedderClient(
+                    db = db,
+                    embedder = embedder,
+                    indexer = IosEmbeddingIndexer(db = db, embedder = embedder),
+                )
+            },
+            loopScheduler = IosLoopScheduler,
             // Without one the viewer hid its download: nothing could save.
             imageDownloader = imageDownloader,
             // These two were left to App's in-memory defaults and forgot

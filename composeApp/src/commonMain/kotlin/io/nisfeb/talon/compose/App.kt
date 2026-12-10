@@ -10,6 +10,7 @@ import io.nisfeb.talon.data.notifyLevelOf
 import io.nisfeb.talon.data.latestPerConversation
 import io.nisfeb.talon.ai.braveSearch
 import io.nisfeb.talon.ai.forFeature
+import io.nisfeb.talon.ai.loopsCanRun
 import io.nisfeb.talon.ai.triagePrivateSlot
 import io.nisfeb.talon.util.ioDispatcher
 import io.nisfeb.talon.util.isMacOsHost
@@ -205,10 +206,15 @@ fun App(
     notificationHealth: io.nisfeb.talon.notify.NotificationHealth =
         io.nisfeb.talon.notify.NotificationHealth(),
     /** Optional factory for the on-device search embedder. Desktop
-     *  passes a DJL-ONNX-backed impl that powers smart search +
-     *  important-message highlights. Null means no smart features
-     *  on this build (the screen falls back to substring search). */
+     *  passes a DJL-ONNX-backed impl and iOS passes an Apple NaturalLanguage
+     *  (`NLEmbedding`) impl that powers smart search + important-message
+     *  highlights + assistant recall. Null means no smart features on this
+     *  build (the screen falls back to substring search). */
     createSearchEmbedderClient: ((AppDatabase) -> io.nisfeb.talon.ai.SearchEmbedderClient)? = null,
+    /** Platform background loop scheduler (re-armed when loops change or run).
+     *  iOS wires `IosLoopScheduler` (`BGTaskScheduler`); desktop keeps the
+     *  no-op default and relies on the while-open ticker. */
+    loopScheduler: io.nisfeb.talon.ai.LoopScheduler = io.nisfeb.talon.ai.LoopScheduler.Noop,
     /** Saves images shown in the fullscreen viewer to the user's
      *  device. NoopImageDownloader (default) returns Unsupported and
      *  the viewer hides its download button; production hosts pass
@@ -1505,7 +1511,10 @@ fun App(
         }
         // "Run now", from both the Loops screen and the assistant's jobs pane.
         val runLoopNow: (Long) -> Unit = { loopId ->
-            loopScope.launch { db.loops().get(loopId)?.let { loopRunner.runLoop(it) } }
+            loopScope.launch {
+                db.loops().get(loopId)?.let { loopRunner.runLoop(it) }
+                loopScheduler.reschedule()
+            }
         }
         // Allow on a held call; on the loops' scope, so leaving Loops does not stop it.
         val allowHeld: (Long) -> Unit = { holdId -> loopScope.launch { loopRunner.allow(holdId) } }
@@ -1610,16 +1619,29 @@ fun App(
                 }
             }
 
-            // Desktop loop scheduler. Android arms an AlarmManager wake-up;
-            // desktop has none, so loops run on a while-open ticker that
-            // fires due loops once a minute. Bounded to the logged-in
-            // session and cancelled on ship re-key / app exit. runDue
-            // no-ops without an AI key or when nothing is due, so an idle
-            // tick is cheap. (isLoopsSupported is now true on desktop.)
-            LaunchedEffect(loopRunner) {
+            // Re-arm background scheduling whenever the active ship or AI key
+            // readiness changes (no-op on desktop; arms BGAppRefreshTask on iOS).
+            LaunchedEffect(db, aiState.loopsCanRun(), loopScheduler) {
+                loopScheduler.reschedule()
+            }
+
+            // While-open loop ticker: runs due loops once a minute while the
+            // app is active. Bounded to the logged-in session and cancelled on
+            // ship re-key / app exit. On iOS (`appForeground != null`), pauses
+            // while backgrounded so it cannot race BGTaskScheduler wakes, and
+            // re-arms the background task as the app enters background.
+            val loopForeground by remember(appForeground) {
+                appForeground ?: kotlinx.coroutines.flow.flowOf(true)
+            }.collectAsState(initial = true)
+            LaunchedEffect(loopRunner, loopForeground, loopScheduler) {
+                if (!loopForeground) {
+                    loopScheduler.reschedule()
+                    return@LaunchedEffect
+                }
                 while (true) {
                     runCatching { loopRunner.runDue() }
                         .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    loopScheduler.reschedule()
                     kotlinx.coroutines.delay(60_000)
                 }
             }
@@ -2892,7 +2914,7 @@ fun App(
                     // satisfies the screen's reschedule() calls.
                     showLoops -> io.nisfeb.talon.ui.screens.LoopsScreen(
                         db = db,
-                        scheduler = io.nisfeb.talon.ai.LoopScheduler.Noop,
+                        scheduler = loopScheduler,
                         onRunNow = runLoopNow,
                         onAllowHeld = allowHeld,
                         onBack = { showLoops = false },
@@ -4214,7 +4236,7 @@ fun App(
                                         listenOnOpen = assistantListen,
                                         onTopUp = openTopUp,
                                         session = assistantSession,
-                                        scheduler = io.nisfeb.talon.ai.LoopScheduler.Noop,
+                                        scheduler = loopScheduler,
                                         onRunLoop = runLoopNow,
                                         onBack = if (expanded) null else ({ showAssistant = false; assistantListen = false }),
                                         // Rail is showing → force the two-pane

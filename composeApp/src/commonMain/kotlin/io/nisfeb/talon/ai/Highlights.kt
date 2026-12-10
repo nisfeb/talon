@@ -26,17 +26,20 @@ internal suspend fun computeHighlights(
         db.embeddings().get(it.whom, it.postId)
     }
     if (bookmarkEmbeddings.size < MIN_BOOKMARKS) return emptyList()
-    val dim = bookmarkEmbeddings.first().dim
+    val dim = bookmarkEmbeddings.firstOrNull { it.dim > 0 && it.vector.size >= it.dim * 4 }?.dim
+        ?: return emptyList()
+    val matching = bookmarkEmbeddings.filter { it.dim == dim && it.vector.size >= dim * 4 }
+    if (matching.size < MIN_BOOKMARKS) return emptyList()
     val centroid = FloatArray(dim)
-    for (e in bookmarkEmbeddings) {
-        val v = unpackEmbedding(e.vector, e.dim)
+    for (e in matching) {
+        val v = unpackEmbedding(e.vector, dim)
         for (i in 0 until dim) centroid[i] += v[i]
     }
-    val invN = 1f / bookmarkEmbeddings.size
+    val invN = 1f / matching.size
     for (i in 0 until dim) centroid[i] *= invN
     // L2 normalize so we can use the same cosine-as-dot trick.
     val norm = sqrt(centroid.fold(0f) { acc, x -> acc + x * x })
-    if (norm > 0) {
+    if (norm > 0f && norm.isFinite()) {
         val invNorm = 1f / norm
         for (i in 0 until dim) centroid[i] *= invNorm
     }

@@ -6,10 +6,10 @@ package io.nisfeb.talon.ui
  * A = Android, D = desktop, i = iOS.
  *
  *  - isVoiceMessagesSupported — A, i. D: no recorder pipeline on the JVM.
- *  - isOnDeviceAiSupported — A (MediaPipe); D by EmbedderProbe verdict (DJL ONNX SIGSEGVs some libstdc++ ABIs); i: no embedder port.
+ *  - isOnDeviceAiSupported — A (MediaPipe, 100-dim); D by EmbedderProbe verdict (DJL ONNX, 384-dim); i (Apple NaturalLanguage NLEmbedding, 512-dim).
  *  - isAssistantSupported — A, D, i: a cloud LLM key + ship session is all it needs.
- *  - isLoopsSupported — A, D, i: AlarmManager on A; the while-open ticker (App.kt) on D/i.
- *  - isBackgroundSchedulingSupported — A (AlarmManager + BootReceiver); D/i: the ticker only runs while the app is open.
+ *  - isLoopsSupported — A, D, i: AlarmManager on A; BGTaskScheduler + foreground ticker on i; while-open ticker (App.kt) on D.
+ *  - isBackgroundSchedulingSupported — A (AlarmManager + BootReceiver), i (BGTaskScheduler BGAppRefreshTask); D: the ticker only runs while the app is open.
  *  - isQrScanSupported — A (ZXing), i (AVFoundation); D: no camera to assume.
  *  - isLocalCometSupported — D (runtime driven under a pseudo-terminal); A/i: no background process can host a ship.
  *  - isTouchSwipeNavSupported — A, i; D: drag detectors claim click-with-drift and deaden links/buttons.
@@ -92,9 +92,10 @@ expect val isLoopsSupported: Boolean
 
 /**
  * Whether scheduled work fires with the app closed. Android: true —
- * AlarmManager + BootReceiver. Desktop: false — the ticker only runs
- * while the window is open. Nothing is gated on this; it selects the
- * honest wording on the Loops screen so a desktop user isn't promised a
+ * AlarmManager + BootReceiver. iOS: true — BGTaskScheduler
+ * (`BGAppRefreshTask`, `IosLoopScheduler`). Desktop: false — the ticker
+ * only runs while the window is open. Nothing is gated on this; it selects
+ * the honest wording on the Loops screen so a desktop user isn't promised a
  * schedule the platform can't keep (CLAUDE.md §3).
  */
 expect val isBackgroundSchedulingSupported: Boolean

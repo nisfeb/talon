@@ -34,11 +34,12 @@ internal suspend fun semanticSearch(
         if (page.isEmpty()) break
         after = page.last().whom to page.last().id
         for (row in page) {
+            if (row.dim != queryVector.size || row.vector.size < row.dim * 4) continue
             val v = unpackEmbedding(row.vector, row.dim)
             if (v.size != queryVector.size) continue
             // Embedder L2-normalizes its output, so cosine reduces to
             // a plain dot product — saves 2 sqrt + 1 div per pair, ~5-10%
-            // speedup on a 50K-row × 384-dim sweep.
+            // speedup on a 50K-row × 384/512-dim sweep.
             val score = dotNorm(queryVector, v)
             if (score < minScore) continue
             insertTopK(top, SemanticHit(row.whom, row.id, score), k)
@@ -61,7 +62,7 @@ internal suspend fun hydrateHits(
  *  reduces to a plain dot product — saves two sqrt() per pair. The
  *  helper still works for un-normalized inputs, just slower. */
 internal fun cosine(a: FloatArray, b: FloatArray): Float {
-    require(a.size == b.size) { "dim mismatch: ${a.size} vs ${b.size}" }
+    if (a.isEmpty() || a.size != b.size) return 0f
     var dot = 0f
     var na = 0f
     var nb = 0f
@@ -73,7 +74,7 @@ internal fun cosine(a: FloatArray, b: FloatArray): Float {
         nb += y * y
     }
     val denom = sqrt(na) * sqrt(nb)
-    return if (denom == 0f) 0f else dot / denom
+    return if (denom == 0f || !denom.isFinite()) 0f else dot / denom
 }
 
 private fun insertTopK(top: ArrayList<SemanticHit>, hit: SemanticHit, k: Int) {

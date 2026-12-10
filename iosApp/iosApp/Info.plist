@@ -20,9 +20,14 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>fetch</string>
 		<string>location</string>
 		<string>voip</string>
 		<string>remote-notification</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>io.nisfeb.talon.loops.refresh</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Groundwire uses your location to show sunrise, sunset and weather for where you are on the home dial: weather requests send a position rounded to about a kilometre to the Open-Meteo forecast service. If you turn on Send where I am or share your location with someone, your position goes to Orrery on your own ship, and from there only to the people you share with.</string>

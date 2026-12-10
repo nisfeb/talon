@@ -63,4 +63,62 @@ class LoopScheduleTest {
         assertFalse(LoopSchedule.isDue(day + 6 * hour - 1, weekly, utc), "not a moment early")
         assertTrue(LoopSchedule.isDue(day + 6 * hour, weekly, utc))
     }
+
+    @Test
+    fun `earliestNextFireMs returns null when disabled, empty, or loops cannot run`() {
+        val disabled = io.nisfeb.talon.data.LoopEntity(
+            name = "off", prompt = "p", intervalMinutes = 30, enabled = false,
+            createdAt = 0, updatedAt = 0, lastRunAt = 0,
+        )
+        val enabled = disabled.copy(name = "on", enabled = true)
+        assertEquals(null, LoopSchedule.earliestNextFireMs(emptyList(), utc))
+        assertEquals(null, LoopSchedule.earliestNextFireMs(listOf(disabled), utc))
+        assertEquals(null, LoopSchedule.earliestNextFireMs(listOf(enabled), utc, loopsCanRun = false))
+    }
+
+    @Test
+    fun `earliestNextFireMs picks earliest enabled fire and clamps overdue dates for BGTaskScheduler`() {
+        fun intervalLoop(name: String, lastRun: Long, minutes: Int, enabled: Boolean = true) =
+            io.nisfeb.talon.data.LoopEntity(
+                name = name, prompt = "p", intervalMinutes = minutes, enabled = enabled,
+                createdAt = 0, updatedAt = 0, lastRunAt = lastRun,
+                scheduleKind = LoopSchedule.KIND_INTERVAL,
+            )
+
+        val now = 10 * hour
+        // Disabled loop would be earlier, must be ignored.
+        val disabledEarly = intervalLoop("off", lastRun = 0, minutes = 15, enabled = false)
+        // Future loops at 12:00 and 10:30.
+        val later = intervalLoop("later", lastRun = now, minutes = 120)
+        val sooner = intervalLoop("sooner", lastRun = now, minutes = 30)
+        // Weekly loop at 11:00 today (day 0).
+        val weekly = io.nisfeb.talon.data.LoopEntity(
+            name = "weekly", prompt = "p", intervalMinutes = 60, enabled = true,
+            createdAt = 0, updatedAt = 0, lastRunAt = now,
+            scheduleKind = LoopSchedule.KIND_WEEKLY, atMinuteOfDay = 11 * 60, daysMask = 0,
+        )
+
+        assertEquals(
+            now + 30 * min,
+            LoopSchedule.earliestNextFireMs(
+                listOf(disabledEarly, later, weekly, sooner),
+                utc,
+                nowMs = now,
+                minDelayFromNowMs = min,
+            ),
+        )
+
+        // Never-run / overdue loop (lastRunAt = 0 -> raw nextFireMs = 15m in 1970)
+        // clamps to now + minDelayFromNowMs instead of scheduling a past NSDate.
+        val overdue = intervalLoop("fresh", lastRun = 0, minutes = 15)
+        assertEquals(
+            now + min,
+            LoopSchedule.earliestNextFireMs(
+                listOf(later, overdue),
+                utc,
+                nowMs = now,
+                minDelayFromNowMs = min,
+            ),
+        )
+    }
 }
