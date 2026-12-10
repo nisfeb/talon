@@ -7,6 +7,7 @@ import io.nisfeb.talon.data.LoopHoldEntity
 import io.nisfeb.talon.data.LoopRunDao
 import io.nisfeb.talon.data.LoopRunEntity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
@@ -430,7 +431,18 @@ class LoopRunnerTest {
 
     @Test
     fun `concurrent runDue callers sharing one LoopDao run a due loop only once`() = runBlocking {
-        val loops = FakeLoopDao(listOf(loop))
+        // Hold both callers until both have read the pre-claim enabled() snapshot so
+        // they genuinely contest claimRun rather than the second caller skipping at isDue.
+        val barrierLock = Mutex()
+        var enabledReads = 0
+        val bothSnapshotted = CompletableDeferred<Unit>()
+        val loops = FakeLoopDao(
+            due = listOf(loop),
+            onAfterEnabled = {
+                val done = barrierLock.withLock { ++enabledReads >= 2 }
+                if (done) bothSnapshotted.complete(Unit) else bothSnapshotted.await()
+            },
+        )
         val runs = FakeLoopRunDao()
         var completions = 0
         fun makeRunner() = LoopRunner(
@@ -451,6 +463,7 @@ class LoopRunnerTest {
         val b = makeRunner()
         val results = listOf(async { a.runDue() }, async { b.runDue() }).awaitAll()
         assertEquals(listOf(true, true), results)
+        assertEquals(2, loops.claimAttempts, "both runners read the pre-claim snapshot and contested claimRun")
         assertEquals(1, completions, "atomic claimRun prevents foreground + background double-run")
         assertEquals(1, runs.inserted.size)
     }
@@ -514,13 +527,22 @@ class LoopRunnerTest {
     }
 }
 
-private class FakeLoopDao(due: List<LoopEntity> = emptyList()) : LoopDao {
+private class FakeLoopDao(
+    due: List<LoopEntity> = emptyList(),
+    private val onAfterEnabled: (suspend () -> Unit)? = null,
+) : LoopDao {
     private val rows = due.toMutableList()
     private val claimLock = Mutex()
     var lastMarkRan: Pair<Long, Long>? = null
+    var claimAttempts: Int = 0
+        private set
     override suspend fun upsert(loop: LoopEntity): Long = loop.id
     override fun stream(): Flow<List<LoopEntity>> = flowOf(emptyList())
-    override suspend fun enabled(): List<LoopEntity> = claimLock.withLock { rows.toList() }
+    override suspend fun enabled(): List<LoopEntity> {
+        val snapshot = claimLock.withLock { rows.toList() }
+        onAfterEnabled?.invoke()
+        return snapshot
+    }
     override suspend fun get(id: Long): LoopEntity? = claimLock.withLock { rows.firstOrNull { it.id == id } }
     override suspend fun getByGid(gid: String): LoopEntity? = null
     override suspend fun setEnabled(id: Long, enabled: Boolean, now: Long) {}
@@ -532,6 +554,7 @@ private class FakeLoopDao(due: List<LoopEntity> = emptyList()) : LoopDao {
         }
     }
     override suspend fun claimRun(id: Long, expectedLastRunAt: Long, ranAt: Long): Int = claimLock.withLock {
+        claimAttempts++
         val idx = rows.indexOfFirst { it.id == id }
         if (idx < 0 || rows[idx].lastRunAt != expectedLastRunAt) return@withLock 0
         rows[idx] = rows[idx].copy(lastRunAt = ranAt)

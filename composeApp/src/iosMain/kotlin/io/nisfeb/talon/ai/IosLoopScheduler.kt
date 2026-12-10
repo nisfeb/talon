@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.nisfeb.talon.calendar.CalendarRepo
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.LoopEntity
+import io.nisfeb.talon.data.closeAfterWork
 import io.nisfeb.talon.data.createAppDatabase
 import io.nisfeb.talon.mail.MailRepo
 import io.nisfeb.talon.notify.IosNotifier
@@ -531,10 +532,17 @@ object IosLoopScheduler : LoopScheduler {
             }
             passCompleted == true
         } finally {
-            runCatching { ownedRepo?.stop() }
-            runCatching { ownedDb?.close() }
-            runCatching { ownedHttp?.close() }
-            runCatching { bareHttp.close() }
+            withContext(NonCancellable) {
+                val dbToClose = ownedDb
+                val repoToStop = ownedRepo
+                if (dbToClose != null) {
+                    runCatching { closeAfterWork(dbToClose) { repoToStop?.stopAndJoin() } }
+                } else {
+                    runCatching { repoToStop?.stopAndJoin() }
+                }
+                runCatching { ownedHttp?.close() }
+                runCatching { bareHttp.close() }
+            }
         }
     }
 }
