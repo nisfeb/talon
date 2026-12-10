@@ -216,7 +216,11 @@ class Loops(
     }
 
     private suspend fun <T> withRunner(block: suspend (LoopRunner) -> T): T =
-        withActions { block(runner(it)) }
+        withActions { actions ->
+            withOrrery(aiSettings.state.value) { orrery ->
+                block(runner(actions, orrery))
+            }
+        }
 
     /**
      * Begin a dictation's run before anything is said: the ship's channel,
@@ -561,7 +565,10 @@ class Loops(
         return repo.headless(s.shipUrl, s.ship) { block(repo) }
     }
 
-    private fun runner(actions: AssistantActions): LoopRunner {
+    private fun runner(
+        actions: AssistantActions,
+        orrery: io.nisfeb.talon.orrery.OrreryRepo? = null,
+    ): LoopRunner {
         val db = getDb()
         // Full catalog (reads + writes); LoopRunner keeps write tools only
         // for loops with writesAuthorized set. displayName is the raw patp —
@@ -617,7 +624,10 @@ class Loops(
                         ).mind().tools
                     }.getOrDefault(emptyList())
                 } else emptyList()
-                memory + mcp
+                val orreryReads = orrery?.let { o ->
+                    orreryTools(o).filterNot { it.write || it.spec.name == "orrery_guide" }
+                }.orEmpty()
+                orreryReads + memory + mcp
             },
         )
     }

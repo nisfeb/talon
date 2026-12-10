@@ -986,6 +986,48 @@ fun SettingsScreen(
             }
             if (safeTab == SettingsTab.Ai) {
             if (isAssistantSupported && aiState.loopsCanRun()) {
+                val autoSaveMemory by uiSettings.assistantAutoSaveMemory.collectAsState()
+                val voiceConfirmSend by uiSettings.voiceConfirmBeforeSend.collectAsState()
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
+                Text("Assistant behavior", style = MaterialTheme.typography.bodyLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-save memories", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Let the assistant save and update Lattice memories without asking each time.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = autoSaveMemory,
+                        onCheckedChange = { uiSettings.setAssistantAutoSaveMemory(it) },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Read back before sending in Voice mode", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "In hands-free Voice mode, read back what you said and wait for \"send\" or \"cancel\".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = voiceConfirmSend,
+                        onCheckedChange = { uiSettings.setVoiceConfirmBeforeSend(it) },
+                    )
+                }
                 io.nisfeb.talon.ui.McpServersSettingsSection(
                     uiSettings = uiSettings,
                     shipHttp = shipHttp,

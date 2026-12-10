@@ -28,6 +28,14 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+
+/** Text plus any inline images returned by an MCP `tools/call` invocation. */
+data class McpToolCallOutput(
+    val text: String,
+    val images: List<AgentImage> = emptyList(),
+)
 
 /**
  * Spec-compliant Model Context Protocol (MCP 2025-11-25) connection contract
@@ -39,6 +47,8 @@ interface McpConnection {
     suspend fun initialize()
     suspend fun listTools(): List<McpToolDef>
     suspend fun callTool(name: String, arguments: JsonObject): String
+    suspend fun callToolOutput(name: String, arguments: JsonObject): McpToolCallOutput =
+        McpToolCallOutput(callTool(name, arguments))
     suspend fun listResources(): List<McpResourceDef> = emptyList()
     suspend fun readResource(uri: String): String = ""
     suspend fun listPrompts(): List<McpPromptDef> = emptyList()
@@ -261,7 +271,10 @@ class McpClient(
         toolDefs(Json.parseToJsonElement(body).jsonObject["result"] as? JsonObject ?: JsonObject(emptyMap()))
     }
 
-    override suspend fun callTool(name: String, arguments: JsonObject): String {
+    override suspend fun callTool(name: String, arguments: JsonObject): String =
+        callToolOutput(name, arguments).text
+
+    override suspend fun callToolOutput(name: String, arguments: JsonObject): McpToolCallOutput {
         val result = rpc(
             "tools/call",
             buildJsonObject {
@@ -269,7 +282,7 @@ class McpClient(
                 put("arguments", arguments)
             },
         ).jsonObject
-        return extractToolText(result)
+        return extractToolOutput(result)
     }
 
     override suspend fun listResources(): List<McpResourceDef> {
@@ -470,11 +483,35 @@ class McpClient(
             }.joinToString("\n\n").trim()
         }
 
-        internal fun extractToolText(result: JsonObject): String {
+        internal fun extractToolText(result: JsonObject): String =
+            extractToolOutput(result).text
+
+        private const val MAX_MCP_TOOL_IMAGES = 4
+        private const val MAX_MCP_IMAGE_BYTES = 4 * 1024 * 1024
+
+        @OptIn(ExperimentalEncodingApi::class)
+        internal fun extractToolOutput(result: JsonObject): McpToolCallOutput {
             val blocks = (result["content"] as? JsonArray) ?: JsonArray(emptyList())
+            val images = mutableListOf<AgentImage>()
             val text = blocks
                 .mapNotNull { block ->
                     val o = block as? JsonObject ?: return@mapNotNull null
+                    if (o["type"]?.jsonPrimitive?.contentOrNull == "image" && images.size < MAX_MCP_TOOL_IMAGES) {
+                        val b64 = o["data"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                        val mime = o["mimeType"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("image/") } ?: "image/png"
+                        if (b64.isNotEmpty() && b64.length <= MAX_MCP_IMAGE_BYTES * 2) {
+                            runCatching { Base64.decode(b64) }.getOrNull()
+                                ?.takeIf { it.isNotEmpty() && it.size <= MAX_MCP_IMAGE_BYTES }
+                                ?.let { bytes ->
+                                    images += AgentImage(
+                                        mimeType = mime,
+                                        bytes = bytes,
+                                        name = "mcp-image-${images.size + 1}.${mime.substringAfter('/').substringBefore(';')}",
+                                    )
+                                }
+                        }
+                        return@mapNotNull null
+                    }
                     o["text"]?.jsonPrimitive?.contentOrNull
                         ?: (o["resource"] as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull
                 }
@@ -487,11 +524,13 @@ class McpClient(
                 structured?.takeIf { it.isNotBlank() && it != text },
             ).joinToString("\n")
             val isError = result["isError"]?.jsonPrimitive?.booleanOrNull == true
-            return when {
+            val finalText = when {
                 isError -> "Error: ${combined.ifBlank { "the tool reported a failure" }}"
-                combined.isBlank() -> "(no output)"
-                else -> combined
+                combined.isNotBlank() -> combined
+                images.isNotEmpty() -> "[Returned ${images.size} image${if (images.size == 1) "" else "s"}]"
+                else -> "(no output)"
             }
+            return McpToolCallOutput(text = finalText, images = images)
         }
     }
 }

@@ -424,6 +424,67 @@ class McpSuperchargeTest {
         assertEquals(DictationAgent.UNLOCK_TO_READ, vcResult)
     }
 
+    @Test
+    fun `extractToolOutput decodes MCP image blocks and mcpAgentTools delivers them`() = runTest {
+        // 4-byte dummy PNG payload encoded as base64 ("iVBORw==")
+        val b64 = "iVBORw=="
+        val resultJson = buildJsonObject {
+            put("content", kotlinx.serialization.json.buildJsonArray {
+                add(buildJsonObject {
+                    put("type", "image")
+                    put("mimeType", "image/png")
+                    put("data", b64)
+                })
+            })
+        }
+        val parsed = McpClient.extractToolOutput(resultJson)
+        assertEquals("[Returned 1 image]", parsed.text)
+        assertEquals(1, parsed.images.size)
+        assertEquals("image/png", parsed.images.single().mimeType)
+        assertEquals(4, parsed.images.single().bytes.size)
+
+        val captured = mutableListOf<Pair<String, List<AgentImage>>>()
+        val conn = object : McpConnection {
+            override suspend fun initialize() {}
+            override suspend fun listTools() = emptyList<McpToolDef>()
+            override suspend fun callTool(name: String, arguments: JsonObject) = parsed.text
+            override suspend fun callToolOutput(name: String, arguments: JsonObject) = parsed
+        }
+        val tools = mcpAgentTools(
+            connection = conn,
+            defs = listOf(McpToolDef("take-snap", "snap", buildJsonObject { put("type", "object") }, McpToolAnnotations(readOnlyHint = true))),
+            serverName = "Camera",
+            onImages = { n, imgs -> captured += n to imgs },
+        )
+        val out = tools.single().execute(JsonObject(emptyMap()))
+        assertEquals("[Returned 1 image]", out)
+        assertEquals(1, captured.size)
+        assertEquals("take-snap", captured.single().first)
+        assertEquals(1, captured.single().second.size)
+    }
+
+    @Test
+    fun `McpHub toolServerMap, allResources, and key-value editor helpers work`() {
+        val srv = ConnectedMcpServer(
+            config = McpServerConfig(id = "ha", name = "Home Assistant", url = "https://ha.local/mcp"),
+            connection = FakeMcpConnection(),
+            tools = listOf(McpToolDef("get-state", "state", buildJsonObject { put("type", "object") }, McpToolAnnotations(readOnlyHint = true))),
+            resources = listOf(McpResourceDef("beam://home/lights", "Lights", "Living room lights")),
+        )
+        val map = McpHub.toolServerMap(listOf(srv))
+        assertEquals("Home Assistant", map["get-state"])
+        assertEquals("MCP", map["read_mcp_resource"])
+        val resources = McpHub.allResources(listOf(srv))
+        assertEquals(1, resources.size)
+        assertEquals("beam://home/lights", resources.single().second.uri)
+
+        val headers = io.nisfeb.talon.ui.parseKeyValueLines("X-Api-Key: abc:123\n# comment\n\nX-Custom: val", ':')
+        assertEquals(mapOf("X-Api-Key" to "abc:123", "X-Custom" to "val"), headers)
+        val env = io.nisfeb.talon.ui.parseKeyValueLines("NODE_ENV=production\nURL=https://a.b?x=1", '=')
+        assertEquals(mapOf("NODE_ENV" to "production", "URL" to "https://a.b?x=1"), env)
+        assertEquals("A: 1\nB: 2", io.nisfeb.talon.ui.formatKeyValueLines(linkedMapOf("A" to "1", "B" to "2"), ": "))
+    }
+
     private class FakeMcpConnection(
         private val outputs: Map<String, String> = emptyMap(),
         val resources: List<McpResourceDef> = emptyList(),

@@ -472,6 +472,24 @@ fun McpServersSettingsSection(
     }
 }
 
+/** Parse newline-delimited `Key: Value` or `KEY=VALUE` lines into an ordered map. */
+internal fun parseKeyValueLines(raw: String, separator: Char): Map<String, String> {
+    val out = LinkedHashMap<String, String>()
+    for (line in raw.lineSequence()) {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+        val idx = trimmed.indexOf(separator)
+        if (idx <= 0) continue
+        val key = trimmed.substring(0, idx).trim()
+        val value = trimmed.substring(idx + 1).trim()
+        if (key.isNotEmpty()) out[key] = value
+    }
+    return out
+}
+
+internal fun formatKeyValueLines(map: Map<String, String>, separator: String): String =
+    map.entries.joinToString("\n") { (k, v) -> "$k$separator$v" }
+
 @Composable
 private fun McpServerEditDialog(
     initial: McpServerConfig?,
@@ -487,8 +505,10 @@ private fun McpServerEditDialog(
     }
     var url by remember { mutableStateOf(initial?.url.orEmpty()) }
     var bearer by remember { mutableStateOf(initial?.bearerToken.orEmpty()) }
+    var headersText by remember { mutableStateOf(formatKeyValueLines(initial?.headers.orEmpty(), ": ")) }
     var command by remember { mutableStateOf(initial?.command.orEmpty()) }
     var argsText by remember { mutableStateOf(initial?.args?.joinToString(" ").orEmpty()) }
+    var envText by remember { mutableStateOf(formatKeyValueLines(initial?.env.orEmpty(), "=")) }
 
     val valid = name.isNotBlank() && when (transport) {
         McpTransportKind.StreamableHttp -> url.trim().startsWith("https://") || url.trim().startsWith("http://")
@@ -500,7 +520,10 @@ private fun McpServerEditDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Add MCP server" else "Edit MCP server") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -538,6 +561,14 @@ private fun McpServerEditDialog(
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = headersText,
+                        onValueChange = { headersText = it },
+                        label = { Text("Custom headers (optional, Header: Value per line)") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 } else {
                     OutlinedTextField(
                         value = command,
@@ -551,6 +582,14 @@ private fun McpServerEditDialog(
                         onValueChange = { argsText = it },
                         label = { Text("Arguments (space-separated)") },
                         singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = envText,
+                        onValueChange = { envText = it },
+                        label = { Text("Environment variables (optional, KEY=VALUE per line)") },
+                        minLines = 2,
+                        maxLines = 4,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -568,8 +607,10 @@ private fun McpServerEditDialog(
                         transport = transport,
                         url = url.trim(),
                         bearerToken = bearer.trim(),
+                        headers = parseKeyValueLines(headersText, ':'),
                         command = command.trim(),
                         args = argsText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() },
+                        env = parseKeyValueLines(envText, '='),
                     )
                     onSave(cfg)
                 },

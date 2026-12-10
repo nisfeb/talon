@@ -259,4 +259,30 @@ class AgentLoopTest {
         assertEquals("handled", loop.run("q", confirm = { _, _ -> true }))
         assertEquals(listOf("Error: kapow", "still fine"), sentResults.map { it.content })
     }
+
+    @Test
+    fun `LatticeMemory write tools execute sequentially even when auto-saved with write=false`() = runBlocking {
+        val events = mutableListOf<String>()
+        val save = Tool(spec("memory_save"), write = false) {
+            events += "save:start"
+            kotlinx.coroutines.delay(40)
+            events += "save:end"
+            "saved"
+        }
+        val tag = Tool(spec("memory_tag"), write = false) {
+            events += "tag:start"
+            events += "tag:end"
+            "tagged"
+        }
+        var step = 0
+        val loop = AgentLoop(
+            completer = { _, _, _ ->
+                if (step++ == 0) AgentTurn.Calls(null, listOf(call("memory_save"), call("memory_tag")))
+                else AgentTurn.Final("done")
+            },
+            tools = listOf(save, tag),
+        )
+        assertEquals("done", loop.run("remember this", confirm = { _, _ -> true }))
+        assertEquals(listOf("save:start", "save:end", "tag:start", "tag:end"), events)
+    }
 }

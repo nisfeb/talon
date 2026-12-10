@@ -66,6 +66,7 @@ fun mcpAgentTools(
     trustPolicy: McpTrustPolicy = McpTrustPolicy.AskOnWrites,
     disabledTools: Set<String> = emptySet(),
     quoteOutputs: Boolean = false,
+    onImages: ((toolName: String, List<AgentImage>) -> Unit)? = null,
 ): List<Tool> {
     val used = mutableSetOf<String>()
     val label = serverName?.takeIf { it.isNotBlank() }
@@ -96,11 +97,12 @@ fun mcpAgentTools(
             write = write,
             destructive = destructive,
         ) { args ->
-            val out = connection.callTool(def.name, args)
-            if (shouldQuote && !out.startsWith("Error:")) {
-                LatticeMemory.quoted("mcp:${label ?: "server"}/${def.name}", out)
+            val out = connection.callToolOutput(def.name, args)
+            if (out.images.isNotEmpty()) onImages?.invoke(safeName, out.images)
+            if (shouldQuote && !out.text.startsWith("Error:")) {
+                LatticeMemory.quoted("mcp:${label ?: "server"}/${def.name}", out.text)
             } else {
-                out
+                out.text
             }
         }
     }

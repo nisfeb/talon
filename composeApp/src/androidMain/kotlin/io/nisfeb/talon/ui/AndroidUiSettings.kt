@@ -136,6 +136,20 @@ class AndroidUiSettings(
         return runCatching { MCP_JSON.decodeFromString<List<io.nisfeb.talon.ai.McpServerConfig>>(raw) }
             .getOrDefault(emptyList())
     }
+    private val _assistantAutoSaveMemory = MutableStateFlow(prefs.getBoolean(KEY_ASSISTANT_AUTO_SAVE_MEMORY, true))
+    override val assistantAutoSaveMemory: StateFlow<Boolean> = _assistantAutoSaveMemory.asStateFlow()
+    override fun setAssistantAutoSaveMemory(on: Boolean) {
+        if (_assistantAutoSaveMemory.value == on) return
+        prefs.edit().putBoolean(KEY_ASSISTANT_AUTO_SAVE_MEMORY, on).apply()
+        _assistantAutoSaveMemory.value = on
+    }
+    private val _voiceConfirmBeforeSend = MutableStateFlow(prefs.getBoolean(KEY_VOICE_CONFIRM_BEFORE_SEND, false))
+    override val voiceConfirmBeforeSend: StateFlow<Boolean> = _voiceConfirmBeforeSend.asStateFlow()
+    override fun setVoiceConfirmBeforeSend(on: Boolean) {
+        if (_voiceConfirmBeforeSend.value == on) return
+        prefs.edit().putBoolean(KEY_VOICE_CONFIRM_BEFORE_SEND, on).apply()
+        _voiceConfirmBeforeSend.value = on
+    }
 
     private val _groupChannelOrder = MutableStateFlow(loadGroupOrder())
     override val groupChannelOrder: StateFlow<GroupChannelOrder> =
@@ -567,6 +581,8 @@ private const val KEY_ALWAYS_PATP = "always_patp"
         private const val KEY_TELEGRAM_BOT_TOKEN = "telegram_bot_token"
         private const val KEY_ANIMATE_STICKERS = "animate_stickers"
         private const val KEY_MCP_SERVERS = "mcp_servers"
+        private const val KEY_ASSISTANT_AUTO_SAVE_MEMORY = "assistant_auto_save_memory"
+        private const val KEY_VOICE_CONFIRM_BEFORE_SEND = "voice_confirm_before_send"
         private val MCP_JSON = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
     }
 }

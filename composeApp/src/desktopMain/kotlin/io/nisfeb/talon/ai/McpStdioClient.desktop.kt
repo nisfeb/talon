@@ -190,7 +190,10 @@ internal class McpStdioClient(
         return all
     }
 
-    override suspend fun callTool(name: String, arguments: JsonObject): String {
+    override suspend fun callTool(name: String, arguments: JsonObject): String =
+        callToolOutput(name, arguments).text
+
+    override suspend fun callToolOutput(name: String, arguments: JsonObject): McpToolCallOutput {
         val result = rpc(
             "tools/call",
             buildJsonObject {
@@ -199,7 +202,7 @@ internal class McpStdioClient(
             },
             timeoutMs = 120_000L,
         ).jsonObject
-        return McpClient.extractToolText(result)
+        return McpClient.extractToolOutput(result)
     }
 
     override suspend fun listResources(): List<McpResourceDef> {

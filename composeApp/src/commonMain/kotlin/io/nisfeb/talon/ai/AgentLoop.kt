@@ -170,12 +170,13 @@ class AgentLoop(
         while (i < calls.size) {
             val call = calls[i]
             val tool = byName[call.name]
-            if (tool != null && !tool.write && call.argError == null) {
+            val isParallelRead = tool != null && !tool.write && call.name !in LatticeMemory.WRITES && call.argError == null
+            if (isParallelRead) {
                 val batch = mutableListOf<ToolCall>()
                 while (i < calls.size) {
                     val next = calls[i]
                     val nextTool = byName[next.name]
-                    if (nextTool != null && !nextTool.write && next.argError == null) {
+                    if (nextTool != null && !nextTool.write && next.name !in LatticeMemory.WRITES && next.argError == null) {
                         batch += next
                         i++
                     } else break
