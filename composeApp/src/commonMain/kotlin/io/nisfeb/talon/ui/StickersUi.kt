@@ -49,17 +49,20 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -182,6 +185,7 @@ fun EmojiStickerStrip(
                     model = sticker.hostedUrl,
                     contentDescription = "${pack.title} sticker",
                     contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.Medium,
                     error = rememberVectorPainter(TalonIcons.BrokenImage),
                     modifier = Modifier
                         .size(52.dp)
@@ -320,7 +324,11 @@ fun StickerPickerPanel(
             }
 
             // Live upload/import progress bar if a background job is running.
-            StickerJobBanner(jobState, onDismiss = { stickerRepo.clearJobState() })
+            StickerJobBanner(
+                state = jobState,
+                onDismiss = { stickerRepo.clearJobState() },
+                onDismissDone = { stickerRepo.clearDoneJobState(it) },
+            )
 
             // Pack tabs strip.
             Row(
@@ -355,6 +363,7 @@ fun StickerPickerPanel(
                                     model = pack.coverUrl,
                                     contentDescription = pack.title,
                                     contentScale = ContentScale.Fit,
+                                    filterQuality = FilterQuality.Medium,
                                     error = rememberVectorPainter(TalonIcons.BrokenImage),
                                     modifier = Modifier.size(26.dp),
                                 )
@@ -471,6 +480,7 @@ fun StickerPickerPanel(
                                 model = sticker.hostedUrl,
                                 contentDescription = "${pack.title} ${sticker.emojis}".trim(),
                                 contentScale = ContentScale.Fit,
+                                filterQuality = FilterQuality.Medium,
                                 error = rememberVectorPainter(TalonIcons.BrokenImage),
                                 modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                             )
@@ -545,10 +555,29 @@ internal fun ConfirmDeleteStickerPackDialog(
 }
 
 @Composable
+private fun ClearDoneStickerJobOnDispose(
+    state: StickerJobState,
+    onDismissDone: (StickerJobState.Done) -> Unit,
+) {
+    val latestState by rememberUpdatedState(state)
+    val latestOnDismissDone by rememberUpdatedState(onDismissDone)
+    DisposableEffect(Unit) {
+        onDispose {
+            val done = latestState as? StickerJobState.Done
+            if (done != null) latestOnDismissDone(done)
+        }
+    }
+}
+
+@Composable
 internal fun StickerJobBanner(
     state: StickerJobState,
     onDismiss: () -> Unit,
+    onDismissDone: (StickerJobState.Done) -> Unit,
 ) {
+    // A completion banner is ephemeral confirmation for the surface currently
+    // showing it; dismiss it immediately once that modal, picker, or screen closes.
+    ClearDoneStickerJobOnDispose(state = state, onDismissDone = onDismissDone)
     when (state) {
         StickerJobState.Idle -> Unit
         is StickerJobState.Running -> Column(
@@ -682,6 +711,8 @@ internal fun StickerPackPreviewDialog(
     onEdit: (String) -> Unit = {},
 ) {
     val packs by stickerRepo.packs.collectAsState(initial = emptyList())
+    val jobState by stickerRepo.jobState.collectAsState()
+    ClearDoneStickerJobOnDispose(jobState) { stickerRepo.clearDoneJobState(it) }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
@@ -797,6 +828,7 @@ internal fun StickerPackPreviewDialog(
                                 model = fallbackStickerSrc,
                                 contentDescription = fallbackTitle,
                                 contentScale = ContentScale.Fit,
+                                filterQuality = FilterQuality.Medium,
                                 modifier = Modifier.size(120.dp).align(Alignment.CenterHorizontally),
                             )
                         }
@@ -812,6 +844,7 @@ internal fun StickerPackPreviewDialog(
                                 model = fallbackStickerSrc,
                                 contentDescription = fallbackTitle,
                                 contentScale = ContentScale.Fit,
+                                filterQuality = FilterQuality.Medium,
                                 modifier = Modifier.size(120.dp).align(Alignment.CenterHorizontally),
                             )
                         }
@@ -829,6 +862,7 @@ internal fun StickerPackPreviewDialog(
                                     model = s.src,
                                     contentDescription = s.emojis.joinToString(" ").ifBlank { m.title },
                                     contentScale = ContentScale.Fit,
+                                    filterQuality = FilterQuality.Medium,
                                     error = rememberVectorPainter(TalonIcons.BrokenImage),
                                     modifier = Modifier.aspectRatio(1f).padding(2.dp),
                                 )
@@ -938,7 +972,11 @@ internal fun StickerManagerDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                StickerJobBanner(jobState, onDismiss = { stickerRepo.clearJobState() })
+                StickerJobBanner(
+                    state = jobState,
+                    onDismiss = { stickerRepo.clearJobState() },
+                    onDismissDone = { stickerRepo.clearDoneJobState(it) },
+                )
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1019,6 +1057,7 @@ internal fun StickerManagerDialog(
                                         model = pack.coverUrl,
                                         contentDescription = pack.title,
                                         contentScale = ContentScale.Fit,
+                                        filterQuality = FilterQuality.Medium,
                                         error = rememberVectorPainter(TalonIcons.BrokenImage),
                                         modifier = Modifier.size(36.dp),
                                     )
@@ -1137,7 +1176,11 @@ private fun TelegramImportDialog(
                         Text("Preview")
                     }
                 }
-                StickerJobBanner(jobState, onDismiss = { stickerRepo.clearJobState() })
+                StickerJobBanner(
+                    state = jobState,
+                    onDismiss = { stickerRepo.clearJobState() },
+                    onDismissDone = { stickerRepo.clearDoneJobState(it) },
+                )
                 if (loading) {
                     Box(Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
@@ -1178,6 +1221,7 @@ private fun TelegramImportDialog(
                                         model = thumb,
                                         contentDescription = s.emoji.ifBlank { p.title },
                                         contentScale = ContentScale.Fit,
+                                        filterQuality = FilterQuality.Medium,
                                         modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(2.dp),
                                     )
                                 } else {
@@ -1362,6 +1406,7 @@ internal fun StickerPackCreatorDialog(
                                     model = d.hostedUrl ?: d.rawBytes,
                                     contentDescription = d.fileName,
                                     contentScale = ContentScale.Fit,
+                                    filterQuality = FilterQuality.Medium,
                                     error = rememberVectorPainter(TalonIcons.BrokenImage),
                                     modifier = Modifier.size(44.dp),
                                 )

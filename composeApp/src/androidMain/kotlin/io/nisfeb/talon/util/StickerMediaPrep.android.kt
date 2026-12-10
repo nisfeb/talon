@@ -21,34 +21,48 @@ actual fun resizeStaticStickerImage(
     if (srcW <= 0 || srcH <= 0) return null
     if (!forceReencode && srcW <= maxDim && srcH <= maxDim) return null
 
+    val isPng = mimeType.equals("image/png", ignoreCase = true) ||
+        io.nisfeb.talon.ui.parsePngDimensions(bytes) != null
+    val smoothPng = isPng &&
+        io.nisfeb.talon.ui.shouldSmoothDownscalePng(srcW, srcH, maxDim, maxDim)
     var sample = 1
-    while (maxOf(srcW / (sample * 2), srcH / (sample * 2)) >= maxDim) {
-        sample *= 2
+    if (!smoothPng) {
+        while (maxOf(srcW / (sample * 2), srcH / (sample * 2)) >= maxDim) {
+            sample *= 2
+        }
     }
     val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
     val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
-    val w = bmp.width
-    val h = bmp.height
-    if (w <= 0 || h <= 0) return null
-    val scaled = if (w > maxDim || h > maxDim) {
-        val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
-        val nw = (w * scale).toInt().coerceAtLeast(1)
-        val nh = (h * scale).toInt().coerceAtLeast(1)
-        Bitmap.createScaledBitmap(bmp, nw, nh, true).also { if (it !== bmp) bmp.recycle() }
-    } else {
-        bmp
+    var scaled = bmp
+    try {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return null
+        if (w > maxDim || h > maxDim) {
+            val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
+            val nw = (w * scale).toInt().coerceAtLeast(1)
+            val nh = (h * scale).toInt().coerceAtLeast(1)
+            for ((stepW, stepH) in io.nisfeb.talon.ui.progressiveDownscaleSteps(scaled.width, scaled.height, nw, nh)) {
+                val next = Bitmap.createScaledBitmap(scaled, stepW, stepH, true)
+                if (next !== scaled) {
+                    scaled.recycle()
+                    scaled = next
+                }
+            }
+        }
+        val out = ByteArrayOutputStream()
+        val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+        val ok = scaled.compress(fmt, 85, out)
+        if (!ok) return null
+        out.toByteArray() to "image/webp"
+    } finally {
+        if (!scaled.isRecycled) scaled.recycle()
     }
-    val out = ByteArrayOutputStream()
-    val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Bitmap.CompressFormat.WEBP_LOSSY
-    } else {
-        @Suppress("DEPRECATION")
-        Bitmap.CompressFormat.WEBP
-    }
-    val ok = scaled.compress(fmt, 85, out)
-    scaled.recycle()
-    if (!ok) return null
-    out.toByteArray() to "image/webp"
 }.getOrNull()
 
 actual fun extractZipEntries(

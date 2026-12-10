@@ -228,6 +228,7 @@ fun NotebookPostScreen(
                     AsyncImage(
                         model = url,
                         contentDescription = null,
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)

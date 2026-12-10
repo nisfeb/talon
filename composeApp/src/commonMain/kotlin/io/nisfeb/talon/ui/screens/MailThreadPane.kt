@@ -860,6 +860,7 @@ private fun MailMessageCard(
                                 model = url,
                                 contentDescription = url,
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                                 error = androidx.compose.ui.graphics.vector.rememberVectorPainter(TalonIcons.BrokenImage),
                                 modifier = Modifier
                                     .widthIn(max = 480.dp).heightIn(max = 360.dp)

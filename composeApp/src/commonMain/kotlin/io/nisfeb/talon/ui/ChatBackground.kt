@@ -54,6 +54,7 @@ fun BoxScope.ChatBackdrop(look: ChatLook) {
         model = image,
         contentDescription = null,
         contentScale = ContentScale.Crop,
+        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
         modifier = Modifier.matchParentSize(),
     )
 }

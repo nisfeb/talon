@@ -141,12 +141,17 @@ class TalonApplication : Application() {
         // Talon holds less. ponytail: half is a guess; Coil names none.
         // Images get ECH where Android does it, like ship traffic.
         coil3.SingletonImageLoader.setSafe { ctx ->
-            // GIFs that move: talonImageLoader adds the animated decoder.
-            io.nisfeb.talon.ui.talonImageLoader(ctx) {
+            // GIFs that move + smooth PNG downscaling: add ECH DNS via extraComponents
+            // so we don't replace talonImageLoader's component registry.
+            io.nisfeb.talon.ui.talonImageLoader(
+                context = ctx,
+                extraComponents = {
+                    io.nisfeb.talon.util.echDnsOrNull()?.let { dns ->
+                        add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { OkHttpClient.Builder().dns(dns).build() }))
+                    }
+                },
+            ) {
                 memoryCacheMaxSizePercentWhileInBackground(0.5)
-                io.nisfeb.talon.util.echDnsOrNull()?.let { dns ->
-                    components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { OkHttpClient.Builder().dns(dns).build() })) }
-                }
             }
         }
         // Module-visible app context for the few leaf helpers that have

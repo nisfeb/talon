@@ -28,11 +28,95 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
+import org.jetbrains.skia.FilterMipmap
+import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.MipmapMode
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
 
+/**
+ * Trilinear mipmapped downscaling. Must be paired with `strict = false` in
+ * `Canvas.drawImageRect` because Skia's `kStrict_SrcRectConstraint` disables
+ * mipmap sampling and falls back to aliased 2×2 bilinear.
+ */
+internal val SMOOTH_DOWNSCALE_SAMPLING: SamplingMode =
+    FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR)
+
 actual fun animatedImageDecoder(): Decoder.Factory? = SkiaGifDecoder.Factory()
+
+actual fun staticImageDecoder(): Decoder.Factory? = SmoothSkiaImageDecoder.Factory()
+
+/**
+ * Static image decoder for Skiko (Desktop & iOS) that replaces Coil 3.5's
+ * built-in `SkiaImageDecoder`. Coil's `Bitmap.makeFromImage` draws with
+ * `SamplingMode.DEFAULT` (`FilterMode.NEAREST`, `MipmapMode.NONE`), which
+ * nearest-neighbor point-samples every downscaled group icon, avatar, sticker,
+ * and posted photo.
+ *
+ * Uses [SMOOTH_DOWNSCALE_SAMPLING] with `strict = false` for downscales (clean
+ * trilinear mipmaps at any ratio) and [SamplingMode.MITCHELL] for upscales.
+ */
+class SmoothSkiaImageDecoder(
+    private val source: ImageSource,
+    private val options: Options,
+) : Decoder {
+    override suspend fun decode(): DecodeResult {
+        val bytes = source.source().use { it.readByteArray() }
+        val src = Image.makeFromEncoded(bytes)
+        val bitmap: Bitmap
+        val isSampled: Boolean
+        try {
+            val srcW = src.width
+            val srcH = src.height
+            require(srcW > 0 && srcH > 0) { "Decoded image has non-positive dimensions: ${srcW}x$srcH" }
+            val (outW, outH) = computeDecodedDimensions(srcW, srcH, options)
+            bitmap = Bitmap()
+            try {
+                require(bitmap.allocN32Pixels(outW, outH)) {
+                    "Failed to allocate Skia bitmap (${outW}x$outH)"
+                }
+                val canvas = Canvas(bitmap)
+                try {
+                    when {
+                        outW == srcW && outH == srcH -> canvas.drawImage(src, 0f, 0f)
+                        outW < srcW || outH < srcH -> canvas.drawImageRect(
+                            image = src,
+                            src = Rect.makeWH(srcW.toFloat(), srcH.toFloat()),
+                            dst = Rect.makeWH(outW.toFloat(), outH.toFloat()),
+                            samplingMode = SMOOTH_DOWNSCALE_SAMPLING,
+                            paint = null,
+                            strict = false,
+                        )
+                        else -> canvas.drawImageRect(
+                            image = src,
+                            src = Rect.makeWH(srcW.toFloat(), srcH.toFloat()),
+                            dst = Rect.makeWH(outW.toFloat(), outH.toFloat()),
+                            samplingMode = SamplingMode.MITCHELL,
+                            paint = null,
+                            strict = true,
+                        )
+                    }
+                } finally {
+                    canvas.close()
+                }
+                bitmap.setImmutable()
+            } catch (t: Throwable) {
+                bitmap.close()
+                throw t
+            }
+            isSampled = outW < srcW || outH < srcH
+        } finally {
+            src.close()
+        }
+        return DecodeResult(image = bitmap.asImage(), isSampled = isSampled)
+    }
+
+    class Factory : Decoder.Factory {
+        override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder =
+            SmoothSkiaImageDecoder(result.source, options)
+    }
+}
 
 internal data class AnimatedTargetSize(
     val width: Int,
@@ -164,9 +248,9 @@ private fun scaleBitmap(
             image = srcImg,
             src = Rect.makeWH(srcW.toFloat(), srcH.toFloat()),
             dst = Rect.makeWH(dstW.toFloat(), dstH.toFloat()),
-            samplingMode = SamplingMode.LINEAR,
+            samplingMode = SMOOTH_DOWNSCALE_SAMPLING,
             paint = null,
-            strict = true,
+            strict = false,
         )
     } finally {
         c.close()
@@ -234,9 +318,9 @@ class AnimatedSkiaImage(
             image = currentImage.value,
             src = drawRect,
             dst = drawRect,
-            samplingMode = SamplingMode.LINEAR,
+            samplingMode = SMOOTH_DOWNSCALE_SAMPLING,
             paint = null,
-            strict = true,
+            strict = false,
         )
     }
 

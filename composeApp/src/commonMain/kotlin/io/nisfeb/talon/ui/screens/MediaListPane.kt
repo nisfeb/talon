@@ -144,6 +144,7 @@ private fun PhotoGrid(
                 model = item.url,
                 contentDescription = item.displayText,
                 contentScale = ContentScale.Crop,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
