@@ -4,10 +4,31 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Provider-agnostic conversation + tool types for the agentic assistant
- * (Phase 2, docs/assistant.md). [AgentClient] translates these to/from
- * the Anthropic and OpenAI tool-use wire formats; [AgentLoop] drives the
- * turn-by-turn loop.
+ * (docs/assistant.md). [AgentClient] translates these to/from the
+ * Anthropic and OpenAI tool-use wire formats (streaming and batch);
+ * [AgentLoop] drives the turn-by-turn loop.
  */
+
+/** Token & cost accounting for one model call (or summed across a turn). */
+data class TurnUsage(
+    val inputTokens: Long = 0,
+    val outputTokens: Long = 0,
+    val cacheReadTokens: Long = 0,
+    val costUsd: Double? = null,
+) {
+    val totalTokens: Long get() = inputTokens + outputTokens
+
+    operator fun plus(other: TurnUsage): TurnUsage = TurnUsage(
+        inputTokens = inputTokens + other.inputTokens,
+        outputTokens = outputTokens + other.outputTokens,
+        cacheReadTokens = cacheReadTokens + other.cacheReadTokens,
+        costUsd = when {
+            costUsd != null && other.costUsd != null -> costUsd + other.costUsd
+            costUsd != null -> costUsd
+            else -> other.costUsd
+        },
+    )
+}
 
 /** An image attached to a user turn (gallery, camera, desktop drop/paste, or Meta glasses). */
 data class AgentImage(
@@ -34,11 +55,14 @@ sealed interface AgentMessage {
         val images: List<AgentImage> = emptyList(),
     ) : AgentMessage
 
-    /** What the model produced: optional prose plus zero or more tool
-     *  calls. Echoed back verbatim so the provider sees its own turn. */
+    /** What the model produced: optional prose, optional thinking/reasoning
+     *  (with signature for Anthropic multi-step tool replay), plus zero or
+     *  more tool calls. Echoed back verbatim so the provider sees its own turn. */
     data class Assistant(
         val text: String?,
         val toolCalls: List<ToolCall>,
+        val thinking: String? = null,
+        val thinkingSignature: String? = null,
     ) : AgentMessage
 
     /** Results for the tool calls in the immediately-preceding
@@ -74,6 +98,22 @@ data class ToolSpec(
 /** The model's response for one turn: either it's done ([Final]) or it
  *  wants tools run ([Calls]). */
 sealed interface AgentTurn {
-    data class Final(val text: String) : AgentTurn
-    data class Calls(val text: String?, val calls: List<ToolCall>) : AgentTurn
+    val thinking: String?
+    val thinkingSignature: String?
+    val usage: TurnUsage?
+
+    data class Final(
+        val text: String,
+        override val thinking: String? = null,
+        override val thinkingSignature: String? = null,
+        override val usage: TurnUsage? = null,
+    ) : AgentTurn
+
+    data class Calls(
+        val text: String?,
+        val calls: List<ToolCall>,
+        override val thinking: String? = null,
+        override val thinkingSignature: String? = null,
+        override val usage: TurnUsage? = null,
+    ) : AgentTurn
 }

@@ -133,8 +133,23 @@ class DictationAgent(
          * Not orrery's guide, which is rules for writing.
          */
         fun readsFor(all: List<Tool>, orrery: OrreryTap? = null, mcpTools: List<Tool> = emptyList()): List<Tool> =
-            toolsFor(all + orrery?.let { orreryTools(it) }.orEmpty(), locked = false, mcpTools = mcpTools)
-                .filterNot { it.write || it.spec.name == "orrery_guide" || it.spec.name in LatticeMemory.WRITES }
+            readsForWithMcpNames(all, orrery, mcpTools).first
+
+        /** Same as [readsFor], also returning the exact post-dedup MCP tool names for lock-screen gating. */
+        fun readsForWithMcpNames(
+            all: List<Tool>,
+            orrery: OrreryTap? = null,
+            mcpTools: List<Tool> = emptyList(),
+        ): Pair<List<Tool>, Set<String>> {
+            val (offered, mcpNames) = toolsForWithMcpNames(
+                all + orrery?.let { orreryTools(it) }.orEmpty(),
+                locked = false,
+                mcpTools = mcpTools,
+            )
+            val reads = offered.filterNot { it.write || it.spec.name == "orrery_guide" || it.spec.name in LatticeMemory.WRITES }
+            val readNames = reads.map { it.spec.name }.toSet()
+            return reads to (mcpNames intersect readNames)
+        }
 
         /**
          * The whole prompt: the content-is-data rule and [role]. Not the
@@ -229,10 +244,22 @@ class DictationAgent(
          * [mcpTools] (non-destructive), and while [locked], only [LOCKED_WRITES]
          * among the writes.
          */
-        fun toolsFor(all: List<Tool>, locked: Boolean, mcpTools: List<Tool> = emptyList()): List<Tool> {
+        fun toolsFor(all: List<Tool>, locked: Boolean, mcpTools: List<Tool> = emptyList()): List<Tool> =
+            toolsForWithMcpNames(all, locked, mcpTools).first
+
+        /** Same as [toolsFor], also returning the exact post-dedup MCP tool names for lock-screen gating. */
+        fun toolsForWithMcpNames(
+            all: List<Tool>,
+            locked: Boolean,
+            mcpTools: List<Tool> = emptyList(),
+        ): Pair<List<Tool>, Set<String>> {
             val base = all.dedupToolNames().filter { it.spec.name in TOOLS }
-            val combined = if (mcpTools.isEmpty()) base else (base + mcpTools.filterNot { it.destructive }).dedupToolNames()
-            return whileLocked(combined, locked)
+            val safeMcp = mcpTools.filterNot { it.destructive }
+            val combined = if (safeMcp.isEmpty()) base else (base + safeMcp).dedupToolNames()
+            val mcpNames = combined.drop(base.size).map { it.spec.name }.toSet()
+            val kept = whileLocked(combined, locked)
+            val keptNames = kept.map { it.spec.name }.toSet()
+            return kept to (mcpNames intersect keptNames)
         }
 
         /**

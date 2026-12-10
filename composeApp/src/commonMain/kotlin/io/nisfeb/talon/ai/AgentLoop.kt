@@ -10,32 +10,21 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.time.TimeSource
 
 /**
- * Drives the agentic conversation (Phase 2, docs/assistant.md):
+ * Drives the agentic conversation (docs/assistant.md):
  *
- *   question → model → tool calls → execute → feed results → repeat
+ *   question → model (streaming or batch) → parallel read / sequential write tool calls → feed results → repeat
  *
- * until the model returns a final answer. The step cap is a backstop
- * against a model that loops, not a limit on real work, and reaching it
- * still ends in an answer: the model is asked once more, with no tools,
- * to say what it did and what is left.
- *
- * The trust boundary lives here: **read** tools run automatically;
- * every **write** tool must clear [confirm] before it executes. A
- * declined or unconfirmed write is reported back to the model as a
- * normal tool result ("user declined"), so a message in the user's own
- * history can never coerce an unconfirmed action — prompt-injection is
- * contained by construction, not by trusting the model.
- *
- * A final message with nothing in it is not an answer. The model is
- * nudged once to answer; a second empty one is [EmptyAnswer], a
- * failure the screen shows like any other, with the question kept.
- * "(no reply)" after minutes of tool use was what the owner got before.
+ * until the model returns a final answer. Includes intra-loop tool-result
+ * truncation and history compaction so 20–50 step loops stay within the
+ * model's context window.
  */
 class AgentLoop(
     private val completer: Completer,
     private val tools: List<Tool>,
     private val systemPrompt: String = AgentPrompt.system,
     private val maxSteps: Int = MAX_STEPS,
+    /** Optional streaming completer; when provided, emits live [Event.TextDelta] and [Event.ThinkingDelta] chunks. */
+    private val streamingCompleter: StreamingCompleter? = null,
 ) {
     private val byName = tools.associateBy { it.spec.name }
     private val specs = tools.map { it.spec }
@@ -50,41 +39,38 @@ class AgentLoop(
         ): AgentTurn
     }
 
+    /** Streaming sibling of [Completer] that emits live token deltas. */
+    fun interface StreamingCompleter {
+        suspend fun stream(
+            system: String,
+            messages: List<AgentMessage>,
+            tools: List<ToolSpec>,
+            onTextDelta: (String) -> Unit,
+            onThinkingDelta: (String) -> Unit,
+        ): AgentTurn
+    }
+
     /** The model answered with nothing, twice. */
     class EmptyAnswer : IllegalStateException("the model returned nothing, twice. Try again, or ask for less at once.")
 
     /** Emitted as the loop runs so the UI can show progress. */
     sealed interface Event {
         data class Thinking(val text: String) : Event
+        data class ThinkingDelta(val delta: String) : Event
+        data class TextDelta(val delta: String) : Event
         data class ToolStarted(val call: ToolCall, val write: Boolean) : Event
         /** [ms] the tool took; [result] its whole text. */
         data class ToolFinished(val call: ToolCall, val result: String, val ms: Long = 0) : Event
         data class Declined(val call: ToolCall) : Event
+        data class Usage(val usage: TurnUsage) : Event
         data class Answer(val text: String) : Event
     }
 
-    /**
-     * Run one user question to completion.
-     *
-     * @param priorTurns prior turns of the same conversation, oldest
-     *   first, as alternating User/Assistant messages — replayed so the
-     *   model has context for follow-ups. The caller bounds this (recent
-     *   turns of one topic) so the prompt stays in budget.
-     * @param confirm gate for write tools — return true to allow. Reads
-     *   never call it.
-     * @param onEvent progress sink (UI transcript).
-     * @throws EmptyAnswer when the model returns nothing twice running.
-     */
     suspend fun run(
         question: String,
         priorTurns: List<AgentMessage> = emptyList(),
         confirm: suspend (ToolCall, Tool) -> Boolean,
         onEvent: (Event) -> Unit = {},
-        /**
-         * The answer straight from a turn's results, with no model call to
-         * word it, or null to ask the model as usual: a dictation that only
-         * filed a note says so itself (see [DictationAgent.plainly]).
-         */
         finish: (List<Pair<ToolCall, ToolResult>>) -> String? = { null },
         /** Optional image attachments for the current user turn (gallery, paste/drop, or Meta glasses). */
         images: List<AgentImage> = emptyList(),
@@ -96,11 +82,30 @@ class AgentLoop(
         history.add(AgentMessage.User(question, images))
         var step = 0
         var nudged = false
+
+        suspend fun askModel(offeredSpecs: List<ToolSpec>): AgentTurn {
+            val compacted = compactHistory(history)
+            val s = streamingCompleter
+            return if (s != null) {
+                // Deltas arrive sequentially on the stream reader coroutine.
+                s.stream(
+                    systemPrompt,
+                    compacted,
+                    offeredSpecs,
+                    onTextDelta = { d -> onEvent(Event.TextDelta(d)) },
+                    onThinkingDelta = { d -> onEvent(Event.ThinkingDelta(d)) },
+                )
+            } else {
+                completer.complete(systemPrompt, compacted, offeredSpecs)
+            }
+        }
+
         while (step < maxSteps) {
             step++
             val started = TimeSource.Monotonic.markNow()
-            val turn = completer.complete(systemPrompt, history, specs)
+            val turn = askModel(specs)
             val ms = started.elapsedNow().inWholeMilliseconds
+            turn.usage?.let { emit(Event.Usage(it)) }
             when (turn) {
                 is AgentTurn.Final -> {
                     if (turn.text.isBlank()) {
@@ -111,14 +116,20 @@ class AgentLoop(
                         history.add(AgentMessage.User(NUDGE))
                         continue
                     }
+                    if (streamingCompleter == null && !turn.thinking.isNullOrBlank()) {
+                        emit(Event.Thinking(turn.thinking))
+                    }
                     Log.i(TAG, "step $step: answer, ${turn.text.length} chars (${ms}ms)")
                     emit(Event.Answer(turn.text))
                     return turn.text
                 }
                 is AgentTurn.Calls -> {
                     Log.i(TAG, "step $step: ${turn.calls.size} tool call(s) ${turn.calls.joinToString { it.name }} (${ms}ms)")
+                    if (streamingCompleter == null && !turn.thinking.isNullOrBlank()) {
+                        emit(Event.Thinking(turn.thinking))
+                    }
                     turn.text?.let { emit(Event.Thinking(it)) }
-                    history.add(AgentMessage.Assistant(turn.text, turn.calls))
+                    history.add(AgentMessage.Assistant(turn.text, turn.calls, turn.thinking, turn.thinkingSignature))
                     val results = executeTurn(turn.calls, confirm, ::emit)
                     history.add(AgentMessage.ToolResults(results))
                     finish(turn.calls.zip(results))?.let {
@@ -129,13 +140,11 @@ class AgentLoop(
                 }
             }
         }
-        // Out of steps: not a canned "stopped" in place of an answer, which
-        // left the owner with nothing after all that work. One more turn
-        // with the tools taken away, so the model has to answer.
         Log.w(TAG, "out of steps ($maxSteps); asking for a wrap-up")
         history.add(AgentMessage.User(WRAP_UP))
-        val last = runCatching { completer.complete(systemPrompt, history, emptyList()) }
+        val last = runCatching { askModel(emptyList()) }
             .getOrElse { if (it is CancellationException) throw it; null }
+        last?.usage?.let { emit(Event.Usage(it)) }
         val msg = when (last) {
             is AgentTurn.Final -> last.text.takeIf { it.isNotBlank() }
             is AgentTurn.Calls -> last.text?.takeIf { it.isNotBlank() }
@@ -209,29 +218,28 @@ class AgentLoop(
             return ToolResult(call.id, call.name, "The user declined this action.")
         }
         val started = TimeSource.Monotonic.markNow()
-        val content = runCatching { tool.execute(call.args) }
+        val rawContent = runCatching { tool.execute(call.args) }
             .getOrElse {
-                // Don't turn a cancellation into a fake tool error — that
-                // masks it as a result the model reasons about and keeps the
-                // loop stepping. Unwind instead (LoopRunner does the same).
                 if (it is CancellationException) throw it
                 "Error: ${it.message ?: it::class.simpleName}"
             }
+        val content = truncateToolResult(rawContent)
         val ms = started.elapsedNow().inWholeMilliseconds
-        Log.i(TAG, "tool ${call.name}: args ${call.args.toString().length} chars, result ${content.length} chars, ${ms}ms" +
-            if (content.startsWith("Error:")) " — ${content.take(200)}" else "")
-        emit(Event.ToolFinished(call, content, ms))
+        Log.i(
+            TAG,
+            "tool ${call.name}: args ${call.args.toString().length} chars, result ${rawContent.length} chars, ${ms}ms" +
+                if (content.startsWith("Error:")) " — ${content.take(200)}" else "",
+        )
+        emit(Event.ToolFinished(call, rawContent, ms))
         return ToolResult(call.id, call.name, content)
     }
 
     companion object {
         private const val TAG = "AgentLoop"
-
-        // A backstop against a model that loops, not a budget for work:
-        // 8 cut real tasks off partway (setting up a reader is several
-        // reads, writes and checks). Each step is a model call, so it is
-        // still a bound on what a runaway costs.
         const val MAX_STEPS = 50
+        internal const val MAX_TOOL_RESULT_CHARS = 24_000
+        internal const val MAX_HISTORY_CHARS = 160_000
+        private const val COMPACT_RESULT_CHARS = 400
 
         private const val WRAP_UP =
             "You have used every step this run allows, so no more tools can be called. " +
@@ -241,5 +249,52 @@ class AgentLoop(
         internal const val NUDGE =
             "You returned an empty message. Answer the owner now: say what you did, " +
                 "what you found, and what stopped you if something did."
+
+        /** Truncate an oversized single tool result while preserving head and tail. */
+        internal fun truncateToolResult(content: String, maxChars: Int = MAX_TOOL_RESULT_CHARS): String {
+            if (content.length <= maxChars) return content
+            val head = (maxChars * 0.65).toInt()
+            val tail = (maxChars * 0.25).toInt()
+            val omitted = content.length - head - tail
+            return content.take(head) + "\n\n[… truncated $omitted chars …]\n\n" + content.takeLast(tail)
+        }
+
+        /**
+         * Compact older [AgentMessage.ToolResults] entries when total prompt
+         * history exceeds [maxChars], keeping the two most recent tool result
+         * turns intact so multi-step loops don't overflow the context window.
+         */
+        internal fun compactHistory(
+            history: List<AgentMessage>,
+            maxChars: Int = MAX_HISTORY_CHARS,
+        ): List<AgentMessage> {
+            fun approxChars(list: List<AgentMessage>): Int = list.sumOf { m ->
+                when (m) {
+                    is AgentMessage.User -> m.text.length + m.images.size * 1_500
+                    is AgentMessage.Assistant -> (m.text?.length ?: 0) + (m.thinking?.length ?: 0) + m.toolCalls.sumOf { it.args.toString().length + 40 }
+                    is AgentMessage.ToolResults -> m.results.sumOf { it.content.length + 30 }
+                }
+            }
+            if (approxChars(history) <= maxChars) return history
+            val toolIndices = history.indices.filter { history[it] is AgentMessage.ToolResults }
+            // Keep the newest 2 tool-result turns verbatim so the model has fresh context.
+            val compactable = toolIndices.dropLast(2).toSet()
+            if (compactable.isEmpty()) return history
+            val out = history.toMutableList()
+            for (idx in compactable) {
+                val tr = out[idx] as AgentMessage.ToolResults
+                out[idx] = AgentMessage.ToolResults(
+                    tr.results.map { r ->
+                        if (r.content.length <= COMPACT_RESULT_CHARS) r
+                        else r.copy(
+                            content = r.content.take(COMPACT_RESULT_CHARS) +
+                                "\n[… compacted earlier ${r.name} output (${r.content.length} chars) …]",
+                        )
+                    },
+                )
+                if (approxChars(out) <= maxChars) break
+            }
+            return out
+        }
     }
 }

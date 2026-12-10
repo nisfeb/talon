@@ -40,6 +40,15 @@ interface AssistantConversationDao {
     )
     suspend fun trim(keep: Int)
 
+    @Query("DELETE FROM assistant_conversation WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("UPDATE assistant_conversation SET title = :title, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun rename(id: Long, title: String, updatedAt: Long)
+
+    @Query("UPDATE assistant_conversation SET modelId = :modelId WHERE id = :id")
+    suspend fun setModel(id: Long, modelId: String)
+
     @Query("DELETE FROM assistant_conversation")
     suspend fun clearAll()
 }

@@ -100,6 +100,9 @@ fun SettingsScreen(
     armillary: io.nisfeb.talon.armillary.ArmillaryRepo? = null,
     /** The ship's Auspex mail, which About's Report a bug sends through; null where no ship is known. */
     mailRepo: io.nisfeb.talon.mail.MailRepo? = null,
+    /** Authenticated ship HTTP client & base URL, used by Settings → AI → MCP Servers to test "This node (/mcp)". */
+    shipHttp: io.ktor.client.HttpClient? = null,
+    shipBaseUrl: String? = null,
     /** Process-wide update state so About can check for updates and install even after the banner was dismissed. */
     updateState: io.nisfeb.talon.update.UpdateState? = null,
     /** Whether the user is logged into 2+ ships. Drives the
@@ -983,7 +986,11 @@ fun SettingsScreen(
             }
             if (safeTab == SettingsTab.Ai) {
             if (isAssistantSupported && aiState.loopsCanRun()) {
-                io.nisfeb.talon.ui.McpServersSettingsSection(uiSettings = uiSettings)
+                io.nisfeb.talon.ui.McpServersSettingsSection(
+                    uiSettings = uiSettings,
+                    shipHttp = shipHttp,
+                    shipBaseUrl = shipBaseUrl,
+                )
             }
             // Loops — scheduled agent prompts. Needs a cloud key (it runs
             // the agent) and a platform that can fire it, so it's gated on

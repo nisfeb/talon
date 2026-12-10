@@ -1634,10 +1634,15 @@ fun TalonApp(
         if (callController != null && trunkWire > 0) { peer: String -> callController.placeCall(peer) } else null
     }
     val dictationEngine = rememberDictationEngine()
-    val speechEngine = rememberSpeech()
+    val voiceSpeedState = remember { mutableStateOf(1.0f) }
+    val speechEngine = rememberSpeech(voiceSpeed = { voiceSpeedState.value })
+    LaunchedEffect(app) {
+        io.nisfeb.talon.ui.BuiltInSpeech.forContext(app).warm()
+    }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalDictation provides dictationEngine,
         LocalSpeech provides speechEngine,
+        io.nisfeb.talon.ui.LocalVoiceSpeed provides voiceSpeedState,
         // The density setting and the font scale, as App.kt provides them.
         *io.nisfeb.talon.ui.chatDensityLocals(app.uiSettings),
         io.nisfeb.talon.ui.LocalFontRepo provides io.nisfeb.talon.ui.rememberFontRepo(
@@ -2593,6 +2598,8 @@ fun TalonApp(
                     orrery = orreryRepo,
                     armillary = armillaryRepo,
                     mailRepo = mailRepo,
+                    shipHttp = app.repo.shipHttp,
+                    shipBaseUrl = app.repo.shipBaseUrl,
                     updateState = app.updateState,
                     // None were passed, so Android could pin nobody.
                     homePinCandidates = remember(homeStatuses, homeLayout, contactMap) {

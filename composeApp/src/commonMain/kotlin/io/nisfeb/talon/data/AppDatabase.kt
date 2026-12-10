@@ -75,7 +75,7 @@ import androidx.sqlite.execSQL
         StickerEntity::class,
         StickerUsageEntity::class,
     ],
-    version = 60,
+    version = 61,
     exportSchema = false,
 )
 @ConstructedBy(AppDatabaseConstructor::class)
@@ -165,6 +165,38 @@ val ASSISTANT_LOG_MIGRATION = object : androidx.room.migration.Migration(52, 53)
 }
 
 /**
+ * 60 to 61: persist structured assistant answer cards ([AssistantHistoryEntity.cardJson])
+ * and per-conversation Armillary model overrides ([AssistantConversationEntity.modelId]).
+ */
+internal val ASSISTANT_CARDS_AND_MODEL_SQL = listOf(
+    "ALTER TABLE `assistant_history` ADD COLUMN `cardJson` TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE `assistant_conversation` ADD COLUMN `modelId` TEXT NOT NULL DEFAULT ''",
+)
+
+private fun androidx.sqlite.SQLiteConnection.hasColumn(table: String, column: String): Boolean {
+    val stmt = prepare("PRAGMA table_info(`$table`)")
+    try {
+        while (stmt.step()) {
+            if (stmt.getText(1) == column) return true
+        }
+        return false
+    } finally {
+        stmt.close()
+    }
+}
+
+val ASSISTANT_CARDS_AND_MODEL_MIGRATION = object : androidx.room.migration.Migration(60, 61) {
+    override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
+        if (!connection.hasColumn("assistant_history", "cardJson")) {
+            connection.execSQL(ASSISTANT_CARDS_AND_MODEL_SQL[0])
+        }
+        if (!connection.hasColumn("assistant_conversation", "modelId")) {
+            connection.execSQL(ASSISTANT_CARDS_AND_MODEL_SQL[1])
+        }
+    }
+}
+
+/**
  * Every migration the desktop and iOS databases take, so neither can miss
  * one the other has: this PR added four, to both by hand. Android runs
  * the same changes through its own Migration objects.
@@ -174,5 +206,5 @@ val SHARED_MIGRATIONS = arrayOf(
     COMET_DOMES_MIGRATION, ORRERY_HANDOFF_MIGRATION, ORRERY_SHIP_WORK_MIGRATION, MESSAGE_SEARCH_TEXT_MIGRATION,
     URB_UNFURLS_MIGRATION, MESSAGE_STATUS_INDEX_MIGRATION, WATCHWORDS_DROP_MIGRATION, ASSISTANT_LOG_MIGRATION,
     FOLLOWED_THREADS_MIGRATION, ORRERY_CACHE_MIGRATION, NOTICE_MIGRATION, SYNC_STATE_MIGRATION,
-    LOOP_HOLD_MIGRATION, LATTICE_KEYS_MIGRATION, STICKERS_MIGRATION,
+    LOOP_HOLD_MIGRATION, LATTICE_KEYS_MIGRATION, STICKERS_MIGRATION, ASSISTANT_CARDS_AND_MODEL_MIGRATION,
 )

@@ -275,6 +275,65 @@ fun actionTools(a: AssistantActions): List<Tool> = buildList {
             val t = mail.loadThread(id) ?: return@Tool "No thread $id${mail.error.value?.let { ": $it" } ?: ""}."
             formatThread(t, a.zone(), mail.ourShip)
         })
+        add(Tool(
+            spec = ToolSpec(
+                "mark_mail_read",
+                "Mark one or more mail threads as read or unread.",
+                toolSchema(
+                    "threads" to ("string" to "Comma-separated thread ids from list_mail or search_mail."),
+                    "read" to ("boolean" to "true to mark read (default), false to mark unread."),
+                    required = listOf("threads"),
+                ),
+            ),
+            write = true,
+        ) { args ->
+            val ids = args.text("threads").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (ids.isEmpty()) return@Tool "Error: threads is required."
+            val read = args.text("read")?.equals("false", ignoreCase = true) != true
+            mail.clearProblem()
+            mail.markManyRead(ids, read).join()
+            mail.problem.value?.let { return@Tool "Error: $it" }
+            "Marked ${ids.size} mail thread(s) ${if (read) "read" else "unread"}."
+        })
+        add(Tool(
+            spec = ToolSpec(
+                "archive_mail",
+                "Archive one or more mail threads (or unarchive with archived=false).",
+                toolSchema(
+                    "threads" to ("string" to "Comma-separated thread ids from list_mail or search_mail."),
+                    "archived" to ("boolean" to "true to archive (default), false to move back to inbox."),
+                    required = listOf("threads"),
+                ),
+            ),
+            write = true,
+        ) { args ->
+            val ids = args.text("threads").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (ids.isEmpty()) return@Tool "Error: threads is required."
+            val archived = args.text("archived")?.equals("false", ignoreCase = true) != true
+            mail.clearProblem()
+            mail.archiveMany(ids, archived).join()
+            mail.problem.value?.let { return@Tool "Error: $it" }
+            "${if (archived) "Archived" else "Unarchived"} ${ids.size} mail thread(s)."
+        })
+        add(Tool(
+            spec = ToolSpec(
+                "delete_mail",
+                "Permanently delete one or more mail threads.",
+                toolSchema(
+                    "threads" to ("string" to "Comma-separated thread ids from list_mail or search_mail."),
+                    required = listOf("threads"),
+                ),
+            ),
+            write = true,
+            destructive = true,
+        ) { args ->
+            val ids = args.text("threads").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (ids.isEmpty()) return@Tool "Error: threads is required."
+            mail.clearProblem()
+            mail.deleteMany(ids).join()
+            mail.problem.value?.let { return@Tool "Error: $it" }
+            "Deleted ${ids.size} mail thread(s)."
+        })
     }
     a.calendar?.let { cal ->
         // A calendar named by id or by name, else the one new events go to.

@@ -1,6 +1,8 @@
 package io.nisfeb.talon.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.nisfeb.talon.ai.DictationSpeech
 import kotlinx.coroutines.flow.Flow
@@ -46,6 +48,9 @@ enum class Cue {
 
 /** The app's speech engine, if this platform has any; null or unavailable hides TTS controls. */
 val LocalSpeech = staticCompositionLocalOf<Speech?> { null }
+
+/** Shared mutable voice playback speed read by [rememberSpeech] and updated by VoiceLoop / settings. */
+val LocalVoiceSpeed = staticCompositionLocalOf<MutableState<Float>> { mutableStateOf(1.0f) }
 
 /** This platform's speech engine, released when it leaves composition; null when unavailable. */
 @Composable

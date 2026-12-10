@@ -34,6 +34,8 @@ data class AssistantConversationEntity(
     val centroid: ByteArray,
     val dim: Int,
     val turnCount: Int,
+    /** Per-conversation Armillary model override; empty follows the default Assistant model. */
+    @androidx.room.ColumnInfo(defaultValue = "") val modelId: String = "",
 ) {
     // ByteArray breaks data-class equality (identity, not content); Room
     // doesn't need it, but override so accidental == compares content.
@@ -47,6 +49,7 @@ data class AssistantConversationEntity(
             updatedAt == other.updatedAt &&
             dim == other.dim &&
             turnCount == other.turnCount &&
+            modelId == other.modelId &&
             centroid.contentEquals(other.centroid)
     }
 
@@ -58,6 +61,7 @@ data class AssistantConversationEntity(
         result = 31 * result + updatedAt.hashCode()
         result = 31 * result + dim
         result = 31 * result + turnCount
+        result = 31 * result + modelId.hashCode()
         result = 31 * result + centroid.contentHashCode()
         return result
     }
