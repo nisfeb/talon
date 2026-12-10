@@ -13,6 +13,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
@@ -138,13 +139,14 @@ class McpUiTest {
             }
         })
 
-        // Pre-seed an existing registered client_id for the same issuer/tokenEndpoint so DCR is reused.
+        // Pre-seed an existing registered client_id for the same issuer/tokenEndpoint/redirectUri so DCR is reused.
         val store = InMemoryMcpSecretStore(
             mapOf(
                 "srv-retry" to McpServerSecrets(
                     oauthClientId = "reused-cid-77",
                     oauthTokenEndpoint = "https://auth.example.com/token",
                     oauthIssuer = "https://auth.example.com",
+                    oauthRedirectUri = "http://127.0.0.1:44444/callback",
                 ),
             ),
         )
@@ -307,5 +309,94 @@ class McpUiTest {
         }
         assertEquals("saved-after-dismiss", store.get("srv-dismiss").oauthAccessToken)
         assertEquals("ref-after-dismiss", store.get("srv-dismiss").oauthRefreshToken)
+        assertEquals("http://127.0.0.1:45555/callback", store.get("srv-dismiss").oauthRedirectUri)
+    }
+
+    @Test
+    fun `McpOAuthFlowDialog triggers fresh DCR when redirectUri port changes`() = runComposeUiTest {
+        val registeredRedirects = mutableListOf<String>()
+        var openedUrl: String? = null
+        val http = HttpClient(MockEngine { req ->
+            when (req.url.toString()) {
+                "https://mcp.example.com/.well-known/oauth-authorization-server" -> respond(
+                    """{
+                        "issuer": "https://auth.example.com",
+                        "authorization_endpoint": "https://auth.example.com/authorize",
+                        "token_endpoint": "https://auth.example.com/token",
+                        "registration_endpoint": "https://auth.example.com/register",
+                        "code_challenge_methods_supported": ["S256"]
+                    }""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                "https://auth.example.com/register" -> {
+                    val body = String(req.body.toByteArray())
+                    registeredRedirects += body
+                    respond(
+                        """{"client_id":"fresh-cid-${registeredRedirects.size}"}""",
+                        HttpStatusCode.Created,
+                        headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+                "https://auth.example.com/token" -> respond(
+                    """{"access_token":"tok-fresh","expires_in":3600}""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        })
+
+        // Pre-seed a client registered for port 44444, while the new loopback session binds port 49999.
+        val store = InMemoryMcpSecretStore(
+            mapOf(
+                "srv-port" to McpServerSecrets(
+                    oauthClientId = "stale-port-cid",
+                    oauthTokenEndpoint = "https://auth.example.com/token",
+                    oauthIssuer = "https://auth.example.com",
+                    oauthRedirectUri = "http://127.0.0.1:44444/callback",
+                ),
+            ),
+        )
+        val server = McpServerConfig(
+            id = "srv-port",
+            name = "Port Change MCP",
+            transport = McpTransportKind.StreamableHttp,
+            url = "https://mcp.example.com/mcp",
+        )
+        var signedInMessage: String? = null
+
+        setContent {
+            MaterialTheme {
+                McpOAuthFlowDialog(
+                    server = server,
+                    http = http,
+                    secretStore = store,
+                    sessionFactory = {
+                        object : McpOAuthRedirectSession {
+                            override val redirectUri = "http://127.0.0.1:49999/callback"
+                            override val supportsLoopback = true
+                            override suspend fun awaitCallback(timeoutMs: Long): OAuthCallbackResult {
+                                val st = Url(openedUrl!!).parameters["state"]!!
+                                return OAuthCallbackResult(code = "fresh-code", state = st)
+                            }
+                            override fun cancel() {}
+                        }
+                    },
+                    openBrowser = { url ->
+                        openedUrl = url
+                        true
+                    },
+                    onSignedIn = { signedInMessage = it },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        waitUntil(timeoutMillis = 5_000) { signedInMessage != null }
+        assertEquals(1, registeredRedirects.size, "different redirectUri port must trigger fresh DCR")
+        assertTrue("http://127.0.0.1:49999/callback" in registeredRedirects.single())
+        assertEquals("fresh-cid-1", store.get("srv-port").oauthClientId)
+        assertEquals("http://127.0.0.1:49999/callback", store.get("srv-port").oauthRedirectUri)
     }
 }

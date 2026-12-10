@@ -27,6 +27,7 @@ data class McpServerSecrets(
     val oauthExpiresAtMs: Long = 0L,
     val oauthResource: String = "",
     val oauthIssuer: String = "",
+    val oauthRedirectUri: String? = null,
     val headers: Map<String, String> = emptyMap(),
     val env: Map<String, String> = emptyMap(),
 ) {
@@ -45,6 +46,7 @@ data class McpServerSecrets(
             oauthExpiresAtMs > 0L ||
             oauthResource.isNotBlank() ||
             oauthIssuer.isNotBlank() ||
+            !oauthRedirectUri.isNullOrBlank() ||
             headers.isNotEmpty() ||
             env.isNotEmpty()
 
@@ -65,6 +67,7 @@ data class McpServerSecrets(
         oauthExpiresAtMs = 0L,
         oauthResource = "",
         oauthIssuer = "",
+        oauthRedirectUri = null,
     )
 
     /**
@@ -79,13 +82,13 @@ data class McpServerSecrets(
     )
 
     /**
-     * Drop all auth credentials bound to a server's URL origin (all OAuth state,
-     * static bearer token, and any custom `Authorization` header) when the server's
-     * URL origin changes.
+     * Drop all auth credentials and custom secret headers bound to a server's URL
+     * origin (all OAuth state, static bearer token, and all custom headers such as
+     * `Authorization` or `X-API-Key`) when the server's URL origin changes.
      */
     fun clearedAuthTokens(): McpServerSecrets = clearedOAuth().copy(
         bearerToken = "",
-        headers = headers.filterKeys { !it.equals("Authorization", ignoreCase = true) },
+        headers = emptyMap(),
     )
 
     /** Non-secret SHA-256 digest of stdio `env` for [McpHub] subprocess cache invalidation. */

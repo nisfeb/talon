@@ -57,10 +57,17 @@ object McpOAuthCallbacks {
         return target.complete(url)
     }
 
-    fun cancel() {
+    fun cancel(deferred: CompletableDeferred<String>? = null) {
         synchronized(lock) {
-            pending?.cancel()
-            pending = null
+            if (deferred == null) {
+                pending?.cancel()
+                pending = null
+            } else {
+                deferred.cancel()
+                if (pending === deferred) {
+                    pending = null
+                }
+            }
         }
     }
 }
@@ -81,7 +88,6 @@ internal class MobileDeepLinkOAuthSession : McpOAuthRedirectSession {
     }
 
     override fun cancel() {
-        deferred.cancel()
-        McpOAuthCallbacks.cancel()
+        McpOAuthCallbacks.cancel(deferred)
     }
 }

@@ -229,10 +229,17 @@ object McpOAuth {
 
     /**
      * Whether an existing stored OAuth `client_id` can be reused for [discovery]
-     * instead of re-running Dynamic Client Registration.
+     * and [redirectUri] instead of re-running Dynamic Client Registration.
+     * Requires an exact `oauthRedirectUri` match because strict OAuth servers
+     * reject clients registered for a different Desktop loopback port.
      */
-    fun canReuseClientId(existing: McpServerSecrets, discovery: OAuthDiscoveryResult): Boolean {
+    fun canReuseClientId(
+        existing: McpServerSecrets,
+        discovery: OAuthDiscoveryResult,
+        redirectUri: String,
+    ): Boolean {
         if (existing.oauthClientId.isBlank()) return false
+        if (redirectUri.isBlank() || existing.oauthRedirectUri != redirectUri) return false
         if (existing.oauthTokenEndpoint.isNotBlank() &&
             existing.oauthTokenEndpoint != discovery.authServer.tokenEndpoint
         ) return false
@@ -502,6 +509,7 @@ object McpOAuth {
             tokenEndpoint = tokenEndpoint,
             resource = resource,
             issuer = issuer,
+            redirectUri = redirectUri,
             nowMs = nowMsProvider(),
         )
         val stored = secretStore.put(serverId, updated)
@@ -622,6 +630,7 @@ object McpOAuth {
         tokenEndpoint: String,
         resource: String? = null,
         issuer: String? = null,
+        redirectUri: String? = null,
         nowMs: Long = nowMs(),
     ): McpServerSecrets = existing.copy(
         oauthAccessToken = response.accessToken,
@@ -631,6 +640,7 @@ object McpOAuth {
         oauthTokenEndpoint = tokenEndpoint,
         oauthResource = resource?.takeIf { it.isNotBlank() } ?: existing.oauthResource,
         oauthIssuer = issuer?.takeIf { it.isNotBlank() } ?: existing.oauthIssuer,
+        oauthRedirectUri = redirectUri?.takeIf { it.isNotBlank() } ?: existing.oauthRedirectUri,
         oauthExpiresAtMs = response.expiresInSeconds
             ?.takeIf { it > 0L }
             ?.let { nowMs + it * 1_000L }

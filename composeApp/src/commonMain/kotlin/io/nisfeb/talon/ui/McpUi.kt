@@ -291,12 +291,12 @@ fun McpServersSettingsSection(
     val testClient = bareHttp ?: ownedClient!!
 
     fun saveServer(updated: McpServerConfig, evictCache: Boolean = false) {
-        val next = if (servers.any { it.id == updated.id }) {
-            servers.map { if (it.id == updated.id) updated else it }
-        } else {
-            servers + updated
-        }
-        val nextMeta = uiSettings.mcpSyncMetadata.value.clearingTombstone(updated.id)
+        val (next, nextMeta) = applyMcpServerSave(
+            servers = servers,
+            metadata = uiSettings.mcpSyncMetadata.value,
+            updated = updated,
+            nowMs = nowMs(),
+        )
         uiSettings.setMcpServersAndSyncMetadata(next, nextMeta)
         secretVersion++
         if (evictCache) {
@@ -602,11 +602,53 @@ internal fun formatKeyValueLines(map: Map<String, String>, separator: String): S
     map.entries.joinToString("\n") { (k, v) -> "$k$separator$v" }
 
 /**
+ * Apply a created or edited [McpServerConfig] to the server list and update
+ * [io.nisfeb.talon.ai.McpSyncMetadata]:
+ *  - Switching an existing syncable server to `localOnly` ("Don't sync") records
+ *    a deletion tombstone so its URL is removed from `%settings` on the ship while
+ *    keeping the server intact locally.
+ *  - Switching a `localOnly` server back to syncable clears any local tombstone and
+ *    ensures `updatedAt` is strictly newer than any prior tombstone.
+ */
+internal fun applyMcpServerSave(
+    servers: List<McpServerConfig>,
+    metadata: io.nisfeb.talon.ai.McpSyncMetadata,
+    updated: McpServerConfig,
+    nowMs: Long = nowMs(),
+): Pair<List<McpServerConfig>, io.nisfeb.talon.ai.McpSyncMetadata> {
+    val existing = servers.firstOrNull { it.id == updated.id }
+    val existingTombstone = metadata.tombstones[updated.id]
+    val finalServer = if (
+        existing != null &&
+        !existing.isSyncable &&
+        updated.isSyncable &&
+        existingTombstone != null &&
+        updated.updatedAt <= existingTombstone
+    ) {
+        updated.copy(updatedAt = existingTombstone + 1L)
+    } else {
+        updated
+    }
+    val nextServers = if (existing != null) {
+        servers.map { if (it.id == finalServer.id) finalServer else it }
+    } else {
+        servers + finalServer
+    }
+    val nextMeta = metadata.updatedForServerSave(
+        previous = existing,
+        updated = finalServer,
+        nowMs = nowMs,
+    )
+    return nextServers to nextMeta
+}
+
+/**
  * Build the saved [McpServerConfig] from edit-dialog inputs and persist its
  * credentials (`bearerToken`, custom `headers`, stdio `env`) into [secretStore].
  *
- * - If the HTTP server's URL origin changed, stored OAuth tokens and the prior
- *   bearer token are dropped so credentials are never leaked to a new origin.
+ * - If the HTTP server's URL origin changed, stored OAuth tokens, the prior
+ *   bearer token, and all prior custom headers are dropped so credentials are
+ *   never leaked to a new origin.
  * - Inline secret fields are ONLY scrubbed from the returned config when
  *   [secretStore] reports durable persistence (`put == true`).
  */
@@ -637,7 +679,8 @@ internal fun persistEditedMcpServer(
     val syncedFieldChanged = initial == null ||
         initial.name != trimmedName ||
         initial.transport != transport ||
-        initial.url != trimmedUrl
+        initial.url != trimmedUrl ||
+        initial.localOnly != localOnly
 
     val baseCfg = (initial ?: McpServerConfig(
         id = "mcp-$now",
@@ -658,20 +701,24 @@ internal fun persistEditedMcpServer(
         McpOAuth.originChanged(initial.url, trimmedUrl)
 
     val existing = secretStore.get(baseCfg.id)
+    val priorHeaders = existing.headers.ifEmpty { initial?.headers.orEmpty() }
     val baseSecrets = if (originChanged) existing.clearedAuthTokens() else existing
     val effectiveBearer = if (originChanged && trimmedBearer == initialBearer.trim()) {
         ""
     } else {
         trimmedBearer
     }
+    val effectiveHeaders = if (originChanged) {
+        parsedHeaders.filter { (k, v) ->
+            priorHeaders.entries.none { (pk, pv) -> pk.equals(k, ignoreCase = true) && pv == v }
+        }
+    } else {
+        parsedHeaders
+    }
     val updatedSecrets = when (transport) {
         McpTransportKind.StreamableHttp -> baseSecrets.copy(
             bearerToken = effectiveBearer,
-            headers = if (originChanged) {
-                parsedHeaders.filterKeys { !it.equals("Authorization", ignoreCase = true) }
-            } else {
-                parsedHeaders
-            },
+            headers = effectiveHeaders,
             env = emptyMap(),
         )
         McpTransportKind.Stdio -> baseSecrets.clearedAuthTokens().copy(
@@ -723,9 +770,11 @@ internal fun McpServerEditDialog(
     }
     var url by remember { mutableStateOf(initial?.url.orEmpty()) }
     var bearer by remember { mutableStateOf(initialBearer) }
+    val initialHeaders = remember(initial?.id) {
+        existingSecrets.headers.ifEmpty { initial?.headers.orEmpty() }
+    }
     var headersText by remember {
-        val h = existingSecrets.headers.ifEmpty { initial?.headers.orEmpty() }
-        mutableStateOf(formatKeyValueLines(h, ": "))
+        mutableStateOf(formatKeyValueLines(initialHeaders, ": "))
     }
     var oauthSignedIn by remember { mutableStateOf(existingSecrets.hasOAuth) }
     var localOnly by remember { mutableStateOf(initial?.localOnly ?: false) }
@@ -799,9 +848,9 @@ internal fun McpServerEditDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (originChanged && (oauthSignedIn || initialBearer.isNotBlank())) {
+                    if (originChanged && (oauthSignedIn || initialBearer.isNotBlank() || initialHeaders.isNotEmpty())) {
                         Text(
-                            "Changing the server origin will clear saved OAuth and bearer tokens.",
+                            "Changing the server origin will clear saved OAuth tokens, bearer token, and custom headers.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -952,9 +1001,9 @@ internal fun McpOAuthFlowDialog(
             val existing = secretStore.get(server.id)
 
             // Reuse an already-registered client_id for this issuer/token endpoint
-            // before invoking Dynamic Client Registration again.
+            // and redirect URI before invoking Dynamic Client Registration again.
             val (clientId, clientSecret) = when {
-                McpOAuth.canReuseClientId(existing, discovery) -> {
+                McpOAuth.canReuseClientId(existing, discovery, session.redirectUri) -> {
                     existing.oauthClientId to existing.oauthClientSecret.ifBlank { null }
                 }
                 discovery.authServer.registrationEndpoint != null -> {
@@ -964,6 +1013,16 @@ internal fun McpOAuthFlowDialog(
                         registrationEndpoint = discovery.authServer.registrationEndpoint,
                         redirectUri = session.redirectUri,
                         clientName = "Groundwire",
+                    )
+                    secretStore.put(
+                        server.id,
+                        existing.copy(
+                            oauthClientId = reg.clientId,
+                            oauthClientSecret = reg.clientSecret.orEmpty(),
+                            oauthTokenEndpoint = discovery.authServer.tokenEndpoint,
+                            oauthIssuer = discovery.authServer.issuer,
+                            oauthRedirectUri = session.redirectUri,
+                        ),
                     )
                     reg.clientId to reg.clientSecret
                 }

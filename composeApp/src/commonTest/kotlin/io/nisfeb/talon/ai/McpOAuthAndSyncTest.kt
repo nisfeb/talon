@@ -10,6 +10,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.headersOf
 import io.ktor.http.parseUrlEncodedParameters
+import io.nisfeb.talon.ui.applyMcpServerSave
 import io.nisfeb.talon.ui.persistEditedMcpServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -256,10 +257,19 @@ class McpOAuthAndSyncTest {
             oauthClientId = "dyn-client-42",
             oauthTokenEndpoint = "https://auth.example.com/token",
             oauthIssuer = "https://auth.example.com",
+            oauthRedirectUri = "http://127.0.0.1:51234/callback",
         )
-        assertTrue(McpOAuth.canReuseClientId(stored, discovery))
-        assertFalse(McpOAuth.canReuseClientId(stored.copy(oauthIssuer = "https://other.example.com"), discovery))
-        assertFalse(McpOAuth.canReuseClientId(stored.copy(oauthTokenEndpoint = "https://other.example.com/token"), discovery))
+        assertTrue(McpOAuth.canReuseClientId(stored, discovery, "http://127.0.0.1:51234/callback"))
+        assertFalse(
+            McpOAuth.canReuseClientId(stored, discovery, "http://127.0.0.1:59999/callback"),
+            "different loopback port must trigger fresh DCR",
+        )
+        assertFalse(
+            McpOAuth.canReuseClientId(stored.copy(oauthRedirectUri = null), discovery, "http://127.0.0.1:51234/callback"),
+            "missing stored redirectUri must trigger fresh DCR",
+        )
+        assertFalse(McpOAuth.canReuseClientId(stored.copy(oauthIssuer = "https://other.example.com"), discovery, "http://127.0.0.1:51234/callback"))
+        assertFalse(McpOAuth.canReuseClientId(stored.copy(oauthTokenEndpoint = "https://other.example.com/token"), discovery, "http://127.0.0.1:51234/callback"))
     }
 
     @Test
@@ -374,10 +384,12 @@ class McpOAuthAndSyncTest {
             tokenEndpoint = "https://auth.example.com/token",
             resource = "https://mcp.example.com",
             issuer = "https://auth.example.com",
+            redirectUri = "http://127.0.0.1:9999/callback",
             nowMs = fakeNow,
         )
         assertEquals("https://mcp.example.com", savedSecrets.oauthResource)
         assertEquals("https://auth.example.com", savedSecrets.oauthIssuer)
+        assertEquals("http://127.0.0.1:9999/callback", savedSecrets.oauthRedirectUri)
         assertTrue(secretStore.put("srv-oauth", savedSecrets))
 
         val cfg = McpServerConfig(
@@ -576,7 +588,85 @@ class McpOAuthAndSyncTest {
     }
 
     @Test
-    fun `URL origin change drops OAuth and bearer tokens on local edit and remote sync merge`() {
+    fun `connectAll isolates revoked refresh token error so healthy servers still connect with tools`() = runTest {
+        McpHub.clearAll()
+        val http = HttpClient(MockEngine { req ->
+            when (req.url.toString()) {
+                "https://auth.revoked.example/token" -> respond(
+                    """{"error":"invalid_grant","error_description":"Refresh token revoked"}""",
+                    HttpStatusCode.BadRequest,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                "https://healthy.example/mcp" -> {
+                    if (req.method == HttpMethod.Delete) return@MockEngine respond("", HttpStatusCode.OK)
+                    val body = Json.parseToJsonElement(req.body.toByteArray().decodeToString()).jsonObject
+                    val id = body["id"]?.jsonPrimitive?.content ?: "1"
+                    val reply = when (body["method"]?.jsonPrimitive?.content) {
+                        "initialize" -> """{"jsonrpc":"2.0","id":$id,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}}}}"""
+                        "notifications/initialized" -> return@MockEngine respond("", HttpStatusCode.Accepted)
+                        "tools/list" -> """{"jsonrpc":"2.0","id":$id,"result":{"tools":[{"name":"ping","description":"health check","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}}"""
+                        else -> """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+                    }
+                    respond(reply, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        })
+
+        val store = InMemoryMcpSecretStore(
+            mapOf(
+                "srv-revoked" to McpServerSecrets(
+                    oauthAccessToken = "expired-tok",
+                    oauthRefreshToken = "revoked-ref",
+                    oauthClientId = "cid-rev",
+                    oauthTokenEndpoint = "https://auth.revoked.example/token",
+                    oauthExpiresAtMs = 1_000L,
+                ),
+            ),
+        )
+        val revokedCfg = McpServerConfig(
+            id = "srv-revoked",
+            name = "Revoked Server",
+            transport = McpTransportKind.StreamableHttp,
+            url = "https://revoked.example/mcp",
+        )
+        val healthyCfg = McpServerConfig(
+            id = "srv-healthy",
+            name = "Healthy Server",
+            transport = McpTransportKind.StreamableHttp,
+            url = "https://healthy.example/mcp",
+        )
+
+        try {
+            val connected = McpHub.connectAll(
+                configs = listOf(revokedCfg, healthyCfg),
+                surface = McpSurface.Assistant,
+                shipHttp = null,
+                shipBaseUrl = null,
+                bareHttp = http,
+                secretStore = store,
+                nowMsProvider = { 5_000L },
+            )
+            assertEquals(2, connected.size)
+            val byId = connected.associateBy { it.config.id }
+
+            val revoked = byId["srv-revoked"]!!
+            assertFalse(revoked.ok)
+            assertNull(revoked.connection)
+            assertTrue("Sign in again" in revoked.error.orEmpty(), "expected reauth error: ${revoked.error}")
+            assertFalse(store.get("srv-revoked").hasOAuth, "revoked tokens should be cleared")
+
+            val healthy = byId["srv-healthy"]!!
+            assertTrue(healthy.ok, "healthy server must connect despite sibling OAuth revocation: ${healthy.error}")
+            assertNull(healthy.error)
+            assertEquals(listOf("ping"), healthy.tools.map { it.name })
+        } finally {
+            McpHub.clearAll()
+        }
+    }
+
+    @Test
+    fun `URL origin change drops OAuth, bearer, and all custom headers including X-API-Key on local edit and remote sync merge`() {
         val store = InMemoryMcpSecretStore(
             mapOf(
                 "srv-1" to McpServerSecrets(
@@ -586,7 +676,12 @@ class McpOAuthAndSyncTest {
                     oauthClientId = "old-client",
                     oauthResource = "https://old.example.com/mcp",
                     oauthIssuer = "https://auth.old.example.com",
-                    headers = mapOf("Authorization" to "Bearer hdr-secret", "X-Custom" to "keep"),
+                    oauthRedirectUri = "http://127.0.0.1:41234/callback",
+                    headers = mapOf(
+                        "Authorization" to "Bearer hdr-secret",
+                        "X-API-Key" to "old-api-key",
+                        "X-Custom" to "old-custom",
+                    ),
                 ),
             ),
         )
@@ -598,7 +693,7 @@ class McpOAuthAndSyncTest {
             updatedAt = 100L,
         )
 
-        // 1. Local edit changes origin -> OAuth + bearer + Authorization header dropped!
+        // 1. Local edit changes origin -> OAuth + bearer + ALL old custom headers (including X-API-Key) dropped!
         val edited = persistEditedMcpServer(
             initial = initial,
             name = "My Server",
@@ -606,7 +701,7 @@ class McpOAuthAndSyncTest {
             url = "https://new.example.com/mcp",
             bearer = "old-bearer", // unchanged masked field in dialog
             initialBearer = "old-bearer",
-            headersText = "Authorization: Bearer hdr-secret\nX-Custom: keep",
+            headersText = "Authorization: Bearer hdr-secret\nX-API-Key: old-api-key\nX-Custom: old-custom",
             command = "",
             argsText = "",
             envText = "",
@@ -620,16 +715,18 @@ class McpOAuthAndSyncTest {
         assertEquals("", afterEdit.oauthAccessToken)
         assertEquals("", afterEdit.oauthRefreshToken)
         assertEquals("", afterEdit.oauthClientId)
+        assertNull(afterEdit.oauthRedirectUri)
         assertFalse(afterEdit.hasOAuth)
-        assertEquals(mapOf("X-Custom" to "keep"), afterEdit.headers)
+        assertEquals(emptyMap(), afterEdit.headers, "all prior headers including X-API-Key must be dropped on origin change")
 
-        // 2. Remote sync merge changes origin -> OAuth + bearer tokens dropped via applyMcpSyncSideEffects!
+        // 2. Remote sync merge changes origin -> OAuth + bearer + X-API-Key headers dropped via applyMcpSyncSideEffects!
         store.put(
             "srv-1",
             McpServerSecrets(
                 bearerToken = "sync-bearer",
                 oauthAccessToken = "sync-access",
                 oauthRefreshToken = "sync-refresh",
+                headers = mapOf("X-API-Key" to "sync-api-key", "X-Tenant" to "acme"),
             ),
         )
         val remote = McpSyncPayload(
@@ -648,6 +745,118 @@ class McpOAuthAndSyncTest {
         assertEquals(setOf("srv-1"), merge.originChangedServerIds)
         applyMcpSyncSideEffects(merge, store)
         assertEquals(McpServerSecrets.Empty, store.get("srv-1"))
+    }
+
+    @Test
+    fun `flipping localOnly bumps updatedAt, records deletion tombstone when enabled, and revives cleanly when disabled`() {
+        val store = InMemoryMcpSecretStore()
+        val initial = McpServerConfig(
+            id = "srv-toggle",
+            name = "Toggle Server",
+            transport = McpTransportKind.StreamableHttp,
+            url = "https://mcp.toggle.example/secret-path",
+            localOnly = false,
+            updatedAt = 100L,
+        )
+
+        // Direction 1: localOnly false -> true bumps updatedAt and records a deletion tombstone
+        // so the server's URL is removed from the ship while keeping the local server intact.
+        val madeLocalOnly = persistEditedMcpServer(
+            initial = initial,
+            name = initial.name,
+            transport = initial.transport,
+            url = initial.url,
+            bearer = "",
+            initialBearer = "",
+            headersText = "",
+            command = "",
+            argsText = "",
+            envText = "",
+            localOnly = true,
+            secretStore = store,
+            nowMsProvider = { 200L },
+        )
+        assertTrue(madeLocalOnly.localOnly)
+        assertEquals(200L, madeLocalOnly.updatedAt)
+
+        val (serversAfterOff, metaAfterOff) = applyMcpServerSave(
+            servers = listOf(initial),
+            metadata = McpSyncMetadata.Empty,
+            updated = madeLocalOnly,
+            nowMs = 200L,
+        )
+        assertEquals(1, serversAfterOff.size)
+        assertTrue(serversAfterOff.single().localOnly)
+        assertEquals(200L, metaAfterOff.tombstones["srv-toggle"])
+
+        val encodedAfterOff = McpSyncCodec.encodePayload(serversAfterOff, metaAfterOff).toString()
+        assertFalse("secret-path" in encodedAfterOff, "localOnly URL must be removed from ship payload: $encodedAfterOff")
+        assertTrue("\"deleted\":{\"srv-toggle\":200}" in encodedAfterOff, "tombstone must be emitted: $encodedAfterOff")
+
+        // Even if remote still holds the old synced server (updatedAt=100), merge keeps the local server
+        // and sets shouldPushBack=true to push the tombstone and scrub it from the ship.
+        val staleRemote = McpSyncPayload(
+            schemaVersion = 1,
+            servers = listOf(
+                SyncedMcpServerEntry(
+                    id = "srv-toggle",
+                    name = initial.name,
+                    transport = initial.transport,
+                    url = initial.url,
+                    updatedAt = 100L,
+                ),
+            ),
+        )
+        val mergeWhileLocalOnly = mergeRemoteMcpServers(
+            local = serversAfterOff,
+            localMetadata = metaAfterOff,
+            remote = staleRemote,
+        )
+        assertTrue(mergeWhileLocalOnly.servers.any { it.id == "srv-toggle" && it.localOnly })
+        assertTrue(mergeWhileLocalOnly.shouldPushBack)
+
+        // Direction 2: another device deleted the server at t=250; user flips localOnly back to false at t=300.
+        // updatedAt is bumped to 300 > 250 and local tombstone is cleared, so local server survives merge!
+        val reSynced = persistEditedMcpServer(
+            initial = madeLocalOnly,
+            name = madeLocalOnly.name,
+            transport = madeLocalOnly.transport,
+            url = madeLocalOnly.url,
+            bearer = "",
+            initialBearer = "",
+            headersText = "",
+            command = "",
+            argsText = "",
+            envText = "",
+            localOnly = false,
+            secretStore = store,
+            nowMsProvider = { 300L },
+        )
+        assertFalse(reSynced.localOnly)
+        assertEquals(300L, reSynced.updatedAt)
+
+        val (serversAfterOn, metaAfterOn) = applyMcpServerSave(
+            servers = serversAfterOff,
+            metadata = metaAfterOff,
+            updated = reSynced,
+            nowMs = 300L,
+        )
+        assertNull(metaAfterOn.tombstones["srv-toggle"])
+
+        val remoteDeletedEarlier = McpSyncPayload(
+            schemaVersion = 1,
+            servers = emptyList(),
+            deleted = mapOf("srv-toggle" to 250L),
+        )
+        val mergeAfterReEnable = mergeRemoteMcpServers(
+            local = serversAfterOn,
+            localMetadata = metaAfterOn,
+            remote = remoteDeletedEarlier,
+        )
+        val revived = mergeAfterReEnable.servers.firstOrNull { it.id == "srv-toggle" }
+        assertTrue(revived != null && !revived.localOnly, "re-enabled server with newer updatedAt must survive older remote tombstone")
+        assertNull(mergeAfterReEnable.metadata.tombstones["srv-toggle"], "obsolete tombstone must be cleared")
+        assertTrue(mergeAfterReEnable.shouldPushBack, "revived server must push back to ship")
     }
 
     @Test
@@ -850,6 +1059,29 @@ class McpOAuthAndSyncTest {
         }
         assertFalse(timeoutErr is CancellationException)
         timeoutSession.cancel()
+    }
+
+    @Test
+    fun `cancelling superseded MobileDeepLinkOAuthSession does not wipe newer session callback`() = runTest {
+        McpOAuthCallbacks.cancel()
+        val session1 = MobileDeepLinkOAuthSession()
+        // Compose Retry constructs session 2 in remember(...) BEFORE DisposableEffect cancels session 1.
+        val session2 = MobileDeepLinkOAuthSession()
+        session1.cancel()
+
+        val awaiting = async { session2.awaitCallback(timeoutMs = 5_000L) }
+        assertTrue(
+            McpOAuthCallbacks.deliver("talon://mcp-oauth-callback?code=retry-code&state=retry-state"),
+            "session 2 must still receive callback after session 1 cancels",
+        )
+        val cb = awaiting.await()
+        assertEquals("retry-code", cb.code)
+        assertEquals("retry-state", cb.state)
+
+        // Cancelling the active session still clears pending so stale callbacks are ignored.
+        val session3 = MobileDeepLinkOAuthSession()
+        session3.cancel()
+        assertFalse(McpOAuthCallbacks.deliver("talon://mcp-oauth-callback?code=after-cancel"))
     }
 
     @Test

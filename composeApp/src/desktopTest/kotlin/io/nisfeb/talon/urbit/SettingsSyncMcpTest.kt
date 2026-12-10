@@ -203,7 +203,14 @@ class SettingsSyncMcpTest {
             url = "https://del.example/mcp",
             updatedAt = 100L,
         )
-        secretStore.put("http-1", McpServerSecrets(oauthAccessToken = "old-oauth", bearerToken = "old-bearer"))
+        secretStore.put(
+            "http-1",
+            McpServerSecrets(
+                oauthAccessToken = "old-oauth",
+                bearerToken = "old-bearer",
+                headers = mapOf("X-API-Key" to "old-secret-api-key"),
+            ),
+        )
         secretStore.put("http-del", McpServerSecrets(bearerToken = "orphan-to-wipe"))
         ui.setMcpServers(listOf(localExisting, localOfflineAdded, localToBeDeleted))
         watching()
@@ -237,6 +244,57 @@ class SettingsSyncMcpTest {
         assertTrue("http-offline" in pushedBack, "push-back must include offline server: $pushedBack")
         assertTrue("ws-new" in pushedBack && "WebSocket" in pushedBack, "unknown entry must survive push-back: $pushedBack")
         assertTrue("futureField" in pushedBack, "unknown field must survive push-back: $pushedBack")
+    }
+
+    @Test
+    fun `toggling localOnly removes server URL from ship with tombstone while keeping local, and re-enabling syncs back`() = live {
+        val synced = McpServerConfig(
+            id = "http-toggle",
+            name = "Toggle MCP",
+            transport = McpTransportKind.StreamableHttp,
+            url = "https://toggle.example/secret-url",
+            localOnly = false,
+            updatedAt = 100L,
+        )
+        watching()
+        ui.setMcpServers(listOf(synced))
+        settled { pushed("mcp-servers").any { "secret-url" in it } }
+
+        // Flip localOnly false -> true: removes URL from ship with deletion tombstone while keeping server locally.
+        val madeLocalOnly = synced.copy(localOnly = true, updatedAt = 200L)
+        val (afterOffServers, afterOffMeta) = io.nisfeb.talon.ui.applyMcpServerSave(
+            servers = ui.mcpServers.value,
+            metadata = ui.mcpSyncMetadata.value,
+            updated = madeLocalOnly,
+            nowMs = 200L,
+        )
+        ui.setMcpServersAndSyncMetadata(afterOffServers, afterOffMeta)
+        settled { pushed("mcp-servers").size >= 2 }
+
+        val wireAfterOff = pushed("mcp-servers").last()
+        assertFalse("secret-url" in wireAfterOff, "URL must be removed from ship when localOnly=true: $wireAfterOff")
+        assertTrue("http-toggle" in wireAfterOff && "deleted" in wireAfterOff, "tombstone must be pushed to ship: $wireAfterOff")
+        assertTrue(ui.mcpServers.value.any { it.id == "http-toggle" && it.localOnly }, "local server must stay intact")
+
+        // Another device echoes a deletion tombstone at t=250; then user flips localOnly true -> false at t=300.
+        arrives("mcp-servers", """{"schemaVersion":1,"servers":[],"deleted":{"http-toggle":250}}""")
+        delay(150)
+        assertTrue(ui.mcpServers.value.any { it.id == "http-toggle" && it.localOnly }, "localOnly server must ignore remote deletion")
+
+        val reSynced = madeLocalOnly.copy(localOnly = false, updatedAt = 300L)
+        val (afterOnServers, afterOnMeta) = io.nisfeb.talon.ui.applyMcpServerSave(
+            servers = ui.mcpServers.value,
+            metadata = ui.mcpSyncMetadata.value,
+            updated = reSynced,
+            nowMs = 300L,
+        )
+        val pushesBeforeReSync = pushed("mcp-servers").size
+        ui.setMcpServersAndSyncMetadata(afterOnServers, afterOnMeta)
+        settled { pushed("mcp-servers").size > pushesBeforeReSync }
+
+        val wireAfterOn = pushed("mcp-servers").last()
+        assertTrue("secret-url" in wireAfterOn, "re-enabled server must sync back to ship: $wireAfterOn")
+        assertFalse("\"deleted\"" in wireAfterOn, "cleared tombstone must not appear on ship: $wireAfterOn")
     }
 
     @Test
@@ -279,6 +337,7 @@ class SettingsSyncMcpTest {
             oauthTokenEndpoint = "https://auth.example/token",
             oauthResource = "https://mcp.example/mcp",
             oauthIssuer = "https://auth.example",
+            oauthRedirectUri = "http://127.0.0.1:41234/callback",
             oauthExpiresAtMs = 9_999_999L,
             headers = mapOf("X-Custom" to "val"),
             env = mapOf("API_KEY" to "stdio-env-secret"),

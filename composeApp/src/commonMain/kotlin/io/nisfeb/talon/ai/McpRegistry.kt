@@ -82,7 +82,7 @@ data class McpServerConfig(
     val approvedSurfaces: Set<McpSurface> = setOf(McpSurface.Assistant),
     /** When true, this server never leaves the device via `%settings` sync (e.g. URLs with embedded path secrets). */
     val localOnly: Boolean = false,
-    /** Epoch millis of the last user edit to synced fields (`name`, `url`, `transport`), for per-id sync merge. */
+    /** Epoch millis of the last user edit to synced fields (`name`, `url`, `transport`, `localOnly`), for per-id sync merge. */
     val updatedAt: Long = 0L,
 ) {
     /** External servers have untrusted outputs wrapped in `<quoted>` tags. */
@@ -212,6 +212,27 @@ data class McpSyncMetadata(
 
     fun clearingTombstone(serverId: String): McpSyncMetadata =
         if (serverId in tombstones) copy(tombstones = tombstones - serverId) else this
+
+    /**
+     * Update sync metadata when saving a created or edited [McpServerConfig]:
+     *  - Switching an existing syncable server to non-syncable (e.g. toggling
+     *    `localOnly` "Don't sync" from `false` -> `true`) records a deletion
+     *    tombstone so its URL is removed from `%settings` on the ship while
+     *    keeping the local entry intact.
+     *  - Saving a syncable server (including toggling `localOnly` from
+     *    `true` -> `false`) clears any local tombstone for its `id`.
+     */
+    fun updatedForServerSave(
+        previous: McpServerConfig?,
+        updated: McpServerConfig,
+        nowMs: Long = nowMs(),
+    ): McpSyncMetadata = when {
+        previous != null && previous.isSyncable && !updated.isSyncable ->
+            recordingDeletion(updated.id, maxOf(updated.updatedAt, nowMs))
+        updated.isSyncable ->
+            clearingTombstone(updated.id)
+        else -> this
+    }
 
     companion object {
         val Empty = McpSyncMetadata()
@@ -578,9 +599,13 @@ fun mergeRemoteMcpServers(
         )
     }
     val remoteSyncedMap = remoteById
+    val remoteHasTombstonedLocalOnly = remote.servers.any { entry ->
+        entry.id in localOnlyIds && (mergedTombstones[entry.id]?.let { tomb -> entry.updatedAt <= tomb } == true)
+    }
     val shouldPushBack = mergedSyncedMap != remoteSyncedMap ||
         mergedTombstones != remote.deleted ||
-        mergedUnknownElements.toSet() != remote.unknownEntries.toSet()
+        mergedUnknownElements.toSet() != remote.unknownEntries.toSet() ||
+        remoteHasTombstonedLocalOnly
 
     return McpSyncMergeResult(
         servers = mergedServers,
@@ -807,7 +832,15 @@ object McpHub {
         secretStore: McpSecretStore,
         nowMsProvider: () -> Long,
     ): ConnectedMcpServer {
-        val secrets = resolveFreshSecrets(cfg, bareHttp, secretStore, nowMsProvider)
+        val secrets = runCatching {
+            resolveFreshSecrets(cfg, bareHttp, secretStore, nowMsProvider)
+        }.getOrElse { e ->
+            if (e is CancellationException) throw e
+            val stale = lock.withLock { cache.remove(cfg.id) }
+            stale?.server?.connection?.let { runCatching { it.close() } }
+            Log.w(TAG, "MCP server '${cfg.name}' failed to resolve credentials", e)
+            return ConnectedMcpServer(cfg, null, error = e.message?.takeIf { it.isNotBlank() } ?: "Sign in again")
+        }
         val key = cfg.connectionKey(secrets)
         val shipKeyHttp = if (cfg.transport == McpTransportKind.ShipEyre) shipHttp else null
         val shipKeyBase = if (cfg.transport == McpTransportKind.ShipEyre) shipBaseUrl else null
@@ -862,7 +895,12 @@ object McpHub {
         } catch (e: Throwable) {
             runCatching { conn.close() }
             Log.w(TAG, "MCP server '${cfg.name}' failed to connect", e)
-            ConnectedMcpServer(cfg, null, error = problemOf("${cfg.name} unavailable", e).line)
+            val errMsg = if (e is OAuthReauthRequiredException) {
+                e.message?.takeIf { it.isNotBlank() } ?: "Sign in again"
+            } else {
+                problemOf("${cfg.name} unavailable", e).line
+            }
+            ConnectedMcpServer(cfg, null, error = errMsg)
         }
     }
 
