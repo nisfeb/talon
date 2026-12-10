@@ -11,17 +11,14 @@ import kotlin.math.sqrt
  * [giveUpMs] with no speech at all ([heard] stays false: nothing to send),
  * or at [maxMs] whatever is happening.
  *
- * Speech is a frame at least as loud as [minSpeechRms] and as [overFloor]
- * times the quietest frame so far, which is the room. The quietest frame
- * and not the first: the owner may start talking before the first frame
- * lands.
+ * When a neural [detector] (Android's Silero VAD) is supplied, speech presence
+ * comes from the model combined with a minimum loudness check (`minSpeechRms / 2`)
+ * so steady car/road/fan noise is rejected while distant background voices or a
+ * TV across the room cannot hold dictation open until [maxMs].
  *
- * ponytail: an energy gate, not a voice model. Steady loud noise (a car,
- * a fan) raises the floor with it; a voice that does not rise [overFloor]
- * above it is not heard, so the dictation ends early or hears nothing, and
- * [maxMs] ends one in a room that never goes quiet. The thresholds are
- * the calibration knobs; WebRTC's VAD is the upgrade if they fail on the
- * phone.
+ * Without a neural detector (unit tests, or if the model is absent), it falls
+ * back to the energy gate: speech is a frame at least as loud as [minSpeechRms]
+ * and [overFloor] times the quietest non-zero frame so far ([floor]).
  */
 class EndOfSpeech(
     private val sampleRate: Int,
@@ -30,7 +27,8 @@ class EndOfSpeech(
     private val maxMs: Long = 120_000,
     private val minSpeechRms: Double = 500.0,
     private val overFloor: Double = 3.0,
-) {
+    private val detector: VoiceActivityDetector? = null,
+) : AutoCloseable {
     /** Whether any speech was heard. */
     var heard: Boolean = false
         private set
@@ -43,9 +41,13 @@ class EndOfSpeech(
     var peak: Double = 0.0
         private set
 
-    /** The quietest frame so far: the room. */
+    /** The quietest non-zero frame so far: the room. */
     var floor: Double = Double.MAX_VALUE
         private set
+
+    /** Whether this gate is backed by a neural [VoiceActivityDetector]. */
+    val usingNeuralVad: Boolean
+        get() = detector != null
 
     private var elapsedMs = 0L
     private var quietMs = 0L
@@ -63,7 +65,18 @@ class EndOfSpeech(
         // floor it would make any steady noise speech, and a dictation in
         // a car would run to maxMs.
         if (r >= 1.0) floor = minOf(floor, r)
-        if (r >= minSpeechRms && r >= floor * overFloor) {
+
+        val vad = detector
+        val speech = if (vad != null) {
+            val floats = pcm16LeToFloats(pcm, samples)
+            runCatching { vad.isSpeech(floats, sampleRate) }
+                .map { vadSays -> vadSays && r >= minSpeechRms / 2.0 }
+                .getOrElse { r >= minSpeechRms && r >= floor * overFloor }
+        } else {
+            r >= minSpeechRms && r >= floor * overFloor
+        }
+
+        if (speech) {
             heard = true
             quietMs = 0
         } else {
@@ -76,18 +89,31 @@ class EndOfSpeech(
         }
     }
 
+    override fun close() {
+        runCatching { detector?.close() }
+    }
+
     companion object {
         /** Where the level meter reads full: a voice close to the phone. */
         private const val LOUD_RMS = 6_000.0
 
+        /** Read sample [index] (16-bit signed little-endian) starting at byte [from]. */
+        private fun sampleAt(pcm: ByteArray, index: Int, from: Int): Int =
+            (pcm[from + 2 * index].toInt() and 0xFF) or (pcm[from + 2 * index + 1].toInt() shl 8)
+
         /** The root mean square of [samples] 16-bit little-endian samples, from byte [from]. */
         fun rms(pcm: ByteArray, samples: Int, from: Int = 0): Double {
+            if (samples <= 0) return 0.0
             var sum = 0.0
             for (i in 0 until samples) {
-                val s = (pcm[from + 2 * i].toInt() and 0xFF) or (pcm[from + 2 * i + 1].toInt() shl 8)
-                sum += s.toDouble() * s
+                val s = sampleAt(pcm, i, from).toDouble()
+                sum += s * s
             }
             return sqrt(sum / samples)
         }
+
+        /** Convert [samples] 16-bit signed little-endian PCM samples to normalized `[-1, 1]` floats. */
+        fun pcm16LeToFloats(pcm: ByteArray, samples: Int, from: Int = 0): FloatArray =
+            FloatArray(samples) { i -> sampleAt(pcm, i, from) / 32768f }
     }
 }

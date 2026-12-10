@@ -15,6 +15,7 @@ package io.nisfeb.talon.ui
  *  - isTouchSwipeNavSupported — A, i; D: drag detectors claim click-with-drift and deaden links/buttons.
  *  - hasSoftKeyboard — A, i; D: focusing a field pops no keyboard over the content.
  *  - isDictationSupported — A, D (built-in sherpa-onnx Kroko streaming model, offline), i (Apple on-device SFSpeechRecognizer).
+ *  - isDesktopMicPickerSupported — D (Java Sound input mixer picker for built-in dictation); A/i: OS owns audio routing.
  *  - isQuickDictationSupported — A (widget, Quick Settings tile, assist role, a microphone foreground service); D/i: no such surfaces.
  *  - isTapToOpenMenuSupported — A, i; D: left-drag belongs to text selection, the menu is right-click.
  *  - isCallsSupported — A, D, i: a libwebrtc-backed CallEngine actual exists on each.
@@ -463,3 +464,10 @@ expect val isBraveLeoSupported: Boolean
  * Android and iOS: false (sandboxed mobile OSes cannot spawn arbitrary CLI servers).
  */
 expect val isLocalMcpSupported: Boolean
+
+/**
+ * Whether Settings offers a desktop microphone input device picker for
+ * built-in dictation. Desktop: true; Android and iOS: false (the mobile OS
+ * manages input routing).
+ */
+expect val isDesktopMicPickerSupported: Boolean

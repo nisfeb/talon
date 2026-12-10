@@ -80,6 +80,7 @@ import io.nisfeb.talon.ui.UiSettings
 import io.nisfeb.talon.ui.isAssistantSupported
 import io.nisfeb.talon.ui.isBackgroundCallRingSupported
 import io.nisfeb.talon.ui.isCallsSupported
+import io.nisfeb.talon.ui.isDesktopMicPickerSupported
 import io.nisfeb.talon.ui.isLoopsSupported
 import io.nisfeb.talon.ui.isQuickDictationSupported
 import io.nisfeb.talon.ui.theme.ThemePreference
@@ -1099,6 +1100,12 @@ fun SettingsScreen(
                     )
                 }
                 io.nisfeb.talon.ui.QuickDictationButtons()
+            }
+            if (isDesktopMicPickerSupported && io.nisfeb.talon.ui.LocalDictation.current?.available == true) {
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
+                DesktopMicrophoneSection(uiSettings = uiSettings)
             }
 
             }
@@ -3034,4 +3041,80 @@ private fun StickersSection(uiSettings: UiSettings) {
     }
 }
 
+@Composable
+internal fun DesktopMicrophoneSection(
+    uiSettings: UiSettings,
+    micPicker: io.nisfeb.talon.ui.DesktopMicPicker = io.nisfeb.talon.ui.LocalDesktopMicPicker.current,
+) {
+    val selected by uiSettings.desktopMicDevice.collectAsState()
+    val scope = rememberCoroutineScope()
+    var devices by remember { mutableStateOf<List<String>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
 
+    androidx.compose.runtime.LaunchedEffect(micPicker) {
+        devices = runCatching { micPicker.listDevices() }.getOrDefault(emptyList())
+        loaded = true
+    }
+
+    val label = when {
+        selected.isBlank() -> "System default"
+        !loaded || selected in devices -> selected
+        else -> "$selected (unavailable — using system default)"
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            "Microphone",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+        )
+        Text(
+            "Input device used for built-in voice dictation on this computer. Falls back to the system default if unplugged.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Box {
+            OutlinedButton(
+                onClick = {
+                    expanded = true
+                    scope.launch {
+                        devices = runCatching { micPicker.listDevices() }.getOrDefault(emptyList())
+                        loaded = true
+                    }
+                },
+            ) {
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (selected.isBlank()) "System default (selected)" else "System default",
+                        )
+                    },
+                    onClick = {
+                        uiSettings.setDesktopMicDevice("")
+                        expanded = false
+                    },
+                )
+                devices.forEach { name ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(if (selected == name) "$name (selected)" else name)
+                        },
+                        onClick = {
+                            uiSettings.setDesktopMicDevice(name)
+                            expanded = false
+                        },
+                    )
+                }
+            }
+        }
+    }
+}

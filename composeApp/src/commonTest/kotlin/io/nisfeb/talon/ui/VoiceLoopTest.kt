@@ -87,7 +87,10 @@ class VoiceLoopTest {
         override val available = true
         override val state = MutableStateFlow<DictationState>(DictationState.Idle)
 
-        override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+        val handsFreeFlags = mutableListOf<Boolean>()
+
+        override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
+            handsFreeFlags += handsFree
             state.value = DictationState.Listening
             scope.launch {
                 delay(5)
@@ -181,6 +184,7 @@ class VoiceLoopTest {
             assertTrue(speech.spoken.any { "That is a monstera plant." in it }, "${speech.spoken}")
             assertTrue(prefs.voiceSpeed > 1.0f, "faster command increased speed: ${prefs.voiceSpeed}")
             assertTrue(Cue.Sent in speech.cues && Cue.Done in speech.cues)
+            assertTrue(dictation.handsFreeFlags.isNotEmpty() && dictation.handsFreeFlags.all { it }, "VoiceLoop must start dictation with handsFree=true: ${dictation.handsFreeFlags}")
         } finally {
             scope.cancel()
         }
@@ -353,7 +357,7 @@ class VoiceLoopTest {
             val dictation = object : Dictation {
                 override val available = true
                 override val state = MutableStateFlow<DictationState>(DictationState.Idle)
-                override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+                override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
                     state.value = DictationState.Listening
                 }
                 override fun stop() { state.value = DictationState.Idle }

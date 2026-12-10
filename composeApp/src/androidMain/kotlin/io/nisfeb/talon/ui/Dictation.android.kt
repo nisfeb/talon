@@ -90,7 +90,7 @@ private class AndroidDictation(
         HeadsetRoute.drop()
     }
 
-    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) = onMain {
+    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) = onMain {
         if (_state.value.active || asking || !available) return@onMain
         _state.value = DictationState.Idle
         if (!builtIn.present) {
@@ -98,7 +98,7 @@ private class AndroidDictation(
             return@onMain
         }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            beginWithRoute(onPartial, onFinal)
+            beginWithRoute(onPartial, onFinal, handsFree)
             return@onMain
         }
         asking = true
@@ -106,7 +106,7 @@ private class AndroidDictation(
             permit { granted ->
                 onMain {
                     asking = false
-                    if (granted) beginWithRoute(onPartial, onFinal)
+                    if (granted) beginWithRoute(onPartial, onFinal, handsFree)
                     else _state.value = DictationState.Error("Dictation needs the microphone permission")
                 }
             }
@@ -116,18 +116,18 @@ private class AndroidDictation(
         }
     }
 
-    private fun beginWithRoute(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+    private fun beginWithRoute(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
         // Go active immediately so VoiceFocus pauses music before SCO engages.
         _state.value = DictationState.Starting
         if (!routeToHeadset()) {
-            beginBuiltIn(onPartial, onFinal)
+            beginBuiltIn(onPartial, onFinal, handsFree)
             return
         }
         val mine = ++generation
         main.postDelayed({
             if (mine != generation || session != null) return@postDelayed
             if (_state.value == DictationState.Starting) {
-                beginBuiltIn(onPartial, onFinal)
+                beginBuiltIn(onPartial, onFinal, handsFree)
             } else {
                 unroute()
                 _state.value = DictationState.Idle
@@ -135,14 +135,14 @@ private class AndroidDictation(
         }, HEADSET_LINK_MS)
     }
 
-    private fun beginBuiltIn(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+    private fun beginBuiltIn(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
         val mic = if (routed) {
             audio?.getDevices(AudioManager.GET_DEVICES_INPUTS)?.firstOrNull { it.type in HeadsetRoute.MICS }
         } else null
         lateinit var s: BuiltInSpeech.Session
         s = builtIn.Session(
             mic = mic,
-            handsFree = headset(),
+            handsFree = handsFree || headset(),
             onHearing = {
                 onMain {
                     if (session === s && _state.value == DictationState.Starting) {

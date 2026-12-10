@@ -640,6 +640,7 @@ fun main(args: Array<String>) {
                     },
                     lastOpenChatStore = graph.lastOpenChatStore,
                     urbLinkLauncher = io.nisfeb.talon.urbit.DesktopUrbLinkLauncher,
+                    desktopMicPicker = io.nisfeb.talon.ui.JavaSoundMicPicker,
                     onShipWork = { graph.stopShipWork = it },
                 )
             }

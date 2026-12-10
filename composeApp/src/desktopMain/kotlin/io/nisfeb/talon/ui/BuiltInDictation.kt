@@ -79,10 +79,11 @@ internal class BuiltInDictation : Dictation {
     private inner class Run(
         val onPartial: (String) -> Unit,
         val onFinal: (String) -> Unit,
+        handsFree: Boolean = false,
     ) {
         val heard = LinkedBlockingQueue<FloatArray>()
         val sink: (FloatArray) -> Unit = { heard.put(it) }
-        val end = SpeechEnd.tapped(DesktopMic.RATE)
+        val end = if (handsFree) SpeechEnd.handsFree(DesktopMic.RATE) else SpeechEnd.tapped(DesktopMic.RATE)
         @Volatile var finishing = false
         @Volatile var cancelled = false
 
@@ -182,14 +183,14 @@ internal class BuiltInDictation : Dictation {
         }
     }
 
-    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
         val r = synchronized(lock) {
             if (_state.value.active) return
             if (!available) {
                 _state.value = DictationState.Error("Dictation is not available on this device")
                 return
             }
-            Run(onPartial, onFinal).also {
+            Run(onPartial, onFinal, handsFree = handsFree).also {
                 run = it
                 _state.value = DictationState.Starting
             }

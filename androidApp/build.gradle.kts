@@ -116,8 +116,9 @@ android {
         }
     }
 
-    // Kroko streaming speech model (see root build.gradle.kts): read in place, not inflated.
+    // Kroko streaming speech model + Piper TTS + Android-only Silero VAD (see root build.gradle.kts): read in place, not inflated.
     sourceSets.getByName("main").assets.srcDir(rootProject.extra["speechAssets"] as File)
+    sourceSets.getByName("main").assets.srcDir(rootProject.extra["androidSpeechAssets"] as File)
     androidResources { noCompress += "onnx" }
 
     lint {

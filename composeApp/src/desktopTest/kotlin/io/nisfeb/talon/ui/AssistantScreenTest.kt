@@ -1094,7 +1094,7 @@ class AssistantScreenTest {
         val fake = object : Dictation {
             override val available = true
             override val state = state
-            override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+            override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
                 partialCb = onPartial
                 finalCb = onFinal
                 state.value = DictationState.Listening

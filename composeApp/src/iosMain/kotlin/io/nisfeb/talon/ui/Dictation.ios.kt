@@ -46,10 +46,11 @@ private class IosDictationEngine : Dictation {
     private val _state = MutableStateFlow<DictationState>(DictationState.Idle)
     override val state: StateFlow<DictationState> = _state
 
-    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
         if (_state.value.active) return
         _state.value = DictationState.Starting
         IosDictation.start(
+            handsFree = handsFree,
             onListening = { _state.value = DictationState.Listening },
             onPartial = onPartial,
             onFinal = { text ->
@@ -97,6 +98,7 @@ private object IosDictation {
     }
 
     fun start(
+        handsFree: Boolean = false,
         onListening: () -> Unit,
         onPartial: (String) -> Unit,
         onFinal: (String) -> Unit,
@@ -117,7 +119,7 @@ private object IosDictation {
                     dispatch_async(dispatch_get_main_queue()) { onError("Dictation needs the microphone permission") }
                     return@requestRecordPermission
                 }
-                dispatch_async(dispatch_get_main_queue()) { listen(onListening, onPartial, onFinal, onError) }
+                dispatch_async(dispatch_get_main_queue()) { listen(handsFree, onListening, onPartial, onFinal, onError) }
             }
         }
     }
@@ -137,6 +139,7 @@ private object IosDictation {
     }
 
     private fun listen(
+        handsFree: Boolean,
         onListening: () -> Unit,
         onPartial: (String) -> Unit,
         onFinal: (String) -> Unit,
@@ -192,11 +195,12 @@ private object IosDictation {
             onFinal(heard)
         }
         activeFinish = ::finish
-        // The speaker stopping is the end: 2.5 seconds without a new word,
-        // or 60 seconds in all (tap Stop anytime to finish immediately).
+        // The speaker stopping is the end: 2.0 s hands-free or 2.5 s tapped
+        // without a new word, or 60 s in all (tap Stop anytime to finish immediately).
+        val quietSeconds = if (handsFree) 2.0 else 2.5
         fun armQuiet() {
             quiet?.invalidate()
-            quiet = NSTimer.scheduledTimerWithTimeInterval(2.5, false) { finish() }
+            quiet = NSTimer.scheduledTimerWithTimeInterval(quietSeconds, false) { finish() }
         }
         task = recognizer.recognitionTaskWithRequest(req) { result, error ->
             // This handler runs on the recognition task's own GCD queue,
