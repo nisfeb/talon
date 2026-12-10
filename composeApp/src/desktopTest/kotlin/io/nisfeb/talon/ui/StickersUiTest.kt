@@ -32,13 +32,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import java.io.File
 import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, coil3.annotation.DelicateCoilApi::class)
 class StickersUiTest {
+
+    @AfterTest
+    fun resetImageLoader() = coil3.SingletonImageLoader.reset()
 
     private val samplePack = StickerPackEntity(
         packId = "cats",
