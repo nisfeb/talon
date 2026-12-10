@@ -3247,7 +3247,9 @@ class TlonChatRepo(
         val ch = liveChannel()
         val newest = db.messages().newestIdFor(whom)
         // In path form Urbit @ud atoms need dotted-decimal (3-digit groups).
-        val dottedCursor = newest?.let(::olderCursorAtom)
+        val dottedCursor = newest?.let {
+            runCatching { UrbitTime.daToUd(BigInteger.parseString(it)) }.getOrNull()
+        }
         val app = when {
             whom.startsWith("~") -> "chat"
             whom.startsWith("0v") -> "chat"
@@ -3333,8 +3335,9 @@ class TlonChatRepo(
     /**
      * Format a stored message id as the dotted `@ud` cursor expected by
      * `%chat` (`writs/older/{time}`) and `%channels` (`posts/older/{time}`).
-     * DM/club ids carry a `~author/` prefix; optimistic channel rows carry
-     * `local_` and have no server cursor yet.
+     * DM/club ids carry a `~author/` prefix (whose `@da` half stands in for
+     * `%chat`'s `seal.time` since `MessageEntity` does not persist `seal.time`);
+     * optimistic channel rows carry `local_` and have no server cursor yet.
      */
     private fun olderCursorAtom(id: String): String? {
         if (id.startsWith("local_")) return null

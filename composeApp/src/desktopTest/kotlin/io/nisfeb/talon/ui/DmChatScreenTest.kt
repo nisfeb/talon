@@ -14,7 +14,9 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -306,11 +308,8 @@ class DmChatScreenTest {
     private fun ComposeUiTest.waitListSettled() {
         waitForIdle()
         waitUntil(timeoutMillis = 10_000) {
-            onAllNodes(
-                androidx.compose.ui.test.hasProgressBarRangeInfo(
-                    androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate,
-                ),
-            ).fetchSemanticsNodes().isEmpty()
+            onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+                .fetchSemanticsNodes().isEmpty()
         }
         waitForIdle()
     }
@@ -1309,32 +1308,28 @@ class DmChatScreenTest {
     }
 
     // In a short (non-scrollable) chat, the top of the list is always in view.
-    // Posting a message must not flash the `__paging` spinner or oscillate the
-    // existing messages' vertical positions while loadOlder is in backoff or
-    // waiting on a brand-new chat.
+    // Posting a message must not flash the paging spinner or oscillate the
+    // existing messages' vertical positions while loadOlder is in backoff.
     @Test
     fun `posting in a non-scrollable chat does not flash the paging spinner or bounce messages`() = chat(seed = {
         messages().upsert(msg("~bus/170141184506", "~bus", "one", 1_000))
         messages().upsert(msg("~bus/170141184507", "~bus", "two", 2_000))
-    }) { ship, db ->
+    }) { ship, _ ->
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("two").fetchSemanticsNodes().isNotEmpty() }
         waitUntil(timeoutMillis = 20_000) { ship.scried.any { "/writs/older/" in it } }
         waitListSettled()
 
-        // Step frame-by-frame without waiting for idle so we catch any single-
-        // frame `__paging` flash or oscillation as messages are posted.
-        mainClock.autoAdvance = false
-        val spinner = androidx.compose.ui.test.hasProgressBarRangeInfo(
-            androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate,
-        )
+        val spinner = hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)
         val tops = mutableListOf<Float>()
         var spinnerFrames = 0
-        try {
-            // Post several messages into the short, non-scrollable chat while
-            // loadOlder is in its failure backoff window.
-            listOf("three", "four", "five").forEachIndexed { i, text ->
-                runBlocking { db.messages().upsert(msg("~zod/17014118450${8 + i}", "~zod", text, 3_000L + i)) }
-                repeat(40) {
+        listOf("three", "four", "five").forEach { text ->
+            send(text)
+            mainClock.autoAdvance = false
+            try {
+                var seen = false
+                var extraFrames = 0
+                val deadline = System.currentTimeMillis() + 10_000L
+                while ((!seen || extraFrames < 20) && System.currentTimeMillis() < deadline) {
                     mainClock.advanceTimeByFrame()
                     if (onAllNodes(spinner).fetchSemanticsNodes().isNotEmpty()) {
                         spinnerFrames++
@@ -1342,18 +1337,110 @@ class DmChatScreenTest {
                     onAllNodesWithText("one").fetchSemanticsNodes().firstOrNull()?.let {
                         tops += it.boundsInRoot.top
                     }
+                    if (!seen && onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()) {
+                        seen = true
+                    } else if (seen) {
+                        extraFrames++
+                    }
                     Thread.sleep(2)
                 }
+                assertTrue(seen, "posted message '$text' did not render")
+            } finally {
+                mainClock.autoAdvance = true
             }
-        } finally {
-            mainClock.autoAdvance = true
         }
+        assertTrue(tops.isNotEmpty(), "never sampled Y position of existing message")
         assertEquals(0, spinnerFrames, "paging spinner flashed on $spinnerFrames frames during backoff; tops=${tops.distinct()}")
         val minTop = tops.min()
         val maxTop = tops.max()
         assertTrue(
             maxTop - minTop < 1f,
             "existing message bounced vertically ($minTop..$maxTop) across frames: ${tops.distinct()}",
+        )
+    }
+
+    // Even when a short chat legitimately fetches older history on a slow ship,
+    // the top overlay spinner stays visible without shifting existing messages.
+    @Test
+    fun `a slow older-page load in a short chat shows the spinner without bouncing messages`() = chat(
+        seed = {
+            messages().upsert(msg("~bus/170141184506", "~bus", "one", 1_000))
+            messages().upsert(msg("~bus/170141184507", "~bus", "two", 2_000))
+        },
+        prepare = {
+            holdScry = { path -> if ("/writs/older/" in path) 250L else 0L }
+            scries["chat/v4/dm/~bus/writs/older/170.141.184.506/30/heavy"] =
+                """{"writs":{},"older":null}"""
+        },
+    ) { ship, _ ->
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("two").fetchSemanticsNodes().isNotEmpty() }
+        val spinner = hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)
+        val tops = mutableListOf<Float>()
+        var spinnerFrames = 0
+        mainClock.autoAdvance = false
+        try {
+            val deadline = System.currentTimeMillis() + 10_000L
+            var settledFrames = 0
+            while (settledFrames < 15 && System.currentTimeMillis() < deadline) {
+                mainClock.advanceTimeByFrame()
+                val showing = onAllNodes(spinner).fetchSemanticsNodes().isNotEmpty()
+                if (showing) spinnerFrames++
+                onAllNodesWithText("one").fetchSemanticsNodes().firstOrNull()?.let {
+                    tops += it.boundsInRoot.top
+                }
+                if (ship.scried.any { "/writs/older/" in it } && !showing) {
+                    settledFrames++
+                }
+                Thread.sleep(5)
+            }
+        } finally {
+            mainClock.autoAdvance = true
+        }
+        assertTrue(spinnerFrames > 0, "expected overlay paging spinner while delayed loadOlder was in flight")
+        assertTrue(tops.isNotEmpty(), "never sampled Y position of existing message")
+        val minTop = tops.min()
+        val maxTop = tops.max()
+        assertTrue(
+            maxTop - minTop < 1f,
+            "existing message shifted while overlay spinner appeared ($minTop..$maxTop): ${tops.distinct()}",
+        )
+    }
+
+    // When the initial open-refresh reports older: null, the paging effect waits
+    // for refresh to settle and never fires a redundant loadOlder scry on mount
+    // or when new messages are posted.
+    @Test
+    fun `a short chat whose newest page has older null skips loadOlder on mount and on send`() = chat(
+        prepare = {
+            val id = "~bus/170.141.184.506"
+            scries["chat/v4/dm/~bus/writs/newest/50/heavy"] =
+                """{"writs":{"$id":{"seal":{"id":"$id","reacts":{},"replies":{},"meta":{"replyCount":0,"lastReply":null,"lastRepliers":[]}},"essay":{"content":[{"inline":["hello there"]}],"author":"~bus","sent":1000,"kind":"/chat","blob":null,"meta":null}}},"newer":null,"older":null}"""
+        },
+    ) { ship, _ ->
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("hello there").fetchSemanticsNodes().isNotEmpty() }
+        send("follow up")
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("follow up").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        assertEquals(
+            0,
+            ship.scried.count { "/writs/older/" in it },
+            "expected no loadOlder scry after newest returned older:null; scried=${ship.scried}",
+        )
+    }
+
+    // A brand-new channel holding only our unconfirmed local_ optimistic post
+    // has no server cursor yet and must not fire a doomed /posts/older/local_ scry.
+    @Test
+    fun `a brand-new channel with only a local post does not ask for older posts`() = chat(
+        whom = "chat/~zod/general",
+    ) { ship, _ ->
+        send("first channel post")
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("first channel post").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        assertEquals(
+            0,
+            ship.scried.count { "/posts/older/" in it },
+            "must not scry older posts from a local_ placeholder; scried=${ship.scried}",
         )
     }
 
