@@ -166,8 +166,23 @@ class StickerRepo(
         }
 
     fun clearJobState() {
-        if (_jobState.value !is StickerJobState.Running) {
-            _jobState.value = StickerJobState.Idle
+        val cur = _jobState.value
+        if (cur !is StickerJobState.Running) {
+            _jobState.compareAndSet(cur, StickerJobState.Idle)
+        }
+    }
+
+    /**
+     * Dismiss a finished [StickerJobState.Done] banner without touching an
+     * in-flight [StickerJobState.Running] job or an unacknowledged
+     * [StickerJobState.Failed] error. When [expected] is given, only clears if
+     * that exact [StickerJobState.Done] instance is still current so a dialog
+     * disposing right after launching a new job never clobbers the new result.
+     */
+    fun clearDoneJobState(expected: StickerJobState.Done? = null) {
+        val cur = _jobState.value
+        if (cur is StickerJobState.Done && (expected == null || cur === expected)) {
+            _jobState.compareAndSet(cur, StickerJobState.Idle)
         }
     }
 

@@ -2403,6 +2403,7 @@ private fun ChatBackgroundImageRow(uiSettings: UiSettings, files: io.nisfeb.talo
                 model = image.toPath(),
                 contentDescription = "Your background picture",
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                 modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
             )
             Spacer(Modifier.weight(1f))
@@ -2868,6 +2869,7 @@ private fun StickersSection(uiSettings: UiSettings) {
             io.nisfeb.talon.ui.StickerJobBanner(
                 state = job,
                 onDismiss = { stickerRepo.clearJobState() },
+                onDismissDone = { stickerRepo.clearDoneJobState(it) },
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2900,6 +2902,7 @@ private fun StickersSection(uiSettings: UiSettings) {
                                 model = pack.coverUrl,
                                 contentDescription = pack.title,
                                 contentScale = ContentScale.Fit,
+                                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                                 error = rememberVectorPainter(TalonIcons.BrokenImage),
                                 modifier = Modifier.size(32.dp),
                             )

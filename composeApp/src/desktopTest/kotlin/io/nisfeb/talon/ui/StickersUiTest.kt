@@ -1,6 +1,9 @@
 package io.nisfeb.talon.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -29,13 +32,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import java.io.File
 import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, coil3.annotation.DelicateCoilApi::class)
 class StickersUiTest {
+
+    @AfterTest
+    fun resetImageLoader() = coil3.SingletonImageLoader.reset()
 
     private val samplePack = StickerPackEntity(
         packId = "cats",
@@ -437,6 +444,209 @@ class StickersUiTest {
             waitUntil(timeoutMillis = 5_000) { dismissed }
             waitUntil(timeoutMillis = 5_000) {
                 kotlinx.coroutines.runBlocking { db.stickers().allPacks().isEmpty() }
+            }
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `closing StickerManagerDialog immediately clears the Done banner`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-sticker-done-mgr-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(
+            db = db,
+            http = http,
+            upload = { _, _, name, _, _, _ -> "https://cdn.example.com/$name" },
+            ourPatp = { "~zod" },
+            settingsSync = null,
+            scope = scope,
+        )
+        kotlinx.coroutines.runBlocking {
+            repo.publishCustomPack(
+                title = "Cool Cats",
+                items = listOf(
+                    io.nisfeb.talon.urbit.CustomStickerDraft(
+                        id = "s1",
+                        fileName = "s1.webp",
+                        mimeType = "image/webp",
+                        hostedUrl = "https://cdn.example.com/cats/s1.webp",
+                    ),
+                ),
+            ).getOrThrow()
+        }
+        try {
+            var managerOpen by mutableStateOf(true)
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    StickerPickerPanel(
+                        stickerRepo = repo,
+                        onSendSticker = { _, _ -> },
+                        onClose = {},
+                    )
+                    if (managerOpen) {
+                        StickerManagerDialog(
+                            stickerRepo = repo,
+                            onDismiss = { managerOpen = false },
+                            onOpenTarget = {},
+                        )
+                    }
+                }
+            }
+            val bannerText = "\"Cool Cats\" is ready on all your devices."
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText(bannerText).fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Closing the modal clears Done immediately — both in repo state and in the underlying picker.
+            onNodeWithText("Close").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                repo.jobState.value == io.nisfeb.talon.urbit.StickerJobState.Idle &&
+                    onAllNodesWithText(bannerText).fetchSemanticsNodes().isEmpty()
+            }
+
+            // Reopening the manager modal must not bring back the stale Done banner.
+            managerOpen = true
+            waitForIdle()
+            assertEquals(0, onAllNodesWithText(bannerText).fetchSemanticsNodes().size)
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `closing StickerPickerPanel clears Done banner immediately but preserves Failed`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-sticker-done-picker-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(
+            db = db,
+            http = http,
+            upload = { _, _, name, _, _, _ -> "https://cdn.example.com/$name" },
+            ourPatp = { "~zod" },
+            settingsSync = null,
+            scope = scope,
+        )
+        kotlinx.coroutines.runBlocking {
+            repo.publishCustomPack(
+                title = "Cool Cats",
+                items = listOf(
+                    io.nisfeb.talon.urbit.CustomStickerDraft(
+                        id = "s1",
+                        fileName = "s1.webp",
+                        mimeType = "image/webp",
+                        hostedUrl = "https://cdn.example.com/cats/s1.webp",
+                    ),
+                ),
+            ).getOrThrow()
+        }
+        try {
+            var pickerOpen by mutableStateOf(true)
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    if (pickerOpen) {
+                        StickerPickerPanel(
+                            stickerRepo = repo,
+                            onSendSticker = { _, _ -> },
+                            onClose = { pickerOpen = false },
+                        )
+                    }
+                }
+            }
+            val bannerText = "\"Cool Cats\" is ready on all your devices."
+            onNodeWithText(bannerText).assertExists()
+
+            onNodeWithContentDescription("Close stickers").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                repo.jobState.value == io.nisfeb.talon.urbit.StickerJobState.Idle
+            }
+
+            // Reopening the picker shows no stale Done banner.
+            pickerOpen = true
+            waitForIdle()
+            assertEquals(0, onAllNodesWithText(bannerText).fetchSemanticsNodes().size)
+
+            // A Failed state survives closing the picker until explicitly dismissed.
+            kotlinx.coroutines.runBlocking {
+                repo.publishCustomPack(title = "", items = emptyList())
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText("Dismiss").fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithContentDescription("Close stickers").performClick()
+            waitForIdle()
+            assertTrue(repo.jobState.value is io.nisfeb.talon.urbit.StickerJobState.Failed)
+        } finally {
+            scope.cancel()
+            closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `closing StickerPackPreviewDialog clears Done state from mirroring`() = runComposeUiTest {
+        val dir = createTempDirectory("talon-sticker-done-preview-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val repo = StickerRepo(
+            db = db,
+            http = http,
+            upload = { _, _, name, _, _, _ -> "https://cdn.example.com/$name" },
+            ourPatp = { "~zod" },
+            settingsSync = null,
+            scope = scope,
+        )
+        kotlinx.coroutines.runBlocking {
+            db.stickers().replacePackAndStickers(samplePack, sampleStickers)
+            repo.publishCustomPack(
+                title = "Cool Cats",
+                items = listOf(
+                    io.nisfeb.talon.urbit.CustomStickerDraft(
+                        id = "s1",
+                        fileName = "s1.webp",
+                        mimeType = "image/webp",
+                        hostedUrl = "https://cdn.example.com/cats/s1.webp",
+                    ),
+                ),
+                note = "Mirrored to your storage.",
+            ).getOrThrow()
+        }
+        try {
+            var open by mutableStateOf(true)
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    if (open) {
+                        StickerPackPreviewDialog(
+                            manifestUrl = samplePack.manifestUrl,
+                            fallbackTitle = samplePack.title,
+                            fallbackStickerSrc = null,
+                            stickerRepo = repo,
+                            onDismiss = { open = false },
+                        )
+                    }
+                }
+            }
+            assertTrue(repo.jobState.value is io.nisfeb.talon.urbit.StickerJobState.Done)
+            onNodeWithText("Close").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                repo.jobState.value == io.nisfeb.talon.urbit.StickerJobState.Idle
             }
         } finally {
             scope.cancel()

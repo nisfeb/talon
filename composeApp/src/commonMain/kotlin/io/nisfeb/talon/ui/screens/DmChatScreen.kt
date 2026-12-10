@@ -2228,12 +2228,14 @@ internal fun ReactionChip(
                 uiSettings.animateStickers.collectAsState().value
             } else true
             val platformContext = coil3.compose.LocalPlatformContext.current
+            // Separate memory-cache key for the tiny 24dp chip so Coil decodes a
+            // mipmapped chip-sized bitmap instead of handing back a 168dp chat
+            // sticker (7x shrink on Compose's strict=true Skia canvas aliases).
             val model = remember(sticker.src, animateStickers, platformContext) {
-                if (animateStickers) sticker.src
-                else coil3.request.ImageRequest.Builder(platformContext)
+                coil3.request.ImageRequest.Builder(platformContext)
                     .data(sticker.src)
-                    .memoryCacheKey("${sticker.src}#static")
-                    .apply { extras[io.nisfeb.talon.ui.ANIMATE_IMAGE_EXTRA] = false }
+                    .memoryCacheKey("${sticker.src}#chip${if (animateStickers) "" else "-static"}")
+                    .apply { if (!animateStickers) extras[io.nisfeb.talon.ui.ANIMATE_IMAGE_EXTRA] = false }
                     .build()
             }
             coil3.compose.AsyncImage(

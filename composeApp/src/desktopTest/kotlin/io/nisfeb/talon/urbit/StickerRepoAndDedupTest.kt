@@ -720,4 +720,51 @@ class StickerRepoAndDedupTest {
             events.cancel()
         }
     }
+
+    @Test
+    fun `clearDoneJobState clears matching Done only and leaves newer Done or Failed intact`(): Unit = runBlocking {
+        val db = newDb()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        var uploadIdx = 0
+        val repo = StickerRepo(
+            db = db,
+            http = http,
+            upload = { _, _, fileName, _, _, _ -> "https://cdn.example.com/${++uploadIdx}_$fileName" },
+            ourPatp = { "~zod" },
+            settingsSync = null,
+            scope = scope,
+        )
+        try {
+            val draft = CustomStickerDraft(
+                id = "s1",
+                fileName = "s1.webp",
+                mimeType = "image/webp",
+                rawBytes = sampleWebp(),
+            )
+            repo.publishCustomPack("Cats", listOf(draft)).getOrThrow()
+            val firstDone = assertIs<StickerJobState.Done>(repo.jobState.value)
+
+            // Re-publishing produces a distinct Done instance even with the same title.
+            repo.publishCustomPack("Cats", listOf(draft)).getOrThrow()
+            val secondDone = assertIs<StickerJobState.Done>(repo.jobState.value)
+
+            // Clearing with the stale Done instance must NOT clobber the newer Done.
+            repo.clearDoneJobState(expected = firstDone)
+            assertEquals(secondDone, repo.jobState.value)
+
+            // Clearing with the current Done instance transitions back to Idle.
+            repo.clearDoneJobState(expected = secondDone)
+            assertEquals(StickerJobState.Idle, repo.jobState.value)
+
+            // Failed state is untouched by clearDoneJobState until explicitly dismissed.
+            val failRes = repo.publishCustomPack("", listOf(draft))
+            assertTrue(failRes.isFailure)
+            assertIs<StickerJobState.Failed>(repo.jobState.value)
+            repo.clearDoneJobState()
+            assertIs<StickerJobState.Failed>(repo.jobState.value)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

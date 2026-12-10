@@ -245,6 +245,7 @@ private fun GalleryTile(
                     AsyncImage(
                         model = primary.src,
                         contentDescription = primary.alt,
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                         error = rememberVectorPainter(TalonIcons.BrokenImage),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -257,6 +258,7 @@ private fun GalleryTile(
                         AsyncImage(
                             model = url,
                             contentDescription = null,
+                            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                             error = rememberVectorPainter(TalonIcons.BrokenImage),
                             modifier = Modifier
                                 .fillMaxWidth()

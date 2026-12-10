@@ -833,7 +833,10 @@ class DmChatScreenTest {
 
     // ─── an emoji alone draws large ────────────────────────────────
 
-    private fun ComposeUiTest.heightOf(text: String) = onNodeWithText(text).fetchSemanticsNode().size.height
+    private fun ComposeUiTest.heightOf(text: String): Int {
+        waitUntil(timeoutMillis = 15_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        return onNodeWithText(text).fetchSemanticsNode().size.height
+    }
 
     @Test
     fun `a message that is only emoji draws them large, and the same emoji in a sentence does not`() = chat(seed = {

@@ -43,7 +43,7 @@ import kotlin.test.assertTrue
  * whole desktop app, mid-session too: off stops a pass and calls the
  * model no more, on runs one.
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, coil3.annotation.DelicateCoilApi::class)
 class SmartIndexSwitchTest {
     /** The settings with the switch the test flips. */
     private class Switch(val flow: MutableStateFlow<AiSettings.Config>) :
@@ -66,6 +66,8 @@ class SmartIndexSwitchTest {
     private fun app(smartOn: Boolean, block: ComposeUiTest.(Switch, HeldModel, () -> DesktopSearchEmbedderClient) -> Unit) {
         val tmp = createTempDirectory(prefix = "talon-smart-").toFile()
         io.nisfeb.talon.ui.screens.forgetHomeListSnapshot("~zod")
+        // App sets Coil's singleton image loader, which throws if any earlier test in the same JVM rendered AsyncImage.
+        coil3.SingletonImageLoader.reset()
         val ship = FakeShip("~zod").apply {
             scries["activity/v6/feed/init/30"] = """{"all":[]}"""
             scries["groups-ui/v7/init"] = """{"foreigns":{}}"""

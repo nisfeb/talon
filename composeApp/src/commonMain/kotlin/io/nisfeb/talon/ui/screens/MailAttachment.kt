@@ -80,6 +80,7 @@ fun MailAttachmentRow(
             model = held.bytes,
             contentDescription = attachment.name,
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
             modifier = Modifier.padding(bottom = 4.dp).widthIn(max = 480.dp).heightIn(max = 360.dp)
                 .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)),
         )

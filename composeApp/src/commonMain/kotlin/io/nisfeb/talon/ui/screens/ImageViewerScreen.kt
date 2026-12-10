@@ -203,12 +203,15 @@ fun ImageViewerScreen(
     ) {
         // Decode the original, not a screen-sized copy: with pinch zoom
         // up to 6x a screen-sized decode is what "too compressed" looked
-        // like. High filter quality so the downscale is not aliased.
+        // like. Keep a separate memory-cache key so the full-resolution
+        // bitmap is not handed back to small chat/grid slots (Compose's
+        // SkiaBackedCanvas draws with strict=true, which disables mipmaps).
         val context = coil3.compose.LocalPlatformContext.current
         val request = androidx.compose.runtime.remember(url) {
             coil3.request.ImageRequest.Builder(context)
                 .data(url)
                 .size(coil3.size.Size.ORIGINAL)
+                .memoryCacheKey("$url#original")
                 .build()
         }
         // The gestures on the frame, which does not move, and the zoom on
