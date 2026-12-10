@@ -123,18 +123,29 @@ class AndroidUiSettings(
             .apply()
         _micProcessing.value = value
     }
+    private val mcpSecretStore: io.nisfeb.talon.ai.McpSecretStore =
+        io.nisfeb.talon.ai.AndroidMcpSecretStore(context.applicationContext)
+            .also { io.nisfeb.talon.ai.McpSecretStores.install(it) }
     private val _mcpServers = MutableStateFlow(loadMcpServers())
     override val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> = _mcpServers.asStateFlow()
     override fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {
-        if (_mcpServers.value == servers) return
-        val encoded = runCatching { MCP_JSON.encodeToString(servers) }.getOrNull() ?: return
+        val (scrubbed, _) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(servers, mcpSecretStore)
+        if (_mcpServers.value == scrubbed) return
+        val encoded = runCatching { MCP_JSON.encodeToString(scrubbed) }.getOrNull() ?: return
         prefs.edit().putString(KEY_MCP_SERVERS, encoded).apply()
-        _mcpServers.value = servers
+        _mcpServers.value = scrubbed
     }
     private fun loadMcpServers(): List<io.nisfeb.talon.ai.McpServerConfig> {
         val raw = prefs.getString(KEY_MCP_SERVERS, null) ?: return emptyList()
-        return runCatching { MCP_JSON.decodeFromString<List<io.nisfeb.talon.ai.McpServerConfig>>(raw) }
+        val parsed = runCatching { MCP_JSON.decodeFromString<List<io.nisfeb.talon.ai.McpServerConfig>>(raw) }
             .getOrDefault(emptyList())
+        val (scrubbed, migrated) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(parsed, mcpSecretStore)
+        if (migrated) {
+            runCatching { MCP_JSON.encodeToString(scrubbed) }.getOrNull()?.let { encoded ->
+                prefs.edit().putString(KEY_MCP_SERVERS, encoded).apply()
+            }
+        }
+        return scrubbed
     }
     private val _assistantAutoSaveMemory = MutableStateFlow(prefs.getBoolean(KEY_ASSISTANT_AUTO_SAVE_MEMORY, true))
     override val assistantAutoSaveMemory: StateFlow<Boolean> = _assistantAutoSaveMemory.asStateFlow()

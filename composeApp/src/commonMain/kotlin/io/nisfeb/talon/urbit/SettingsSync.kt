@@ -60,6 +60,9 @@ interface SettingsSync : io.nisfeb.talon.ai.LoopWriteCoordinator {
      */
     suspend fun pushAiSettings() {}
 
+    /** Push the current non-secret, non-stdio MCP server definitions to `%settings` (`ui-prefs / mcp-servers`). */
+    suspend fun pushMcpServers() {}
+
     /** Push the always-show-@p preference (ui-prefs bucket). Naming is
      *  one decision to the user, so both halves travel together. */
     suspend fun pushAlwaysPatp(enabled: Boolean) {}

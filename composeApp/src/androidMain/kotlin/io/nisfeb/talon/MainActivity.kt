@@ -236,6 +236,15 @@ class MainActivity : ComponentActivity() {
 
     private fun consumeIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == Intent.ACTION_VIEW) {
+            intent.data?.toString()?.let { uri ->
+                if (io.nisfeb.talon.ai.McpOAuthCallbacks.deliver(uri)) {
+                    intent.data = null
+                    setIntent(intent)
+                    return
+                }
+            }
+        }
         var consumedDeepLink = false
         val trusted = callsTrusted(intent)
         val ring = trusted && io.nisfeb.talon.call.RingIntents.isRing(intent::hasExtra)

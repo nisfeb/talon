@@ -3,6 +3,7 @@ package io.nisfeb.talon.ai
 import io.ktor.client.HttpClient
 import io.nisfeb.talon.ui.isLocalMcpSupported
 import io.nisfeb.talon.util.Log
+import io.nisfeb.talon.util.nowMs
 import io.nisfeb.talon.util.problemOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -89,18 +90,40 @@ data class McpServerConfig(
     fun withToolEnabled(toolName: String, on: Boolean): McpServerConfig =
         copy(disabledTools = if (on) disabledTools - toolName else disabledTools + toolName)
 
-    /** HTTP headers including Bearer token if set. */
-    fun resolvedHeaders(): Map<String, String> = buildMap {
+    /**
+     * Return a copy guaranteed to contain zero credentials or secret headers
+     * so secrets never enter `%settings` sync payloads or plaintext config files.
+     */
+    fun strippedForSync(): McpServerConfig = copy(
+        bearerToken = "",
+        headers = emptyMap(),
+    )
+
+    /** HTTP headers merging static/OAuth credentials from [secrets] with any legacy inline headers. */
+    fun resolvedHeaders(secrets: McpServerSecrets = McpServerSecrets.Empty): Map<String, String> = buildMap {
         putAll(headers)
-        if (bearerToken.isNotBlank() && keys.none { it.equals("Authorization", ignoreCase = true) }) {
-            put("Authorization", "Bearer ${bearerToken.trim()}")
+        putAll(secrets.headers)
+        val token = secrets.oauthAccessToken.trim()
+            .ifBlank { secrets.bearerToken.trim() }
+            .ifBlank { bearerToken.trim() }
+        if (token.isNotBlank() && keys.none { it.equals("Authorization", ignoreCase = true) }) {
+            put("Authorization", "Bearer $token")
         }
     }
 
     /** Fingerprint of connection-affecting fields for cache invalidation. */
-    internal fun connectionKey(): String =
-        listOf(id, transport.name, url, command, args.joinToString("\u0000"), env.entries.sortedBy { it.key }.joinToString(), bearerToken, headers.entries.sortedBy { it.key }.joinToString())
-            .joinToString("|")
+    internal fun connectionKey(secrets: McpServerSecrets = McpServerSecrets.Empty): String =
+        listOf(
+            id,
+            transport.name,
+            url,
+            command,
+            args.joinToString("\u0000"),
+            env.entries.sortedBy { it.key }.joinToString(),
+            bearerToken,
+            headers.entries.sortedBy { it.key }.joinToString(),
+            secrets.fingerprint(),
+        ).joinToString("|")
 
     companion object {
         const val SHIP_SERVER_ID = "ship-mcp"
@@ -121,6 +144,34 @@ data class McpServerConfig(
             if (configured.any { it.id == SHIP_SERVER_ID }) configured
             else listOf(shipDefault()) + configured
     }
+}
+
+/**
+ * Prepare local MCP server definitions for cross-device `%settings` sync:
+ *  - Excludes Desktop-local [McpTransportKind.Stdio] entries so phones never see broken commands.
+ *  - Scrubs all credentials (`bearerToken`, `headers`, `env`) via [McpServerConfig.strippedForSync].
+ */
+fun List<McpServerConfig>.forCrossDeviceSync(): List<McpServerConfig> =
+    filter { it.transport != McpTransportKind.Stdio }
+        .map { it.strippedForSync().copy(env = emptyMap()) }
+
+/**
+ * Merge pulled remote MCP server definitions from `%settings` with this device's
+ * local servers:
+ *  - Remote non-Stdio definitions are scrubbed (never trusting wire data) and applied.
+ *  - Local Desktop [McpTransportKind.Stdio] entries are always preserved untouched.
+ *  - Local credentials in [McpSecretStore] (keyed by server id) remain untouched.
+ */
+fun mergeRemoteMcpServers(
+    local: List<McpServerConfig>,
+    remote: List<McpServerConfig>,
+): List<McpServerConfig> {
+    val cleanRemote = remote
+        .filter { it.transport != McpTransportKind.Stdio }
+        .map { it.strippedForSync().copy(env = emptyMap()) }
+    val remoteIds = cleanRemote.mapTo(HashSet()) { it.id }
+    val localStdio = local.filter { it.transport == McpTransportKind.Stdio && it.id !in remoteIds }
+    return cleanRemote + localStdio
 }
 
 /** Live discovery result for one configured MCP server. */
@@ -189,6 +240,8 @@ object McpHub {
         shipBaseUrl: String?,
         bareHttp: HttpClient,
         forceRefresh: Boolean = false,
+        secretStore: McpSecretStore = McpSecretStores.default,
+        nowMsProvider: () -> Long = ::nowMs,
     ): List<ConnectedMcpServer> {
         val active = McpServerConfig.withShipDefault(configs).filter { cfg ->
             cfg.enabled && cfg.supportedHere && surface in cfg.surfaces &&
@@ -196,7 +249,7 @@ object McpHub {
         }
         return coroutineScope {
             active.map { cfg ->
-                async { connectOne(cfg, shipHttp, shipBaseUrl, bareHttp, forceRefresh) }
+                async { connectOne(cfg, shipHttp, shipBaseUrl, bareHttp, forceRefresh, secretStore, nowMsProvider) }
             }.awaitAll()
         }
     }
@@ -238,8 +291,11 @@ object McpHub {
         shipHttp: HttpClient?,
         shipBaseUrl: String?,
         bareHttp: HttpClient,
+        secretStore: McpSecretStore = McpSecretStores.default,
+        nowMsProvider: () -> Long = ::nowMs,
     ): Result<McpTestSummary> = runCatching {
-        val conn = buildConnection(config, shipHttp, shipBaseUrl, bareHttp)
+        val secrets = resolveFreshSecrets(config, bareHttp, secretStore, nowMsProvider)
+        val conn = buildConnection(config, secrets, shipHttp, shipBaseUrl, bareHttp, secretStore, nowMsProvider)
             ?: error("Unsupported transport on this device")
         try {
             conn.initialize()
@@ -252,10 +308,27 @@ object McpHub {
         }
     }
 
+    /** Evict and close the cached connection for a single server (e.g. after OAuth sign-in/out). */
+    suspend fun evict(serverId: String) {
+        val old = lock.withLock { cache.remove(serverId) }
+        old?.server?.connection?.let { runCatching { it.close() } }
+    }
+
     /** Close and evict all cached MCP connections (e.g. on sign-out or test reset). */
     suspend fun clearAll() {
         val old = lock.withLock { cache.values.toList().also { cache.clear() } }
         old.forEach { runCatching { it.server.connection?.close() } }
+    }
+
+    private suspend fun resolveFreshSecrets(
+        cfg: McpServerConfig,
+        bareHttp: HttpClient,
+        secretStore: McpSecretStore,
+        nowMsProvider: () -> Long,
+    ): McpServerSecrets = if (cfg.transport == McpTransportKind.StreamableHttp) {
+        McpOAuth.refreshIfNeeded(bareHttp, cfg, secretStore, nowMsProvider)
+    } else {
+        secretStore.get(cfg.id)
     }
 
     private suspend fun connectOne(
@@ -264,8 +337,11 @@ object McpHub {
         shipBaseUrl: String?,
         bareHttp: HttpClient,
         forceRefresh: Boolean,
+        secretStore: McpSecretStore,
+        nowMsProvider: () -> Long,
     ): ConnectedMcpServer {
-        val key = cfg.connectionKey()
+        val secrets = resolveFreshSecrets(cfg, bareHttp, secretStore, nowMsProvider)
+        val key = cfg.connectionKey(secrets)
         val shipKeyHttp = if (cfg.transport == McpTransportKind.ShipEyre) shipHttp else null
         val shipKeyBase = if (cfg.transport == McpTransportKind.ShipEyre) shipBaseUrl else null
 
@@ -296,7 +372,9 @@ object McpHub {
             runCatching { hit.server.connection?.close() }
         }
 
-        val conn = runCatching { buildConnection(cfg, shipHttp, shipBaseUrl, bareHttp) }
+        val conn = runCatching {
+            buildConnection(cfg, secrets, shipHttp, shipBaseUrl, bareHttp, secretStore, nowMsProvider)
+        }
             .getOrElse { e ->
                 if (e is CancellationException) throw e
                 return ConnectedMcpServer(cfg, null, error = problemOf("${cfg.name} unavailable", e).line)
@@ -323,19 +401,31 @@ object McpHub {
 
     private fun buildConnection(
         cfg: McpServerConfig,
+        secrets: McpServerSecrets,
         shipHttp: HttpClient?,
         shipBaseUrl: String?,
         bareHttp: HttpClient,
+        secretStore: McpSecretStore,
+        nowMsProvider: () -> Long,
     ): McpConnection? = when (cfg.transport) {
         McpTransportKind.ShipEyre -> {
             val h = shipHttp ?: return null
             val b = shipBaseUrl?.takeIf { it.isNotBlank() } ?: return null
-            McpClient(h, b, fullEndpointUrl = false, extraHeaders = cfg.resolvedHeaders())
+            McpClient(h, b, fullEndpointUrl = false, extraHeaders = cfg.resolvedHeaders(secrets))
         }
         McpTransportKind.StreamableHttp -> {
             val u = cfg.url.trim()
             require(u.startsWith("https://") || u.startsWith("http://")) { "MCP URL must start with https:// or http://" }
-            McpClient(bareHttp, u, fullEndpointUrl = true, extraHeaders = cfg.resolvedHeaders())
+            McpClient(
+                http = bareHttp,
+                baseUrl = u,
+                fullEndpointUrl = true,
+                extraHeaders = cfg.resolvedHeaders(secrets),
+                resolveHeaders = {
+                    val fresh = McpOAuth.refreshIfNeeded(bareHttp, cfg, secretStore, nowMsProvider)
+                    cfg.resolvedHeaders(fresh)
+                },
+            )
         }
         McpTransportKind.Stdio -> {
             val cmd = cfg.command.trim()

@@ -74,8 +74,10 @@ interface UiSettings {
 
     /**
      * Configured MCP servers (ship preset overrides, external Streamable HTTP,
-     * and Desktop local stdio). Stored locally per-device so bearer tokens and
-     * local command paths never leak into ship sync logs.
+     * and Desktop local stdio). Non-secret remote/ship definitions sync across
+     * devices via `%settings`; credentials live exclusively in
+     * [io.nisfeb.talon.ai.McpSecretStore], and local `stdio` servers stay
+     * per-device on Desktop.
      */
     val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> get() = NoMcpServers
     fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {}

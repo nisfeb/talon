@@ -157,11 +157,15 @@ class FileUiSettings(
         _keybinds.value = binds
         persistCurrent()
     }
-    private val _mcpServers = MutableStateFlow(initial.mcpServers)
+    private val _mcpServers = MutableStateFlow(initial.mcpServers.map { it.strippedForSync() })
     override val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> = _mcpServers.asStateFlow()
     override fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {
-        if (_mcpServers.value == servers) return
-        _mcpServers.value = servers
+        val (scrubbed, _) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(
+            servers,
+            io.nisfeb.talon.ai.McpSecretStores.default,
+        )
+        if (_mcpServers.value == scrubbed) return
+        _mcpServers.value = scrubbed
         persistCurrent()
     }
     private val _assistantAutoSaveMemory = MutableStateFlow(initial.assistantAutoSaveMemory)
@@ -526,7 +530,7 @@ class FileUiSettings(
                 keybinds = _keybinds.value,
                 telegramBotToken = _telegramBotToken.value,
                 animateStickers = _animateStickers.value,
-                mcpServers = _mcpServers.value,
+                mcpServers = _mcpServers.value.map { it.strippedForSync() },
                 assistantAutoSaveMemory = _assistantAutoSaveMemory.value,
                 voiceConfirmBeforeSend = _voiceConfirmBeforeSend.value,
                 desktopMicDevice = _desktopMicDevice.value,
@@ -536,8 +540,16 @@ class FileUiSettings(
 
     private fun loadInitial(): Persisted {
         val text = runCatching { store.read() }.getOrNull() ?: return Persisted()
-        return runCatching { JSON.decodeFromString<Persisted>(text) }
+        val parsed = runCatching { JSON.decodeFromString<Persisted>(text) }
             .getOrElse { Persisted() }
+        val (scrubbed, migrated) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(
+            parsed.mcpServers,
+            io.nisfeb.talon.ai.McpSecretStores.default,
+        )
+        if (!migrated) return parsed
+        val cleaned = parsed.copy(mcpServers = scrubbed)
+        persist(cleaned)
+        return cleaned
     }
 
     private fun persist(value: Persisted) {

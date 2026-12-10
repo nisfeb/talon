@@ -131,6 +131,8 @@ class McpClient(
     fullEndpointUrl: Boolean = false,
     /** Extra HTTP headers (e.g. `Authorization: Bearer ...`, API keys). */
     private val extraHeaders: Map<String, String> = emptyMap(),
+    /** Optional dynamic header resolver invoked before each request (e.g. proactive OAuth token refresh). */
+    private val resolveHeaders: (suspend () -> Map<String, String>)? = null,
 ) : McpConnection {
     private val endpoint: String = if (fullEndpointUrl) baseUrl.trimEnd('/') else baseUrl.trimEnd('/') + "/mcp"
     private val endpointUrl: Url = Url(endpoint)
@@ -143,15 +145,18 @@ class McpClient(
 
     internal val currentSessionId: String? get() = sessionId.value
 
-    private fun HttpRequestBuilder.mcpHeaders() {
+    private suspend fun currentHeaders(): Map<String, String> =
+        resolveHeaders?.invoke() ?: extraHeaders
+
+    private fun HttpRequestBuilder.mcpHeaders(hdrs: Map<String, String>) {
         header("Accept", "application/json, text/event-stream")
         header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
         sessionId.value?.let { header("Mcp-Session-Id", it) }
-        extraHeaders.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
+        hdrs.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
     }
 
-    private fun HttpRequestBuilder.mcpPost(payload: JsonObject) {
-        mcpHeaders()
+    private fun HttpRequestBuilder.mcpPost(payload: JsonObject, hdrs: Map<String, String>) {
+        mcpHeaders(hdrs)
         contentType(ContentType.Application.Json)
         setBody(payload.toString())
         timeout {
@@ -170,7 +175,8 @@ class McpClient(
                 put("method", method)
                 put("params", params)
             }
-            val resp = http.post(endpoint) { mcpPost(payload) }
+            val hdrs = currentHeaders()
+            val resp = http.post(endpoint) { mcpPost(payload, hdrs) }
             resp.headers["Mcp-Session-Id"]?.takeIf { it.isNotBlank() }?.let { sessionId.value = it }
             val body = resp.bodyAsText()
             val isSse = resp.headers["Content-Type"]?.contains("text/event-stream", ignoreCase = true) == true
@@ -211,7 +217,8 @@ class McpClient(
                 put("jsonrpc", "2.0")
                 put("method", method)
             }
-            runCatching { http.post(endpoint) { mcpPost(payload) } }
+            val hdrs = runCatching { currentHeaders() }.getOrDefault(extraHeaders)
+            runCatching { http.post(endpoint) { mcpPost(payload, hdrs) } }
         }
     }
 
@@ -261,9 +268,10 @@ class McpClient(
     }
 
     suspend fun registry(): List<McpToolDef> = withContext(ioDispatcher) {
+        val hdrs = currentHeaders()
         val resp = http.get("$endpoint/api/tools") {
             header("Accept", "application/json")
-            extraHeaders.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
+            hdrs.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
             timeout { requestTimeoutMillis = 30_000 }
         }
         if (!resp.status.isSuccess()) error("mcp registry: HTTP ${resp.status.value}")
@@ -335,11 +343,12 @@ class McpClient(
         val sid = sessionId.getAndSet(null) ?: return
         initialized.value = false
         withContext(ioDispatcher) {
+            val hdrs = runCatching { currentHeaders() }.getOrDefault(extraHeaders)
             runCatching {
                 http.delete(endpoint) {
                     header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
                     header("Mcp-Session-Id", sid)
-                    extraHeaders.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
+                    hdrs.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
                     timeout { requestTimeoutMillis = 5_000 }
                 }
             }
