@@ -155,4 +155,32 @@ class TlonChatRepoLoadTest {
         assertEquals("pending", db.messages().getOne(nest, "local_3")?.status, "one with no copy stays")
         assertEquals(listOf("170141184507", "170141184508", "local_3"), db.messages().repliesSnapshot(nest, parent).map { it.id })
     }
+
+    @Test
+    fun `scrolling back in a DM strips the author prefix and dots the cursor`() = runBlocking<Unit> {
+        db.messages().upsert(MessageEntity("~bus", "~bus/170141184506", "~bus", 2_000, "[]", "/chat"))
+        ship.scries["chat/v4/dm/~bus/writs/older/170.141.184.506/30/heavy"] =
+            """{"writs":{"~bus/170.141.184.505":{"seal":${seal("~bus/170.141.184.505")},"essay":${essay("~bus", "earlier", 1_000)}}},"older":null}"""
+        assertFalse(repo.loadOlder("~bus"), "the bottom")
+        assertNotNull(db.messages().getOne("~bus", "~bus/170141184505"))
+        assertTrue(repo.isPaginationExhausted("~bus"))
+    }
+
+    @Test
+    fun `refreshConversation with older null marks pagination exhausted`() = runBlocking<Unit> {
+        ship.scries["channels/v4/$nest/posts/newest/100/post"] =
+            """{"posts":{"$postId":$post},"newer":null,"older":null}"""
+        repo.refreshConversation(nest)
+        assertTrue(repo.isPaginationExhausted(nest))
+        val asked = ship.scried.size
+        assertFalse(repo.loadOlder(nest))
+        assertEquals(asked, ship.scried.size, "no redundant loadOlder scry")
+    }
+
+    @Test
+    fun `loadOlder does not scry with a local optimistic channel id`() = runBlocking<Unit> {
+        db.messages().upsert(MessageEntity(nest, "local_170141184506", "~zod", 2_000, "[]", "/chat", status = "pending"))
+        assertFalse(repo.loadOlder(nest))
+        assertTrue(ship.scried.isEmpty(), "never scries local_ placeholder: ${ship.scried}")
+    }
 }

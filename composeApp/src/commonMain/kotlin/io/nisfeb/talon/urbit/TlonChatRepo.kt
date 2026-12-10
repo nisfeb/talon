@@ -3247,9 +3247,7 @@ class TlonChatRepo(
         val ch = liveChannel()
         val newest = db.messages().newestIdFor(whom)
         // In path form Urbit @ud atoms need dotted-decimal (3-digit groups).
-        val dottedCursor = newest?.let {
-            runCatching { UrbitTime.daToUd(BigInteger.parseString(it)) }.getOrNull()
-        }
+        val dottedCursor = newest?.let(::olderCursorAtom)
         val app = when {
             whom.startsWith("~") -> "chat"
             whom.startsWith("0v") -> "chat"
@@ -3324,7 +3322,28 @@ class TlonChatRepo(
         if (whom.startsWith("chat/") || whom.startsWith("heap/") || whom.startsWith("diary/")) {
             db.messages().purgeStaleLocalIds(whom)
         }
+        // When the ship explicitly says there is nothing older than the
+        // newest page we just loaded, record it so short/new chats don't
+        // fire a redundant loadOlder scry on mount or on every send.
+        if (fromMs == null && obj["older"] is JsonNull) {
+            paginationExhausted.add(whom)
+        }
     }
+
+    /**
+     * Format a stored message id as the dotted `@ud` cursor expected by
+     * `%chat` (`writs/older/{time}`) and `%channels` (`posts/older/{time}`).
+     * DM/club ids carry a `~author/` prefix; optimistic channel rows carry
+     * `local_` and have no server cursor yet.
+     */
+    private fun olderCursorAtom(id: String): String? {
+        if (id.startsWith("local_")) return null
+        val raw = undotAtom(id.substringAfterLast('/'))
+        return runCatching { UrbitTime.daToUd(BigInteger.parseString(raw)) }.getOrNull()
+    }
+
+    /** Whether we already know the ship has no older history for [whom]. */
+    fun isPaginationExhausted(whom: String): Boolean = paginationExhausted.contains(whom)
 
     /**
      * Fetch older posts for a conversation and upsert them. Returns true
@@ -3341,8 +3360,7 @@ class TlonChatRepo(
         if (paginationExhausted.contains(whom)) return false
         val cursor = db.messages().oldestIdFor(whom) ?: return false
 
-        val dotted = runCatching { UrbitTime.daToUd(BigInteger.parseString(cursor)) }
-            .getOrNull() ?: cursor
+        val dotted = olderCursorAtom(cursor) ?: return false
         val (app, paths, postsKey) = when {
             whom.startsWith("~") -> Triple(
                 "chat",

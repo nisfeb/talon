@@ -1308,6 +1308,55 @@ class DmChatScreenTest {
         assertEquals(first, settled(asks), "not asked again on every layout change")
     }
 
+    // In a short (non-scrollable) chat, the top of the list is always in view.
+    // Posting a message must not flash the `__paging` spinner or oscillate the
+    // existing messages' vertical positions while loadOlder is in backoff or
+    // waiting on a brand-new chat.
+    @Test
+    fun `posting in a non-scrollable chat does not flash the paging spinner or bounce messages`() = chat(seed = {
+        messages().upsert(msg("~bus/170141184506", "~bus", "one", 1_000))
+        messages().upsert(msg("~bus/170141184507", "~bus", "two", 2_000))
+    }) { ship, db ->
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("two").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 20_000) { ship.scried.any { "/writs/older/" in it } }
+        waitListSettled()
+
+        // Step frame-by-frame without waiting for idle so we catch any single-
+        // frame `__paging` flash or oscillation as messages are posted.
+        mainClock.autoAdvance = false
+        val spinner = androidx.compose.ui.test.hasProgressBarRangeInfo(
+            androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate,
+        )
+        val tops = mutableListOf<Float>()
+        var spinnerFrames = 0
+        try {
+            // Post several messages into the short, non-scrollable chat while
+            // loadOlder is in its failure backoff window.
+            listOf("three", "four", "five").forEachIndexed { i, text ->
+                runBlocking { db.messages().upsert(msg("~zod/17014118450${8 + i}", "~zod", text, 3_000L + i)) }
+                repeat(40) {
+                    mainClock.advanceTimeByFrame()
+                    if (onAllNodes(spinner).fetchSemanticsNodes().isNotEmpty()) {
+                        spinnerFrames++
+                    }
+                    onAllNodesWithText("one").fetchSemanticsNodes().firstOrNull()?.let {
+                        tops += it.boundsInRoot.top
+                    }
+                    Thread.sleep(2)
+                }
+            }
+        } finally {
+            mainClock.autoAdvance = true
+        }
+        assertEquals(0, spinnerFrames, "paging spinner flashed on $spinnerFrames frames during backoff; tops=${tops.distinct()}")
+        val minTop = tops.min()
+        val maxTop = tops.max()
+        assertTrue(
+            maxTop - minTop < 1f,
+            "existing message bounced vertically ($minTop..$maxTop) across frames: ${tops.distinct()}",
+        )
+    }
+
     // "Copy link" gave a talon:// address that neither Tlon nor a chat in
     // Talon made anything of (sneagan, 2026-10-16). A channel post copies
     // Tlon's reference, which both show as a card.
