@@ -1391,7 +1391,10 @@ fun App(
                             ).mind().tools
                         }.getOrDefault(emptyList())
                     } else emptyList()
-                    memory + mcp
+                    val orreryReads = if (orreryGate == true && orreryRepo.availability.value == io.nisfeb.talon.orrery.OrreryAvailability.PRESENT) {
+                        io.nisfeb.talon.ai.orreryTools(orreryRepo).filterNot { it.write || it.spec.name == "orrery_guide" }
+                    } else emptyList()
+                    orreryReads + memory + mcp
                 },
             )
         }

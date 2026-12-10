@@ -1,6 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
@@ -34,8 +40,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ai.AgentImage
 import io.nisfeb.talon.ai.ConnectedMcpServer
 import io.nisfeb.talon.ai.McpPromptDef
+import io.nisfeb.talon.ai.McpResourceDef
 import io.nisfeb.talon.ai.ModelInfo
 import io.nisfeb.talon.ai.TurnUsage
 import io.nisfeb.talon.ui.Button
@@ -60,6 +68,8 @@ internal data class ToolStep(
     val declined: Boolean = false,
     val inProgress: Boolean = false,
     val note: String? = null,
+    val serverName: String? = null,
+    val images: List<AgentImage> = emptyList(),
 )
 
 /** Format compact token + cost badge for the Assistant header. */
@@ -206,7 +216,7 @@ internal fun ToolTimelineCard(
     modifier: Modifier = Modifier,
 ) {
     val keepOpen = remember(steps) {
-        steps.any { it.declined || it.note?.contains("allowed with Allow all") == true }
+        steps.any { it.images.isNotEmpty() || it.declined || it.note?.contains("allowed with Allow all") == true }
     }
     var expanded by remember(active, keepOpen) { mutableStateOf(active || keepOpen) }
     val runningStep = steps.lastOrNull { it.inProgress }
@@ -296,12 +306,55 @@ private fun ToolStepRow(step: ToolStep) {
                 step.durationMs?.let { append(" · ${it}ms") }
             }
         }
-        Text(
-            line,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (step.declined) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontFamily = FontFamily.Monospace,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                line,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (step.declined) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            step.serverName?.takeIf { it.isNotBlank() }?.let { srv ->
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                ) {
+                    Text(
+                        srv,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
+        }
+        if (step.images.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                step.images.forEach { img ->
+                    AsyncImage(
+                        model = img.bytes,
+                        contentDescription = img.name,
+                        contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.Medium,
+                        modifier = Modifier
+                            .heightIn(max = 160.dp)
+                            .widthIn(max = 220.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                    )
+                }
+            }
+        }
         if (showDetail && hasDetail) {
             if (step.argsPreview.isNotBlank()) {
                 Text(
@@ -464,6 +517,68 @@ internal fun SlashPromptPicker(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Autocomplete popup for `@resource` MCP URIs (e.g. `beam://…` or external server resources). */
+@Composable
+internal fun ResourcePicker(
+    resources: List<Pair<ConnectedMcpServer, McpResourceDef>>,
+    query: String,
+    onPick: (McpResourceDef) -> Unit,
+) {
+    val q = query.trim().lowercase()
+    val filtered = remember(resources, q) {
+        resources.filter { (srv, r) ->
+            q.isEmpty() ||
+                r.uri.lowercase().contains(q) ||
+                r.name.lowercase().contains(q) ||
+                r.description.lowercase().contains(q) ||
+                srv.config.name.lowercase().contains(q)
+        }.take(6)
+    }
+    if (filtered.isEmpty()) return
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        tonalElevation = 4.dp,
+        shadowElevation = 2.dp,
+    ) {
+        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            Text(
+                "MCP Resources",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+            filtered.forEach { (srv, res) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onPick(res) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        res.uri,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        res.name.ifBlank { srv.config.name },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

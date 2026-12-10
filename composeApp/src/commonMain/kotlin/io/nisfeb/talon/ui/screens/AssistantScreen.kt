@@ -8,6 +8,7 @@ import io.nisfeb.talon.ai.profile
 import io.nisfeb.talon.util.nowMs
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +23,23 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
+import io.nisfeb.talon.ui.ClipboardPaste
+import io.nisfeb.talon.ui.ctrlVPaste
+import io.nisfeb.talon.ui.fileDropTarget
+import io.nisfeb.talon.ui.imagePasteTarget
+import io.nisfeb.talon.ui.readClipboardImageOrNull
+import io.nisfeb.talon.ui.readCopiedImageFileOrNull
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -134,7 +152,12 @@ import io.nisfeb.talon.ai.hasModelFor
 
 /** A line in the agent transcript. */
 internal sealed interface Line {
-    data class You(val text: String, val imageCount: Int = 0, val createdAt: Long = 0L) : Line
+    data class You(
+        val text: String,
+        val imageCount: Int = 0,
+        val images: List<io.nisfeb.talon.ai.AgentImage> = emptyList(),
+        val createdAt: Long = 0L,
+    ) : Line
     data class Thinking(val text: String, val streaming: Boolean = false) : Line
     data class ToolRun(val step: ToolStep) : Line
     data class Note(val text: String) : Line
@@ -359,15 +382,23 @@ fun AssistantScreen(
     // per-tool toggles via the in-Assistant Tools Inspector.
     val uiSettings = io.nisfeb.talon.ui.LocalUiSettings.current
     val configuredMcp by (uiSettings?.mcpServers ?: remember { kotlinx.coroutines.flow.MutableStateFlow<List<io.nisfeb.talon.ai.McpServerConfig>>(emptyList()) }).collectAsState()
+    val autoSaveMemory by (uiSettings?.assistantAutoSaveMemory ?: remember { kotlinx.coroutines.flow.MutableStateFlow(true) }).collectAsState()
+    val voiceConfirmBeforeSend by (uiSettings?.voiceConfirmBeforeSend ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
     var mcpServers by remember { mutableStateOf<List<io.nisfeb.talon.ai.ConnectedMcpServer>>(emptyList()) }
     var mcpTools by remember { mutableStateOf<List<Tool>>(emptyList()) }
+    val mcpServerByTool = remember(mcpServers) { io.nisfeb.talon.ai.McpHub.toolServerMap(mcpServers) }
+    val mcpToolImages = remember { mutableMapOf<String, List<io.nisfeb.talon.ai.AgentImage>>() }
     var mcpStatus by remember { mutableStateOf<String?>(null) }
     var mcpRefreshing by remember { mutableStateOf(false) }
     var mcpRefreshTick by remember { mutableStateOf(0) }
     var showMcpInspector by remember { mutableStateOf(false) }
     // The key goes with no cookie, or lattice would take it for the owner;
     // also reused for external HTTP MCP servers.
-    val bareHttp = http ?: remember { io.nisfeb.talon.util.createAppHttpClient() }
+    val ownedBareHttp = remember(http) { if (http == null) io.nisfeb.talon.util.createAppHttpClient() else null }
+    DisposableEffect(ownedBareHttp) {
+        onDispose { ownedBareHttp?.close() }
+    }
+    val bareHttp = http ?: ownedBareHttp!!
     LaunchedEffect(repo, configuredMcp, mcpRefreshTick) {
         val shipHttp = repo?.shipHttp
         val shipBase = repo?.shipBaseUrl
@@ -394,7 +425,9 @@ fun AssistantScreen(
             forceRefresh = forceRefresh,
         )
         mcpServers = connected
-        val allTools = io.nisfeb.talon.ai.McpHub.allTools(connected)
+        val allTools = io.nisfeb.talon.ai.McpHub.allTools(connected) { toolName, imgs ->
+            if (imgs.isNotEmpty()) mcpToolImages[toolName] = imgs
+        }
         mcpTools = allTools
         mcpRefreshing = false
         val okServers = connected.count { it.ok }
@@ -523,7 +556,7 @@ fun AssistantScreen(
         val decider = http?.let { io.nisfeb.talon.ai.CalendarQuestion.decider(it, aiSettings.state.value) } ?: return null
         return io.nisfeb.talon.ai.CalendarQuestion.fromCalendar(cal, decider, text, earlier, twentyFourHour, session.seen) { Log.i("AssistantScreen", it) }
     }
-    val agentLoop = remember(aiSettings, embedder, repo, contactMap, mcpTools, memory, braveKeyPresent, systemPrompt, mail, calendar, calls, orrery, calendarZone, session, twentyFourHour, http) {
+    val agentLoop = remember(aiSettings, embedder, repo, contactMap, mcpTools, memory, autoSaveMemory, braveKeyPresent, systemPrompt, mail, calendar, calls, orrery, calendarZone, session, twentyFourHour, http) {
         // Needs a ship session for its tools; the embedder is optional
         // (search_history degrades to keyword-only, grouping to flat).
         if (repo != null) {
@@ -575,7 +608,11 @@ fun AssistantScreen(
                             },
                             answer = { id, ok -> o.setAction(id, if (ok) "approved" else "dismissed").getOrThrow() },
                         ))
-                    }.orEmpty() + memory.tools + mcpTools).dedupToolNames(),
+                    }.orEmpty() + memory.tools.map { t ->
+                        if (!autoSaveMemory && t.spec.name in io.nisfeb.talon.ai.LatticeMemory.WRITES) {
+                            Tool(t.spec, write = true, destructive = t.destructive, execute = t.execute)
+                        } else t
+                    } + mcpTools).dedupToolNames(),
                 systemPrompt = systemPrompt,
             )
         } else null
@@ -680,7 +717,8 @@ fun AssistantScreen(
         session.lastUsage = null
         session.seen.reset()
         val turnCreatedAt = nowMs()
-        transcript.add(Line.You(q, attached.size, createdAt = turnCreatedAt))
+        mcpToolImages.clear()
+        transcript.add(Line.You(q, attached.size, attached, createdAt = turnCreatedAt))
         var finalAnswer = ""
         val turnLog = StringBuilder()
         var streamingThinkingIdx: Int? = null
@@ -893,6 +931,7 @@ fun AssistantScreen(
                                     write = ev.write,
                                     argsPreview = ev.call.args.toString(),
                                     inProgress = true,
+                                    serverName = mcpServerByTool[ev.call.name],
                                 )
                                 transcript.add(Line.ToolRun(step))
                                 activeToolIdx[ev.call.id] = transcript.lastIndex
@@ -901,12 +940,14 @@ fun AssistantScreen(
                             is AgentLoop.Event.ToolFinished -> {
                                 val idx = activeToolIdx.remove(ev.call.id)
                                 val cur = idx?.let { transcript.getOrNull(it) as? Line.ToolRun }
+                                val imgs = mcpToolImages.remove(ev.call.name).orEmpty()
                                 if (idx != null && cur != null) {
                                     transcript[idx] = Line.ToolRun(
                                         cur.step.copy(
                                             resultPreview = ev.result.take(400),
                                             durationMs = ev.ms,
                                             inProgress = false,
+                                            images = imgs,
                                         ),
                                     )
                                 } else {
@@ -918,6 +959,8 @@ fun AssistantScreen(
                                                 argsPreview = ev.call.args.toString(),
                                                 resultPreview = ev.result.take(400),
                                                 durationMs = ev.ms,
+                                                serverName = mcpServerByTool[ev.call.name],
+                                                images = imgs,
                                             ),
                                         ),
                                     )
@@ -930,7 +973,16 @@ fun AssistantScreen(
                                 if (idx != null && cur != null) {
                                     transcript[idx] = Line.ToolRun(cur.step.copy(declined = true, inProgress = false))
                                 } else {
-                                    transcript.add(Line.ToolRun(ToolStep(id = ev.call.id, name = ev.call.name, declined = true)))
+                                    transcript.add(
+                                        Line.ToolRun(
+                                            ToolStep(
+                                                id = ev.call.id,
+                                                name = ev.call.name,
+                                                declined = true,
+                                                serverName = mcpServerByTool[ev.call.name],
+                                            ),
+                                        ),
+                                    )
                                 }
                                 turnLog.append(ev.toLogLine()).append('\n')
                             }
@@ -1089,6 +1141,7 @@ fun AssistantScreen(
         val transcriptPane: @Composable () -> Unit = {
             val clipboard = LocalClipboardManager.current
             val allMcpPrompts = remember(mcpServers) { io.nisfeb.talon.ai.McpHub.allPrompts(mcpServers) }
+            val allMcpResources = remember(mcpServers) { io.nisfeb.talon.ai.McpHub.allResources(mcpServers) }
             val listState = rememberLazyListState()
             val exchangeCount = remember(transcript.size) { toExchanges(transcript).size }
             val lastLineChars = when (val last = transcript.lastOrNull()) {
@@ -1289,9 +1342,11 @@ fun AssistantScreen(
 
                 val quietNow = io.nisfeb.talon.ui.rememberQuietNow()
                 val voiceSpeedState = io.nisfeb.talon.ui.LocalVoiceSpeed.current
+                val confirmSendState = androidx.compose.runtime.rememberUpdatedState(voiceConfirmBeforeSend)
                 val voicePrefs = remember(voiceSpeedState) {
                     object : io.nisfeb.talon.ui.VoicePrefs {
-                        override val confirmBeforeSend: Boolean = false
+                        override val confirmBeforeSend: Boolean
+                            get() = confirmSendState.value
                         override var voiceSpeed: Float
                             get() = voiceSpeedState.value
                             set(value) { voiceSpeedState.value = value }
@@ -1457,16 +1512,40 @@ fun AssistantScreen(
                                                                 shape = RoundedCornerShape(16.dp),
                                                                 color = MaterialTheme.colorScheme.primaryContainer,
                                                             ) {
-                                                                val display = if (line.imageCount > 0) {
-                                                                    val tag = if (line.imageCount == 1) "[photo]" else "[${line.imageCount} photos]"
-                                                                    "$tag ${line.text}"
-                                                                } else line.text
-                                                                Text(
-                                                                    display,
-                                                                    style = MaterialTheme.typography.bodyMedium,
-                                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                Column(
                                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                                )
+                                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                                ) {
+                                                                    if (line.images.isNotEmpty()) {
+                                                                        Row(
+                                                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                                        ) {
+                                                                            line.images.forEach { img ->
+                                                                                AsyncImage(
+                                                                                    model = img.bytes,
+                                                                                    contentDescription = img.name,
+                                                                                    contentScale = ContentScale.Crop,
+                                                                                    filterQuality = FilterQuality.Medium,
+                                                                                    modifier = Modifier
+                                                                                        .size(72.dp)
+                                                                                        .clip(RoundedCornerShape(10.dp)),
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    val display = if (line.images.isEmpty() && line.imageCount > 0) {
+                                                                        val tag = if (line.imageCount == 1) "[photo]" else "[${line.imageCount} photos]"
+                                                                        "$tag ${line.text}"
+                                                                    } else line.text
+                                                                    if (display.isNotBlank()) {
+                                                                        Text(
+                                                                            display,
+                                                                            style = MaterialTheme.typography.bodyMedium,
+                                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                        )
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                         i++
@@ -1641,7 +1720,9 @@ fun AssistantScreen(
 
                             if (session.pendingImages.isNotEmpty()) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -1651,15 +1732,18 @@ fun AssistantScreen(
                                             color = MaterialTheme.colorScheme.secondaryContainer,
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
-                                                Icon(
-                                                    TalonIcons.Image,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp),
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                AsyncImage(
+                                                    model = img.bytes,
+                                                    contentDescription = img.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    filterQuality = FilterQuality.Medium,
+                                                    modifier = Modifier
+                                                        .size(36.dp)
+                                                        .clip(RoundedCornerShape(6.dp)),
                                                 )
                                                 Text(
                                                     img.name,
@@ -1681,25 +1765,34 @@ fun AssistantScreen(
                                 }
                             }
 
-                            // @p autocomplete popup directly above the pill composer.
+                            // @p & @resource autocomplete popups directly above the pill composer.
                             val mention = detectMentionQuery(questionField.text, questionField.selection.start)
                             val suggestions = mention?.let { (q, _) -> suggestionsFor(q, contactMap, allShips) }.orEmpty()
-                            if (ready && !busy && mention != null && suggestions.isNotEmpty()) {
+                            if (ready && !busy && mention != null) {
                                 val triggerStart = mention.second
-                                MentionPicker(
-                                    suggestions = suggestions,
-                                    onPick = { ship ->
-                                        val text = questionField.text
-                                        val caret = questionField.selection.start.coerceIn(0, text.length)
-                                        val before = text.substring(0, triggerStart)
-                                        val after = text.substring(caret)
-                                        val inserted = "$ship "
-                                        questionField = TextFieldValue(
-                                            text = before + inserted + after,
-                                            selection = TextRange(before.length + inserted.length),
-                                        )
-                                    },
-                                )
+                                fun insertAtMention(inserted: String) {
+                                    val text = questionField.text
+                                    val caret = questionField.selection.start.coerceIn(0, text.length)
+                                    val before = text.substring(0, triggerStart)
+                                    val after = text.substring(caret)
+                                    questionField = TextFieldValue(
+                                        text = before + inserted + after,
+                                        selection = TextRange(before.length + inserted.length),
+                                    )
+                                }
+                                if (suggestions.isNotEmpty()) {
+                                    MentionPicker(
+                                        suggestions = suggestions,
+                                        onPick = { ship -> insertAtMention("$ship ") },
+                                    )
+                                }
+                                if (allMcpResources.isNotEmpty()) {
+                                    ResourcePicker(
+                                        resources = allMcpResources,
+                                        query = mention.first,
+                                        onPick = { res -> insertAtMention("${res.uri} ") },
+                                    )
+                                }
                             }
 
                             // /prompt MCP slash-command picker when input begins with '/'.
@@ -1715,6 +1808,14 @@ fun AssistantScreen(
                                 )
                             }
 
+                            fun stageDroppedImage(file: io.nisfeb.talon.ui.DroppedFile): Boolean {
+                                if (!file.isImage) return false
+                                session.pendingImages.add(
+                                    io.nisfeb.talon.ai.AgentImage(file.mimeType, file.bytes, file.name),
+                                )
+                                return true
+                            }
+
                             OutlinedTextField(
                                 value = questionField,
                                 onValueChange = { typed ->
@@ -1725,7 +1826,37 @@ fun AssistantScreen(
                                     }
                                     questionField = typed
                                 },
-                                modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(fieldFocus)
+                                    .fileDropTarget(enabled = ready && !busy) { files ->
+                                        val added = files.count { stageDroppedImage(it) }
+                                        if (added == 0 && files.isNotEmpty()) {
+                                            error = io.nisfeb.talon.util.Problem("Only image files can be attached to Assistant messages.")
+                                        }
+                                    }
+                                    .imagePasteTarget(enabled = ready && !busy) { file ->
+                                        stageDroppedImage(file)
+                                    }
+                                    .onPreviewKeyEvent { e ->
+                                        if (e.type == KeyEventType.KeyDown &&
+                                            e.key == Key.V &&
+                                            (e.isCtrlPressed || e.isMetaPressed) &&
+                                            ready && !busy
+                                        ) {
+                                            when (val paste = ctrlVPaste(::readCopiedImageFileOrNull, clipboard::hasText, ::readClipboardImageOrNull)) {
+                                                is ClipboardPaste.Image -> {
+                                                    stageDroppedImage(paste.file)
+                                                    true
+                                                }
+                                                is ClipboardPaste.Problem -> {
+                                                    error = io.nisfeb.talon.util.Problem(paste.message)
+                                                    true
+                                                }
+                                                ClipboardPaste.None -> false
+                                            }
+                                        } else false
+                                    },
                                 shape = RoundedCornerShape(24.dp),
                                 label = { Text("Ask or tell your assistant…") },
                                 enabled = ready && !busy,

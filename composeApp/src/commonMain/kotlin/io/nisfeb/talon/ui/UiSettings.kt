@@ -80,6 +80,14 @@ interface UiSettings {
     val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> get() = NoMcpServers
     fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {}
 
+    /** Whether Lattice memory writes (`memory_save`/`verify`/`supersede`/`tag`) run without per-call confirmation. */
+    val assistantAutoSaveMemory: StateFlow<Boolean> get() = DefaultTrueFlow
+    fun setAssistantAutoSaveMemory(on: Boolean) {}
+
+    /** Whether hands-free Voice mode reads back dictated turns and waits for "send" or "cancel". */
+    val voiceConfirmBeforeSend: StateFlow<Boolean> get() = DefaultFalseFlow
+    fun setVoiceConfirmBeforeSend(on: Boolean) {}
+
     /** Microphone processing for calls. Per device: it depends on the mic, not the person. */
     val micProcessing: StateFlow<io.nisfeb.talon.call.MicProcessing>
     fun setMicProcessing(value: io.nisfeb.talon.call.MicProcessing)
@@ -572,10 +580,23 @@ class InMemoryUiSettings(
     override fun setAnimateStickers(animate: Boolean) {
         _animateStickers.value = animate
     }
+
+    private val _assistantAutoSaveMemory = MutableStateFlow(true)
+    override val assistantAutoSaveMemory: StateFlow<Boolean> = _assistantAutoSaveMemory.asStateFlow()
+    override fun setAssistantAutoSaveMemory(on: Boolean) {
+        _assistantAutoSaveMemory.value = on
+    }
+
+    private val _voiceConfirmBeforeSend = MutableStateFlow(false)
+    override val voiceConfirmBeforeSend: StateFlow<Boolean> = _voiceConfirmBeforeSend.asStateFlow()
+    override fun setVoiceConfirmBeforeSend(on: Boolean) {
+        _voiceConfirmBeforeSend.value = on
+    }
 }
 
 private val EmptyStringFlow: StateFlow<String> = MutableStateFlow("").asStateFlow()
 private val DefaultTrueFlow: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
+private val DefaultFalseFlow: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
 
 /** [UiSettings.keybinds] where a host keeps none: the defaults alone. */
 private val NoKeybinds: StateFlow<Map<String, KeyCombo?>> = MutableStateFlow<Map<String, KeyCombo?>>(emptyMap()).asStateFlow()

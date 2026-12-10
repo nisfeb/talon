@@ -135,7 +135,9 @@ data class ConnectedMcpServer(
     val ok: Boolean get() = connection != null && error == null
 
     /** Agent tools for this server respecting disabled tools, annotations, and trust policy. */
-    fun agentTools(): List<Tool> {
+    fun agentTools(
+        onImages: ((toolName: String, List<AgentImage>) -> Unit)? = null,
+    ): List<Tool> {
         val conn = connection ?: return emptyList()
         return mcpAgentTools(
             connection = conn,
@@ -144,6 +146,7 @@ data class ConnectedMcpServer(
             trustPolicy = config.trustPolicy,
             disabledTools = config.disabledTools,
             quoteOutputs = config.isExternal,
+            onImages = onImages,
         )
     }
 }
@@ -199,8 +202,31 @@ object McpHub {
     }
 
     /** Flatten all agent tools (including `list_mcp_resources` / `read_mcp_resource`) from [servers]. */
-    fun allTools(servers: List<ConnectedMcpServer>): List<Tool> =
-        servers.flatMap { it.agentTools() } + mcpResourceTools(servers)
+    fun allTools(
+        servers: List<ConnectedMcpServer>,
+        onImages: ((toolName: String, List<AgentImage>) -> Unit)? = null,
+    ): List<Tool> =
+        servers.flatMap { it.agentTools(onImages = onImages) } + mcpResourceTools(servers)
+
+    /** Map sanitized MCP tool names to their owning server name (for timeline badges). */
+    fun toolServerMap(servers: List<ConnectedMcpServer>): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (srv in servers) {
+            if (!srv.ok) continue
+            for (t in srv.agentTools()) {
+                if (t.spec.name !in out) out[t.spec.name] = srv.config.name
+            }
+        }
+        if (servers.any { it.ok && it.resources.isNotEmpty() }) {
+            if ("list_mcp_resources" !in out) out["list_mcp_resources"] = "MCP"
+            if ("read_mcp_resource" !in out) out["read_mcp_resource"] = "MCP"
+        }
+        return out
+    }
+
+    /** All advertised resources across [servers], paired with their owning server. */
+    fun allResources(servers: List<ConnectedMcpServer>): List<Pair<ConnectedMcpServer, McpResourceDef>> =
+        servers.flatMap { srv -> srv.resources.map { srv to it } }
 
     /** All advertised prompts across [servers], paired with their server name & connection. */
     fun allPrompts(servers: List<ConnectedMcpServer>): List<Pair<ConnectedMcpServer, McpPromptDef>> =

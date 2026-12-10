@@ -93,6 +93,8 @@ class FileUiSettings(
         val telegramBotToken: String = "",
         val animateStickers: Boolean = true,
         val mcpServers: List<io.nisfeb.talon.ai.McpServerConfig> = emptyList(),
+        val assistantAutoSaveMemory: Boolean = true,
+        val voiceConfirmBeforeSend: Boolean = false,
     )
 
     private val initial = loadInitial()
@@ -159,6 +161,20 @@ class FileUiSettings(
     override fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {
         if (_mcpServers.value == servers) return
         _mcpServers.value = servers
+        persistCurrent()
+    }
+    private val _assistantAutoSaveMemory = MutableStateFlow(initial.assistantAutoSaveMemory)
+    override val assistantAutoSaveMemory: StateFlow<Boolean> = _assistantAutoSaveMemory.asStateFlow()
+    override fun setAssistantAutoSaveMemory(on: Boolean) {
+        if (_assistantAutoSaveMemory.value == on) return
+        _assistantAutoSaveMemory.value = on
+        persistCurrent()
+    }
+    private val _voiceConfirmBeforeSend = MutableStateFlow(initial.voiceConfirmBeforeSend)
+    override val voiceConfirmBeforeSend: StateFlow<Boolean> = _voiceConfirmBeforeSend.asStateFlow()
+    override fun setVoiceConfirmBeforeSend(on: Boolean) {
+        if (_voiceConfirmBeforeSend.value == on) return
+        _voiceConfirmBeforeSend.value = on
         persistCurrent()
     }
     private val _micProcessing = MutableStateFlow(
@@ -500,6 +516,8 @@ class FileUiSettings(
                 telegramBotToken = _telegramBotToken.value,
                 animateStickers = _animateStickers.value,
                 mcpServers = _mcpServers.value,
+                assistantAutoSaveMemory = _assistantAutoSaveMemory.value,
+                voiceConfirmBeforeSend = _voiceConfirmBeforeSend.value,
             ),
         )
     }
