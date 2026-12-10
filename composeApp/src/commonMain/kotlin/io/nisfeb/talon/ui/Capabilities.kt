@@ -45,6 +45,8 @@ package io.nisfeb.talon.ui
  *  - isArmillaryPurchaseSupported — A, D; i on the US App Store storefront only. Apple allows a button to an outside checkout there and nowhere else (guideline 3.1.1(a)), so elsewhere buying, its pitch and every "top up" go. The card, the balance and the history do not depend on it.
  *  - isPhoneDialSupported — A, i on an iPhone: the assistant's call_place opens the dialer at a number. D, iPad: no phone to dial, and tel: links go nowhere.
  *  - isBraveLeoSupported: D, i, where Brave takes a model of your own (Settings > Leo > Bring your own model; iOS since Brave 1.88). A: Brave for Android has no such form yet (brave-browser#59722).
+ *  - isLocalMcpSupported — D: child-process stdio MCP servers. A, i: sandboxed mobile OSes cannot spawn CLI servers.
+ *  - isMcpOAuthSupported — A (deep-link), D (loopback); i: port pending (needs ASWebAuthenticationSession + Mac/device QA).
  *
  * [platformLabel] and [isOnDeviceAiFeatureSupported] are declared
  * below too — a display name and a per-feature predicate, not flags.
@@ -474,3 +476,11 @@ expect val isLocalMcpSupported: Boolean
  * manages input routing).
  */
 expect val isDesktopMicPickerSupported: Boolean
+
+/**
+ * Whether MCP OAuth 2.1 + PKCE interactive browser sign-in is offered on this
+ * platform. Android: true (`talon://mcp-oauth-callback` deep-link); Desktop: true
+ * (ephemeral `127.0.0.1` loopback listener); iOS: false until
+ * `ASWebAuthenticationSession` wiring and Mac/device QA land.
+ */
+expect val isMcpOAuthSupported: Boolean

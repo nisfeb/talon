@@ -27,6 +27,7 @@ import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
 import platform.Security.SecItemUpdate
+import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
 import platform.Security.kSecAttrAccessible
 import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -57,34 +58,35 @@ class IosMcpSecretStore(
             .getOrDefault(McpServerSecrets.Empty)
     }
 
-    override fun put(serverId: String, secrets: McpServerSecrets) = synchronized(lock) {
+    override fun put(serverId: String, secrets: McpServerSecrets): Boolean = synchronized(lock) {
         if (!secrets.hasAnySecret) {
-            deleteKeychain(serverId)
-            return@synchronized
+            return@synchronized deleteKeychain(serverId)
         }
-        val encoded = runCatching { JSON.encodeToString(secrets) }.getOrNull() ?: return@synchronized
+        val encoded = runCatching { JSON.encodeToString(secrets) }.getOrNull() ?: return@synchronized false
         writeKeychain(serverId, encoded)
     }
 
-    override fun remove(serverId: String) = synchronized(lock) {
-        deleteKeychain(serverId)
+    override fun remove(serverId: String) {
+        synchronized(lock) { deleteKeychain(serverId) }
     }
 
-    override fun clear() = synchronized(lock) {
-        val serviceRef = CFBridgingRetain(service)
-        val query = CFDictionaryCreateMutable(
-            kCFAllocatorDefault,
-            2,
-            kCFTypeDictionaryKeyCallBacks.ptr,
-            kCFTypeDictionaryValueCallBacks.ptr,
-        )
-        try {
-            CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
-            CFDictionaryAddValue(query, kSecAttrService, serviceRef)
-            SecItemDelete(query)
-        } finally {
-            if (query != null) CFRelease(query)
-            if (serviceRef != null) CFRelease(serviceRef)
+    override fun clear() {
+        synchronized(lock) {
+            val serviceRef = CFBridgingRetain(service)
+            val query = CFDictionaryCreateMutable(
+                kCFAllocatorDefault,
+                2,
+                kCFTypeDictionaryKeyCallBacks.ptr,
+                kCFTypeDictionaryValueCallBacks.ptr,
+            )
+            try {
+                CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
+                CFDictionaryAddValue(query, kSecAttrService, serviceRef)
+                SecItemDelete(query)
+            } finally {
+                if (query != null) CFRelease(query)
+                if (serviceRef != null) CFRelease(serviceRef)
+            }
         }
     }
 
@@ -116,7 +118,7 @@ class IosMcpSecretStore(
         }
     }
 
-    private fun writeKeychain(account: String, value: String) {
+    private fun writeKeychain(account: String, value: String): Boolean {
         val nsData = value.encodeToByteArray().toNSData()
         val serviceRef = CFBridgingRetain(service)
         val accountRef = CFBridgingRetain(account)
@@ -134,7 +136,7 @@ class IosMcpSecretStore(
             kCFTypeDictionaryKeyCallBacks.ptr,
             kCFTypeDictionaryValueCallBacks.ptr,
         )
-        try {
+        return try {
             CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
             CFDictionaryAddValue(query, kSecAttrService, serviceRef)
             CFDictionaryAddValue(query, kSecAttrAccount, accountRef)
@@ -143,23 +145,27 @@ class IosMcpSecretStore(
             CFDictionaryAddValue(attrsToUpdate, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
 
             val updateStatus = SecItemUpdate(query, attrsToUpdate)
-            if (updateStatus != errSecSuccess) {
-                val addQuery = CFDictionaryCreateMutable(
-                    kCFAllocatorDefault,
-                    5,
-                    kCFTypeDictionaryKeyCallBacks.ptr,
-                    kCFTypeDictionaryValueCallBacks.ptr,
-                )
-                try {
-                    CFDictionaryAddValue(addQuery, kSecClass, kSecClassGenericPassword)
-                    CFDictionaryAddValue(addQuery, kSecAttrService, serviceRef)
-                    CFDictionaryAddValue(addQuery, kSecAttrAccount, accountRef)
-                    CFDictionaryAddValue(addQuery, kSecValueData, dataRef)
-                    CFDictionaryAddValue(addQuery, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
-                    SecItemAdd(addQuery, null)
-                } finally {
-                    if (addQuery != null) CFRelease(addQuery)
+            when (updateStatus) {
+                errSecSuccess -> true
+                errSecItemNotFound -> {
+                    val addQuery = CFDictionaryCreateMutable(
+                        kCFAllocatorDefault,
+                        5,
+                        kCFTypeDictionaryKeyCallBacks.ptr,
+                        kCFTypeDictionaryValueCallBacks.ptr,
+                    )
+                    try {
+                        CFDictionaryAddValue(addQuery, kSecClass, kSecClassGenericPassword)
+                        CFDictionaryAddValue(addQuery, kSecAttrService, serviceRef)
+                        CFDictionaryAddValue(addQuery, kSecAttrAccount, accountRef)
+                        CFDictionaryAddValue(addQuery, kSecValueData, dataRef)
+                        CFDictionaryAddValue(addQuery, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+                        SecItemAdd(addQuery, null) == errSecSuccess
+                    } finally {
+                        if (addQuery != null) CFRelease(addQuery)
+                    }
                 }
+                else -> false
             }
         } finally {
             if (query != null) CFRelease(query)
@@ -170,7 +176,7 @@ class IosMcpSecretStore(
         }
     }
 
-    private fun deleteKeychain(account: String) {
+    private fun deleteKeychain(account: String): Boolean {
         val serviceRef = CFBridgingRetain(service)
         val accountRef = CFBridgingRetain(account)
         val query = CFDictionaryCreateMutable(
@@ -179,11 +185,12 @@ class IosMcpSecretStore(
             kCFTypeDictionaryKeyCallBacks.ptr,
             kCFTypeDictionaryValueCallBacks.ptr,
         )
-        try {
+        return try {
             CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
             CFDictionaryAddValue(query, kSecAttrService, serviceRef)
             CFDictionaryAddValue(query, kSecAttrAccount, accountRef)
-            SecItemDelete(query)
+            val status = SecItemDelete(query)
+            status == errSecSuccess || status == errSecItemNotFound
         } finally {
             if (query != null) CFRelease(query)
             if (serviceRef != null) CFRelease(serviceRef)

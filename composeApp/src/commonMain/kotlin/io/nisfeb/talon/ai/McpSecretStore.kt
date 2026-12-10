@@ -3,6 +3,7 @@ package io.nisfeb.talon.ai
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.serialization.Serializable
+import okio.ByteString.Companion.encodeUtf8
 import kotlin.concurrent.Volatile
 
 /**
@@ -24,7 +25,10 @@ data class McpServerSecrets(
     val oauthClientSecret: String = "",
     val oauthTokenEndpoint: String = "",
     val oauthExpiresAtMs: Long = 0L,
+    val oauthResource: String = "",
+    val oauthIssuer: String = "",
     val headers: Map<String, String> = emptyMap(),
+    val env: Map<String, String> = emptyMap(),
 ) {
     /** True when the server has an active OAuth access or refresh token. */
     val hasOAuth: Boolean
@@ -39,7 +43,10 @@ data class McpServerSecrets(
             oauthClientSecret.isNotBlank() ||
             oauthTokenEndpoint.isNotBlank() ||
             oauthExpiresAtMs > 0L ||
-            headers.isNotEmpty()
+            oauthResource.isNotBlank() ||
+            oauthIssuer.isNotBlank() ||
+            headers.isNotEmpty() ||
+            env.isNotEmpty()
 
     /**
      * Whether the stored OAuth access token is expired or within [leewayMs] of
@@ -48,7 +55,7 @@ data class McpServerSecrets(
     fun isOAuthExpired(nowMs: Long, leewayMs: Long = 60_000L): Boolean =
         oauthExpiresAtMs > 0L && nowMs + leewayMs >= oauthExpiresAtMs
 
-    /** Clear all OAuth tokens/metadata while keeping any static bearer token or custom headers. */
+    /** Clear all OAuth tokens and metadata while keeping static bearer, custom headers, and stdio env. */
     fun clearedOAuth(): McpServerSecrets = copy(
         oauthAccessToken = "",
         oauthRefreshToken = "",
@@ -56,19 +63,46 @@ data class McpServerSecrets(
         oauthClientSecret = "",
         oauthTokenEndpoint = "",
         oauthExpiresAtMs = 0L,
+        oauthResource = "",
+        oauthIssuer = "",
     )
 
-    /** Stable fingerprint for [McpHub] cache invalidation when credentials rotate. */
-    internal fun fingerprint(): String = listOf(
-        bearerToken,
-        oauthAccessToken,
-        oauthRefreshToken,
-        oauthClientId,
-        oauthClientSecret,
-        oauthTokenEndpoint,
-        oauthExpiresAtMs.toString(),
-        headers.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value}" },
-    ).joinToString("|")
+    /**
+     * Clear active OAuth access/refresh tokens (e.g. on sign-out or `invalid_grant`)
+     * while retaining DCR `oauthClientId`/`oauthIssuer`/`oauthTokenEndpoint` so
+     * re-signing into the same server can reuse the registered client.
+     */
+    fun clearedOAuthTokens(): McpServerSecrets = copy(
+        oauthAccessToken = "",
+        oauthRefreshToken = "",
+        oauthExpiresAtMs = 0L,
+    )
+
+    /**
+     * Drop all auth credentials bound to a server's URL origin (all OAuth state,
+     * static bearer token, and any custom `Authorization` header) when the server's
+     * URL origin changes.
+     */
+    fun clearedAuthTokens(): McpServerSecrets = clearedOAuth().copy(
+        bearerToken = "",
+        headers = headers.filterKeys { !it.equals("Authorization", ignoreCase = true) },
+    )
+
+    /** Non-secret SHA-256 digest of stdio `env` for [McpHub] subprocess cache invalidation. */
+    internal fun envDigest(extraEnv: Map<String, String> = emptyMap()): String {
+        val merged = extraEnv + env
+        if (merged.isEmpty()) return ""
+        val canonical = merged.entries.sortedBy { it.key }.joinToString("\u0000") { "${it.key}=${it.value}" }
+        return canonical.encodeUtf8().sha256().hex()
+    }
+
+    /** Non-secret SHA-256 digest of static headers for non-dynamic transports (e.g. ShipEyre). */
+    internal fun headersDigest(resolved: Map<String, String>): String {
+        if (resolved.isEmpty()) return ""
+        val canonical = resolved.entries.sortedBy { it.key.lowercase() }
+            .joinToString("\u0000") { "${it.key}=${it.value}" }
+        return canonical.encodeUtf8().sha256().hex()
+    }
 
     companion object {
         val Empty = McpServerSecrets()
@@ -78,15 +112,23 @@ data class McpServerSecrets(
 /** Platform-backed secure key-value store for MCP server credentials, keyed by [McpServerConfig.id]. */
 interface McpSecretStore {
     fun get(serverId: String): McpServerSecrets
-    fun put(serverId: String, secrets: McpServerSecrets)
+
+    /**
+     * Persist [secrets] for [serverId]. Returns `true` only when the write was
+     * durably saved to secure storage; returns `false` if storage failed or fell
+     * back to ephemeral memory so callers never discard legacy plaintext credentials.
+     */
+    fun put(serverId: String, secrets: McpServerSecrets): Boolean
+
     fun remove(serverId: String)
     fun all(): Map<String, McpServerSecrets> = emptyMap()
     fun clear() {}
 }
 
-/** Thread-safe in-memory [McpSecretStore] for unit tests and secure-store fallbacks. */
+/** Thread-safe in-memory [McpSecretStore] for unit tests and non-durable secure-store fallbacks. */
 class InMemoryMcpSecretStore(
     initial: Map<String, McpServerSecrets> = emptyMap(),
+    val durable: Boolean = true,
 ) : McpSecretStore {
     private val lock = SynchronizedObject()
     private val map = LinkedHashMap(initial)
@@ -94,10 +136,11 @@ class InMemoryMcpSecretStore(
     override fun get(serverId: String): McpServerSecrets =
         synchronized(lock) { map[serverId] ?: McpServerSecrets.Empty }
 
-    override fun put(serverId: String, secrets: McpServerSecrets) {
+    override fun put(serverId: String, secrets: McpServerSecrets): Boolean {
         synchronized(lock) {
             if (secrets.hasAnySecret) map[serverId] = secrets else map.remove(serverId)
         }
+        return durable
     }
 
     override fun remove(serverId: String) {
@@ -136,9 +179,13 @@ object McpSecretStores {
 }
 
 /**
- * Migrate any legacy plaintext `bearerToken` or `headers` found inline on
- * [McpServerConfig] entries into [secretStore], returning scrubbed configs
- * together with whether any migration occurred.
+ * Migrate any legacy plaintext `bearerToken`, `headers`, or stdio `env` found
+ * inline on [McpServerConfig] entries into [secretStore], returning scrubbed
+ * configs together with whether any migration occurred.
+ *
+ * Legacy plaintext fields are ONLY stripped when [McpSecretStore.put] reports
+ * durable persistence (`true`), preventing credential loss when Keystore/Keychain
+ * is unavailable.
  */
 fun migrateLegacyMcpSecrets(
     configs: List<McpServerConfig>,
@@ -146,15 +193,20 @@ fun migrateLegacyMcpSecrets(
 ): Pair<List<McpServerConfig>, Boolean> {
     var migrated = false
     val scrubbed = configs.map { cfg ->
-        if (cfg.bearerToken.isNotBlank() || cfg.headers.isNotEmpty()) {
-            migrated = true
+        if (cfg.bearerToken.isNotBlank() || cfg.headers.isNotEmpty() || cfg.env.isNotEmpty()) {
             val existing = secretStore.get(cfg.id)
             val merged = existing.copy(
                 bearerToken = existing.bearerToken.ifBlank { cfg.bearerToken.trim() },
                 headers = cfg.headers + existing.headers,
+                env = cfg.env + existing.env,
             )
-            if (merged.hasAnySecret) secretStore.put(cfg.id, merged)
-            cfg.strippedForSync()
+            val stored = if (merged.hasAnySecret) secretStore.put(cfg.id, merged) else true
+            if (stored) {
+                migrated = true
+                cfg.strippedForSync()
+            } else {
+                cfg
+            }
         } else {
             cfg
         }

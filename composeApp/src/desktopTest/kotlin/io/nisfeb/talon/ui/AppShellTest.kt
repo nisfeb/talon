@@ -93,6 +93,8 @@ class AppShellTest {
         loopScheduler: io.nisfeb.talon.ai.LoopScheduler = io.nisfeb.talon.ai.LoopScheduler.Noop,
         /** Optional hook invoked with each created ship DB so tests can inspect rows directly. */
         onDb: ((AppDatabase) -> Unit)? = null,
+        /** Optional %settings sync factory (matching Main.kt); null keeps other shell tests silent on settings. */
+        createSettingsSync: ((AppDatabase) -> io.nisfeb.talon.urbit.SettingsSync)? = null,
         /** Wait for the home list before entering [block]; false when cold-start lands directly in a section. */
         waitForHome: Boolean = true,
         /** Optional fake dictation / speech engines injected into [rememberHostVoice] for end-to-end voice tests. */
@@ -152,6 +154,7 @@ class AppShellTest {
                             relaySettings = relay,
                             updateState = UpdateState(scope, StaticUpdateRuntime(), NoopUpdateInstallerHook()),
                             createUiSettings = { ui },
+                            createSettingsSync = createSettingsSync,
                             callEngineProvider = calls,
                             notifier = notifier,
                             audioDevices = audioDevices,
@@ -3433,6 +3436,82 @@ class AppShellTest {
             waitUntil(timeoutMillis = 10_000) {
                 reschedules.get() > beforeRunNow && runBlocking { db.loops().get(1L)!!.lastRunAt } > recent
             }
+        }
+    }
+
+    @Test
+    fun `MCP server sync respects localOnly and device-local trustPolicy end to end against FakeShip`() {
+        val ui = InMemoryUiSettings()
+        val secretStore = io.nisfeb.talon.ai.InMemoryMcpSecretStore()
+        io.nisfeb.talon.ai.McpSecretStores.install(secretStore)
+        try {
+            val ai = FakeAiSettings()
+            app(
+                ai = ai,
+                ui = ui,
+                createSettingsSync = { db ->
+                    io.nisfeb.talon.urbit.SettingsSyncImpl(
+                        db = db,
+                        aiSettings = ai,
+                        mcpSecretStore = { secretStore },
+                    )
+                },
+                setup = {
+                    scries["settings/desk/talon"] =
+                        """{"desk":{"ui-prefs":{"power-features":"{\"enabled\":false}"}}}"""
+                },
+            ) { ship ->
+                // Wait for settings sync bootstrap to complete and attach watchers.
+                waitUntil(timeoutMillis = 10_000) {
+                    "settings/desk/talon" in ship.subscribed
+                }
+
+                // 1. Adding a localOnly ("Don't sync") server sends ZERO mcp-servers pokes to the ship.
+                ui.setMcpServers(
+                    listOf(
+                        io.nisfeb.talon.ai.McpServerConfig(
+                            id = "zapier-private",
+                            name = "Zapier Private",
+                            transport = io.nisfeb.talon.ai.McpTransportKind.StreamableHttp,
+                            url = "https://actions.zapier.com/mcp/secret-token-xyz",
+                            localOnly = true,
+                            updatedAt = 100L,
+                        ),
+                    ),
+                )
+                Thread.sleep(250)
+                val pokesAfterLocalOnly = ship.pokesTo("settings")
+                    .map { it.json.toString() }
+                    .filter { "\"entry-key\":\"mcp-servers\"" in it }
+                assertTrue(pokesAfterLocalOnly.isEmpty(), "localOnly server must not push to %settings: $pokesAfterLocalOnly")
+
+                // 2. Adding a syncable server pushes schemaVersion 1 without secrets, trustPolicy, approvedSurfaces, or localOnly.
+                ui.setMcpServers(
+                    ui.mcpServers.value + io.nisfeb.talon.ai.McpServerConfig(
+                        id = "linear-1",
+                        name = "Linear",
+                        transport = io.nisfeb.talon.ai.McpTransportKind.StreamableHttp,
+                        url = "https://mcp.linear.app/mcp",
+                        bearerToken = "never-on-wire",
+                        trustPolicy = io.nisfeb.talon.ai.McpTrustPolicy.TrustAll,
+                        approvedSurfaces = setOf(io.nisfeb.talon.ai.McpSurface.Assistant, io.nisfeb.talon.ai.McpSurface.Voice),
+                        updatedAt = 200L,
+                    ),
+                )
+                waitUntil(timeoutMillis = 10_000) {
+                    ship.pokesTo("settings").any { "\"entry-key\":\"mcp-servers\"" in it.json.toString() }
+                }
+                val wire = ship.pokesTo("settings")
+                    .map { it.json.toString() }
+                    .last { "\"entry-key\":\"mcp-servers\"" in it }
+                assertTrue("schemaVersion" in wire && "linear-1" in wire, "expected schemaVersion + linear-1: $wire")
+                assertTrue("never-on-wire" !in wire, "bearerToken must never sync: $wire")
+                assertTrue("TrustAll" !in wire, "trustPolicy must never sync: $wire")
+                assertTrue("approvedSurfaces" !in wire, "approvedSurfaces must never sync: $wire")
+                assertTrue("zapier-private" !in wire && "secret-token-xyz" !in wire, "localOnly server must never sync: $wire")
+            }
+        } finally {
+            io.nisfeb.talon.ai.McpSecretStores.reset()
         }
     }
 }

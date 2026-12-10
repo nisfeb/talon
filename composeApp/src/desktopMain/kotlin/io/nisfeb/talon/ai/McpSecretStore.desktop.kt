@@ -30,7 +30,7 @@ class DesktopMcpSecretStore(
         load()[serverId] ?: McpServerSecrets.Empty
     }
 
-    override fun put(serverId: String, secrets: McpServerSecrets) = synchronized(lock) {
+    override fun put(serverId: String, secrets: McpServerSecrets): Boolean = synchronized(lock) {
         val current = load().toMutableMap()
         if (secrets.hasAnySecret) current[serverId] = secrets else current.remove(serverId)
         persist(current)
@@ -45,8 +45,8 @@ class DesktopMcpSecretStore(
         load()
     }
 
-    override fun clear() = synchronized(lock) {
-        persist(emptyMap())
+    override fun clear() {
+        synchronized(lock) { persist(emptyMap()) }
     }
 
     private fun load(): Map<String, McpServerSecrets> {
@@ -56,22 +56,45 @@ class DesktopMcpSecretStore(
             .getOrDefault(emptyMap())
     }
 
-    private fun persist(map: Map<String, McpServerSecrets>) {
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeText(JSON.encodeToString(map))
-        enforceOwnerOnlyPermissions(tmp)
-        runCatching {
-            Files.move(
-                tmp.toPath(),
-                file.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-        }.getOrElse {
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    private fun persist(map: Map<String, McpServerSecrets>): Boolean {
+        var tmpPath: java.nio.file.Path? = null
+        return try {
+            val targetPath = file.toPath().toAbsolutePath()
+            val dir = targetPath.parent
+            if (dir != null) Files.createDirectories(dir)
+            // Create temp file atomically with 0600 permissions from birth on POSIX filesystems
+            // so secrets are never written to a world/group-readable file.
+            tmpPath = runCatching {
+                Files.createTempFile(
+                    dir,
+                    ".${file.name}.",
+                    ".tmp",
+                    PosixFilePermissions.asFileAttribute(OWNER_READ_WRITE),
+                )
+            }.getOrElse {
+                // Non-POSIX filesystem (e.g. Windows): fall back to default creation attributes.
+                Files.createTempFile(dir, ".${file.name}.", ".tmp")
+            }
+            Files.writeString(tmpPath, JSON.encodeToString(map), Charsets.UTF_8)
+            enforceOwnerOnlyPermissions(tmpPath.toFile())
+            runCatching {
+                Files.move(
+                    tmpPath,
+                    targetPath,
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }.getOrElse {
+                Files.move(tmpPath, targetPath, StandardCopyOption.REPLACE_EXISTING)
+            }
+            tmpPath = null
+            enforceOwnerOnlyPermissions(file)
+            true
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to persist mcp_secrets.json", e)
+            tmpPath?.let { runCatching { Files.deleteIfExists(it) } }
+            false
         }
-        enforceOwnerOnlyPermissions(file)
     }
 
     private fun enforceOwnerOnlyPermissions(target: File) {

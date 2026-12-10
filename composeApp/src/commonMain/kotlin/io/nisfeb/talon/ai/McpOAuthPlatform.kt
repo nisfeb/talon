@@ -3,7 +3,15 @@ package io.nisfeb.talon.ai
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Thrown when waiting for an OAuth browser redirect exceeds the allowed timeout.
+ * Intentionally NOT a [kotlinx.coroutines.CancellationException] so coroutine
+ * scopes (such as Compose `LaunchedEffect`) surface a clear timeout error with
+ * a Retry action rather than silently cancelling and wedging the dialog.
+ */
+class OAuthCallbackTimeoutException(message: String) : RuntimeException(message)
 
 /** Cryptographically secure random bytes for PKCE verifiers and OAuth state tokens. */
 expect fun secureRandomBytes(size: Int): ByteArray
@@ -65,7 +73,10 @@ internal class MobileDeepLinkOAuthSession : McpOAuthRedirectSession {
     override val supportsLoopback: Boolean = false
 
     override suspend fun awaitCallback(timeoutMs: Long): OAuthCallbackResult {
-        val url = withTimeout(timeoutMs) { deferred.await() }
+        val url = withTimeoutOrNull(timeoutMs) { deferred.await() }
+            ?: throw OAuthCallbackTimeoutException(
+                "Timed out waiting for OAuth callback. Tap Retry or paste the callback URL below.",
+            )
         return McpOAuth.parseCallbackUrl(url)
     }
 

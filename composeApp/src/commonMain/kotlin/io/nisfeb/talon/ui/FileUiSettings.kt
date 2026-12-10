@@ -93,6 +93,7 @@ class FileUiSettings(
         val telegramBotToken: String = "",
         val animateStickers: Boolean = true,
         val mcpServers: List<io.nisfeb.talon.ai.McpServerConfig> = emptyList(),
+        val mcpSyncMetadata: io.nisfeb.talon.ai.McpSyncMetadata = io.nisfeb.talon.ai.McpSyncMetadata.Empty,
         val assistantAutoSaveMemory: Boolean = true,
         val voiceConfirmBeforeSend: Boolean = false,
         val desktopMicDevice: String = "",
@@ -157,7 +158,7 @@ class FileUiSettings(
         _keybinds.value = binds
         persistCurrent()
     }
-    private val _mcpServers = MutableStateFlow(initial.mcpServers.map { it.strippedForSync() })
+    private val _mcpServers = MutableStateFlow(initial.mcpServers)
     override val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> = _mcpServers.asStateFlow()
     override fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {
         val (scrubbed, _) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(
@@ -165,6 +166,28 @@ class FileUiSettings(
             io.nisfeb.talon.ai.McpSecretStores.default,
         )
         if (_mcpServers.value == scrubbed) return
+        _mcpServers.value = scrubbed
+        persistCurrent()
+    }
+    private val _mcpSyncMetadata = MutableStateFlow(initial.mcpSyncMetadata)
+    override val mcpSyncMetadata: StateFlow<io.nisfeb.talon.ai.McpSyncMetadata> = _mcpSyncMetadata.asStateFlow()
+    override fun setMcpSyncMetadata(metadata: io.nisfeb.talon.ai.McpSyncMetadata) {
+        if (_mcpSyncMetadata.value == metadata) return
+        _mcpSyncMetadata.value = metadata
+        persistCurrent()
+    }
+    override fun setMcpServersAndSyncMetadata(
+        servers: List<io.nisfeb.talon.ai.McpServerConfig>,
+        metadata: io.nisfeb.talon.ai.McpSyncMetadata,
+    ) {
+        val (scrubbed, _) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(
+            servers,
+            io.nisfeb.talon.ai.McpSecretStores.default,
+        )
+        val metaChanged = _mcpSyncMetadata.value != metadata
+        val serversChanged = _mcpServers.value != scrubbed
+        if (!metaChanged && !serversChanged) return
+        _mcpSyncMetadata.value = metadata
         _mcpServers.value = scrubbed
         persistCurrent()
     }
@@ -530,7 +553,8 @@ class FileUiSettings(
                 keybinds = _keybinds.value,
                 telegramBotToken = _telegramBotToken.value,
                 animateStickers = _animateStickers.value,
-                mcpServers = _mcpServers.value.map { it.strippedForSync() },
+                mcpServers = _mcpServers.value,
+                mcpSyncMetadata = _mcpSyncMetadata.value,
                 assistantAutoSaveMemory = _assistantAutoSaveMemory.value,
                 voiceConfirmBeforeSend = _voiceConfirmBeforeSend.value,
                 desktopMicDevice = _desktopMicDevice.value,

@@ -8,7 +8,12 @@ import io.nisfeb.talon.util.nowMs
 
 import io.nisfeb.talon.ai.AiSettings
 import io.nisfeb.talon.ai.AiSettingsRepository
-import io.nisfeb.talon.ai.forCrossDeviceSync
+import io.nisfeb.talon.ai.McpHub
+import io.nisfeb.talon.ai.McpSecretStore
+import io.nisfeb.talon.ai.McpSecretStores
+import io.nisfeb.talon.ai.McpSyncCodec
+import io.nisfeb.talon.ai.applyMcpSyncSideEffects
+import io.nisfeb.talon.ai.mergeRemoteMcpServers
 import io.nisfeb.talon.util.Log
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.BookmarkEntity
@@ -68,6 +73,7 @@ class SettingsSyncImpl(
      *  Android Loops facade, so the host injects this. No-op on desktop /
      *  tests (the while-open ticker re-reads loops every tick). */
     private val rearmLoops: () -> Unit = {},
+    private val mcpSecretStore: () -> McpSecretStore = { McpSecretStores.default },
 ) : SettingsSync {
 
     companion object {
@@ -177,10 +183,10 @@ class SettingsSyncImpl(
         // live on the ship's grubbery (see FontRepo). Text size stays
         // per device, like density.
         const val ENTRY_FONTS = "fonts"
-        // Non-secret external/ship MCP server definitions; credentials stay
-        // in McpSecretStore and Desktop local stdio servers never travel.
+        // Non-secret external MCP server list & URLs (schemaVersion: 1); credentials
+        // stay in McpSecretStore, trustPolicy/approvedSurfaces stay device-local,
+        // and Desktop stdio + localOnly ("Don't sync") servers never travel.
         const val ENTRY_MCP_SERVERS = "mcp-servers"
-        private val MCP_SYNC_JSON = Json { ignoreUnknownKeys = true; encodeDefaults = false }
         // Assistant history (Stage 2). Conversation metadata + append-only
         // turns, keyed by global id; embeddings stay device-local.
         const val BUCKET_ASSISTANT_CONVERSATIONS = "assistant-conversations"
@@ -368,11 +374,11 @@ class SettingsSyncImpl(
         watch(settings.fontSettings, ENTRY_FONTS, ::encodeFonts)
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             settings.mcpServers.drop(1).collect { servers ->
-                val syncable = servers.forCrossDeviceSync()
-                val encoded = encodeMcpServers(syncable)
+                val meta = settings.mcpSyncMetadata.value
+                val encoded = encodeMcpServers(servers, meta)
                 val prev = lastSyncedUiPref(ENTRY_MCP_SERVERS)
                 if (prev == encoded) return@collect
-                if (prev == null && syncable.isEmpty()) return@collect
+                if (prev == null && !McpSyncCodec.hasAnySyncableContent(servers, meta)) return@collect
                 runCatching { pokePutEntry(BUCKET_UI_PREFS, ENTRY_MCP_SERVERS, encoded) }
                     .onSuccess { noteSyncedUiPref(ENTRY_MCP_SERVERS, encoded) }
             }
@@ -396,29 +402,14 @@ class SettingsSyncImpl(
 
     private fun encodeFonts(f: io.nisfeb.talon.ui.FontSettings): JsonElement = Json.parseToJsonElement(f.toJson())
 
-    private fun encodeMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>): JsonElement {
-        val clean = servers.forCrossDeviceSync()
-        val arr = MCP_SYNC_JSON.encodeToJsonElement(
-            kotlinx.serialization.builtins.ListSerializer(io.nisfeb.talon.ai.McpServerConfig.serializer()),
-            clean,
-        )
-        return buildJsonObject { put("servers", arr) }
-    }
-
-    private fun decodeMcpServers(obj: JsonObject): List<io.nisfeb.talon.ai.McpServerConfig>? {
-        val arr = obj["servers"] as? JsonArray ?: return null
-        val decoded = arr.mapNotNull { el ->
-            runCatching {
-                MCP_SYNC_JSON.decodeFromJsonElement(io.nisfeb.talon.ai.McpServerConfig.serializer(), el)
-            }.getOrNull()
-        }
-        if (arr.isNotEmpty() && decoded.isEmpty()) return null
-        return decoded
-    }
+    private fun encodeMcpServers(
+        servers: List<io.nisfeb.talon.ai.McpServerConfig>,
+        metadata: io.nisfeb.talon.ai.McpSyncMetadata = io.nisfeb.talon.ai.McpSyncMetadata.Empty,
+    ): JsonElement = McpSyncCodec.encodePayload(servers, metadata)
 
     override suspend fun pushMcpServers() {
         val settings = ui ?: return
-        val encoded = encodeMcpServers(settings.mcpServers.value)
+        val encoded = encodeMcpServers(settings.mcpServers.value, settings.mcpSyncMetadata.value)
         runCatching { pokePutEntry(BUCKET_UI_PREFS, ENTRY_MCP_SERVERS, encoded) }
             .onSuccess { noteSyncedUiPref(ENTRY_MCP_SERVERS, encoded) }
     }
@@ -521,14 +512,29 @@ class SettingsSyncImpl(
                 applyLocal(entry, encoded) { settings.setFontSettings(merged) }
                 if (merged != remote) pushScope?.launch { runCatching { pokePutEntry(BUCKET_UI_PREFS, entry, encoded) } }
             }
-            // Non-secret remote/ship definitions sync; local Desktop stdio
-            // entries and local McpSecretStore credentials are preserved.
-            ENTRY_MCP_SERVERS -> decodeMcpServers(obj)?.let { remote ->
-                val merged = io.nisfeb.talon.ai.mergeRemoteMcpServers(
+            // Per-id merge with updatedAt timestamps, tombstones, and raw-JSON
+            // preservation for unknown/future entries. Trust policy, approved
+            // surfaces, Desktop stdio, localOnly servers, and McpSecretStore
+            // stay strictly device-local; deleted or origin-changed servers
+            // clean up / drop their credentials.
+            ENTRY_MCP_SERVERS -> McpSyncCodec.decodePayload(obj)?.let { remote ->
+                val result = mergeRemoteMcpServers(
                     local = settings.mcpServers.value,
+                    localMetadata = settings.mcpSyncMetadata.value,
                     remote = remote,
                 )
-                applyLocal(entry, encodeMcpServers(merged)) { settings.setMcpServers(merged) }
+                applyMcpSyncSideEffects(result, mcpSecretStore())
+                val toEvict = result.deletedServerIds + result.originChangedServerIds
+                if (toEvict.isNotEmpty()) {
+                    pushScope?.launch { toEvict.forEach { McpHub.evict(it) } }
+                }
+                val encoded = encodeMcpServers(result.servers, result.metadata)
+                applyLocal(entry, encoded) {
+                    settings.setMcpServersAndSyncMetadata(result.servers, result.metadata)
+                }
+                if (result.shouldPushBack) {
+                    pushScope?.launch { runCatching { pokePutEntry(BUCKET_UI_PREFS, entry, encoded) } }
+                }
             }
         }
     }
@@ -668,10 +674,11 @@ class SettingsSyncImpl(
                     }
                 }
                 if (uiBucket?.containsKey(ENTRY_MCP_SERVERS) != true) {
-                    ui?.mcpServers?.value?.let { local ->
-                        val syncable = local.forCrossDeviceSync()
-                        if (syncable.isNotEmpty()) {
-                            val encoded = encodeMcpServers(syncable)
+                    ui?.let { settings ->
+                        val local = settings.mcpServers.value
+                        val meta = settings.mcpSyncMetadata.value
+                        if (McpSyncCodec.hasAnySyncableContent(local, meta)) {
+                            val encoded = encodeMcpServers(local, meta)
                             noteSyncedUiPref(ENTRY_MCP_SERVERS, encoded)
                             runCatching { pokePutEntry(BUCKET_UI_PREFS, ENTRY_MCP_SERVERS, encoded, keep = false) }
                         }
@@ -981,9 +988,10 @@ class SettingsSyncImpl(
             push(ENTRY_ACCENT, encodeAccent(settings.accentSettings.value))
             push(ENTRY_THEMES, encodeThemes(settings.themeSettings.value))
             push(ENTRY_FONTS, encodeFonts(settings.fontSettings.value))
-            val syncableMcp = settings.mcpServers.value.forCrossDeviceSync()
-            if (syncableMcp.isNotEmpty()) {
-                push(ENTRY_MCP_SERVERS, encodeMcpServers(syncableMcp))
+            val localMcp = settings.mcpServers.value
+            val mcpMeta = settings.mcpSyncMetadata.value
+            if (McpSyncCodec.hasAnySyncableContent(localMcp, mcpMeta)) {
+                push(ENTRY_MCP_SERVERS, encodeMcpServers(localMcp, mcpMeta))
             }
         }
         push(ENTRY_ALWAYS_PATP, bool(io.nisfeb.talon.ui.ShipNames.alwaysPatp.value))

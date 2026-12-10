@@ -15,7 +15,11 @@ import kotlinx.serialization.json.Json
  * Never falls back to plaintext SharedPreferences.
  */
 class AndroidMcpSecretStore(context: Context) : McpSecretStore {
-    private val prefs: SharedPreferences = openStore(context.applicationContext)
+    private val opened: Pair<SharedPreferences, Boolean> = openStoreWithDurability(context.applicationContext)
+    private val prefs: SharedPreferences = opened.first
+
+    /** False when Android Keystore failed and the store fell back to ephemeral memory. */
+    val isDurable: Boolean = opened.second
 
     override fun get(serverId: String): McpServerSecrets {
         val raw = prefs.getString(keyFor(serverId), null) ?: return McpServerSecrets.Empty
@@ -23,13 +27,14 @@ class AndroidMcpSecretStore(context: Context) : McpSecretStore {
             .getOrDefault(McpServerSecrets.Empty)
     }
 
-    override fun put(serverId: String, secrets: McpServerSecrets) {
+    override fun put(serverId: String, secrets: McpServerSecrets): Boolean {
         if (!secrets.hasAnySecret) {
-            remove(serverId)
-            return
+            val committed = runCatching { prefs.edit().remove(keyFor(serverId)).commit() }.getOrDefault(false)
+            return isDurable && committed
         }
-        val encoded = runCatching { JSON.encodeToString(secrets) }.getOrNull() ?: return
-        prefs.edit().putString(keyFor(serverId), encoded).apply()
+        val encoded = runCatching { JSON.encodeToString(secrets) }.getOrNull() ?: return false
+        val committed = runCatching { prefs.edit().putString(keyFor(serverId), encoded).commit() }.getOrDefault(false)
+        return isDurable && committed
     }
 
     override fun remove(serverId: String) {
@@ -70,17 +75,19 @@ class AndroidMcpSecretStore(context: Context) : McpSecretStore {
             )
         }
 
-        internal fun openStore(context: Context): SharedPreferences =
-            runCatching { encrypted(context) }.getOrElse { first ->
+        internal fun openStoreWithDurability(context: Context): Pair<SharedPreferences, Boolean> =
+            runCatching { encrypted(context) to true }.getOrElse { first ->
                 Log.w(TAG, "MCP secret store would not open; recreating", first)
                 runCatching { context.deleteSharedPreferences(STORE) }
-                runCatching { encrypted(context) }.getOrElse { second ->
+                runCatching { encrypted(context) to true }.getOrElse { second ->
                     Log.e(TAG, "MCP secret store unusable on this device; keeping secrets in memory", second)
-                    MemoryPrefs()
+                    MemoryPrefs() to false
                 }
             }
+
+        internal fun openStore(context: Context): SharedPreferences = openStoreWithDurability(context).first
     }
 }
 
 actual fun createMcpSecretStore(): McpSecretStore =
-    talonAppContext?.let { AndroidMcpSecretStore(it) } ?: InMemoryMcpSecretStore()
+    talonAppContext?.let { AndroidMcpSecretStore(it) } ?: InMemoryMcpSecretStore(durable = false)

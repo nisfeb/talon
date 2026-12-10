@@ -63,6 +63,7 @@ import io.nisfeb.talon.ai.openOAuthBrowser
 import io.nisfeb.talon.util.nowMs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -270,6 +271,9 @@ fun McpServersSettingsSection(
     shipBaseUrl: String? = null,
     bareHttp: HttpClient? = null,
     secretStore: McpSecretStore = McpSecretStores.default,
+    oauthSessionFactory: () -> McpOAuthRedirectSession = ::createMcpOAuthRedirectSession,
+    oauthOpenBrowser: (String) -> Boolean = ::openOAuthBrowser,
+    oauthCallbackTimeoutMs: Long = 180_000L,
 ) {
     val stored by uiSettings.mcpServers.collectAsState()
     val servers = remember(stored) { McpServerConfig.withShipDefault(stored) }
@@ -286,28 +290,38 @@ fun McpServersSettingsSection(
     }
     val testClient = bareHttp ?: ownedClient!!
 
-    fun saveServer(updated: McpServerConfig) {
-        val clean = updated.strippedForSync()
-        val next = if (servers.any { it.id == clean.id }) {
-            servers.map { if (it.id == clean.id) clean else it }
+    fun saveServer(updated: McpServerConfig, evictCache: Boolean = false) {
+        val next = if (servers.any { it.id == updated.id }) {
+            servers.map { if (it.id == updated.id) updated else it }
         } else {
-            servers + clean
+            servers + updated
         }
-        uiSettings.setMcpServers(next)
+        val nextMeta = uiSettings.mcpSyncMetadata.value.clearingTombstone(updated.id)
+        uiSettings.setMcpServersAndSyncMetadata(next, nextMeta)
         secretVersion++
+        if (evictCache) {
+            scope.launch { McpHub.evict(updated.id) }
+        }
     }
 
     fun removeServer(id: String) {
         if (id == McpServerConfig.SHIP_SERVER_ID) return
+        val existing = servers.firstOrNull { it.id == id }
         secretStore.remove(id)
         secretVersion++
-        uiSettings.setMcpServers(servers.filterNot { it.id == id })
+        val remaining = servers.filterNot { it.id == id }
+        val nextMeta = if (existing?.isSyncable == true) {
+            uiSettings.mcpSyncMetadata.value.recordingDeletion(id, nowMs())
+        } else {
+            uiSettings.mcpSyncMetadata.value
+        }
+        uiSettings.setMcpServersAndSyncMetadata(remaining, nextMeta)
         scope.launch { McpHub.evict(id) }
     }
 
     fun signOutOAuth(serverId: String) {
         val current = secretStore.get(serverId)
-        val cleared = current.clearedOAuth()
+        val cleared = current.clearedOAuthTokens()
         if (cleared.hasAnySecret) secretStore.put(serverId, cleared) else secretStore.remove(serverId)
         secretVersion++
         testStatus = testStatus + (serverId to "Signed out of OAuth")
@@ -374,19 +388,23 @@ fun McpServersSettingsSection(
                             if (srv.transport == McpTransportKind.StreamableHttp) {
                                 val secrets = remember(srv.id, secretVersion) { secretStore.get(srv.id) }
                                 val authNote = when {
-                                    secrets.hasOAuth && secrets.isOAuthExpired(nowMs()) && secrets.oauthRefreshToken.isBlank() ->
+                                    isMcpOAuthSupported && secrets.hasOAuth && secrets.isOAuthExpired(nowMs()) && secrets.oauthRefreshToken.isBlank() ->
                                         "OAuth session expired"
-                                    secrets.hasOAuth -> "Signed in with OAuth"
+                                    isMcpOAuthSupported && secrets.hasOAuth -> "Signed in with OAuth"
                                     secrets.bearerToken.isNotBlank() -> "Bearer token configured"
                                     else -> null
                                 }
-                                if (authNote != null) {
+                                val noteLine = listOfNotNull(
+                                    authNote,
+                                    if (srv.localOnly) "Local only (not synced)" else null,
+                                ).joinToString(" · ").takeIf { it.isNotBlank() }
+                                if (noteLine != null) {
                                     Text(
-                                        authNote,
+                                        noteLine,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = when {
-                                            authNote.startsWith("OAuth session expired") -> MaterialTheme.colorScheme.error
-                                            secrets.hasOAuth -> MaterialTheme.colorScheme.primary
+                                            authNote?.startsWith("OAuth session expired") == true -> MaterialTheme.colorScheme.error
+                                            isMcpOAuthSupported && secrets.hasOAuth -> MaterialTheme.colorScheme.primary
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                     )
@@ -441,7 +459,7 @@ fun McpServersSettingsSection(
                             },
                         ) { Text("Policy: $policyLabel") }
                         Spacer(Modifier.weight(1f))
-                        if (srv.transport == McpTransportKind.StreamableHttp) {
+                        if (isMcpOAuthSupported && srv.transport == McpTransportKind.StreamableHttp) {
                             val secrets = remember(srv.id, secretVersion) { secretStore.get(srv.id) }
                             if (secrets.hasOAuth) {
                                 TextButton(onClick = { signOutOAuth(srv.id) }) { Text("Sign out") }
@@ -527,15 +545,15 @@ fun McpServersSettingsSection(
             initial = editing,
             secretStore = secretStore,
             onSave = { cfg ->
-                saveServer(cfg)
+                saveServer(cfg, evictCache = true)
                 adding = false
                 editing = null
             },
             onStartOAuth = { cfg ->
-                saveServer(cfg)
+                saveServer(cfg, evictCache = true)
                 adding = false
                 editing = null
-                oauthServer = cfg
+                if (isMcpOAuthSupported) oauthServer = cfg
             },
             onSignOutOAuth = { id -> signOutOAuth(id) },
             onDismiss = {
@@ -545,18 +563,23 @@ fun McpServersSettingsSection(
         )
     }
 
-    oauthServer?.let { srv ->
-        McpOAuthFlowDialog(
-            server = srv,
-            http = testClient,
-            secretStore = secretStore,
-            onSignedIn = { msg ->
-                secretVersion++
-                testStatus = testStatus + (srv.id to msg)
-                oauthServer = null
-            },
-            onDismiss = { oauthServer = null },
-        )
+    if (isMcpOAuthSupported) {
+        oauthServer?.let { srv ->
+            McpOAuthFlowDialog(
+                server = srv,
+                http = bareHttp,
+                secretStore = secretStore,
+                sessionFactory = oauthSessionFactory,
+                openBrowser = oauthOpenBrowser,
+                callbackTimeoutMs = oauthCallbackTimeoutMs,
+                onSignedIn = { msg ->
+                    secretVersion++
+                    testStatus = testStatus + (srv.id to msg)
+                    oauthServer = null
+                },
+                onDismiss = { oauthServer = null },
+            )
+        }
     }
 }
 
@@ -578,8 +601,106 @@ internal fun parseKeyValueLines(raw: String, separator: Char): Map<String, Strin
 internal fun formatKeyValueLines(map: Map<String, String>, separator: String): String =
     map.entries.joinToString("\n") { (k, v) -> "$k$separator$v" }
 
+/**
+ * Build the saved [McpServerConfig] from edit-dialog inputs and persist its
+ * credentials (`bearerToken`, custom `headers`, stdio `env`) into [secretStore].
+ *
+ * - If the HTTP server's URL origin changed, stored OAuth tokens and the prior
+ *   bearer token are dropped so credentials are never leaked to a new origin.
+ * - Inline secret fields are ONLY scrubbed from the returned config when
+ *   [secretStore] reports durable persistence (`put == true`).
+ */
+internal fun persistEditedMcpServer(
+    initial: McpServerConfig?,
+    name: String,
+    transport: McpTransportKind,
+    url: String,
+    bearer: String,
+    initialBearer: String,
+    headersText: String,
+    command: String,
+    argsText: String,
+    envText: String,
+    localOnly: Boolean,
+    secretStore: McpSecretStore,
+    nowMsProvider: () -> Long = ::nowMs,
+): McpServerConfig {
+    val now = nowMsProvider()
+    val trimmedName = name.trim()
+    val trimmedUrl = url.trim()
+    val trimmedBearer = bearer.trim()
+    val trimmedCommand = command.trim()
+    val parsedArgs = argsText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val parsedHeaders = if (transport == McpTransportKind.StreamableHttp) parseKeyValueLines(headersText, ':') else emptyMap()
+    val parsedEnv = if (transport == McpTransportKind.Stdio) parseKeyValueLines(envText, '=') else emptyMap()
+
+    val syncedFieldChanged = initial == null ||
+        initial.name != trimmedName ||
+        initial.transport != transport ||
+        initial.url != trimmedUrl
+
+    val baseCfg = (initial ?: McpServerConfig(
+        id = "mcp-$now",
+        name = trimmedName,
+    )).copy(
+        name = trimmedName,
+        transport = transport,
+        url = trimmedUrl,
+        command = trimmedCommand,
+        args = parsedArgs,
+        localOnly = localOnly,
+        updatedAt = if (syncedFieldChanged) now else initial!!.updatedAt,
+    )
+
+    val originChanged = initial != null &&
+        initial.transport == McpTransportKind.StreamableHttp &&
+        transport == McpTransportKind.StreamableHttp &&
+        McpOAuth.originChanged(initial.url, trimmedUrl)
+
+    val existing = secretStore.get(baseCfg.id)
+    val baseSecrets = if (originChanged) existing.clearedAuthTokens() else existing
+    val effectiveBearer = if (originChanged && trimmedBearer == initialBearer.trim()) {
+        ""
+    } else {
+        trimmedBearer
+    }
+    val updatedSecrets = when (transport) {
+        McpTransportKind.StreamableHttp -> baseSecrets.copy(
+            bearerToken = effectiveBearer,
+            headers = if (originChanged) {
+                parsedHeaders.filterKeys { !it.equals("Authorization", ignoreCase = true) }
+            } else {
+                parsedHeaders
+            },
+            env = emptyMap(),
+        )
+        McpTransportKind.Stdio -> baseSecrets.clearedAuthTokens().copy(
+            headers = emptyMap(),
+            env = parsedEnv,
+        )
+        McpTransportKind.ShipEyre -> baseSecrets
+    }
+
+    val durablyStored = if (updatedSecrets.hasAnySecret) {
+        secretStore.put(baseCfg.id, updatedSecrets)
+    } else {
+        secretStore.remove(baseCfg.id)
+        true
+    }
+
+    return if (durablyStored) {
+        baseCfg.copy(bearerToken = "", headers = emptyMap(), env = emptyMap())
+    } else {
+        baseCfg.copy(
+            bearerToken = effectiveBearer,
+            headers = updatedSecrets.headers,
+            env = updatedSecrets.env,
+        )
+    }
+}
+
 @Composable
-private fun McpServerEditDialog(
+internal fun McpServerEditDialog(
     initial: McpServerConfig?,
     secretStore: McpSecretStore,
     onSave: (McpServerConfig) -> Unit,
@@ -590,6 +711,9 @@ private fun McpServerEditDialog(
     val existingSecrets = remember(initial?.id) {
         initial?.let { secretStore.get(it.id) } ?: io.nisfeb.talon.ai.McpServerSecrets.Empty
     }
+    val initialBearer = remember(initial?.id) {
+        existingSecrets.bearerToken.ifBlank { initial?.bearerToken.orEmpty() }
+    }
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var transport by remember {
         mutableStateOf(
@@ -598,17 +722,24 @@ private fun McpServerEditDialog(
         )
     }
     var url by remember { mutableStateOf(initial?.url.orEmpty()) }
-    var bearer by remember {
-        mutableStateOf(existingSecrets.bearerToken.ifBlank { initial?.bearerToken.orEmpty() })
-    }
+    var bearer by remember { mutableStateOf(initialBearer) }
     var headersText by remember {
         val h = existingSecrets.headers.ifEmpty { initial?.headers.orEmpty() }
         mutableStateOf(formatKeyValueLines(h, ": "))
     }
     var oauthSignedIn by remember { mutableStateOf(existingSecrets.hasOAuth) }
+    var localOnly by remember { mutableStateOf(initial?.localOnly ?: false) }
     var command by remember { mutableStateOf(initial?.command.orEmpty()) }
     var argsText by remember { mutableStateOf(initial?.args?.joinToString(" ").orEmpty()) }
-    var envText by remember { mutableStateOf(formatKeyValueLines(initial?.env.orEmpty(), "=")) }
+    var envText by remember {
+        val e = existingSecrets.env.ifEmpty { initial?.env.orEmpty() }
+        mutableStateOf(formatKeyValueLines(e, "="))
+    }
+
+    val originChanged = initial != null &&
+        initial.transport == McpTransportKind.StreamableHttp &&
+        transport == McpTransportKind.StreamableHttp &&
+        McpOAuth.originChanged(initial.url, url)
 
     val valid = name.isNotBlank() && when (transport) {
         McpTransportKind.StreamableHttp -> url.trim().startsWith("https://") || url.trim().startsWith("http://")
@@ -616,24 +747,20 @@ private fun McpServerEditDialog(
         McpTransportKind.ShipEyre -> true
     }
 
-    fun buildAndPersistSecrets(): McpServerConfig {
-        val cfg = (initial ?: McpServerConfig(
-            id = "mcp-${nowMs()}",
-            name = name.trim(),
-        )).copy(
-            name = name.trim(),
-            transport = transport,
-            url = url.trim(),
-            bearerToken = "",
-            headers = emptyMap(),
-            command = command.trim(),
-            args = argsText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() },
-        )
-        val current = secretStore.get(cfg.id)
-        val updatedSecrets = current.copy(bearerToken = bearer.trim())
-        if (updatedSecrets.hasAnySecret) secretStore.put(cfg.id, updatedSecrets) else secretStore.remove(cfg.id)
-        return cfg
-    }
+    fun buildAndPersistSecrets(): McpServerConfig = persistEditedMcpServer(
+        initial = initial,
+        name = name,
+        transport = transport,
+        url = url,
+        bearer = bearer,
+        initialBearer = initialBearer,
+        headersText = headersText,
+        command = command,
+        argsText = argsText,
+        envText = envText,
+        localOnly = localOnly,
+        secretStore = secretStore,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -672,6 +799,13 @@ private fun McpServerEditDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (originChanged && (oauthSignedIn || initialBearer.isNotBlank())) {
+                        Text(
+                            "Changing the server origin will clear saved OAuth and bearer tokens.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     OutlinedTextField(
                         value = bearer,
                         onValueChange = { bearer = it },
@@ -691,26 +825,47 @@ private fun McpServerEditDialog(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            if (oauthSignedIn) "Signed in with OAuth" else "OAuth 2.1 (PKCE)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (oauthSignedIn) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Don't sync", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Keep on this device only (recommended if the URL contains a secret path or token).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = localOnly,
+                            onCheckedChange = { localOnly = it },
                         )
-                        if (oauthSignedIn && initial != null) {
-                            TextButton(
-                                onClick = {
-                                    onSignOutOAuth(initial.id)
-                                    oauthSignedIn = false
-                                },
-                            ) { Text("Sign out") }
-                        } else {
-                            OutlinedButton(
-                                enabled = valid,
-                                onClick = { onStartOAuth(buildAndPersistSecrets()) },
-                            ) { Text("Sign in with OAuth") }
+                    }
+                    if (isMcpOAuthSupported) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            val effectiveOAuthSignedIn = oauthSignedIn && !originChanged
+                            Text(
+                                if (effectiveOAuthSignedIn) "Signed in with OAuth" else "OAuth 2.1 (PKCE)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (effectiveOAuthSignedIn) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (effectiveOAuthSignedIn && initial != null) {
+                                TextButton(
+                                    onClick = {
+                                        onSignOutOAuth(initial.id)
+                                        oauthSignedIn = false
+                                    },
+                                ) { Text("Sign out") }
+                            } else {
+                                OutlinedButton(
+                                    enabled = valid,
+                                    onClick = { onStartOAuth(buildAndPersistSecrets()) },
+                                ) { Text("Sign in with OAuth") }
+                            }
                         }
                     }
                 } else {
@@ -752,24 +907,36 @@ private fun McpServerEditDialog(
 }
 
 @Composable
-private fun McpOAuthFlowDialog(
+internal fun McpOAuthFlowDialog(
     server: McpServerConfig,
-    http: HttpClient,
+    http: HttpClient? = null,
     secretStore: McpSecretStore,
+    sessionFactory: () -> McpOAuthRedirectSession = ::createMcpOAuthRedirectSession,
+    openBrowser: (String) -> Boolean = ::openOAuthBrowser,
+    callbackTimeoutMs: Long = 180_000L,
     onSignedIn: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var status by remember { mutableStateOf("Discovering OAuth server metadata…") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var authorizeUrl by remember { mutableStateOf<String?>(null) }
-    var awaitingCallback by remember { mutableStateOf(false) }
-    var needsClientId by remember { mutableStateOf(false) }
-    var manualClientId by remember { mutableStateOf("") }
-    var pastedCallbackUrl by remember { mutableStateOf("") }
+    var attempt by remember(server.id) { mutableStateOf(0) }
+    var status by remember(server.id, attempt) { mutableStateOf("Discovering OAuth server metadata…") }
+    var error by remember(server.id, attempt) { mutableStateOf<String?>(null) }
+    var authorizeUrl by remember(server.id, attempt) { mutableStateOf<String?>(null) }
+    var awaitingCallback by remember(server.id, attempt) { mutableStateOf(false) }
+    var needsClientId by remember(server.id, attempt) { mutableStateOf(false) }
+    var manualClientId by remember(server.id, attempt) { mutableStateOf("") }
+    var pastedCallbackUrl by remember(server.id, attempt) { mutableStateOf("") }
 
-    val session = remember(server.id) { createMcpOAuthRedirectSession() }
-    val clientIdDeferred = remember(server.id) { CompletableDeferred<String>() }
-    val manualCallbackDeferred = remember(server.id) { CompletableDeferred<OAuthCallbackResult>() }
+    val discoveryOwnedClient = remember(http) {
+        if (http == null) io.nisfeb.talon.util.createAppHttpClient() else null
+    }
+    DisposableEffect(discoveryOwnedClient) {
+        onDispose { discoveryOwnedClient?.close() }
+    }
+    val discoveryHttp = http ?: discoveryOwnedClient!!
+
+    val session = remember(server.id, attempt) { sessionFactory() }
+    val clientIdDeferred = remember(server.id, attempt) { CompletableDeferred<String>() }
+    val manualCallbackDeferred = remember(server.id, attempt) { CompletableDeferred<OAuthCallbackResult>() }
 
     DisposableEffect(session) {
         onDispose {
@@ -779,24 +946,26 @@ private fun McpOAuthFlowDialog(
         }
     }
 
-    LaunchedEffect(server.id) {
+    LaunchedEffect(server.id, attempt) {
         try {
-            val discovery: OAuthDiscoveryResult = McpOAuth.discoverOAuthMetadata(http, server.url)
+            val discovery: OAuthDiscoveryResult = McpOAuth.discoverOAuthMetadata(discoveryHttp, server.url)
             val existing = secretStore.get(server.id)
 
+            // Reuse an already-registered client_id for this issuer/token endpoint
+            // before invoking Dynamic Client Registration again.
             val (clientId, clientSecret) = when {
+                McpOAuth.canReuseClientId(existing, discovery) -> {
+                    existing.oauthClientId to existing.oauthClientSecret.ifBlank { null }
+                }
                 discovery.authServer.registrationEndpoint != null -> {
                     status = "Registering dynamic OAuth client…"
                     val reg = McpOAuth.registerDynamicClient(
-                        http = http,
+                        http = discoveryHttp,
                         registrationEndpoint = discovery.authServer.registrationEndpoint,
                         redirectUri = session.redirectUri,
                         clientName = "Groundwire",
                     )
                     reg.clientId to reg.clientSecret
-                }
-                existing.oauthClientId.isNotBlank() -> {
-                    existing.oauthClientId to existing.oauthClientSecret.ifBlank { null }
                 }
                 else -> {
                     status = "This server does not advertise dynamic client registration. Enter an OAuth client ID to continue."
@@ -809,9 +978,7 @@ private fun McpOAuthFlowDialog(
 
             val pkce = McpOAuth.generatePkceChallenge()
             val state = McpOAuth.generateState()
-            val scopes = discovery.resourceMetadata?.scopesSupported?.takeIf { it.isNotEmpty() }
-                ?: discovery.authServer.scopesSupported.takeIf { it.isNotEmpty() }
-            val scopeStr = scopes?.joinToString(" ")
+            val scopeStr = McpOAuth.selectRequestedScopes(discovery)
             val resource = discovery.resourceMetadata?.resource ?: server.url
 
             val url = McpOAuth.buildAuthorizeUrl(
@@ -825,7 +992,7 @@ private fun McpOAuthFlowDialog(
             )
             authorizeUrl = url
             awaitingCallback = true
-            val opened = openOAuthBrowser(url)
+            val opened = openBrowser(url)
             status = if (opened) {
                 if (session.supportsLoopback) {
                     "Complete sign-in in your browser. Groundwire is listening on ${session.redirectUri}."
@@ -836,13 +1003,28 @@ private fun McpOAuthFlowDialog(
                 "Open the authorization URL in a browser, then paste the redirected callback URL below."
             }
 
-            val autoDeferred = async { session.awaitCallback() }
-            val callback = select<OAuthCallbackResult> {
+            val autoDeferred = async {
+                try {
+                    Result.success(session.awaitCallback(callbackTimeoutMs))
+                } catch (e: TimeoutCancellationException) {
+                    Result.failure(
+                        io.nisfeb.talon.ai.OAuthCallbackTimeoutException(
+                            "Timed out waiting for OAuth callback. Click Retry to try again.",
+                        ),
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Result.failure(e)
+                }
+            }
+            val callbackResult = select<Result<OAuthCallbackResult>> {
                 autoDeferred.onAwait { it }
-                manualCallbackDeferred.onAwait { it }
+                manualCallbackDeferred.onAwait { Result.success(it) }
             }
             autoDeferred.cancel()
             awaitingCallback = false
+            val callback = callbackResult.getOrElse { throw it }
 
             if (callback.error != null) {
                 val detail = listOfNotNull(callback.error, callback.errorDescription).joinToString(": ")
@@ -860,8 +1042,10 @@ private fun McpOAuthFlowDialog(
             }
 
             status = "Exchanging authorization code for tokens…"
-            val tokens = McpOAuth.exchangeCodeForTokens(
-                http = http,
+            // Run token exchange + secret persistence on McpOAuth's application scope
+            // so closing/rotating the dialog mid-exchange still completes saving tokens.
+            val exchangeJob = McpOAuth.exchangeAndSaveTokensAsync(
+                serverId = server.id,
                 tokenEndpoint = discovery.authServer.tokenEndpoint,
                 code = code,
                 redirectUri = session.redirectUri,
@@ -869,18 +1053,16 @@ private fun McpOAuthFlowDialog(
                 codeVerifier = pkce.codeVerifier,
                 clientSecret = clientSecret,
                 resource = resource,
+                issuer = discovery.authServer.issuer,
+                http = http,
+                secretStore = secretStore,
             )
-
-            val updated = McpOAuth.applyTokenResponse(
-                existing = secretStore.get(server.id),
-                response = tokens,
-                clientId = clientId,
-                clientSecret = clientSecret,
-                tokenEndpoint = discovery.authServer.tokenEndpoint,
-            )
-            secretStore.put(server.id, updated)
-            McpHub.evict(server.id)
+            exchangeJob.await()
             onSignedIn("Signed in with OAuth")
+        } catch (e: TimeoutCancellationException) {
+            awaitingCallback = false
+            needsClientId = false
+            error = "Timed out waiting for OAuth callback. Click Retry to try again."
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -917,7 +1099,7 @@ private fun McpOAuthFlowDialog(
                 if (awaitingCallback) {
                     authorizeUrl?.let { url ->
                         OutlinedButton(
-                            onClick = { openOAuthBrowser(url) },
+                            onClick = { openBrowser(url) },
                         ) { Text("Re-open browser") }
                     }
                     OutlinedTextField(
@@ -939,7 +1121,16 @@ private fun McpOAuthFlowDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(if (error != null) "Close" else "Cancel") }
+            if (error != null) {
+                Button(onClick = { attempt++ }) { Text("Retry") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+        dismissButton = if (error != null) {
+            { TextButton(onClick = onDismiss) { Text("Close") } }
+        } else {
+            null
         },
     )
 }

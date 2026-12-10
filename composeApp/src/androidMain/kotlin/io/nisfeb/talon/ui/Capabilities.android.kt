@@ -9,6 +9,7 @@ actual val isQrScanSupported: Boolean = true
 actual val isLocalTriageSupported: Boolean = true
 actual val isLocalCometSupported: Boolean = false
 actual val isLocalMcpSupported: Boolean = false
+actual val isMcpOAuthSupported: Boolean = true
 actual val isTouchSwipeNavSupported: Boolean = true
 actual val hasSoftKeyboard: Boolean = true
 actual val isDictationSupported: Boolean = true

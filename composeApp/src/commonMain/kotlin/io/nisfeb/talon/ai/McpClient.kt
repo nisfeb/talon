@@ -133,6 +133,11 @@ class McpClient(
     private val extraHeaders: Map<String, String> = emptyMap(),
     /** Optional dynamic header resolver invoked before each request (e.g. proactive OAuth token refresh). */
     private val resolveHeaders: (suspend () -> Map<String, String>)? = null,
+    /**
+     * Optional HTTP 401 handler invoked at most once per request to force-refresh
+     * OAuth tokens and return updated headers for a single retry.
+     */
+    private val onUnauthorized: (suspend () -> Map<String, String>?)? = null,
 ) : McpConnection {
     private val endpoint: String = if (fullEndpointUrl) baseUrl.trimEnd('/') else baseUrl.trimEnd('/') + "/mcp"
     private val endpointUrl: Url = Url(endpoint)
@@ -176,7 +181,16 @@ class McpClient(
                 put("params", params)
             }
             val hdrs = currentHeaders()
-            val resp = http.post(endpoint) { mcpPost(payload, hdrs) }
+            var resp = http.post(endpoint) { mcpPost(payload, hdrs) }
+            if (resp.status.value == 401) {
+                val retried = onUnauthorized?.invoke()
+                if (retried != null) {
+                    resp = http.post(endpoint) { mcpPost(payload, retried) }
+                }
+                if (resp.status.value == 401) {
+                    error("mcp $method: HTTP 401 — authentication failed. Sign in again.")
+                }
+            }
             resp.headers["Mcp-Session-Id"]?.takeIf { it.isNotBlank() }?.let { sessionId.value = it }
             val body = resp.bodyAsText()
             val isSse = resp.headers["Content-Type"]?.contains("text/event-stream", ignoreCase = true) == true
@@ -269,10 +283,23 @@ class McpClient(
 
     suspend fun registry(): List<McpToolDef> = withContext(ioDispatcher) {
         val hdrs = currentHeaders()
-        val resp = http.get("$endpoint/api/tools") {
+        var resp = http.get("$endpoint/api/tools") {
             header("Accept", "application/json")
             hdrs.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
             timeout { requestTimeoutMillis = 30_000 }
+        }
+        if (resp.status.value == 401) {
+            val retried = onUnauthorized?.invoke()
+            if (retried != null) {
+                resp = http.get("$endpoint/api/tools") {
+                    header("Accept", "application/json")
+                    retried.forEach { (k, v) -> if (k.isNotBlank()) header(k, v) }
+                    timeout { requestTimeoutMillis = 30_000 }
+                }
+            }
+            if (resp.status.value == 401) {
+                error("mcp registry: HTTP 401 — authentication failed. Sign in again.")
+            }
         }
         if (!resp.status.isSuccess()) error("mcp registry: HTTP ${resp.status.value}")
         val body = resp.bodyAsText()
