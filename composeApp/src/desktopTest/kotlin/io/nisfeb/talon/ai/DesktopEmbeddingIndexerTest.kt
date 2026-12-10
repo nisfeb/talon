@@ -201,12 +201,13 @@ class DesktopEmbeddingIndexerTest {
         val hits = semanticSearch(vec512(0), db.embeddings(), k = 10, minScore = 0.5f)
         assertEquals(listOf("1", "2", "3", "4", "5", "6"), hits.map { it.id }.sorted())
 
-        // Bookmark 1..5 (512-dim) plus the 384-dim row: highlights must skip the off-dim bookmark
-        // without crashing and surface message 6 (same bucket as bookmarks 1..5).
+        // Bookmark the 384-dim row FIRST (before the five 512-dim bookmarks):
+        // highlights must pick the most common bookmark dimension (512), skip
+        // the minority 384-dim bookmark, and surface message 6.
+        db.bookmarks().upsert(io.nisfeb.talon.data.BookmarkEntity("~nec", "98", 50L))
         for (id in listOf("1", "2", "3", "4", "5")) {
             db.bookmarks().upsert(io.nisfeb.talon.data.BookmarkEntity("~bus", id, 100L))
         }
-        db.bookmarks().upsert(io.nisfeb.talon.data.BookmarkEntity("~nec", "98", 100L))
 
         val highlights = computeHighlights(db)
         assertEquals(listOf("6"), highlights.map { it.id })

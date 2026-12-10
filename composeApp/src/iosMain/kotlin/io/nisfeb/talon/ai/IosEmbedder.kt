@@ -17,7 +17,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import platform.NaturalLanguage.NLEmbedding
 import platform.NaturalLanguage.NLLanguageEnglish
-import kotlin.concurrent.Volatile
 
 /**
  * On-device sentence embedder for iOS backed by Apple's built-in
@@ -29,6 +28,13 @@ import kotlin.concurrent.Volatile
  * MediaPipe USE-Lite and Desktop's 384-dim MiniLM). The `message_embeddings`
  * table stores `dim` per row and [semanticSearch] skips mismatched dims.
  *
+ * Language scope: intentionally loads [NLLanguageEnglish] only. Apple's
+ * `NLEmbedding` sentence models are monolingual per language and their vector
+ * spaces are not cross-lingually aligned, so mixing per-message language
+ * models in one table would make cosine scores incomparable across messages.
+ * Non-English messages will have degraded semantic similarity on iOS and rely
+ * on lexical keyword search in hybrid recall.
+ *
  * Lazy-loaded on first [embed] call and serialized via a [Mutex] so
  * background indexing and interactive search queries never contend on the
  * underlying Objective-C instance.
@@ -39,7 +45,6 @@ class IosEmbedder {
     private val mutex = Mutex()
     private var loaded = false
     private var model: NLEmbedding? = null
-    @Volatile private var clientDim: Int = 0
 
     private fun ensureModelLocked(): NLEmbedding? {
         if (loaded) return model
@@ -53,7 +58,6 @@ class IosEmbedder {
             Log.w(TAG, "NLEmbedding sentence model unavailable for English on this device")
         } else {
             val d = loadedModel.dimension.toInt()
-            if (d > 0) clientDim = d
             Log.i(TAG, "loaded Apple NLEmbedding sentence model (dim=$d)")
         }
         model = loadedModel
@@ -82,15 +86,10 @@ class IosEmbedder {
                     Log.w(TAG, "NLEmbedding getVector failed: ${err.message}")
                 }.getOrDefault(false)
                 if (!ok) return@withLock null
-                val normalized = l2Normalize(raw) ?: return@withLock null
-                if (clientDim == 0) clientDim = normalized.size
-                normalized
+                l2Normalize(raw)
             }
         }
     }
-
-    /** Output dimensionality (typically 512 on iOS). 0 until the model loads. */
-    val dim: Int get() = clientDim
 
     companion object {
         private const val TAG = "IosEmbedder"

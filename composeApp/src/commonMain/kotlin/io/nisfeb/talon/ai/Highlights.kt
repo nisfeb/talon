@@ -26,10 +26,14 @@ internal suspend fun computeHighlights(
         db.embeddings().get(it.whom, it.postId)
     }
     if (bookmarkEmbeddings.size < MIN_BOOKMARKS) return emptyList()
-    val dim = bookmarkEmbeddings.firstOrNull { it.dim > 0 && it.vector.size >= it.dim * 4 }?.dim
+    val matching = bookmarkEmbeddings
+        .filter { it.dim > 0 && it.vector.size >= it.dim * 4 }
+        .groupBy { it.dim }
+        .maxByOrNull { (_, rows) -> rows.size }
+        ?.value
         ?: return emptyList()
-    val matching = bookmarkEmbeddings.filter { it.dim == dim && it.vector.size >= dim * 4 }
     if (matching.size < MIN_BOOKMARKS) return emptyList()
+    val dim = matching[0].dim
     val centroid = FloatArray(dim)
     for (e in matching) {
         val v = unpackEmbedding(e.vector, dim)

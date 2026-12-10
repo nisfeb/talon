@@ -35,6 +35,13 @@ interface LoopDao {
     @Query("UPDATE loop SET lastRunAt = :ranAt WHERE id = :id")
     suspend fun markRan(id: Long, ranAt: Long)
 
+    /** Atomically claim a due fire slot: stamps `lastRunAt = ranAt` only while
+     *  `lastRunAt == expectedLastRunAt`. Returns 1 when this runner won the
+     *  slot, or 0 when another runner in the same process (e.g. foreground
+     *  ticker vs background wake) already claimed or advanced it. */
+    @Query("UPDATE loop SET lastRunAt = :ranAt WHERE id = :id AND lastRunAt = :expectedLastRunAt")
+    suspend fun claimRun(id: Long, expectedLastRunAt: Long, ranAt: Long): Int
+
     /** Partial update for the per-device write grant — never a whole-row
      *  upsert, which would clobber a lastRunAt stamped by a concurrent
      *  fire (reverting it re-arms the loop for an immediate duplicate). */

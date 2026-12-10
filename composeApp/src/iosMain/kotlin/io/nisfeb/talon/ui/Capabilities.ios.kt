@@ -7,16 +7,18 @@ import platform.UIKit.UIUserInterfaceIdiomPhone
 // iOS capability matrix. On-device embeddings (isOnDeviceAiSupported) run on
 // Apple's built-in NaturalLanguage NLEmbedding (512-dim, zero binary cost),
 // local triage (isLocalTriageSupported) runs on Apple's system model / llama.cpp,
-// and the cloud Assistant is pure HTTP. Loops run both while the app is open
-// and in the background via BGTaskScheduler (BGAppRefreshTask,
-// isBackgroundSchedulingSupported = true). Touch affordances (swipe-nav,
-// tap-to-open-menu) are on.
+// and the cloud Assistant is pure HTTP. Loops run while open and arm
+// opportunistic background wakes via BGTaskScheduler (BGProcessingTask,
+// IosLoopScheduler), while isBackgroundSchedulingSupported stays false until
+// locked-device wakes are verified on a physical iPhone (credentials use
+// NSFileProtectionComplete). Touch affordances (swipe-nav, tap-to-open-menu)
+// are on.
 
 actual val isVoiceMessagesSupported: Boolean = true
 actual val isOnDeviceAiSupported: Boolean = true
 actual val isAssistantSupported: Boolean = true
 actual val isLoopsSupported: Boolean = true
-actual val isBackgroundSchedulingSupported: Boolean = true
+actual val isBackgroundSchedulingSupported: Boolean = false
 actual val isQrScanSupported: Boolean = true
 actual val isLocalTriageSupported: Boolean = true
 actual val isLocalCometSupported: Boolean = false

@@ -136,6 +136,20 @@ import io.nisfeb.talon.ai.hasModelFor
  *     the rebuild gets a fresh scope per ship.
  */
 
+/**
+ * Live ship-scoped runtime handles owned by an active signed-in [App]
+ * composition. Handed to hosts (such as iOS's `IosLoopScheduler`) via
+ * [App]'s `onLiveShip` callback so background tasks in an alive UI process
+ * reuse the exact same Room DB, [TlonChatRepo], and [UrbitSession] instead
+ * of opening a second SQLite handle and Eyre channel.
+ */
+data class LiveShipHandles(
+    val ship: String,
+    val db: AppDatabase,
+    val repo: TlonChatRepo,
+    val session: UrbitSession,
+)
+
 @Composable
 fun App(
     http: HttpClient,
@@ -263,6 +277,11 @@ fun App(
      *  or null when it goes: a host closing the database itself (quitting,
      *  restarting for an update) runs it first. See closeAfterWork. */
     onShipWork: ((suspend () -> Unit)?) -> Unit = {},
+    /** Handed the signed-in ship's live [AppDatabase], [TlonChatRepo], and
+     *  [UrbitSession] while this composition is mounted, and null on dispose.
+     *  Used by iOS's `IosLoopScheduler` to avoid opening a second Room DB or
+     *  Eyre channel when the UI process is alive. */
+    onLiveShip: (LiveShipHandles?) -> Unit = {},
 ) {
     // GIFs that move (desktop and iOS; Android's shell sets its own).
     coil3.compose.setSingletonImageLoaderFactory { ctx -> io.nisfeb.talon.ui.talonImageLoader(ctx) }
@@ -1546,9 +1565,16 @@ fun App(
                 repo.stopAndJoin()
                 searchEmbedderClient?.stop()
             }
+            val liveHandles = if (loggedInShip != null && session.shipName != null) {
+                LiveShipHandles(ship = loggedInShip!!, db = db, repo = repo, session = session)
+            } else {
+                null
+            }
             onShipWork(stopWork)
+            if (liveHandles != null) onLiveShip(liveHandles)
             onDispose {
                 onShipWork(null)
+                if (liveHandles != null) onLiveShip(null)
                 runCatching { repo.stop() }
                 // Defer the close 2s so the prior composition's Flow
                 // collectors unwind, then stop the ship's own work and
@@ -1593,6 +1619,13 @@ fun App(
             }
         }
 
+        // Re-arm background scheduling whenever the active ship (including
+        // sign-out) or AI key readiness changes (no-op on desktop; arms or
+        // cancels BGProcessingTask on iOS).
+        LaunchedEffect(shipKey, aiState.loopsCanRun(), loopScheduler) {
+            loopScheduler.reschedule()
+        }
+
         if (loggedInShip != null && session.shipName != null) {
             LaunchedEffect(Unit) { repo.start(session) }
 
@@ -1619,12 +1652,6 @@ fun App(
                 }
             }
 
-            // Re-arm background scheduling whenever the active ship or AI key
-            // readiness changes (no-op on desktop; arms BGAppRefreshTask on iOS).
-            LaunchedEffect(db, aiState.loopsCanRun(), loopScheduler) {
-                loopScheduler.reschedule()
-            }
-
             // While-open loop ticker: runs due loops once a minute while the
             // app is active. Bounded to the logged-in session and cancelled on
             // ship re-key / app exit. On iOS (`appForeground != null`), pauses
@@ -1632,7 +1659,9 @@ fun App(
             // re-arms the background task as the app enters background.
             val loopForeground by remember(appForeground) {
                 appForeground ?: kotlinx.coroutines.flow.flowOf(true)
-            }.collectAsState(initial = true)
+            }.collectAsState(
+                initial = (appForeground as? kotlinx.coroutines.flow.StateFlow<Boolean>)?.value ?: true,
+            )
             LaunchedEffect(loopRunner, loopForeground, loopScheduler) {
                 if (!loopForeground) {
                     loopScheduler.reschedule()
@@ -1641,7 +1670,6 @@ fun App(
                 while (true) {
                     runCatching { loopRunner.runDue() }
                         .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                    loopScheduler.reschedule()
                     kotlinx.coroutines.delay(60_000)
                 }
             }

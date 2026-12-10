@@ -1,9 +1,13 @@
 package io.nisfeb.talon.ai
 
+import io.ktor.client.HttpClient
 import io.nisfeb.talon.calendar.CalendarRepo
+import io.nisfeb.talon.data.AppDatabase
+import io.nisfeb.talon.data.LoopEntity
 import io.nisfeb.talon.data.createAppDatabase
 import io.nisfeb.talon.mail.MailRepo
 import io.nisfeb.talon.notify.IosNotifier
+import io.nisfeb.talon.orrery.OrreryRepo
 import io.nisfeb.talon.ui.ContactMap
 import io.nisfeb.talon.ui.createUiSettings
 import io.nisfeb.talon.ui.platformLabel
@@ -27,6 +31,7 @@ import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -37,8 +42,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
-import platform.BackgroundTasks.BGAppRefreshTask
-import platform.BackgroundTasks.BGAppRefreshTaskRequest
+import platform.BackgroundTasks.BGProcessingTask
+import platform.BackgroundTasks.BGProcessingTaskRequest
 import platform.BackgroundTasks.BGTaskScheduler
 import platform.BackgroundTasks.BGTaskSchedulerErrorCodeUnavailable
 import platform.Foundation.NSDate
@@ -48,24 +53,30 @@ import platform.Foundation.dateWithTimeIntervalSince1970
 import kotlin.concurrent.Volatile
 
 /**
- * iOS [LoopScheduler] backed by Apple's `BGTaskScheduler` (`BGAppRefreshTask`).
+ * iOS [LoopScheduler] backed by Apple's `BGTaskScheduler` (`BGProcessingTask`).
  *
  * - [register] MUST be called from `AppDelegate.application(_:didFinishLaunchingWithOptions:)`
  *   before launch completes (Apple enforces this with an assertion).
- * - [reschedule] reads the active ship's enabled loops, finds the earliest
- *   next-fire via [LoopSchedule.earliestNextFireMs], and submits a single
- *   [BGAppRefreshTaskRequest] with `earliestBeginDate` set to that time (or
- *   cancels the pending request when no enabled loops can run).
- * - When iOS wakes the app for [TASK_IDENTIFIER], [handleRefresh] launches a
- *   headless [LoopRunner.runDue] pass on a background coroutine, cancels it
- *   cleanly on `task.expirationHandler`, re-arms the next wake in `finally`,
- *   and calls `task.setTaskCompletedWithSuccess(...)` exactly once.
+ * - [reschedule] delegates to [LoopSchedule.planBackgroundRearm] to decide
+ *   whether to submit a [BGProcessingTaskRequest] (`requiresNetworkConnectivity = true`)
+ *   for the earliest next-fire, arm a locked-device retry when protected
+ *   credential files exist but cannot be read, or cancel the pending request
+ *   when logged out, keyless, or no loops are enabled.
+ * - While the UI process is alive ([attach]), [IosLoopScheduler] reuses the
+ *   UI's exact [AppDatabase], [TlonChatRepo], and [UrbitSession] via lazy
+ *   lambdas (mirroring Android's `Loops.kt`), only constructing a fresh
+ *   headless stack on cold background launches.
+ * - When iOS wakes the app for [TASK_IDENTIFIER], [handleProcessing] submits
+ *   the next wake immediately, installs `task.expirationHandler` BEFORE
+ *   launching work, executes the entire pass under one overall deadline, skips
+ *   loops when remaining budget is too small without stamping `lastRunAt`, and
+ *   reports `false` on timeout or expiration.
  */
 @OptIn(ExperimentalForeignApi::class)
 object IosLoopScheduler : LoopScheduler {
 
     /** Must match `BGTaskSchedulerPermittedIdentifiers` in `iosApp/iosApp/Info.plist`. */
-    const val TASK_IDENTIFIER = "io.nisfeb.talon.loops.refresh"
+    const val TASK_IDENTIFIER = "io.nisfeb.talon.loops.process"
 
     private const val TAG = "IosLoopScheduler"
     private const val SESSIONS_FILE = "sessions.json"
@@ -78,13 +89,16 @@ object IosLoopScheduler : LoopScheduler {
     // sessions.json / ai_settings.json unreadable), keep a retry armed instead
     // of cancelling the schedule.
     private const val LOCKED_RETRY_DELAY_MS = 15 * 60_000L
-    // iOS BGAppRefreshTask gives ~30s of wall time. Keep the headless pass
-    // inside 24s so we always leave headroom to record, close SQLite, and
-    // submit the next task request before expirationHandler fires.
-    private const val BG_FIRE_BUDGET_MS = 24_000L
-    private const val BG_PER_LOOP_BUDGET_MS = 20_000L
-    private const val CONNECT_WAIT_MS = 5_000L
-    private const val CALENDAR_WAIT_MS = 4_000L
+    // BGProcessingTask gets minutes of wall time. Keep the entire pass
+    // (connect, calendar/orrery/MCP setup, and due loop runs) under one
+    // overall deadline, and refuse to start a loop when fewer than
+    // MIN_LOOP_BUDGET_MS remain so it keeps its slot instead of getting cut short.
+    private const val BG_PASS_BUDGET_MS = 120_000L
+    private const val BG_PER_LOOP_BUDGET_MS = 60_000L
+    private const val MIN_LOOP_BUDGET_MS = 20_000L
+    private const val CONNECT_WAIT_MS = 8_000L
+    private const val CALENDAR_WAIT_MS = 5_000L
+    private const val EXTRA_TOOLS_WAIT_MS = 8_000L
     private const val REARM_BUDGET_MS = 2_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + backgroundExceptionHandler)
@@ -95,24 +109,34 @@ object IosLoopScheduler : LoopScheduler {
     @Volatile private var attachedSessions: SessionStore? = null
     @Volatile private var attachedAiSettings: AiSettingsRepository? = null
     @Volatile private var attachedEmbedder: IosEmbedder? = null
+    @Volatile private var getDb: ((ship: String) -> AppDatabase?)? = null
+    @Volatile private var getRepo: ((ship: String) -> TlonChatRepo?)? = null
+    @Volatile private var getSession: ((ship: String) -> UrbitSession?)? = null
 
     /**
-     * Attach the UI process's live stores and embedder once [MainViewController]
-     * starts so [reschedule] sees in-memory setting edits immediately without
-     * re-creating stores. Headless cold launches fall back to fresh stores.
+     * Attach the UI process's live stores, embedder, and ship-scoped getters
+     * once [MainViewController] starts so [reschedule] and background wakes
+     * reuse the UI's exact [AppDatabase], [TlonChatRepo], and [UrbitSession].
+     * Cold background launches fall back to fresh headless instances.
      */
     fun attach(
         sessionStore: SessionStore,
         aiSettings: AiSettingsRepository,
         embedder: IosEmbedder,
+        getDb: (ship: String) -> AppDatabase? = { null },
+        getRepo: (ship: String) -> TlonChatRepo? = { null },
+        getSession: (ship: String) -> UrbitSession? = { null },
     ) {
         attachedSessions = sessionStore
         attachedAiSettings = aiSettings
         attachedEmbedder = embedder
+        this.getDb = getDb
+        this.getRepo = getRepo
+        this.getSession = getSession
     }
 
     /**
-     * Register the `BGAppRefreshTask` launch handler with `BGTaskScheduler`.
+     * Register the `BGProcessingTask` launch handler with `BGTaskScheduler`.
      * Called from `AppDelegate.application(_:didFinishLaunchingWithOptions:)`
      * in `CallPush.swift`. Idempotent.
      */
@@ -123,9 +147,9 @@ object IosLoopScheduler : LoopScheduler {
             identifier = TASK_IDENTIFIER,
             usingQueue = null,
         ) { task ->
-            val refreshTask = task as? BGAppRefreshTask
-            if (refreshTask != null) {
-                handleRefresh(refreshTask)
+            val processingTask = task as? BGProcessingTask
+            if (processingTask != null) {
+                handleProcessing(processingTask)
             } else {
                 task?.setTaskCompletedWithSuccess(false)
             }
@@ -142,18 +166,39 @@ object IosLoopScheduler : LoopScheduler {
         }
     }
 
-    private fun handleRefresh(task: BGAppRefreshTask) {
-        val completionLock = NSLock()
+    private fun handleProcessing(task: BGProcessingTask) {
+        // Arm the next wake right at the top of the handler (Apple's
+        // BGTaskScheduler guidance) so even if iOS expires or terminates this
+        // task mid-flight, a future wake is already pending. On normal
+        // completion below we re-arm once more to pick up updated lastRunAt.
+        reschedule()
+
+        val stateLock = NSLock()
         var completed = false
+        var expired = false
+        var activeJob: Job? = null
+
         fun completeOnce(success: Boolean) {
-            completionLock.lock()
+            stateLock.lock()
             val shouldCall = !completed
             if (shouldCall) completed = true
-            completionLock.unlock()
+            stateLock.unlock()
             if (shouldCall) task.setTaskCompletedWithSuccess(success)
         }
 
-        val job = scope.launch {
+        // Install expirationHandler BEFORE launching the work coroutine, and
+        // cancel + complete(false) immediately without blocking on DB/rearm.
+        task.expirationHandler = {
+            Log.w(TAG, "BGProcessingTask expired; cancelling active loop run")
+            stateLock.lock()
+            expired = true
+            val jobToCancel = activeJob
+            stateLock.unlock()
+            jobToCancel?.cancel()
+            completeOnce(false)
+        }
+
+        val launched = scope.launch {
             var ok = false
             try {
                 ok = runDueHeadless()
@@ -164,64 +209,72 @@ object IosLoopScheduler : LoopScheduler {
                 Log.w(TAG, "headless loop tick failed: ${t.message}")
                 ok = false
             } finally {
-                withContext(NonCancellable) {
-                    withTimeoutOrNull(REARM_BUDGET_MS) {
-                        runCatching { rearm() }
+                stateLock.lock()
+                val alreadyFinished = completed || expired
+                stateLock.unlock()
+                if (!alreadyFinished) {
+                    withContext(NonCancellable) {
+                        withTimeoutOrNull(REARM_BUDGET_MS) {
+                            runCatching { rearm() }
+                        }
                     }
                 }
                 completeOnce(ok)
             }
         }
 
-        task.expirationHandler = {
-            Log.w(TAG, "BGAppRefreshTask expired; cancelling active loop run")
-            job.cancel()
+        stateLock.lock()
+        activeJob = launched
+        val expiredBeforeAssign = expired
+        stateLock.unlock()
+        if (expiredBeforeAssign) {
+            launched.cancel()
+            completeOnce(false)
         }
     }
 
     private suspend fun rearm() = scheduleMutex.withLock {
         val sessions = attachedSessions ?: createSessionStore()
         val ship = sessions.activeShip()
-        if (ship == null) {
-            if (IosFiles.exists(SESSIONS_FILE)) {
-                // Device is locked (NSFileProtectionComplete); keep a retry armed.
-                submitRequest(nowMs() + LOCKED_RETRY_DELAY_MS)
-            } else {
-                cancelPending()
-            }
-            return@withLock
-        }
+        val sessionsFileExists = if (ship == null) IosFiles.exists(SESSIONS_FILE) else true
+        val sessionsFileReadable = if (ship == null) IosFiles.read(SESSIONS_FILE) != null else true
 
-        val aiSettings = attachedAiSettings ?: createAiSettings()
-        val cfg = aiSettings.state.value
-        if (!cfg.loopsCanRun()) {
-            if (IosFiles.exists(AI_SETTINGS_FILE) && IosFiles.read(AI_SETTINGS_FILE) == null) {
-                // Device is locked so ai_settings.json could not be read; keep a retry armed.
-                submitRequest(nowMs() + LOCKED_RETRY_DELAY_MS)
-            } else {
-                cancelPending()
-            }
-            return@withLock
-        }
+        val aiSettings = if (ship != null) (attachedAiSettings ?: createAiSettings()) else null
+        val loopsCanRun = aiSettings?.state?.value?.loopsCanRun() == true
+        val aiFileExists = if (ship != null && !loopsCanRun) IosFiles.exists(AI_SETTINGS_FILE) else true
+        val aiFileReadable = if (ship != null && !loopsCanRun) IosFiles.read(AI_SETTINGS_FILE) != null else true
 
+        val enabled = if (ship != null && loopsCanRun) readEnabledLoops(ship) else emptyList()
+
+        val plan = LoopSchedule.planBackgroundRearm(
+            activeShip = ship,
+            sessionsFileExists = sessionsFileExists,
+            sessionsFileReadable = sessionsFileReadable,
+            loopsCanRun = loopsCanRun,
+            aiSettingsFileExists = aiFileExists,
+            aiSettingsFileReadable = aiFileReadable,
+            enabledLoops = enabled,
+            zone = TimeZone.currentSystemDefault(),
+            nowMs = nowMs(),
+            minDelayFromNowMs = MIN_BEGIN_DELAY_MS,
+            lockedRetryDelayMs = LOCKED_RETRY_DELAY_MS,
+        )
+        when (plan) {
+            BackgroundRearmPlan.Cancel -> cancelPending()
+            is BackgroundRearmPlan.Submit -> submitRequest(plan.fireAtMs)
+        }
+    }
+
+    private suspend fun readEnabledLoops(ship: String): List<LoopEntity> {
+        val shared = getDb?.invoke(ship)
+        if (shared != null) {
+            return shared.loops().enabled()
+        }
         val db = createAppDatabase(ship)
-        val enabled = try {
+        return try {
             db.loops().enabled()
         } finally {
             db.close()
-        }
-
-        val fireMs = LoopSchedule.earliestNextFireMs(
-            loops = enabled,
-            zone = TimeZone.currentSystemDefault(),
-            loopsCanRun = true,
-            nowMs = nowMs(),
-            minDelayFromNowMs = MIN_BEGIN_DELAY_MS,
-        )
-        if (fireMs == null) {
-            cancelPending()
-        } else {
-            submitRequest(fireMs)
         }
     }
 
@@ -230,8 +283,10 @@ object IosLoopScheduler : LoopScheduler {
     }
 
     private fun submitRequest(fireMs: Long) {
-        val request = BGAppRefreshTaskRequest(identifier = TASK_IDENTIFIER)
+        val request = BGProcessingTaskRequest(identifier = TASK_IDENTIFIER)
         request.earliestBeginDate = NSDate.dateWithTimeIntervalSince1970(fireMs / 1000.0)
+        request.requiresNetworkConnectivity = true
+        request.requiresExternalPower = false
         memScoped {
             val err = alloc<ObjCObjectVar<NSError?>>()
             val submitted = BGTaskScheduler.sharedScheduler.submitTaskRequest(request, err.ptr)
@@ -247,52 +302,106 @@ object IosLoopScheduler : LoopScheduler {
         }
     }
 
+    private fun isProtectedFileLocked(name: String): Boolean =
+        IosFiles.exists(name) && IosFiles.read(name) == null
+
     /**
-     * Execute any due loops headless inside a bounded background budget.
-     * Returns true when the wake completed cleanly (including when nothing
-     * was due or no ship/key is configured), false on failure or lock-out.
+     * Execute any due loops inside ONE bounded overall deadline.
+     *
+     * Reuses the live UI [AppDatabase], [TlonChatRepo], and [UrbitSession] when
+     * attached, constructing a fresh headless stack only on cold background
+     * launches. Returns `true` when the wake completed cleanly (including when
+     * logged out, keyless, or nothing was due), and `false` on lock-out,
+     * session restore failure, overall timeout, per-loop timeout, or when a
+     * loop was skipped for insufficient remaining budget.
      */
     private suspend fun runDueHeadless(): Boolean = runMutex.withLock {
         val sessions = attachedSessions ?: createSessionStore()
-        val activeShip = sessions.activeShip() ?: return@withLock !IosFiles.exists(SESSIONS_FILE)
+        val activeShip = sessions.activeShip()
+        if (activeShip == null) {
+            // Logged out (missing or readable empty sessions.json) -> clean true.
+            // Device locked (file exists but unreadable) -> false.
+            return@withLock !isProtectedFileLocked(SESSIONS_FILE)
+        }
         val aiSettings = attachedAiSettings ?: createAiSettings()
         val cfg = aiSettings.state.value
-        if (!cfg.loopsCanRun()) return@withLock true
+        if (!cfg.loopsCanRun()) {
+            return@withLock !isProtectedFileLocked(AI_SETTINGS_FILE)
+        }
 
-        val db = createAppDatabase(activeShip)
-        val http = createAppHttpClient()
+        val passDeadlineMs = nowMs() + BG_PASS_BUDGET_MS
         val bareHttp = createAppHttpClient()
-        var repo: TlonChatRepo? = null
+        var ownedHttp: HttpClient? = null
+        var ownedDb: AppDatabase? = null
+        var ownedRepo: TlonChatRepo? = null
+
         try {
-            val t = nowMs()
-            val zone = TimeZone.currentSystemDefault()
-            val enabled = db.loops().enabled()
-            val due = enabled.filter { LoopSchedule.isDue(t, it, zone) }
-            if (due.isEmpty()) return@withLock true
+            val passCompleted = withTimeoutOrNull(BG_PASS_BUDGET_MS) {
+                val db = getDb?.invoke(activeShip)
+                    ?: createAppDatabase(activeShip).also { ownedDb = it }
 
-            val session = UrbitSession(http, sessions)
-            val restoredShip = session.tryRestore() ?: return@withLock false
-            val url = session.baseUrl ?: return@withLock false
+                val t = nowMs()
+                val zone = TimeZone.currentSystemDefault()
+                val enabled = db.loops().enabled()
+                val due = enabled.filter { LoopSchedule.isDue(t, it, zone) }
+                if (due.isEmpty()) return@withTimeoutOrNull true
 
-            val settingsSync = SettingsSyncImpl(db = db, aiSettings = aiSettings)
-            val chatRepo = TlonChatRepo(db = db, settingsSync = settingsSync)
-            repo = chatRepo
-            runCatching { chatRepo.start(session) }
+                val sharedRepo = getRepo?.invoke(activeShip)
+                val sharedSession = getSession?.invoke(activeShip)
+                val sharedShipName = sharedSession?.shipName
+                val sharedBaseUrl = sharedSession?.baseUrl
 
-            val hasDueWrite = due.any { it.writesAuthorized }
-            if (hasDueWrite && !settingsSync.canCoordinate()) {
-                withTimeoutOrNull(CONNECT_WAIT_MS) {
-                    while (!settingsSync.canCoordinate()) delay(250)
+                val session: UrbitSession
+                val restoredShip: String
+                val url: String
+                val chatRepo: TlonChatRepo
+                val coordinator: LoopWriteCoordinator
+
+                if (sharedRepo != null && sharedSession != null && sharedShipName != null && sharedBaseUrl != null) {
+                    session = sharedSession
+                    restoredShip = sharedShipName
+                    url = sharedBaseUrl
+                    chatRepo = sharedRepo
+                    coordinator = chatRepo.settingsSync ?: LoopWriteCoordinator.Noop
+                    runCatching { chatRepo.start(session) }
+                    if (due.any { it.writesAuthorized } && !coordinator.canCoordinate()) {
+                        // A suspended UI process can wake with a dead SSE socket.
+                        runCatching { chatRepo.forceReconnect() }
+                    }
+                } else {
+                    val http = createAppHttpClient().also { ownedHttp = it }
+                    session = UrbitSession(http, sessions)
+                    restoredShip = session.tryRestore(activeShip) ?: return@withTimeoutOrNull false
+                    url = session.baseUrl ?: return@withTimeoutOrNull false
+                    val settingsSync = SettingsSyncImpl(db = db, aiSettings = aiSettings)
+                    chatRepo = TlonChatRepo(db = db, settingsSync = settingsSync).also { ownedRepo = it }
+                    coordinator = settingsSync
+                    runCatching { chatRepo.start(session) }
                 }
-            }
 
-            withTimeoutOrNull(BG_FIRE_BUDGET_MS) {
+                val hasDueWrite = due.any { it.writesAuthorized }
+                if (hasDueWrite && !coordinator.canCoordinate()) {
+                    val waitMs = minOf(CONNECT_WAIT_MS, (passDeadlineMs - nowMs()).coerceAtLeast(0L))
+                    if (waitMs > 0L) {
+                        withTimeoutOrNull(waitMs) {
+                            while (!coordinator.canCoordinate()) delay(250)
+                        }
+                    }
+                }
+
+                if (passDeadlineMs - nowMs() < MIN_LOOP_BUDGET_MS) {
+                    return@withTimeoutOrNull false
+                }
+
                 withRunScope(scope) { run ->
                     val mail = MailRepo(session.http, run).also { it.attach(url, poll = false) }
                     val calendar = CalendarRepo(session.http, run).also { it.attach(url, poll = false) }
                     try {
-                        runCatching {
-                            withTimeoutOrNull(CALENDAR_WAIT_MS) { calendar.refresh(rarely = false) }
+                        val calWaitMs = minOf(CALENDAR_WAIT_MS, (passDeadlineMs - nowMs()).coerceAtLeast(0L))
+                        if (calWaitMs > 0L) {
+                            runCatching {
+                                withTimeoutOrNull(calWaitMs) { calendar.refresh(rarely = false) }
+                            }
                         }
                         val contacts = runCatching {
                             ContactMap(
@@ -329,58 +438,103 @@ object IosLoopScheduler : LoopScheduler {
                         val uiSettings = createUiSettings(db, run)
                         val notifier = IosNotifier()
 
-                        val runner = LoopRunner(
-                            loops = db.loops(),
-                            runs = db.loopRuns(),
-                            holds = db.loopHolds(),
-                            tools = ToolCatalog.default(
-                                chatRepo,
-                                db,
-                                embedderClient,
-                                braveSearch = braveClient,
-                                urlFetcher = urlFetcher,
-                                places = braveClient,
-                            ) { it } + actionTools(actions),
-                            completer = { sys, msgs, tools -> agentClient.completeWithTools(sys, msgs, tools) },
-                            aiConfig = { aiSettings.state.value },
-                            coordinator = settingsSync,
-                            notify = { loopId, title, body -> notifier.notify(title, body, "loop:$loopId") },
-                            extraTools = {
-                                val mcp = runCatching {
-                                    McpHub.allTools(
-                                        McpHub.connectAll(
-                                            uiSettings.mcpServers.value,
-                                            McpSurface.Loops,
-                                            session.http,
-                                            url,
-                                            bareHttp,
-                                        ),
+                        suspend fun executeWithOrrery(orrery: OrreryRepo?): Boolean {
+                            val runner = LoopRunner(
+                                loops = db.loops(),
+                                runs = db.loopRuns(),
+                                holds = db.loopHolds(),
+                                tools = ToolCatalog.default(
+                                    chatRepo,
+                                    db,
+                                    embedderClient,
+                                    braveSearch = braveClient,
+                                    urlFetcher = urlFetcher,
+                                    places = braveClient,
+                                ) { it } + actionTools(actions),
+                                completer = { sys, msgs, tools -> agentClient.completeWithTools(sys, msgs, tools) },
+                                aiConfig = { aiSettings.state.value },
+                                coordinator = coordinator,
+                                notify = { loopId, title, body -> notifier.notify(title, body, "loop:$loopId") },
+                                extraTools = {
+                                    val extraWaitMs = minOf(
+                                        EXTRA_TOOLS_WAIT_MS,
+                                        (passDeadlineMs - nowMs()).coerceAtLeast(0L),
                                     )
-                                }.getOrDefault(emptyList())
-                                val memory = runCatching {
-                                    LatticeKeys(
-                                        db.latticeKeys(),
-                                        restoredShip,
-                                        LatticeApi(session.http, bareHttp, url),
-                                        platformLabel,
-                                    ).mind().tools
-                                }.getOrDefault(emptyList())
-                                memory + mcp
-                            },
-                        )
-                        runner.runDue(perLoopMs = BG_PER_LOOP_BUDGET_MS)
+                                    val mcp = if (extraWaitMs > 0L) {
+                                        runCatching {
+                                            withTimeoutOrNull(extraWaitMs) {
+                                                McpHub.allTools(
+                                                    McpHub.connectAll(
+                                                        uiSettings.mcpServers.value,
+                                                        McpSurface.Loops,
+                                                        session.http,
+                                                        url,
+                                                        bareHttp,
+                                                    ),
+                                                )
+                                            }.orEmpty()
+                                        }.getOrDefault(emptyList())
+                                    } else {
+                                        emptyList()
+                                    }
+                                    val memWaitMs = minOf(
+                                        EXTRA_TOOLS_WAIT_MS,
+                                        (passDeadlineMs - nowMs()).coerceAtLeast(0L),
+                                    )
+                                    val memory = if (memWaitMs > 0L) {
+                                        runCatching {
+                                            withTimeoutOrNull(memWaitMs) {
+                                                LatticeKeys(
+                                                    db.latticeKeys(),
+                                                    restoredShip,
+                                                    LatticeApi(session.http, bareHttp, url),
+                                                    platformLabel,
+                                                ).mind().tools
+                                            }.orEmpty()
+                                        }.getOrDefault(emptyList())
+                                    } else {
+                                        emptyList()
+                                    }
+                                    val orreryReads = orrery?.let { o ->
+                                        orreryTools(o).filterNot { it.write || it.spec.name == "orrery_guide" }
+                                    }.orEmpty()
+                                    orreryReads + memory + mcp
+                                },
+                            )
+                            return runner.runDue(
+                                perLoopMs = BG_PER_LOOP_BUDGET_MS,
+                                deadlineMs = passDeadlineMs,
+                                minLoopBudgetMs = MIN_LOOP_BUDGET_MS,
+                            )
+                        }
+
+                        if (cfg.orreryOn()) {
+                            val orrery = OrreryRepo(
+                                http = session.http,
+                                scope = run,
+                                db = db,
+                                platform = platformLabel,
+                                embedder = embedderClient,
+                                bareClient = bareHttp,
+                            )
+                            orrery.headless(url, restoredShip) {
+                                executeWithOrrery(orrery)
+                            }
+                        } else {
+                            executeWithOrrery(null)
+                        }
                     } finally {
                         mail.detach()
                         calendar.detach()
                     }
                 }
             }
-            true
+            passCompleted == true
         } finally {
-            runCatching { repo?.stop() }
-            runCatching { db.close() }
+            runCatching { ownedRepo?.stop() }
+            runCatching { ownedDb?.close() }
+            runCatching { ownedHttp?.close() }
             runCatching { bareHttp.close() }
-            runCatching { http.close() }
         }
     }
 }

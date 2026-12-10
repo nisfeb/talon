@@ -6,10 +6,10 @@ package io.nisfeb.talon.ui
  * A = Android, D = desktop, i = iOS.
  *
  *  - isVoiceMessagesSupported — A, i. D: no recorder pipeline on the JVM.
- *  - isOnDeviceAiSupported — A (MediaPipe, 100-dim); D by EmbedderProbe verdict (DJL ONNX, 384-dim); i (Apple NaturalLanguage NLEmbedding, 512-dim).
+ *  - isOnDeviceAiSupported — A (MediaPipe, 100-dim); D by EmbedderProbe verdict (DJL ONNX SIGSEGVs some libstdc++ ABIs, 384-dim); i (Apple NaturalLanguage NLEmbedding, 512-dim).
  *  - isAssistantSupported — A, D, i: a cloud LLM key + ship session is all it needs.
- *  - isLoopsSupported — A, D, i: AlarmManager on A; BGTaskScheduler + foreground ticker on i; while-open ticker (App.kt) on D.
- *  - isBackgroundSchedulingSupported — A (AlarmManager + BootReceiver), i (BGTaskScheduler BGAppRefreshTask); D: the ticker only runs while the app is open.
+ *  - isLoopsSupported — A, D, i: AlarmManager on A; BGTaskScheduler (BGProcessingTask) + foreground ticker on i; while-open ticker (App.kt) on D.
+ *  - isBackgroundSchedulingSupported — A (AlarmManager + BootReceiver); D: the ticker only runs while the app is open; i: false until BGProcessingTask wakes are verified on a locked iPhone (credential files use NSFileProtectionComplete).
  *  - isQrScanSupported — A (ZXing), i (AVFoundation); D: no camera to assume.
  *  - isLocalCometSupported — D (runtime driven under a pseudo-terminal); A/i: no background process can host a ship.
  *  - isTouchSwipeNavSupported — A, i; D: drag detectors claim click-with-drift and deaden links/buttons.
@@ -91,12 +91,14 @@ expect val isAssistantSupported: Boolean
 expect val isLoopsSupported: Boolean
 
 /**
- * Whether scheduled work fires with the app closed. Android: true —
- * AlarmManager + BootReceiver. iOS: true — BGTaskScheduler
- * (`BGAppRefreshTask`, `IosLoopScheduler`). Desktop: false — the ticker
- * only runs while the window is open. Nothing is gated on this; it selects
- * the honest wording on the Loops screen so a desktop user isn't promised a
- * schedule the platform can't keep (CLAUDE.md §3).
+ * Whether scheduled work is verified to fire reliably with the app closed.
+ * Android: true — AlarmManager + BootReceiver. Desktop: false — the ticker
+ * only runs while the window is open. iOS: false for now — `IosLoopScheduler`
+ * registers and arms `BGProcessingTaskRequest` opportunistically, but session
+ * cookies and AI keys use `NSFileProtectionComplete` and locked-device wakes
+ * have not yet been verified on a physical iPhone. Nothing is gated on this;
+ * it selects the honest wording on the Loops screen so a user isn't promised a
+ * background guarantee the platform hasn't proven yet (CLAUDE.md §3).
  */
 expect val isBackgroundSchedulingSupported: Boolean
 

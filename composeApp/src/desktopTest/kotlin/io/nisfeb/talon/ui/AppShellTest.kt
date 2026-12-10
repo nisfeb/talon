@@ -89,6 +89,10 @@ class AppShellTest {
         defaultApps: Boolean = false,
         /** Whether the app is in front, as a phone's lifecycle says; null for always, as before. */
         foreground: kotlinx.coroutines.flow.Flow<Boolean>? = null,
+        /** Platform background loop scheduler wired into App(). */
+        loopScheduler: io.nisfeb.talon.ai.LoopScheduler = io.nisfeb.talon.ai.LoopScheduler.Noop,
+        /** Optional hook invoked with each created ship DB so tests can inspect rows directly. */
+        onDb: ((AppDatabase) -> Unit)? = null,
         /** Wait for the home list before entering [block]; false when cold-start lands directly in a section. */
         waitForHome: Boolean = true,
         /** Optional fake dictation / speech engines injected into [rememberHostVoice] for end-to-end voice tests. */
@@ -139,7 +143,10 @@ class AppShellTest {
                                 Room.databaseBuilder<AppDatabase>(File(tmp, "$key.db").absolutePath)
                                     .setDriver(BundledSQLiteDriver())
                                     .fallbackToDestructiveMigration(dropAllTables = true)
-                                    .build().also { runBlocking { it.seed() } }
+                                    .build().also { db ->
+                                        runBlocking { db.seed() }
+                                        onDb?.invoke(db)
+                                    }
                             },
                             drafts = drafts,
                             relaySettings = relay,
@@ -150,6 +157,7 @@ class AppShellTest {
                             audioDevices = audioDevices,
                             videoDevices = videoDevices,
                             appForeground = foreground,
+                            loopScheduler = loopScheduler,
                         )
                         }
                     }
@@ -3314,6 +3322,117 @@ class AppShellTest {
             }
         } finally {
             responderScope.cancel()
+        }
+    }
+
+    @Test
+    fun `loop foreground ticker pauses when appForeground is false and resumes when foregrounded`() {
+        val front = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val reschedules = java.util.concurrent.atomic.AtomicInteger(0)
+        val scheduler = object : io.nisfeb.talon.ai.LoopScheduler {
+            override fun reschedule() { reschedules.incrementAndGet() }
+        }
+        var dbRef: AppDatabase? = null
+        val loopAi = FakeAiSettings().apply {
+            applyRemote(
+                io.nisfeb.talon.ai.paidSettings(
+                    row = io.nisfeb.talon.ai.armillaryRow("sk-test", base = "http://127.0.0.1:1"),
+                ),
+            )
+        }
+        app(
+            ai = loopAi,
+            foreground = front,
+            loopScheduler = scheduler,
+            onDb = { dbRef = it },
+            seed = {
+                loops().upsert(
+                    io.nisfeb.talon.data.LoopEntity(
+                        id = 1L,
+                        gid = "due-bg-test",
+                        name = "Due loop",
+                        prompt = "check",
+                        intervalMinutes = 60,
+                        enabled = true,
+                        createdAt = 1L,
+                        updatedAt = 1L,
+                        lastRunAt = 0L,
+                    ),
+                )
+            },
+        ) {
+            // While backgrounded, scheduler is re-armed for background execution
+            // and the foreground ticker does NOT run the due loop.
+            waitUntil(timeoutMillis = 5_000) { reschedules.get() > 0 }
+            mainClock.advanceTimeBy(120_000)
+            Thread.sleep(500)
+            waitForIdle()
+            val db = requireNotNull(dbRef)
+            assertEquals(0L, runBlocking { db.loops().get(1L)!!.lastRunAt }, "ticker must pause while backgrounded")
+
+            // Coming to the foreground resumes the ticker and runs the due loop.
+            front.value = true
+            waitUntil(timeoutMillis = 10_000) { runBlocking { db.loops().get(1L)!!.lastRunAt } > 0L }
+        }
+    }
+
+    @Test
+    fun `LoopsScreen receives the real loopScheduler and Run now reschedules`() {
+        val reschedules = java.util.concurrent.atomic.AtomicInteger(0)
+        val scheduler = object : io.nisfeb.talon.ai.LoopScheduler {
+            override fun reschedule() { reschedules.incrementAndGet() }
+        }
+        var dbRef: AppDatabase? = null
+        val recent = System.currentTimeMillis()
+        val loopAi = FakeAiSettings().apply {
+            applyRemote(
+                io.nisfeb.talon.ai.paidSettings(
+                    row = io.nisfeb.talon.ai.armillaryRow("sk-test", base = "http://127.0.0.1:1"),
+                ),
+            )
+        }
+        app(
+            ai = loopAi,
+            loopScheduler = scheduler,
+            onDb = { dbRef = it },
+            seed = {
+                loops().upsert(
+                    io.nisfeb.talon.data.LoopEntity(
+                        id = 1L,
+                        gid = "shell-loop-1",
+                        name = "Morning digest",
+                        prompt = "summarise",
+                        intervalMinutes = 60,
+                        enabled = true,
+                        createdAt = 1L,
+                        updatedAt = 1L,
+                        lastRunAt = recent,
+                    ),
+                )
+            },
+        ) {
+            waitUntil(timeoutMillis = 5_000) { reschedules.get() > 0 }
+            onNodeWithContentDescription("Settings").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("AI") }
+            onNodeWithText("AI").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Run a saved prompt over your chats") }
+            onNodeWithText("Run a saved prompt over your chats", substring = true).performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Morning digest") }
+
+            // Toggling the loop in LoopsScreen calls the real loopScheduler.
+            val beforeToggle = reschedules.get()
+            onNode(androidx.compose.ui.test.isToggleable()).performClick()
+            waitUntil(timeoutMillis = 5_000) { reschedules.get() > beforeToggle }
+
+            // Open the loop detail and click "Run now" -> runs and reschedules.
+            onNodeWithText("Morning digest").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Run now") }
+            val beforeRunNow = reschedules.get()
+            onNodeWithText("Run now").performClick()
+            val db = requireNotNull(dbRef)
+            waitUntil(timeoutMillis = 10_000) {
+                reschedules.get() > beforeRunNow && runBlocking { db.loops().get(1L)!!.lastRunAt } > recent
+            }
         }
     }
 }
