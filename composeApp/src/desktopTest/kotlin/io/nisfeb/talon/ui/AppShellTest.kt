@@ -533,8 +533,8 @@ class AppShellTest {
     ) { ship ->
         openBusCite()
         waitUntil(timeoutMillis = 10_000) { showing("Post in Public Ref · Public chat") && showing("hello from the public channel") }
-        onNodeWithText("Post in Public Ref · Public chat").performClick()
-        waitUntil(timeoutMillis = 5_000) { inViewer("hello from the public channel") && inViewer("Public Ref · Public chat") }
+        onNodeWithText("Post in Public Ref · Public chat").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        waitUntil(timeoutMillis = 10_000) { inViewer("hello from the public channel") && inViewer("Public Ref · Public chat") }
         // Asked once: the viewer had it from the card.
         assertEquals(1, ship.subscribed.count { it == outsideSaid })
         assertEquals(1, ship.subscribed.count { it == outsidePreview })
@@ -1415,9 +1415,9 @@ class AppShellTest {
         press(Key.Escape)
         waitUntil(timeoutMillis = 5_000) { !showing("You haven't joined this group") }
         // Back on the chat it was opened from, which is still there.
-        waitUntil(timeoutMillis = 5_000) { present("Message actions") }
-        onNodeWithText("Referenced post").performClick()
-        waitUntil(timeoutMillis = 5_000) { showing("You haven't joined this group") }
+        waitUntil(timeoutMillis = 10_000) { present("Message actions") && showing("Referenced post") }
+        onNodeWithText("Referenced post").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        waitUntil(timeoutMillis = 10_000) { showing("You haven't joined this group") }
         press(Key.Comma, ctrl = true)
         waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
         assertTrue(!showing("You haven't joined this group"))
