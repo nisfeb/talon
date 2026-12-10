@@ -90,6 +90,9 @@ class AppShellTest {
         foreground: kotlinx.coroutines.flow.Flow<Boolean>? = null,
         /** Wait for the home list before entering [block]; false when cold-start lands directly in a section. */
         waitForHome: Boolean = true,
+        /** Optional fake dictation / speech engines injected into [rememberHostVoice] for end-to-end voice tests. */
+        dictation: Dictation? = null,
+        speech: Speech? = null,
         block: ComposeUiTest.(FakeShip) -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-app-").toFile()
@@ -121,7 +124,11 @@ class AppShellTest {
             runComposeUiTest {
                 setContent {
                     Box(Modifier.size(width = width, height = 800.dp)) {
-                        androidx.compose.runtime.CompositionLocalProvider(io.nisfeb.talon.ui.LocalSyncThresholds provides sync) {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            io.nisfeb.talon.ui.LocalSyncThresholds provides sync,
+                            io.nisfeb.talon.ui.LocalDictation provides dictation,
+                            io.nisfeb.talon.ui.LocalSpeech provides speech,
+                        ) {
                         App(
                             http = ship.http,
                             sessionStore = store,
@@ -2980,6 +2987,173 @@ class AppShellTest {
             divider.top >= chatList.top + 16f && divider.bottom <= chatList.top + 80f,
             "New divider visible near the top of the chat (list.top=${chatList.top}, divider=$divider)",
         )
+    }
+
+    private class ShellFakeSpeech : Speech {
+        override val available = true
+        override val paced = true
+        override val speaking = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val spoken: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+        val cues: MutableList<Cue> = java.util.concurrent.CopyOnWriteArrayList()
+
+        override fun speak(text: String) {
+            speaking.value = true
+            spoken += text
+            speaking.value = false
+        }
+
+        override fun enqueue(text: String) {
+            speaking.value = true
+            spoken += text
+            speaking.value = false
+        }
+
+        override fun stop() { speaking.value = false }
+        override fun cue(cue: Cue) { cues += cue }
+    }
+
+    private class ShellFakeDictation(
+        private val utterances: ArrayDeque<String>? = null,
+    ) : Dictation {
+        override val available = true
+        override val state = kotlinx.coroutines.flow.MutableStateFlow<DictationState>(DictationState.Idle)
+        @Volatile private var activeToken = 0
+
+        override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+            val token = ++activeToken
+            state.value = DictationState.Listening
+            val queue = utterances ?: return
+            Thread {
+                Thread.sleep(30)
+                if (activeToken != token) return@Thread
+                val next = synchronized(queue) { queue.removeFirstOrNull() }
+                if (!next.isNullOrBlank()) {
+                    onPartial(next)
+                    onFinal(next)
+                }
+                if (activeToken == token) state.value = DictationState.Idle
+            }.apply { isDaemon = true }.start()
+        }
+
+        override fun stop() {
+            activeToken++
+            state.value = DictationState.Idle
+        }
+
+        override fun cancel() {
+            activeToken++
+            state.value = DictationState.Idle
+        }
+    }
+
+    private fun withMockModelServer(
+        answer: String = "Sunny all week.",
+        block: (baseUrl: String, asked: MutableList<String>) -> Unit,
+    ) {
+        val asked: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/chat/completions") { ex ->
+            asked += ex.requestBody.readBytes().decodeToString()
+            val body = """{"id":"x","object":"chat.completion","choices":[{"index":0,"finish_reason":"stop",
+                "message":{"role":"assistant","content":${kotlinx.serialization.json.JsonPrimitive(answer)}}}]}""".toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            block("http://127.0.0.1:${server.address.port}/v1", asked)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun assistantAi(baseUrl: String) = FakeAiSettings(
+        io.nisfeb.talon.ai.paidSettings(
+            row = io.nisfeb.talon.ai.armillaryRow(
+                base = baseUrl,
+                suggested = mapOf("default" to "test-model"),
+            ),
+        ),
+    )
+
+    @Test
+    fun `voice started in Assistant survives navigating to Home, shows ActiveVoiceBar, reopens Assistant, and stops on End voice`() {
+        withMockModelServer { baseUrl, _ ->
+            val dictation = ShellFakeDictation()
+            val speech = ShellFakeSpeech()
+            val ui = InMemoryUiSettings().apply { setRailVisibility(RailItem.Assistant, true) }
+            app(ai = assistantAi(baseUrl), ui = ui, dictation = dictation, speech = speech) {
+                waitUntil(timeoutMillis = 10_000) { present("Assistant") }
+                onNodeWithContentDescription("Assistant").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Voice") }
+
+                // Start hands-free voice inside Assistant.
+                onNodeWithText("Voice").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Voice: Listening…") && showing("End voice") }
+                assertEquals(DictationState.Listening, dictation.state.value)
+
+                // Navigate away to Home: loop stays active, ActiveVoiceBar renders, and Home Talk switches to "Stop voice".
+                onNodeWithContentDescription("Home").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Good ") && showing("Voice: Listening…") && showing("End voice") }
+                assertEquals(DictationState.Listening, dictation.state.value)
+                assertTrue(present("Stop voice"), "Home Talk tooltip/description should reflect active voice loop")
+
+                // Tapping the ActiveVoiceBar reopens Assistant while keeping voice active.
+                onNodeWithText("Voice: Listening…").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Ask or tell your assistant…") }
+                assertEquals(DictationState.Listening, dictation.state.value)
+
+                // Navigate back to Home and stop via "End voice" on ActiveVoiceBar.
+                onNodeWithContentDescription("Home").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Good ") && showing("End voice") }
+                onNodeWithText("End voice").performClick()
+                waitUntil(timeoutMillis = 10_000) { !showing("End voice") && dictation.state.value == DictationState.Idle }
+                assertTrue(present("Talk to Archie"), "Home Talk tooltip/description should return to Talk to Archie after stopping")
+            }
+        }
+    }
+
+    @Test
+    fun `desktop Home Talk with no desk opens Assistant and routes the spoken turn to the model`() {
+        withMockModelServer(answer = "Sunny all week.") { baseUrl, asked ->
+            val dictation = ShellFakeDictation(ArrayDeque(listOf("check the forecast", "stop")))
+            val speech = ShellFakeSpeech()
+            app(ai = assistantAi(baseUrl), dictation = dictation, speech = speech) {
+                // Go straight to Home without ever opening Assistant (so hasDesk == false).
+                onNodeWithContentDescription("Home").performClick()
+                waitUntil(timeoutMillis = 10_000) { present("Talk to Archie") }
+                onNodeWithContentDescription("Talk to Archie").performClick()
+
+                // Assistant opens automatically and receives the spoken turn.
+                waitUntil(timeoutMillis = 15_000) { showing("Sunny all week.") }
+                assertTrue(asked.any { "check the forecast" in it }, "model must receive spoken turn: $asked")
+                waitUntil(timeoutMillis = 10_000) { speech.spoken.any { "Sunny all week." in it } }
+                waitUntil(timeoutMillis = 10_000) { !showing("End voice") }
+            }
+        }
+    }
+
+    @Test
+    fun `voiceConfirmBeforeSend setting flows from UiSettings into host VoiceController`() {
+        withMockModelServer(answer = "Draft sent.") { baseUrl, asked ->
+            val ui = InMemoryUiSettings().apply { setVoiceConfirmBeforeSend(true) }
+            val dictation = ShellFakeDictation(ArrayDeque(listOf("schedule lunch with Alice", "send", "stop")))
+            val speech = ShellFakeSpeech()
+            app(ai = assistantAi(baseUrl), ui = ui, dictation = dictation, speech = speech) {
+                onNodeWithContentDescription("Home").performClick()
+                waitUntil(timeoutMillis = 10_000) { present("Talk to Archie") }
+                onNodeWithContentDescription("Talk to Archie").performClick()
+
+                waitUntil(timeoutMillis = 15_000) { showing("Draft sent.") }
+                assertTrue(
+                    speech.spoken.any { "Say send, cancel, or say it again." in it },
+                    "voiceConfirmBeforeSend must read back draft before sending: ${speech.spoken}",
+                )
+                assertTrue(asked.any { "schedule lunch with Alice" in it }, "confirmed draft must reach model: $asked")
+                waitUntil(timeoutMillis = 10_000) { !showing("End voice") }
+            }
+        }
     }
 }
 

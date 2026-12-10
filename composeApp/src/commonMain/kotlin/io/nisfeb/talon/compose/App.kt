@@ -2026,49 +2026,17 @@ fun App(
           }
           // Live location rides orrery: none where the ship has none, or Orrery is off.
           val liveLocation = orreryRepo.live.takeIf { orreryRepo.availability.collectAsState().value == io.nisfeb.talon.orrery.OrreryAvailability.PRESENT }
-          val dictationEngine = io.nisfeb.talon.ui.rememberDictationEngine()
-          val voiceSpeedState = remember { mutableStateOf(1.0f) }
-          val speechEngine = io.nisfeb.talon.ui.rememberSpeech(voiceSpeed = { voiceSpeedState.value })
-          val quietNow = io.nisfeb.talon.ui.rememberQuietNow()
-          val glassesCamera = io.nisfeb.talon.ui.LocalGlassesCamera.current?.takeIf { it.available }
-          val voicePrefs = remember(voiceSpeedState) {
-              object : io.nisfeb.talon.ui.VoicePrefs {
-                  override val confirmBeforeSend: Boolean = false
-                  override var voiceSpeed: Float
-                      get() = voiceSpeedState.value
-                      set(value) { voiceSpeedState.value = value }
-              }
-          }
-          val voiceController = remember(assistantSession, dictationEngine, speechEngine, glassesCamera, voicePrefs) {
-              val d = dictationEngine?.takeIf { it.available }
-              val s = speechEngine?.takeIf { it.available }
-              if (d != null && s != null) {
-                  io.nisfeb.talon.ui.HostVoiceController(
-                      speech = s,
-                      dictation = d,
-                      prefs = voicePrefs,
-                      scope = assistantSession.scope,
-                      night = quietNow,
-                      glasses = glassesCamera,
-                      onNeedDesk = { leaveAllFor { showAssistant = true } },
-                  )
-              } else null
-          }
-          DisposableEffect(assistantSession, voiceController) {
-              assistantSession.attachVoice(voiceController)
-              onDispose {
-                  if (assistantSession.voice === voiceController) {
-                      assistantSession.disposeVoice()
-                  } else {
-                      voiceController?.dispose()
-                  }
-              }
-          }
-          val voiceRunning by (voiceController?.running ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+          val hostVoice = io.nisfeb.talon.ui.rememberHostVoice(
+              assistantSession = assistantSession,
+              uiSettings = uiSettings,
+              onNeedDesk = { leaveAllFor { showAssistant = true } },
+          )
+          val voiceController = hostVoice.controller
+          val voiceRunning = hostVoice.running
           androidx.compose.runtime.CompositionLocalProvider(
-              io.nisfeb.talon.ui.LocalDictation provides dictationEngine,
-              io.nisfeb.talon.ui.LocalSpeech provides speechEngine,
-              io.nisfeb.talon.ui.LocalVoiceSpeed provides voiceSpeedState,
+              io.nisfeb.talon.ui.LocalDictation provides hostVoice.dictation,
+              io.nisfeb.talon.ui.LocalSpeech provides hostVoice.speech,
+              io.nisfeb.talon.ui.LocalVoiceSpeed provides hostVoice.voiceSpeed,
               io.nisfeb.talon.ui.LocalVoiceController provides voiceController,
               io.nisfeb.talon.orrery.LocalLiveLocation provides liveLocation,
               io.nisfeb.talon.ui.LocalImageDownloader provides imageDownloader,
@@ -2105,11 +2073,6 @@ fun App(
                   { target -> stickerSheet = target }
               },
           ) {
-            val headsetTaps = io.nisfeb.talon.ui.rememberHeadsetTaps(voiceRunning)
-            io.nisfeb.talon.ui.rememberHandsFreeBackground(voiceRunning)
-            LaunchedEffect(headsetTaps, voiceController) {
-                headsetTaps?.collect { voiceController?.tap() }
-            }
             io.nisfeb.talon.ui.ShareBackOffer()
             io.nisfeb.talon.ui.StickerModalHost(
                 target = stickerSheet,
@@ -4103,6 +4066,7 @@ fun App(
                                                 }
                                             }
                                         } else null,
+                                        talkActive = voiceRunning,
                                         contacts = callContacts,
                                         ourShip = ship,
                                         place = homePlace,

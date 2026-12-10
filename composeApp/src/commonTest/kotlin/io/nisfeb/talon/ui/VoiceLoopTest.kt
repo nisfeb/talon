@@ -370,17 +370,17 @@ class VoiceLoopTest {
             controller.bindDesk(desk)
             session.attachVoice(controller)
 
-            assertEquals(controller.loop, session.voiceLoop)
-            session.startVoice()
+            assertEquals(controller, session.voice)
+            controller.start()
             withTimeout(2_000) {
                 while (!controller.running.value) delay(5)
             }
             assertTrue(controller.running.value)
 
-            session.stopVoice()
+            controller.stop()
             assertFalse(controller.running.value)
 
-            session.toggleVoice()
+            controller.tap()
             withTimeout(2_000) {
                 while (!controller.running.value) delay(5)
             }
@@ -390,7 +390,6 @@ class VoiceLoopTest {
             assertFalse(controller.running.value)
             assertFalse(controller.hasDesk)
             assertNull(session.voice)
-            assertNull(session.voiceLoop)
         } finally {
             scope.cancel()
         }

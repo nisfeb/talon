@@ -27,6 +27,7 @@ import platform.AVFAudio.AVSpeechUtteranceDefaultSpeechRate
 import platform.AVFAudio.AVSpeechUtteranceMaximumSpeechRate
 import platform.AVFAudio.AVSpeechUtteranceMinimumSpeechRate
 import platform.AVFAudio.setActive
+import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
@@ -50,7 +51,8 @@ private class IosSpeech(
 
     private val synth = AVSpeechSynthesizer()
     private var cuePlayer: AVAudioPlayer? = null
-    private val cueWavCache = mutableMapOf<Cue, ByteArray>()
+    private val cueDataCache = mutableMapOf<Cue, NSData>()
+    private var playbackActive = false
     private val delegate = object : NSObject(), AVSpeechSynthesizerDelegateProtocol {
         override fun speechSynthesizer(
             synthesizer: AVSpeechSynthesizer,
@@ -66,6 +68,21 @@ private class IosSpeech(
         synth.delegate = delegate
     }
 
+    private fun ensurePlaybackSession(force: Boolean = false) {
+        if (IosVoipBridge.callLive.value) return
+        val session = AVAudioSession.sharedInstance()
+        val needsCategory = session.category != AVAudioSessionCategoryPlayback
+        if (force || needsCategory || !playbackActive) {
+            runCatching {
+                if (needsCategory) {
+                    session.setCategory(AVAudioSessionCategoryPlayback, null)
+                }
+                session.setActive(true, null)
+                playbackActive = true
+            }
+        }
+    }
+
     private fun add(text: String, flush: Boolean) {
         val chunks = speechChunks(text, 400)
         if (chunks.isEmpty()) {
@@ -73,13 +90,7 @@ private class IosSpeech(
             return
         }
         dispatch_async(dispatch_get_main_queue()) {
-            if (!IosVoipBridge.callLive.value) {
-                runCatching {
-                    val session = AVAudioSession.sharedInstance()
-                    session.setCategory(AVAudioSessionCategoryPlayback, null)
-                    session.setActive(true, null)
-                }
-            }
+            ensurePlaybackSession()
             if (flush) synth.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
             _speaking.value = true
             val rate = (AVSpeechUtteranceDefaultSpeechRate * voiceSpeed())
@@ -102,22 +113,27 @@ private class IosSpeech(
         if (IosVoipBridge.callLive.value) return
         dispatch_async(dispatch_get_main_queue()) {
             if (IosVoipBridge.callLive.value) return@dispatch_async
-            runCatching {
-                val session = AVAudioSession.sharedInstance()
-                session.setCategory(AVAudioSessionCategoryPlayback, null)
-                session.setActive(true, null)
-            }
-            val wav = cueWavCache.getOrPut(cue) { wavPcm16Tone(cue) }
+            // Skip redundant setCategory/setActive IPC when Playback is already active
+            // (e.g. Cue.Done right after TTS finishes), avoiding main-thread stalls that
+            // could delay/clip Done before Dictation switches the session to Record.
+            ensurePlaybackSession()
+            val data = cueDataCache.getOrPut(cue) { wavPcm16Tone(cue).toNSData() }
             cuePlayer?.stop()
-            cuePlayer = memScoped {
+            val player = memScoped {
                 val err = alloc<ObjCObjectVar<NSError?>>()
-                val player = try {
-                    AVAudioPlayer(data = wav.toNSData(), error = err.ptr)
+                try {
+                    AVAudioPlayer(data = data, error = err.ptr)
                 } catch (t: Throwable) {
                     Log.w(TAG, "earcon init failed: ${err.value?.localizedDescription ?: t.message}")
                     null
                 }
-                player?.takeIf { it.prepareToPlay() }?.also { it.play() }
+            }
+            cuePlayer = player?.takeIf { it.prepareToPlay() }?.also { p ->
+                if (!p.play()) {
+                    // Session may have been deactivated externally while keeping Playback category.
+                    ensurePlaybackSession(force = true)
+                    p.play()
+                }
             }
         }
     }
@@ -125,6 +141,8 @@ private class IosSpeech(
     override fun stop() {
         dispatch_async(dispatch_get_main_queue()) {
             synth.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
+            cuePlayer?.stop()
+            cuePlayer = null
             _speaking.value = false
         }
     }
@@ -132,8 +150,7 @@ private class IosSpeech(
     fun shutdown() {
         stop()
         dispatch_async(dispatch_get_main_queue()) {
-            cuePlayer?.stop()
-            cuePlayer = null
+            playbackActive = false
         }
         synth.delegate = null
     }

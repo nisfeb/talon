@@ -157,6 +157,8 @@ fun HomeScreen(
     onOpenAssistant: ((listen: Boolean) -> Unit)? = null,
     /** Starts a spoken check-in with Archie on the dictation card. Null where there is no such card. */
     onTalk: (() -> Unit)? = null,
+    /** Whether a host-scoped hands-free voice loop is currently active (switches Talk tooltip to "Stop voice"). */
+    talkActive: Boolean = false,
     /** Opens the evening review; null where orrery is too old for it (before 130) or off. */
     onEveningReview: (() -> Unit)? = null,
     contacts: ContactMap,
@@ -292,11 +294,12 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f),
                 )
                 if (onTalk != null && !editing) {
-                    io.nisfeb.talon.ui.IconButton(onClick = onTalk, tip = "Talk to ${io.nisfeb.talon.ui.icons.ASSISTANT_NAME}") {
+                    val talkLabel = if (talkActive) "Stop voice" else "Talk to ${io.nisfeb.talon.ui.icons.ASSISTANT_NAME}"
+                    io.nisfeb.talon.ui.IconButton(onClick = onTalk, tip = talkLabel) {
                         Icon(
                             io.nisfeb.talon.ui.icons.ArchieMark,
-                            contentDescription = "Talk to ${io.nisfeb.talon.ui.icons.ASSISTANT_NAME}",
-                            tint = MaterialTheme.colorScheme.primary,
+                            contentDescription = talkLabel,
+                            tint = if (talkActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(32.dp),
                         )
                     }

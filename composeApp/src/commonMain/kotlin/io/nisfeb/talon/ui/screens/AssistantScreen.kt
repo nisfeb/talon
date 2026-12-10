@@ -299,20 +299,11 @@ class AssistantSession(internal val scope: kotlinx.coroutines.CoroutineScope) {
     var voice: io.nisfeb.talon.ui.HostVoiceController? = null
         private set
 
-    /** Underlying host-scoped [io.nisfeb.talon.ui.AssistantVoiceLoop], if voice is available. */
-    val voiceLoop: io.nisfeb.talon.ui.AssistantVoiceLoop? get() = voice?.loop
-
     fun attachVoice(controller: io.nisfeb.talon.ui.HostVoiceController?) {
         if (voice === controller) return
         voice?.dispose()
         voice = controller
     }
-
-    fun startVoice() { voice?.start() }
-
-    fun toggleVoice() { voice?.tap() }
-
-    fun stopVoice() { voice?.stop() }
 
     fun disposeVoice() {
         voice?.dispose()
@@ -407,7 +398,6 @@ fun AssistantScreen(
     val uiSettings = io.nisfeb.talon.ui.LocalUiSettings.current
     val configuredMcp by (uiSettings?.mcpServers ?: remember { kotlinx.coroutines.flow.MutableStateFlow<List<io.nisfeb.talon.ai.McpServerConfig>>(emptyList()) }).collectAsState()
     val autoSaveMemory by (uiSettings?.assistantAutoSaveMemory ?: remember { kotlinx.coroutines.flow.MutableStateFlow(true) }).collectAsState()
-    val voiceConfirmBeforeSend by (uiSettings?.voiceConfirmBeforeSend ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
     var mcpServers by remember { mutableStateOf<List<io.nisfeb.talon.ai.ConnectedMcpServer>>(emptyList()) }
     var mcpTools by remember { mutableStateOf<List<Tool>>(emptyList()) }
     val mcpServerByTool = remember(mcpServers) { io.nisfeb.talon.ai.McpHub.toolServerMap(mcpServers) }
@@ -1370,41 +1360,12 @@ fun AssistantScreen(
 
                 val speech = io.nisfeb.talon.ui.LocalSpeech.current?.takeIf { it.available }
                 val speechSpeaking by (speech?.speaking ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
-                val glasses = io.nisfeb.talon.ui.LocalGlassesCamera.current?.takeIf { it.available }
+                val rawGlasses = io.nisfeb.talon.ui.LocalGlassesCamera.current
+                val glasses = remember(rawGlasses) { rawGlasses?.takeIf { it.available } }
                 val pickImage = io.nisfeb.talon.util.rememberImagePicker()
                 var capturingGlasses by remember { mutableStateOf(false) }
 
-                val quietNow = io.nisfeb.talon.ui.rememberQuietNow()
-                val voiceSpeedState = io.nisfeb.talon.ui.LocalVoiceSpeed.current
-                val confirmSendState = androidx.compose.runtime.rememberUpdatedState(voiceConfirmBeforeSend)
-                val voicePrefs = remember(voiceSpeedState) {
-                    object : io.nisfeb.talon.ui.VoicePrefs {
-                        override val confirmBeforeSend: Boolean
-                            get() = confirmSendState.value
-                        override var voiceSpeed: Float
-                            get() = voiceSpeedState.value
-                            set(value) { voiceSpeedState.value = value }
-                    }
-                }
-                val hostVoice = io.nisfeb.talon.ui.LocalVoiceController.current ?: session.voice
-                val fallbackVoice = remember(hostVoice, dictation, speech, glasses, session, voicePrefs) {
-                    if (hostVoice == null && dictation != null && speech != null) {
-                        io.nisfeb.talon.ui.HostVoiceController(
-                            speech = speech,
-                            dictation = dictation,
-                            prefs = voicePrefs,
-                            scope = session.scope,
-                            night = quietNow,
-                            glasses = glasses,
-                        )
-                    } else null
-                }
-                LaunchedEffect(session, fallbackVoice) {
-                    if (fallbackVoice != null && session.voice == null) {
-                        session.attachVoice(fallbackVoice)
-                    }
-                }
-                val voiceController: io.nisfeb.talon.ui.VoiceController? = hostVoice ?: session.voice ?: fallbackVoice
+                val voiceController: io.nisfeb.talon.ui.VoiceController? = io.nisfeb.talon.ui.LocalVoiceController.current ?: session.voice
                 val submitRef = androidx.compose.runtime.rememberUpdatedState<
                     (
                         String,
