@@ -1636,6 +1636,48 @@ fun TalonApp(
     val dictationEngine = rememberDictationEngine()
     val voiceSpeedState = remember { mutableStateOf(1.0f) }
     val speechEngine = rememberSpeech(voiceSpeed = { voiceSpeedState.value })
+    val quietNow = rememberQuietNow()
+    val glassesCamera = LocalGlassesCamera.current?.takeIf { it.available }
+    val voicePrefs = remember(voiceSpeedState) {
+        object : VoicePrefs {
+            override val confirmBeforeSend: Boolean = false
+            override var voiceSpeed: Float
+                get() = voiceSpeedState.value
+                set(value) { voiceSpeedState.value = value }
+        }
+    }
+    val openAssistantForVoice: () -> Unit = {
+        sections.leave {
+            closeSections()
+            assistantOpen = true
+        }
+    }
+    val voiceController = remember(assistantSession, dictationEngine, speechEngine, glassesCamera, voicePrefs) {
+        val d = dictationEngine?.takeIf { it.available }
+        val s = speechEngine?.takeIf { it.available }
+        if (d != null && s != null) {
+            HostVoiceController(
+                speech = s,
+                dictation = d,
+                prefs = voicePrefs,
+                scope = assistantSession.scope,
+                night = quietNow,
+                glasses = glassesCamera,
+                onNeedDesk = openAssistantForVoice,
+            )
+        } else null
+    }
+    DisposableEffect(assistantSession, voiceController) {
+        assistantSession.attachVoice(voiceController)
+        onDispose {
+            if (assistantSession.voice === voiceController) {
+                assistantSession.disposeVoice()
+            } else {
+                voiceController?.dispose()
+            }
+        }
+    }
+    val voiceRunning by (voiceController?.running ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
     LaunchedEffect(app) {
         io.nisfeb.talon.ui.BuiltInSpeech.forContext(app).warm()
     }
@@ -1643,6 +1685,7 @@ fun TalonApp(
         LocalDictation provides dictationEngine,
         LocalSpeech provides speechEngine,
         io.nisfeb.talon.ui.LocalVoiceSpeed provides voiceSpeedState,
+        LocalVoiceController provides voiceController,
         // The density setting and the font scale, as App.kt provides them.
         *io.nisfeb.talon.ui.chatDensityLocals(app.uiSettings),
         io.nisfeb.talon.ui.LocalFontRepo provides io.nisfeb.talon.ui.rememberFontRepo(
@@ -1712,6 +1755,11 @@ fun TalonApp(
             { target -> stickerSheet = target }
         },
     ) {
+    val headsetTaps = rememberHeadsetTaps(voiceRunning)
+    rememberHandsFreeBackground(voiceRunning)
+    LaunchedEffect(headsetTaps, voiceController) {
+        headsetTaps?.collect { voiceController?.tap() }
+    }
     io.nisfeb.talon.ui.ShareBackOffer()
     io.nisfeb.talon.ui.StickerModalHost(
         target = stickerSheet,
@@ -1734,7 +1782,8 @@ fun TalonApp(
     // it was drawn first and covered, so a live call showed no bar until
     // the chat slot rendered its inline one.
     val rootCallUi = callController?.state?.collectAsState()?.value
-    val rootCallFloats = partyFloats || (
+    val voiceFloats = voiceRunning && !assistantOpen
+    val rootCallFloats = partyFloats || voiceFloats || (
         !inlineCallUiShown.value &&
             (rootCallUi is io.nisfeb.talon.call.CallUiState.Active ||
                 rootCallUi is io.nisfeb.talon.call.CallUiState.Ended)
@@ -1782,6 +1831,12 @@ fun TalonApp(
                 // from here.
             )
         }
+    }
+    if (voiceFloats && voiceController != null) {
+        ActiveVoiceBar(
+            controller = voiceController,
+            onOpenAssistant = openAssistantForVoice,
+        )
     }
     }
     androidx.compose.foundation.layout.Box(
@@ -2347,13 +2402,28 @@ fun TalonApp(
                         { listen -> homeOpen = false; assistantListen = listen; assistantOpen = true }
                     } else null,
                     onInstallCalendar = calendarInstall,
-                    // Archie: a spoken check-in on the dictation card.
+                    // Archie: a spoken check-in on the dictation card (or host-scoped hands-free voice fallback).
                     onTalk = if (io.nisfeb.talon.ui.isQuickDictationSupported) {
                         {
+                            // Stop any active host hands-free voice loop so Quick Dictation
+                            // gets exclusive microphone/TTS access without contention.
+                            if (voiceController?.running?.value == true) voiceController.stop()
                             context.startActivity(
                                 android.content.Intent(context, io.nisfeb.talon.QuickDictationActivity::class.java)
                                     .putExtra(io.nisfeb.talon.QuickDictationActivity.EXTRA_CONVERSE, true),
                             )
+                        }
+                    } else if (isAssistantSupported && aiState.assistantOn() && aiState.hasModelFor(io.nisfeb.talon.ai.AiFeature.Assistant) && voiceController != null) {
+                        {
+                            if (voiceController.running.value) {
+                                voiceController.tap()
+                            } else {
+                                if (!voiceController.hasDesk) {
+                                    homeOpen = false
+                                    assistantOpen = true
+                                }
+                                voiceController.start()
+                            }
                         }
                     } else null,
                     contacts = contactMap,

@@ -294,6 +294,30 @@ class AssistantSession(internal val scope: kotlinx.coroutines.CoroutineScope) {
         waiting.forEach { it.answer(null) }
     }
     internal fun seen() { shown = true; _news.value = false }
+
+    /** Host-scoped hands-free voice controller attached to this ship session; outlives [AssistantScreen]. */
+    var voice: io.nisfeb.talon.ui.HostVoiceController? = null
+        private set
+
+    /** Underlying host-scoped [io.nisfeb.talon.ui.AssistantVoiceLoop], if voice is available. */
+    val voiceLoop: io.nisfeb.talon.ui.AssistantVoiceLoop? get() = voice?.loop
+
+    fun attachVoice(controller: io.nisfeb.talon.ui.HostVoiceController?) {
+        if (voice === controller) return
+        voice?.dispose()
+        voice = controller
+    }
+
+    fun startVoice() { voice?.start() }
+
+    fun toggleVoice() { voice?.tap() }
+
+    fun stopVoice() { voice?.stop() }
+
+    fun disposeVoice() {
+        voice?.dispose()
+        voice = null
+    }
 }
 
 /** How many turns to retain across all conversations. Defined with the DAO
@@ -705,13 +729,23 @@ fun AssistantScreen(
         onTextDelta: ((String) -> Unit)? = null,
         quick: (suspend (List<io.nisfeb.talon.ai.DictationFlow.Earlier>) -> String?)? = null,
     ) {
-        val loop = agentLoop ?: return
+        val loop = agentLoop ?: run {
+            onFinished?.invoke(io.nisfeb.talon.ui.VoiceTurnOutcome.Error("Assistant needs an active Groundwire node session."))
+            return
+        }
         val attached = if (asked == null) {
             (session.pendingImages.toList() + images).also { session.pendingImages.clear() }
         } else images
         val rawQ = (asked ?: questionField.text).trim()
         val q = rawQ.ifEmpty { if (attached.isNotEmpty()) io.nisfeb.talon.ui.LOOK_DEFAULT else "" }
-        if (q.isEmpty() || busy) return
+        if (q.isEmpty()) {
+            onFinished?.invoke(io.nisfeb.talon.ui.VoiceTurnOutcome.Error("Nothing to ask."))
+            return
+        }
+        if (busy) {
+            onFinished?.invoke(io.nisfeb.talon.ui.VoiceTurnOutcome.Error("Assistant is busy with another request."))
+            return
+        }
         if (asked == null) questionField = TextFieldValue("")
         busy = true; error = null; session.allowAll = false
         session.lastUsage = null
@@ -1352,39 +1386,10 @@ fun AssistantScreen(
                             set(value) { voiceSpeedState.value = value }
                     }
                 }
-                val voiceLoop = remember(dictation, speech, glasses, session, voicePrefs) {
-                    if (dictation != null && speech != null) {
-                        io.nisfeb.talon.ui.AssistantVoiceLoop(
-                            desk = object : io.nisfeb.talon.ui.AssistantVoiceDesk {
-                                override suspend fun ask(
-                                    text: String,
-                                    images: List<io.nisfeb.talon.ai.AgentImage>,
-                                ): io.nisfeb.talon.ui.VoiceTurnOutcome {
-                                    val done = CompletableDeferred<io.nisfeb.talon.ui.VoiceTurnOutcome>()
-                                    submit(asked = text, images = images, onFinished = { done.complete(it) })
-                                    return done.await()
-                                }
-                                override suspend fun askStreaming(
-                                    text: String,
-                                    images: List<io.nisfeb.talon.ai.AgentImage>,
-                                    onStepReset: () -> Unit,
-                                    onTextDelta: (String) -> Unit,
-                                ): io.nisfeb.talon.ui.VoiceTurnOutcome {
-                                    val done = CompletableDeferred<io.nisfeb.talon.ui.VoiceTurnOutcome>()
-                                    submit(
-                                        asked = text,
-                                        images = images,
-                                        onFinished = { done.complete(it) },
-                                        onStepReset = onStepReset,
-                                        onTextDelta = onTextDelta,
-                                    )
-                                    return done.await()
-                                }
-                                override val pending = session.pendingVoice
-                                override fun answerPending(allow: Boolean) {
-                                    pending?.gate?.complete(allow)
-                                }
-                            },
+                val hostVoice = io.nisfeb.talon.ui.LocalVoiceController.current ?: session.voice
+                val fallbackVoice = remember(hostVoice, dictation, speech, glasses, session, voicePrefs) {
+                    if (hostVoice == null && dictation != null && speech != null) {
+                        io.nisfeb.talon.ui.HostVoiceController(
                             speech = speech,
                             dictation = dictation,
                             prefs = voicePrefs,
@@ -1394,17 +1399,64 @@ fun AssistantScreen(
                         )
                     } else null
                 }
-                val voiceRunning by (voiceLoop?.running ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
-                val voiceDoing by (voiceLoop?.doing ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.nisfeb.talon.ui.VoiceDoing.Idle) }).collectAsState()
-                val voiceHeard by (voiceLoop?.heard ?: remember { kotlinx.coroutines.flow.MutableStateFlow("") }).collectAsState()
-                val headsetTaps = io.nisfeb.talon.ui.rememberHeadsetTaps(voiceRunning)
-                io.nisfeb.talon.ui.rememberHandsFreeBackground(voiceRunning)
-                LaunchedEffect(headsetTaps, voiceLoop) {
-                    headsetTaps?.collect { voiceLoop?.tap() }
+                LaunchedEffect(session, fallbackVoice) {
+                    if (fallbackVoice != null && session.voice == null) {
+                        session.attachVoice(fallbackVoice)
+                    }
                 }
-                DisposableEffect(voiceLoop) {
-                    onDispose { voiceLoop?.quiet() }
+                val voiceController: io.nisfeb.talon.ui.VoiceController? = hostVoice ?: session.voice ?: fallbackVoice
+                val submitRef = androidx.compose.runtime.rememberUpdatedState<
+                    (
+                        String,
+                        List<io.nisfeb.talon.ai.AgentImage>,
+                        (io.nisfeb.talon.ui.VoiceTurnOutcome) -> Unit,
+                        (() -> Unit)?,
+                        ((String) -> Unit)?,
+                    ) -> Unit
+                > { text, images, onFinished, onStepReset, onTextDelta ->
+                    submit(
+                        asked = text,
+                        images = images,
+                        onFinished = onFinished,
+                        onStepReset = onStepReset,
+                        onTextDelta = onTextDelta,
+                    )
                 }
+                val voiceDesk = remember(session) {
+                    object : io.nisfeb.talon.ui.AssistantVoiceDesk {
+                        override suspend fun ask(
+                            text: String,
+                            images: List<io.nisfeb.talon.ai.AgentImage>,
+                        ): io.nisfeb.talon.ui.VoiceTurnOutcome {
+                            val done = CompletableDeferred<io.nisfeb.talon.ui.VoiceTurnOutcome>()
+                            submitRef.value(text, images, { done.complete(it) }, null, null)
+                            return done.await()
+                        }
+                        override suspend fun askStreaming(
+                            text: String,
+                            images: List<io.nisfeb.talon.ai.AgentImage>,
+                            onStepReset: () -> Unit,
+                            onTextDelta: (String) -> Unit,
+                        ): io.nisfeb.talon.ui.VoiceTurnOutcome {
+                            val done = CompletableDeferred<io.nisfeb.talon.ui.VoiceTurnOutcome>()
+                            submitRef.value(text, images, { done.complete(it) }, onStepReset, onTextDelta)
+                            return done.await()
+                        }
+                        override val pending = session.pendingVoice
+                        override fun answerPending(allow: Boolean) {
+                            session.pending?.gate?.complete(allow)
+                        }
+                    }
+                }
+                // Bind/refresh the live desk on the host-scoped voice controller; leaving
+                // AssistantScreen intentionally does NOT quiet voice so hands-free runs
+                // across Home, Chats, Calendar, and screen-off background sessions.
+                LaunchedEffect(voiceController, voiceDesk) {
+                    voiceController?.bindDesk(voiceDesk)
+                }
+                val voiceRunning by (voiceController?.running ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+                val voiceDoing by (voiceController?.doing ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.nisfeb.talon.ui.VoiceDoing.Idle) }).collectAsState()
+                val voiceHeard by (voiceController?.heard ?: remember { kotlinx.coroutines.flow.MutableStateFlow("") }).collectAsState()
 
                 if (showMcpInspector) {
                     io.nisfeb.talon.ui.McpToolsInspectorDialog(
@@ -1701,19 +1753,13 @@ fun AssistantScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        val label = when (voiceDoing) {
-                                            io.nisfeb.talon.ui.VoiceDoing.Listening -> if (voiceHeard.isBlank()) "Voice: Listening…" else "Voice: $voiceHeard"
-                                            io.nisfeb.talon.ui.VoiceDoing.Waiting -> "Voice: Thinking…"
-                                            io.nisfeb.talon.ui.VoiceDoing.Speaking -> "Voice: Speaking…"
-                                            io.nisfeb.talon.ui.VoiceDoing.Idle -> "Voice active"
-                                        }
                                         Text(
-                                            label,
+                                            io.nisfeb.talon.ui.voiceStatusLabel(voiceDoing, voiceHeard),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        TextButton(onClick = { voiceLoop?.quiet() }) { Text("End voice") }
+                                        TextButton(onClick = { voiceController?.stop() }) { Text("End voice") }
                                     }
                                 }
                             }
@@ -1939,8 +1985,8 @@ fun AssistantScreen(
                                             Icon(io.nisfeb.talon.ui.GlassesGlyph, contentDescription = "Take picture on Meta glasses")
                                         }
                                     }
-                                    if (voiceLoop != null && !busy) {
-                                        OutlinedButton(onClick = { voiceLoop.tap() }) {
+                                    if (voiceController != null && !busy) {
+                                        OutlinedButton(onClick = { voiceController.tap() }) {
                                             Text(if (voiceRunning) "Stop voice" else "Voice")
                                         }
                                     }

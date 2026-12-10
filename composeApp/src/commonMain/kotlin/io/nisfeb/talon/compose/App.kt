@@ -2029,10 +2029,47 @@ fun App(
           val dictationEngine = io.nisfeb.talon.ui.rememberDictationEngine()
           val voiceSpeedState = remember { mutableStateOf(1.0f) }
           val speechEngine = io.nisfeb.talon.ui.rememberSpeech(voiceSpeed = { voiceSpeedState.value })
+          val quietNow = io.nisfeb.talon.ui.rememberQuietNow()
+          val glassesCamera = io.nisfeb.talon.ui.LocalGlassesCamera.current?.takeIf { it.available }
+          val voicePrefs = remember(voiceSpeedState) {
+              object : io.nisfeb.talon.ui.VoicePrefs {
+                  override val confirmBeforeSend: Boolean = false
+                  override var voiceSpeed: Float
+                      get() = voiceSpeedState.value
+                      set(value) { voiceSpeedState.value = value }
+              }
+          }
+          val voiceController = remember(assistantSession, dictationEngine, speechEngine, glassesCamera, voicePrefs) {
+              val d = dictationEngine?.takeIf { it.available }
+              val s = speechEngine?.takeIf { it.available }
+              if (d != null && s != null) {
+                  io.nisfeb.talon.ui.HostVoiceController(
+                      speech = s,
+                      dictation = d,
+                      prefs = voicePrefs,
+                      scope = assistantSession.scope,
+                      night = quietNow,
+                      glasses = glassesCamera,
+                      onNeedDesk = { leaveAllFor { showAssistant = true } },
+                  )
+              } else null
+          }
+          DisposableEffect(assistantSession, voiceController) {
+              assistantSession.attachVoice(voiceController)
+              onDispose {
+                  if (assistantSession.voice === voiceController) {
+                      assistantSession.disposeVoice()
+                  } else {
+                      voiceController?.dispose()
+                  }
+              }
+          }
+          val voiceRunning by (voiceController?.running ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
           androidx.compose.runtime.CompositionLocalProvider(
               io.nisfeb.talon.ui.LocalDictation provides dictationEngine,
               io.nisfeb.talon.ui.LocalSpeech provides speechEngine,
               io.nisfeb.talon.ui.LocalVoiceSpeed provides voiceSpeedState,
+              io.nisfeb.talon.ui.LocalVoiceController provides voiceController,
               io.nisfeb.talon.orrery.LocalLiveLocation provides liveLocation,
               io.nisfeb.talon.ui.LocalImageDownloader provides imageDownloader,
               io.nisfeb.talon.ui.LocalInlineMediaPlayer provides io.nisfeb.talon.ui.platformInlineMediaPlayer(),
@@ -2068,6 +2105,11 @@ fun App(
                   { target -> stickerSheet = target }
               },
           ) {
+            val headsetTaps = io.nisfeb.talon.ui.rememberHeadsetTaps(voiceRunning)
+            io.nisfeb.talon.ui.rememberHandsFreeBackground(voiceRunning)
+            LaunchedEffect(headsetTaps, voiceController) {
+                headsetTaps?.collect { voiceController?.tap() }
+            }
             io.nisfeb.talon.ui.ShareBackOffer()
             io.nisfeb.talon.ui.StickerModalHost(
                 target = stickerSheet,
@@ -2177,7 +2219,8 @@ fun App(
                     callUi is io.nisfeb.talon.call.CallUiState.Ended)
             val partyFloats = !inlineCallUiShown.value &&
                 !partyIdle && !meetingOpen
-            val floats = callFloats || partyFloats
+            val voiceFloats = voiceRunning && !showAssistant
+            val floats = callFloats || partyFloats || voiceFloats
             // Keys are handled here, above the call strip, the party-line
             // bar and the meeting view as well as the screens, so nothing
             // in the window can hold focus outside it. When nothing does
@@ -2342,6 +2385,12 @@ fun App(
                                 // host ship from here.
                             )
                         }
+                    }
+                    if (voiceFloats && voiceController != null) {
+                        io.nisfeb.talon.ui.ActiveVoiceBar(
+                            controller = voiceController,
+                            onOpenAssistant = { leaveAllFor { showAssistant = true } },
+                        )
                     }
                 }
                 androidx.compose.foundation.layout.Box(
@@ -4043,6 +4092,16 @@ fun App(
                                         onInstallCalendar = calendarInstall,
                                         onOpenAssistant = if (assistantEnabled) {
                                             { listen -> assistantListen = listen; openAssistantAction() }
+                                        } else null,
+                                        onTalk = if (assistantEnabled && voiceController != null) {
+                                            {
+                                                if (voiceController.running.value) {
+                                                    voiceController.tap()
+                                                } else {
+                                                    if (!voiceController.hasDesk) openAssistantAction()
+                                                    voiceController.start()
+                                                }
+                                            }
                                         } else null,
                                         contacts = callContacts,
                                         ourShip = ship,

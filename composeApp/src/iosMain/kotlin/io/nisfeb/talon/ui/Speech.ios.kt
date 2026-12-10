@@ -4,10 +4,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import io.nisfeb.talon.notify.IosVoipBridge
+import io.nisfeb.talon.util.Log
+import io.nisfeb.talon.util.toNSData
+import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.value
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import platform.AVFAudio.AVAudioPlayer
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.AVSpeechBoundary
@@ -18,16 +27,18 @@ import platform.AVFAudio.AVSpeechUtteranceDefaultSpeechRate
 import platform.AVFAudio.AVSpeechUtteranceMaximumSpeechRate
 import platform.AVFAudio.AVSpeechUtteranceMinimumSpeechRate
 import platform.AVFAudio.setActive
+import platform.Foundation.NSError
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
 /**
  * iOS speech synthesis backed by Apple's built-in [AVSpeechSynthesizer]
- * (zero binary size overhead). Never alters [AVAudioSession] while a VoIP
- * call is active ([IosVoipBridge.callLive]).
+ * (zero binary size overhead), with synthesized in-memory PCM WAV earcons
+ * played through [AVAudioPlayer]. Never alters [AVAudioSession] or sounds
+ * earcons while a VoIP call is active ([IosVoipBridge.callLive]).
  */
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 private class IosSpeech(
     private val voiceSpeed: () -> Float = { 1.0f },
 ) : Speech {
@@ -38,6 +49,8 @@ private class IosSpeech(
     override val speaking: StateFlow<Boolean> = _speaking
 
     private val synth = AVSpeechSynthesizer()
+    private var cuePlayer: AVAudioPlayer? = null
+    private val cueWavCache = mutableMapOf<Cue, ByteArray>()
     private val delegate = object : NSObject(), AVSpeechSynthesizerDelegateProtocol {
         override fun speechSynthesizer(
             synthesizer: AVSpeechSynthesizer,
@@ -85,6 +98,30 @@ private class IosSpeech(
         if (text.isNotBlank()) add(text, flush = false)
     }
 
+    override fun cue(cue: Cue) {
+        if (IosVoipBridge.callLive.value) return
+        dispatch_async(dispatch_get_main_queue()) {
+            if (IosVoipBridge.callLive.value) return@dispatch_async
+            runCatching {
+                val session = AVAudioSession.sharedInstance()
+                session.setCategory(AVAudioSessionCategoryPlayback, null)
+                session.setActive(true, null)
+            }
+            val wav = cueWavCache.getOrPut(cue) { wavPcm16Tone(cue) }
+            cuePlayer?.stop()
+            cuePlayer = memScoped {
+                val err = alloc<ObjCObjectVar<NSError?>>()
+                val player = try {
+                    AVAudioPlayer(data = wav.toNSData(), error = err.ptr)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "earcon init failed: ${err.value?.localizedDescription ?: t.message}")
+                    null
+                }
+                player?.takeIf { it.prepareToPlay() }?.also { it.play() }
+            }
+        }
+    }
+
     override fun stop() {
         dispatch_async(dispatch_get_main_queue()) {
             synth.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
@@ -94,7 +131,15 @@ private class IosSpeech(
 
     fun shutdown() {
         stop()
+        dispatch_async(dispatch_get_main_queue()) {
+            cuePlayer?.stop()
+            cuePlayer = null
+        }
         synth.delegate = null
+    }
+
+    private companion object {
+        const val TAG = "IosSpeech"
     }
 }
 

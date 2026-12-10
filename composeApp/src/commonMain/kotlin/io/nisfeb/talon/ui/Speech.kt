@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.PI
+import kotlin.math.sin
 
 /** Reading a message aloud. [available] false hides "Read aloud" controls. */
 interface Speech {
@@ -180,3 +182,101 @@ fun speechChunks(text: String, max: Int): List<String> {
     if (cur.isNotEmpty()) out.add(cur.toString())
     return out
 }
+
+/** Sample rate shared by desktop & iOS synthesized earcon cues. */
+const val EARCON_SAMPLE_RATE = 22050
+
+/** [cue] as notes: `(frequencyHz to durationMs)`, with `0 Hz` as a silent rest. */
+fun cueNotes(cue: Cue): List<Pair<Int, Int>> = when (cue) {
+    Cue.Listening -> listOf(880 to 110)
+    Cue.Sent -> listOf(660 to 80, 0 to 30, 990 to 110)
+    Cue.Done -> listOf(990 to 90, 0 to 30, 660 to 150)
+    Cue.NeedsYou -> listOf(1175 to 70, 0 to 60, 1175 to 70, 0 to 60, 1175 to 70)
+    Cue.Error -> listOf(330 to 300)
+}
+
+/** Synthesize normalized mono float samples (`-1f..1f`) for [notes] with soft fade edges. */
+fun cueSamples(
+    notes: List<Pair<Int, Int>>,
+    sampleRate: Int = EARCON_SAMPLE_RATE,
+    gain: Float = 0.35f,
+): FloatArray {
+    if (sampleRate <= 0 || notes.isEmpty()) return FloatArray(0)
+    val total = notes.sumOf { (_, ms) -> if (ms > 0) sampleRate * ms / 1000 else 0 }
+    if (total <= 0) return FloatArray(0)
+    val out = FloatArray(total)
+    var pos = 0
+    for ((hz, ms) in notes) {
+        if (ms <= 0) continue
+        val n = sampleRate * ms / 1000
+        if (n <= 0) continue
+        if (hz <= 0) {
+            pos += n
+            continue
+        }
+        val edge = minOf(n / 4, sampleRate / 200)
+        val omega = 2.0 * PI * hz / sampleRate
+        for (i in 0 until n) {
+            val env = if (edge == 0) 1f else minOf(1f, i / edge.toFloat(), (n - 1 - i) / edge.toFloat())
+            out[pos + i] = (sin(omega * i).toFloat() * gain * env).coerceIn(-1f, 1f)
+        }
+        pos += n
+    }
+    return out
+}
+
+/** Synthesize normalized mono float samples for [cue]. */
+fun cueSamples(cue: Cue, sampleRate: Int = EARCON_SAMPLE_RATE, gain: Float = 0.35f): FloatArray =
+    cueSamples(cueNotes(cue), sampleRate, gain)
+
+/**
+ * Render [notes] (`frequencyHz to durationMs`, `0 Hz` for silence) into a complete
+ * 16-bit signed little-endian mono RIFF/WAVE byte array ready for `AVAudioPlayer`
+ * or any standard WAV player.
+ */
+fun wavPcm16Tone(
+    notes: List<Pair<Int, Int>>,
+    sampleRate: Int = EARCON_SAMPLE_RATE,
+    gain: Float = 0.35f,
+): ByteArray {
+    val samples = cueSamples(notes, sampleRate, gain)
+    val dataSize = samples.size * 2
+    val out = ByteArray(44 + dataSize)
+    fun putAscii(offset: Int, s: String) {
+        for (i in s.indices) out[offset + i] = s[i].code.toByte()
+    }
+    fun putIntLE(offset: Int, v: Int) {
+        out[offset] = (v and 0xFF).toByte()
+        out[offset + 1] = ((v ushr 8) and 0xFF).toByte()
+        out[offset + 2] = ((v ushr 16) and 0xFF).toByte()
+        out[offset + 3] = ((v ushr 24) and 0xFF).toByte()
+    }
+    fun putShortLE(offset: Int, v: Int) {
+        out[offset] = (v and 0xFF).toByte()
+        out[offset + 1] = ((v ushr 8) and 0xFF).toByte()
+    }
+    val safeRate = sampleRate.coerceAtLeast(1)
+    putAscii(0, "RIFF")
+    putIntLE(4, 36 + dataSize)
+    putAscii(8, "WAVE")
+    putAscii(12, "fmt ")
+    putIntLE(16, 16) // PCM fmt chunk size
+    putShortLE(20, 1) // AudioFormat = 1 (PCM)
+    putShortLE(22, 1) // NumChannels = 1 (mono)
+    putIntLE(24, safeRate)
+    putIntLE(28, safeRate * 2) // ByteRate = sampleRate * channels * bitsPerSample / 8
+    putShortLE(32, 2) // BlockAlign = channels * bitsPerSample / 8
+    putShortLE(34, 16) // BitsPerSample
+    putAscii(36, "data")
+    putIntLE(40, dataSize)
+    for (i in samples.indices) {
+        val pcm = (samples[i].coerceIn(-1f, 1f) * 32767f).toInt()
+        out[44 + 2 * i] = (pcm and 0xFF).toByte()
+        out[44 + 2 * i + 1] = ((pcm shr 8) and 0xFF).toByte()
+    }
+    return out
+}
+
+/** Render a hands-free [cue] into an in-memory 16-bit mono PCM WAV buffer. */
+fun wavPcm16Tone(cue: Cue, sampleRate: Int = EARCON_SAMPLE_RATE, gain: Float = 0.35f): ByteArray =
+    wavPcm16Tone(cueNotes(cue), sampleRate, gain)
