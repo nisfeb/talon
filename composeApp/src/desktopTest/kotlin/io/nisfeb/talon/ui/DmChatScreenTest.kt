@@ -1228,7 +1228,7 @@ class DmChatScreenTest {
         // Past the oldest kept here (post 000) the ship is asked, rightly;
         // CI's scroll sometimes got there before this looked.
         val asked = ship.scried.filter { "/older/" in it && "/30/" in it }
-        assertTrue(asked.all { "/1701411845000/" in it }, "posts kept here were asked of the ship: $asked")
+        assertTrue(asked.all { "/1.701.411.845.000/" in it }, "posts kept here were asked of the ship: $asked")
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("post 000").fetchSemanticsNodes().isNotEmpty() }
     }
 

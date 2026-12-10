@@ -3335,8 +3335,11 @@ class TlonChatRepo(
     /**
      * Format a stored message id as the dotted `@ud` cursor expected by
      * `%chat` (`writs/older/{time}`) and `%channels` (`posts/older/{time}`).
-     * DM/club ids carry a `~author/` prefix (whose `@da` half stands in for
-     * `%chat`'s `seal.time` since `MessageEntity` does not persist `seal.time`);
+     * DM/club ids carry a `~author/` prefix (whose `@da` send-time half is used
+     * as an approximate cursor because `MessageEntity` does not yet persist
+     * `%chat`'s stored `seal.time` — note that ames latency or clock skew across
+     * a page boundary can skip a message stored between send time and `seal.time`
+     * until `older` cursors or `seal.time` are tracked directly);
      * optimistic channel rows carry `local_` and have no server cursor yet.
      */
     private fun olderCursorAtom(id: String): String? {
