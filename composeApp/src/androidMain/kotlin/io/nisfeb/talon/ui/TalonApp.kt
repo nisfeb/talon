@@ -507,34 +507,22 @@ fun TalonApp(
             noticeRepo = noticeRepo,
         )
     }
-    val reinsRepo = remember(app.session) {
-        io.nisfeb.talon.reins.ReinsAiRepo(
-            app.session.http, appScope, app.aiSettings,
-            sessionProvider = { app.session },
-        )
+    DisposableEffect(armillaryRepo) {
+        onDispose { runCatching { armillaryRepo.detach() } }
     }
-    DisposableEffect(armillaryRepo, reinsRepo) {
-        onDispose {
-            runCatching { armillaryRepo.detach() }
-            runCatching { reinsRepo.detach() }
-        }
-    }
-    LaunchedEffect(armillaryRepo, reinsRepo, mailShipUrl, loggedInShip) {
+    LaunchedEffect(armillaryRepo, mailShipUrl, loggedInShip) {
         if (mailShipUrl != null && loggedInShip != null) {
             armillaryRepo.attach(mailShipUrl, loggedInShip)
-            reinsRepo.attach(mailShipUrl, loggedInShip)
         } else {
             armillaryRepo.detach()
-            reinsRepo.detach()
         }
     }
     // Back in front: the vendor's picks and the account read again. The
     // process outlives the screen by days, so its start is not enough.
-    DisposableEffect(armillaryRepo, reinsRepo) {
+    DisposableEffect(armillaryRepo) {
         val back = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_START) {
                 armillaryRepo.resumed()
-                reinsRepo.resumed()
             } else if (e == Lifecycle.Event.ON_STOP) {
                 armillaryRepo.paused()
             }
@@ -2583,6 +2571,7 @@ fun TalonApp(
                 onOpenChat = { ship -> assistantOpen = false; openWhom = ship },
                 onOpenCalendar = { assistantOpen = false; calendarOpen = true },
                 http = app.ktorHttp,
+                reins = app.reinsRepo,
                 onOpenMessage = { whom, postId, parentId ->
                     assistantOpen = false
                     openWhom = whom
@@ -2636,7 +2625,7 @@ fun TalonApp(
                     onSetAllGroupsNotify = { level -> app.repo.setEveryGroupLevel(level) },
                     orrery = orreryRepo,
                     armillary = armillaryRepo,
-                    reins = reinsRepo,
+                    reins = app.reinsRepo,
                     mailRepo = mailRepo,
                     shipHttp = app.repo.shipHttp,
                     shipBaseUrl = app.repo.shipBaseUrl,
@@ -2995,6 +2984,7 @@ fun TalonApp(
                     aiSettings = app.aiSettings,
                     uiSettings = app.uiSettings,
                     calendar = calendarRepo,
+                    reins = app.reinsRepo,
                     ourPatp = loggedInShip ?: "",
                     whom = openWhom!!,
                     initialScrollMessageId = pendingScrollMessageId,

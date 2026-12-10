@@ -51,6 +51,8 @@ class Loops(
     private val getSession: () -> io.nisfeb.talon.urbit.UrbitSession,
     /** Configured MCP servers for Loops and Voice surfaces (opt-in per server). */
     private val getMcpServers: () -> List<McpServerConfig> = { emptyList() },
+    /** App-scoped Reins repo so headless loops and dictation reach `%reins` when selected. */
+    private val getReins: () -> io.nisfeb.talon.reins.ReinsAiRepo? = { null },
 ) : LoopScheduler {
 
     private val alarmManager =
@@ -147,9 +149,19 @@ class Loops(
     // settings through a lambda, so one instance for the process lifetime
     // never goes stale on a key change — and every wake-up reuses the pool
     // instead of leaving a fresh one behind.
-    private val agentClient by lazy { AgentClient(io.nisfeb.talon.ai.AiFeature.Assistant) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant) } }
+    private val agentClient by lazy {
+        AgentClient(
+            feature = io.nisfeb.talon.ai.AiFeature.Assistant,
+            reinsClient = { getReins()?.inferenceClient() },
+        ) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant) }
+    }
     // A dictation's own model where it has one, else the assistant's (AiProfile.resolve).
-    private val dictationClient by lazy { AgentClient(io.nisfeb.talon.ai.AiFeature.Dictation) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Dictation) } }
+    private val dictationClient by lazy {
+        AgentClient(
+            feature = io.nisfeb.talon.ai.AiFeature.Dictation,
+            reinsClient = { getReins()?.inferenceClient() },
+        ) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Dictation) }
+    }
     private val braveClient by lazy { BraveSearchClient { aiSettings.state.value } }
 
     /** No ship cookie: lattice takes a request that carries one for the owner's, whatever key it shows. */

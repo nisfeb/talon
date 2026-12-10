@@ -8,14 +8,19 @@ import io.nisfeb.talon.ai.TurnUsage
 import io.nisfeb.talon.urbit.UrbitChannel
 import io.nisfeb.talon.urbit.UrbitEvent
 import io.nisfeb.talon.urbit.UrbitSession
+import io.nisfeb.talon.urbit.ackInBatches
 import io.nisfeb.talon.util.Log
 import io.nisfeb.talon.util.ioDispatcher
 import io.nisfeb.talon.util.runSuspendCatching
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,7 +37,6 @@ import kotlinx.serialization.json.longOrNull
  */
 interface ReinsChannelTransport {
     suspend fun subscribe(app: String, path: String): Long
-    suspend fun unsubscribe(subscriptionId: Long)
     suspend fun poke(app: String, mark: String, payload: JsonElement, confirm: Boolean = true)
     fun events(): Flow<UrbitEvent>
     suspend fun ack(eventId: Long)
@@ -49,7 +53,6 @@ class UrbitReinsChannelTransport(
     private val channel: UrbitChannel,
 ) : ReinsChannelTransport {
     override suspend fun subscribe(app: String, path: String): Long = channel.subscribe(app, path)
-    override suspend fun unsubscribe(subscriptionId: Long) = channel.unsubscribe(subscriptionId)
     override suspend fun poke(app: String, mark: String, payload: JsonElement, confirm: Boolean) {
         channel.poke(app, mark, payload, confirm = confirm)
     }
@@ -64,19 +67,30 @@ class UrbitReinsChannelTransport(
  *
  * Architecture note: `%reins` is an agent-harness dispatcher (running Claude
  * Code, Antigravity, Hermes, etc. on fleet machines), not a stateless OpenAI
- * `/v1/chat/completions` proxy. Each Talon turn therefore:
+ * `/v1/chat/completions` proxy. Each Talon turn uses an ephemeral session that:
  * 1. Subscribes to `/session/<ourShip>/<key>` on `%reins` (subscribe-before-poke).
- * 2. Pokes `reins-do` `start-session` (`general: true`, `permissionMode: "auto"`).
- * 3. Pokes `reins-do` `send-turn` with the formatted prompt and any images.
+ * 2. Pokes `reins-do` `start-session` (`general: true`, `permissionMode: "default"`,
+ *    omitting `account` so the target host's harness chooses its own default).
+ * 3. Pokes `reins-do` `send-turn` with the formatted prompt and validated images.
  * 4. Streams `reins-update` facts (`{"text":...}`, `{"tool":...}`, `{"usage":...}`)
- *    until the harness reports `{"turn":"idle"}` or a terminal session `status`.
- * 5. Ends the temporary session (`end-session`) and deletes the Eyre channel.
+ *    with batched Eyre acks (`ackInBatches`) until `{"turn":"idle"}` or a terminal
+ *    session status (`done`, `failed`, `killed`). Any host permission request is
+ *    denied immediately so untrusted content cannot execute mutating host tools.
+ * 5. While the SSE collector is still live (avoiding `UrbitChannel.awaitStream` /
+ *    ack-timeout stalls), ends the session if still running, waits briefly for a
+ *    terminal status, pokes `forget-session` so no orphaned entry or `defaults[""]`
+ *    pollution remains in the Reins app, then cancels the collector and deletes the
+ *    ephemeral Eyre channel (`channel.delete()` tears down every subscription).
  *
- * Tool-use bridge limitation: `%reins` harnesses execute their own host tools
- * (including any MCP servers configured on the host) and do not take external
- * OpenAI/Anthropic function-call tool schemas over the wire. Turns through
- * [AgentClient] therefore complete as [AgentTurn.Final] with streamed text,
- * harness tool activity surfaced via [onThinkingDelta], and token/cost usage.
+ * Ephemeral turns are intentionally used across Catch-up, Loops, Dictation, and
+ * Assistant rather than holding a long-lived `sid` open between Assistant turns:
+ * keeping a harness process alive across idle mobile/desktop turns risks leaking
+ * host processes on Android/iOS background kills and desyncing on conversation
+ * rewind, switch, or model changes.
+ *
+ * Tool-use bridge limitation: `%reins` harnesses do not take external Talon
+ * function-call tool schemas over the wire. Reins models advertise `tools = false`
+ * and callers strip Talon tool instructions from the system prompt.
  */
 class ReinsInferenceClient(
     private val ourShip: () -> String,
@@ -84,6 +98,8 @@ class ReinsInferenceClient(
     private val targetResolver: suspend (modelId: String) -> ReinsTarget,
     private val keyGenerator: () -> String = { ReinsUvKey.random() },
     private val defaultTimeoutMs: Long = REINS_WAIT_MS,
+    private val terminalWaitMs: Long = DEFAULT_TERMINAL_WAIT_MS,
+    private val cleanupPokeTimeoutMs: Long = DEFAULT_CLEANUP_POKE_TIMEOUT_MS,
 ) {
     constructor(
         session: UrbitSession,
@@ -106,7 +122,7 @@ class ReinsInferenceClient(
             modelId = modelId,
             prompt = prompt,
             images = emptyList(),
-            timeoutMs = maxOf(timeoutMs, 10_000L),
+            timeoutMs = timeoutMs,
             onTextDelta = {},
             onThinkingDelta = {},
         )
@@ -128,15 +144,25 @@ class ReinsInferenceClient(
         onTextDelta: (String) -> Unit = {},
         onThinkingDelta: (String) -> Unit = {},
     ): AgentTurn {
-        val prompt = buildReinsConversationPrompt(system, messages)
-        val latestImages = (messages.lastOrNull() as? AgentMessage.User)?.images.orEmpty().map { img ->
-            ReinsImage(mime = img.mimeType, bytes = img.bytes)
+        val rawImages = (messages.lastOrNull() as? AgentMessage.User)?.images.orEmpty()
+        val unsupported = rawImages
+            .map { it.mimeType.trim().lowercase() }
+            .filter { it !in REINS_SUPPORTED_IMAGE_MIMES }
+            .distinct()
+        if (unsupported.isNotEmpty()) {
+            throw IllegalArgumentException(
+                "Reins only supports JPEG, PNG, WebP, and GIF images (unsupported: ${unsupported.joinToString()}).",
+            )
         }
+        val latestImages = rawImages.map { img ->
+            ReinsImage(mime = img.mimeType.trim().lowercase(), bytes = img.bytes)
+        }
+        val prompt = buildReinsConversationPrompt(system, messages)
         return runTurn(
             modelId = modelId,
             prompt = prompt,
             images = latestImages,
-            timeoutMs = maxOf(timeoutMs, 10_000L),
+            timeoutMs = timeoutMs,
             onTextDelta = onTextDelta,
             onThinkingDelta = onThinkingDelta,
         )
@@ -154,218 +180,278 @@ class ReinsInferenceClient(
         val target = targetResolver(modelId)
         val sid = ReinsSid(controller = controller, key = keyGenerator())
         val channel = channelFactory.open()
-        var subId: Long? = null
         var started = false
+        // Dedicated child scope for the SSE collector and batched acker so that
+        // caller cancellation mid-turn does NOT tear down the SSE stream before
+        // NonCancellable teardown pokes `end-session` and `forget-session` settle.
+        val turnScope = CoroutineScope(ioDispatcher + SupervisorJob())
 
         try {
-            coroutineScope {
-                val sessionPath = "/session/${sid.controller}/${sid.key}"
-                // Subscribe-before-poke: creates the Eyre channel and ensures no
-                // early facts from start-session are missed.
-                val sidSub = channel.subscribe("reins", sessionPath)
-                subId = sidSub
+            val sessionPath = "/session/${sid.controller}/${sid.key}"
+            // Subscribe-before-poke: creates the Eyre channel and ensures no
+            // early facts from start-session are missed.
+            val sidSub = channel.subscribe("reins", sessionPath)
 
-                val finished = CompletableDeferred<AgentTurn>()
-                val textBuf = StringBuilder()
-                val thinkingBuf = StringBuilder()
-                var usage: TurnUsage? = null
-                val seenSeq = mutableSetOf<Long>()
-                var turnSent = false
-                var sawWorking = false
-                var sawOutput = false
+            val finished = CompletableDeferred<AgentTurn>()
+            val terminalStatus = CompletableDeferred<Unit>()
+            val textBuf = StringBuilder()
+            val thinkingBuf = StringBuilder()
+            var usage: TurnUsage? = null
+            val seenSeq = mutableSetOf<Long>()
+            var turnSent = false
+            var sawWorking = false
+            var sawOutput = false
+            var tearingDown = false
+            var streamEndedUnexpectedly = false
+            val sidePokes = mutableListOf<Job>()
 
-                fun appendText(chunk: String) {
-                    if (chunk.isEmpty()) return
-                    val sep = if (textBuf.isNotEmpty() && !textBuf.endsWith("\n") && !chunk.startsWith("\n")) "\n\n" else ""
-                    val delta = sep + chunk
-                    textBuf.append(delta)
-                    onTextDelta(delta)
+            // Batch Eyre acks so short turns avoid per-fact PUTs while long
+            // multi-step turns stay safely below Eyre's clog limit.
+            val ackIds = Channel<Long>(Channel.UNLIMITED)
+            val acker = turnScope.launch {
+                ackInBatches(ackIds) { eid ->
+                    runSuspendCatching { channel.ack(eid) }
                 }
+            }
 
-                fun appendThinking(note: String) {
-                    if (note.isBlank()) return
-                    val line = if (note.endsWith("\n")) note else "$note\n"
-                    thinkingBuf.append(line)
-                    onThinkingDelta(line)
+            fun appendText(chunk: String) {
+                if (chunk.isEmpty()) return
+                val sep = if (textBuf.isNotEmpty() && !textBuf.endsWith("\n") && !chunk.startsWith("\n")) "\n\n" else ""
+                val delta = sep + chunk
+                textBuf.append(delta)
+                onTextDelta(delta)
+            }
+
+            fun appendThinking(note: String) {
+                if (note.isBlank()) return
+                val line = if (note.endsWith("\n")) note else "$note\n"
+                thinkingBuf.append(line)
+                onThinkingDelta(line)
+            }
+
+            fun finishSuccess() {
+                if (!finished.isCompleted) {
+                    finished.complete(
+                        AgentTurn.Final(
+                            text = textBuf.toString(),
+                            thinking = thinkingBuf.toString().takeIf { it.isNotBlank() },
+                            usage = usage,
+                        ),
+                    )
                 }
+            }
 
-                fun finishSuccess() {
-                    if (!finished.isCompleted) {
-                        finished.complete(
-                            AgentTurn.Final(
-                                text = textBuf.toString(),
-                                thinking = thinkingBuf.toString().takeIf { it.isNotBlank() },
-                                usage = usage,
-                            ),
-                        )
-                    }
-                }
+            val collector = turnScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    channel.events().collect { ev ->
+                        ev.id?.let { eid -> ackIds.trySend(eid) }
+                        val body = ev.body as? JsonObject ?: return@collect
+                        val frameId = (body["id"] as? JsonPrimitive)?.longOrNull
+                        if (frameId != sidSub) return@collect
 
-                val collector = launch(start = CoroutineStart.UNDISPATCHED) {
-                    try {
-                        channel.events().collect { ev ->
-                            ev.id?.let { eid -> runSuspendCatching { channel.ack(eid) } }
-                            val body = ev.body as? JsonObject ?: return@collect
-                            val frameId = (body["id"] as? JsonPrimitive)?.longOrNull
-                            if (frameId != sidSub) return@collect
-
-                            when ((body["response"] as? JsonPrimitive)?.contentOrNull) {
-                                "quit" -> {
-                                    if (!finished.isCompleted) {
-                                        if (textBuf.isNotBlank()) finishSuccess()
-                                        else finished.completeExceptionally(
-                                            IllegalStateException("Reins session subscription ended unexpectedly."),
-                                        )
-                                    }
-                                    return@collect
+                        when ((body["response"] as? JsonPrimitive)?.contentOrNull) {
+                            "quit" -> {
+                                terminalStatus.complete(Unit)
+                                if (!finished.isCompleted) {
+                                    if (textBuf.isNotBlank()) finishSuccess()
+                                    else finished.completeExceptionally(
+                                        IllegalStateException("Reins session subscription ended unexpectedly."),
+                                    )
                                 }
-                                "subscribe" -> {
-                                    val err = (body["err"] as? JsonPrimitive)?.contentOrNull
-                                    if (err != null && !finished.isCompleted) {
+                                return@collect
+                            }
+                            "subscribe" -> {
+                                val err = (body["err"] as? JsonPrimitive)?.contentOrNull
+                                if (err != null) {
+                                    // Refused watch will never emit status facts.
+                                    terminalStatus.complete(Unit)
+                                    if (!finished.isCompleted) {
                                         finished.completeExceptionally(
                                             IllegalStateException("Reins refused session subscription: $err"),
                                         )
                                     }
-                                    return@collect
                                 }
+                                return@collect
                             }
+                        }
 
-                            val payload = body["json"] ?: return@collect
-                            val update = parseReinsUpdate(payload) ?: return@collect
-                            if (update.sid != sid) return@collect
-                            if (!seenSeq.add(update.seq)) return@collect
+                        val payload = body["json"] ?: return@collect
+                        val update = parseReinsUpdate(payload) ?: return@collect
+                        if (update.sid != sid) return@collect
+                        if (!seenSeq.add(update.seq)) return@collect
 
-                            when (val event = update.event) {
-                                is ReinsSessionEvent.Output -> when (val content = event.content) {
-                                    is ReinsOutputContent.Text -> {
-                                        sawOutput = true
-                                        appendText(content.text)
-                                    }
-                                    is ReinsOutputContent.Tool -> {
-                                        sawWorking = true
-                                        appendThinking("Using ${content.name}…")
-                                    }
-                                    is ReinsOutputContent.ToolUse -> {
-                                        sawWorking = true
-                                        appendThinking("Using ${content.name}…")
-                                    }
-                                    is ReinsOutputContent.ToolResult -> Unit
-                                    is ReinsOutputContent.Usage -> {
-                                        val next = TurnUsage(
-                                            inputTokens = content.inputTokens,
-                                            outputTokens = content.outputTokens,
-                                            cacheReadTokens = content.cacheRead,
-                                            costUsd = content.costUsd,
-                                        )
-                                        usage = usage?.let { it + next } ?: next
-                                    }
-                                    is ReinsOutputContent.Turn -> {
-                                        if (content.working == true) {
-                                            sawWorking = true
-                                        } else if (content.working == false && turnSent && (sawWorking || sawOutput || usage != null)) {
-                                            finishSuccess()
-                                        }
-                                    }
-                                    is ReinsOutputContent.Note -> {
-                                        appendThinking(content.text)
-                                    }
-                                    is ReinsOutputContent.Model,
-                                    is ReinsOutputContent.Raw,
-                                    -> Unit
+                        when (val event = update.event) {
+                            is ReinsSessionEvent.Output -> when (val content = event.content) {
+                                is ReinsOutputContent.Text -> {
+                                    sawOutput = true
+                                    appendText(content.text)
                                 }
-                                is ReinsSessionEvent.PermissionRequest -> {
-                                    // Deny unprompted host permission requests in headless Talon turns
-                                    // rather than hanging indefinitely or silently allowing host mutations.
-                                    appendThinking("Denied permission request for ${event.tool} in headless turn.")
-                                    launch {
+                                is ReinsOutputContent.Tool -> {
+                                    sawWorking = true
+                                    appendThinking("Using ${content.name}…")
+                                }
+                                is ReinsOutputContent.ToolUse -> {
+                                    sawWorking = true
+                                    appendThinking("Using ${content.name}…")
+                                }
+                                is ReinsOutputContent.ToolResult -> Unit
+                                is ReinsOutputContent.Usage -> {
+                                    val next = TurnUsage(
+                                        inputTokens = content.inputTokens,
+                                        outputTokens = content.outputTokens,
+                                        cacheReadTokens = content.cacheRead,
+                                        costUsd = content.costUsd,
+                                    )
+                                    usage = usage?.let { it + next } ?: next
+                                }
+                                is ReinsOutputContent.Turn -> {
+                                    if (content.working == true) {
+                                        sawWorking = true
+                                    } else if (content.working == false && turnSent && (sawWorking || sawOutput || usage != null)) {
+                                        finishSuccess()
+                                    }
+                                }
+                                is ReinsOutputContent.Note -> {
+                                    appendThinking(content.text)
+                                }
+                                is ReinsOutputContent.Model,
+                                is ReinsOutputContent.Raw,
+                                -> Unit
+                            }
+                            is ReinsSessionEvent.PermissionRequest -> {
+                                // Deny unprompted host permission requests in headless Talon turns
+                                // rather than hanging indefinitely or allowing host mutations.
+                                appendThinking("Denied permission request for ${event.tool} in headless turn.")
+                                if (!tearingDown) {
+                                    sidePokes += turnScope.launch {
                                         runSuspendCatching {
-                                            channel.poke(
-                                                app = "reins",
-                                                mark = "reins-do",
-                                                payload = reinsDo(
-                                                    target.host,
-                                                    reinsAnswerPermission(sid, event.reqId, allow = false),
-                                                ),
-                                                confirm = false,
-                                            )
-                                        }
-                                    }
-                                }
-                                is ReinsSessionEvent.Status -> when (event.status) {
-                                    "done" -> finishSuccess()
-                                    "failed", "killed", "error" -> {
-                                        if (!finished.isCompleted) {
-                                            if (textBuf.isNotBlank()) {
-                                                finishSuccess()
-                                            } else {
-                                                val detail = event.detail.ifBlank { "no detail" }
-                                                finished.completeExceptionally(
-                                                    IllegalStateException("Reins session ${event.status}: $detail"),
+                                            withTimeoutOrNull(cleanupPokeTimeoutMs) {
+                                                channel.poke(
+                                                    app = "reins",
+                                                    mark = "reins-do",
+                                                    payload = reinsDo(
+                                                        target.host,
+                                                        reinsAnswerPermission(sid, event.reqId, allow = false),
+                                                    ),
+                                                    confirm = false,
                                                 )
                                             }
                                         }
                                     }
-                                    else -> Unit
                                 }
-                                is ReinsSessionEvent.Unknown -> Unit
                             }
+                            is ReinsSessionEvent.Status -> when (event.status) {
+                                "done" -> {
+                                    terminalStatus.complete(Unit)
+                                    finishSuccess()
+                                }
+                                "failed", "killed" -> {
+                                    terminalStatus.complete(Unit)
+                                    if (!finished.isCompleted) {
+                                        if (textBuf.isNotBlank()) {
+                                            finishSuccess()
+                                        } else {
+                                            val detail = event.detail.ifBlank { "no detail" }
+                                            finished.completeExceptionally(
+                                                IllegalStateException("Reins session ${event.status}: $detail"),
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> Unit
+                            }
+                            is ReinsSessionEvent.Unknown -> Unit
                         }
-                        if (!finished.isCompleted) {
-                            if (textBuf.isNotBlank()) finishSuccess()
-                            else finished.completeExceptionally(
-                                IllegalStateException("Reins event stream closed before the turn completed."),
-                            )
-                        }
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (t: Throwable) {
-                        if (!finished.isCompleted) finished.completeExceptionally(t)
                     }
+                    streamEndedUnexpectedly = true
+                    if (!finished.isCompleted) {
+                        if (textBuf.isNotBlank()) finishSuccess()
+                        else finished.completeExceptionally(
+                            IllegalStateException("Reins event stream closed before the turn completed."),
+                        )
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    streamEndedUnexpectedly = true
+                    if (!finished.isCompleted) finished.completeExceptionally(t)
                 }
+            }
 
-                try {
-                    val opts = reinsStartOpts(
-                        account = target.account,
-                        model = target.model,
-                        permissionMode = "auto",
-                        general = true,
-                    )
-                    channel.poke(
-                        app = "reins",
-                        mark = "reins-do",
-                        payload = reinsDo(target.host, reinsStartSession(sid, target.agentId, cwd = "", opts = opts)),
-                        confirm = true,
-                    )
-                    started = true
+            try {
+                if (finished.isCompleted) return@withContext finished.await()
+                val opts = reinsStartOpts(
+                    account = target.account,
+                    model = target.model,
+                    permissionMode = "default",
+                    general = true,
+                )
+                channel.poke(
+                    app = "reins",
+                    mark = "reins-do",
+                    payload = reinsDo(target.host, reinsStartSession(sid, target.agentId, cwd = "", opts = opts)),
+                    confirm = true,
+                )
+                started = true
 
-                    turnSent = true
-                    channel.poke(
-                        app = "reins",
-                        mark = "reins-do",
-                        payload = reinsDo(target.host, reinsSendTurn(sid, prompt, images)),
-                        confirm = true,
-                    )
+                if (finished.isCompleted) return@withContext finished.await()
+                turnSent = true
+                channel.poke(
+                    app = "reins",
+                    mark = "reins-do",
+                    payload = reinsDo(target.host, reinsSendTurn(sid, prompt, images)),
+                    confirm = true,
+                )
 
-                    val result = withTimeoutOrNull(timeoutMs) { finished.await() }
-                        ?: throw IllegalStateException("Reins turn timed out after ${timeoutMs / 1000}s.")
-                    result
-                } finally {
+                val result = withTimeoutOrNull(timeoutMs) { finished.await() }
+                    ?: throw IllegalStateException(
+                        "Reins turn timed out after " +
+                            if (timeoutMs >= 1_000L) "${timeoutMs / 1000}s." else "${timeoutMs}ms.",
+                    )
+                result
+            } finally {
+                // Run end-session and forget-session BEFORE cancelling collector so
+                // the SSE stream stays live to settle Eyre poke acks immediately
+                // (avoiding awaitStream + POKE_ACK_TIMEOUT_MS stalls).
+                withContext(NonCancellable) {
+                    tearingDown = true
+                    sidePokes.forEach { it.cancel() }
+                    if (started && !streamEndedUnexpectedly) {
+                        if (!terminalStatus.isCompleted) {
+                            runSuspendCatching {
+                                withTimeoutOrNull(cleanupPokeTimeoutMs) {
+                                    channel.poke(
+                                        app = "reins",
+                                        mark = "reins-do",
+                                        payload = reinsDo(target.host, reinsEndSession(sid)),
+                                        confirm = false,
+                                    )
+                                }
+                            }.onFailure { Log.i(TAG, "end-session cleanup skipped: ${it.message}") }
+                            // Wait briefly for terminal status so a local `forget-session`
+                            // succeeds rather than nacking with %session-live.
+                            withTimeoutOrNull(terminalWaitMs) { terminalStatus.await() }
+                        }
+                        runSuspendCatching {
+                            withTimeoutOrNull(cleanupPokeTimeoutMs) {
+                                channel.poke(
+                                    app = "reins",
+                                    mark = "reins-do",
+                                    payload = reinsDo(target.host, reinsForgetSession(sid)),
+                                    confirm = false,
+                                )
+                            }
+                        }.onFailure { Log.i(TAG, "forget-session cleanup skipped: ${it.message}") }
+                    }
+                    acker.cancel()
+                    ackIds.close()
                     collector.cancel()
                 }
             }
         } finally {
+            // Cancel turnScope and delete channel (hold = false; ends every subscription on Eyre).
             withContext(NonCancellable) {
-                if (started) {
-                    runSuspendCatching {
-                        channel.poke(
-                            app = "reins",
-                            mark = "reins-do",
-                            payload = reinsDo(target.host, reinsEndSession(sid)),
-                            confirm = false,
-                        )
-                    }.onFailure { Log.i(TAG, "end-session cleanup skipped: ${it.message}") }
-                }
-                subId?.let { id -> runSuspendCatching { channel.unsubscribe(id) } }
+                turnScope.cancel()
                 runSuspendCatching { channel.delete() }
             }
         }
@@ -376,6 +462,12 @@ class ReinsInferenceClient(
 
         /** Default wait for a `%reins` harness turn (10 minutes). */
         const val REINS_WAIT_MS = 10 * 60_000L
+
+        /** Brief wait after `end-session` for terminal status before `forget-session`. */
+        const val DEFAULT_TERMINAL_WAIT_MS = 2_500L
+
+        /** Per-poke cap on best-effort teardown pokes (`end-session`, `forget-session`). */
+        const val DEFAULT_CLEANUP_POKE_TIMEOUT_MS = 3_000L
     }
 }
 

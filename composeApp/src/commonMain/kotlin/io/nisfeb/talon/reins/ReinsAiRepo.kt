@@ -52,6 +52,12 @@ class ReinsAiRepo(
     private val _inventories = MutableStateFlow<Map<String, ReinsInventory>>(emptyMap())
     val inventories: StateFlow<Map<String, ReinsInventory>> = _inventories.asStateFlow()
 
+    private val _heldHosts = MutableStateFlow<Set<String>>(emptySet())
+    val heldHosts: StateFlow<Set<String>> = _heldHosts.asStateFlow()
+
+    private val _deskProtocol = MutableStateFlow<Int?>(null)
+    val deskProtocol: StateFlow<Int?> = _deskProtocol.asStateFlow()
+
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
@@ -72,13 +78,11 @@ class ReinsAiRepo(
         this.shipUrl = shipUrl
         this.ship = ship
         api = ReinsApi(http, shipUrl)
-        current = this
         resumedAtMs = now()
         scope.launch { refresh() }
     }
 
     fun detach() {
-        if (current === this) current = null
         api = null
         shipUrl = null
         ship = null
@@ -87,6 +91,8 @@ class ReinsAiRepo(
         _models.value = emptyList()
         _dispatch.value = null
         _inventories.value = emptyMap()
+        _heldHosts.value = emptySet()
+        _deskProtocol.value = null
         _refreshing.value = false
         _error.value = null
     }
@@ -116,17 +122,45 @@ class ReinsAiRepo(
                 return Result.failure(err)
             }
             _availability.value = avail
-            _error.value = null
 
+            if (avail == ReinsAvailability.SIGNED_OUT) {
+                // Lapsed session cookie (401/403): preserve the user's Reins choice
+                // and surface a clear auth error instead of wiping the provider row.
+                _error.value = "Signed out of your Groundwire node. Sign in again to use %reins."
+                return Result.failure(ReinsError.Refused(403, "signed out"))
+            }
+
+            _error.value = null
             if (avail != ReinsAvailability.PRESENT || disp == null) {
                 _dispatch.value = null
                 _inventories.value = emptyMap()
+                _heldHosts.value = emptySet()
+                _deskProtocol.value = null
                 _models.value = emptyList()
                 if (avail == ReinsAvailability.ABSENT) clearProviderRow()
                 return Result.success(Unit)
             }
 
+            // Best-effort scry of /devices.json for desk protocol version and per-host
+            // paused/draining states. Missing /devices.json degrades gracefully.
+            val devs = runSuspendCatching { a.devices() }
+                .onFailure { Log.i(TAG, "devices scry skipped: ${it.message}") }
+                .getOrNull()
+            val proto = devs?.protocol
+            _deskProtocol.value = proto
+            val held = disp.heldHosts + devs?.heldHosts.orEmpty()
+            _heldHosts.value = held
             _dispatch.value = disp
+
+            if (proto != null && proto < MIN_REINS_DESK_PROTOCOL) {
+                _inventories.value = emptyMap()
+                _models.value = emptyList()
+                val msg = "Your %reins desk (protocol $proto) is too old for Groundwire; " +
+                    "update %reins to protocol $MIN_REINS_DESK_PROTOCOL or newer."
+                _error.value = msg
+                return Result.failure(IllegalStateException(msg))
+            }
+
             val orderedHosts = linkedMapOf<String, ReinsInventory>()
 
             // Read local ship inventory first.
@@ -150,7 +184,7 @@ class ReinsAiRepo(
                 orderedHosts[ourShip] = localInv
             }
 
-            val discovered = discoverReinsModels(orderedHosts, disp)
+            val discovered = discoverReinsModels(orderedHosts, disp, heldHosts = held)
             _inventories.value = orderedHosts
             _models.value = discovered
             publishModels(discovered)
@@ -161,39 +195,52 @@ class ReinsAiRepo(
     }
 
     /**
-     * Resolve which host ship, harness agent, model, and account to target for
-     * a Talon Reins [modelId] (e.g. `claude-code/claude-sonnet-5-5`).
+     * Resolve which active host ship, harness agent, and model to target for a
+     * Talon Reins [modelId] (e.g. `claude-code/claude-sonnet-5-5`).
+     *
+     * Paused and draining (`held`) hosts are skipped so starts are never routed
+     * to a machine that will refuse them. `account` is intentionally omitted so
+     * the target host's harness chooses its own default account rather than
+     * failing with `unknown account` across machines with different account sets.
      */
     suspend fun resolveTarget(modelId: String): ReinsTarget {
         if (_dispatch.value == null && _inventories.value.isEmpty() && api != null) {
             refresh()
         }
+        val proto = _deskProtocol.value
+        if (proto != null && proto < MIN_REINS_DESK_PROTOCOL) {
+            error(
+                "Your %reins desk (protocol $proto) is too old for Groundwire; " +
+                    "update %reins to protocol $MIN_REINS_DESK_PROTOCOL or newer.",
+            )
+        }
         val (agentId, model) = parseReinsModelRef(modelId)
         val disp = _dispatch.value ?: ReinsDispatch()
         val invs = _inventories.value
+        val held = _heldHosts.value + disp.heldHosts
+        val activeInvs = invs.filterKeys { it !in held }
 
-        val host = invs.entries.firstOrNull { (_, inv) ->
+        val host = activeInvs.entries.firstOrNull { (_, inv) ->
             inv.isUp && inv.agents.any { it.id == agentId }
         }?.key
-            ?: (if (agentId == "hermes") disp.hermes.firstOrNull()?.ship else null)
-            ?: disp.defaults[""]?.takeIf { it.agent == agentId || it.agent.isBlank() }?.host
-            ?: invs.entries.firstOrNull { (_, inv) -> inv.isUp }?.key
-            ?: disp.machines.firstOrNull()?.ship
-            ?: ship?.takeIf { it.isNotBlank() && invs.isEmpty() }
-            ?: error("No online Reins harness is available for $agentId.")
+            ?: (if (agentId == "hermes") disp.hermes.firstOrNull { it.ship !in held }?.ship else null)
+            ?: disp.defaults[""]?.takeIf { d ->
+                (d.agent == agentId || d.agent.isBlank()) &&
+                    d.host !in held &&
+                    (invs.isEmpty() || invs[d.host]?.isUp == true)
+            }?.host
+            ?: activeInvs.entries.firstOrNull { (_, inv) -> inv.isUp }?.key
+            ?: disp.machines.firstOrNull { m ->
+                m.ship !in held && (invs.isEmpty() || invs[m.ship]?.isUp != false)
+            }?.ship
+            ?: ship?.takeIf { it.isNotBlank() && invs.isEmpty() && it !in held }
+            ?: error("No active online Reins harness is available for $agentId.")
 
-        val account = if (agentId == "claude-code") {
-            disp.accounts.firstOrNull { !it.limited }?.account
-                ?: disp.accounts.firstOrNull()?.account
-                ?: disp.defaults[""]?.account?.takeIf { it.isNotBlank() }
-        } else {
-            null
-        }
         return ReinsTarget(
             host = host,
             agentId = agentId,
             model = model,
-            account = account,
+            account = null,
         )
     }
 
@@ -215,8 +262,10 @@ class ReinsAiRepo(
         )
     }
 
-    /** Number of fleet hosts whose Reins harness is currently up. */
-    fun onlineHostCount(): Int = _inventories.value.values.count { it.isUp }
+    /** Number of active (non-held) fleet hosts whose Reins harness is currently up. */
+    fun onlineHostCount(): Int = _inventories.value.entries.count { (host, inv) ->
+        inv.isUp && host !in _heldHosts.value
+    }
 
     /**
      * Update the `reins` provider row's discovered model list and base URL,
@@ -232,7 +281,7 @@ class ReinsAiRepo(
         if (updated != profile) ai.setProfile(updated)
     }
 
-    /** Remove a stale `reins` provider row when `%reins` is confirmed absent on the ship. */
+    /** Remove a stale `reins` provider row when `%reins` is confirmed absent (HTTP 404) on the ship. */
     private fun clearProviderRow() {
         val ai = aiSettings ?: return
         val profile: AiProfile = ai.state.value.savedProfile ?: return
@@ -243,10 +292,5 @@ class ReinsAiRepo(
     companion object {
         private const val TAG = "ReinsAiRepo"
         const val RESUME_GAP_MS = 60_000L
-
-        @kotlin.concurrent.Volatile
-        private var current: ReinsAiRepo? = null
-
-        fun attached(): ReinsAiRepo? = current
     }
 }

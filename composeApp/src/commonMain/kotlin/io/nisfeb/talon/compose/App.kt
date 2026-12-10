@@ -1287,6 +1287,9 @@ fun App(
         val reinsRepo = remember(session, aiSettings) {
             io.nisfeb.talon.reins.ReinsAiRepo(session.http, loopScope, aiSettings, sessionProvider = { session })
         }
+        androidx.compose.runtime.DisposableEffect(reinsRepo) {
+            onDispose { runCatching { reinsRepo.detach() } }
+        }
         LaunchedEffect(armillaryRepo, reinsRepo, mailShipUrl, loggedInShip) {
             val ship = loggedInShip
             if (mailShipUrl != null && ship != null) {
@@ -1340,8 +1343,11 @@ fun App(
         androidx.compose.runtime.DisposableEffect(loopBareHttp) {
             onDispose { loopBareHttp.close() }
         }
-        val loopRunner = remember(db, repo, searchEmbedderClient, loopWebOn, loopBraveOn, mailRepo, calendarRepo, loopBareHttp) {
-            val agentClient = io.nisfeb.talon.ai.AgentClient(io.nisfeb.talon.ai.AiFeature.Assistant) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant) }
+        val loopRunner = remember(db, repo, searchEmbedderClient, loopWebOn, loopBraveOn, mailRepo, calendarRepo, loopBareHttp, reinsRepo) {
+            val agentClient = io.nisfeb.talon.ai.AgentClient(
+                feature = io.nisfeb.talon.ai.AiFeature.Assistant,
+                reinsClient = { reinsRepo.inferenceClient() },
+            ) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant) }
             io.nisfeb.talon.ai.LoopRunner(
                 loops = db.loops(),
                 runs = db.loopRuns(),
@@ -2419,6 +2425,7 @@ fun App(
                             aiSettings = aiSettings,
                             uiSettings = uiSettings,
                             calendar = calendarRepo,
+                            reins = reinsRepo,
                             ourPatp = me,
                             whom = whom,
                             initialScrollMessageId = openChatFocusMessageId,
@@ -3445,6 +3452,7 @@ fun App(
                                     aiSettings = aiSettings,
                                     uiSettings = uiSettings,
                                     calendar = calendarRepo,
+                                    reins = reinsRepo,
                                     ourPatp = ship,
                                     whom = openChat!!,
                                     initialScrollMessageId = openChatFocusMessageId,
@@ -4217,6 +4225,7 @@ fun App(
                                         onOpenChat = jumpToChat,
                                         onOpenCalendar = { showAssistant = false; assistantListen = false; onOpenCalendar() },
                                         http = http,
+                                        reins = reinsRepo,
                                         // Opened over Home, Mail or Calendar, which
                                         // take the whole area: the chat goes to a
                                         // tab that shows it.

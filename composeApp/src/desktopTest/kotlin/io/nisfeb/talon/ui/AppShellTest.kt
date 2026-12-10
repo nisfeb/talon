@@ -44,6 +44,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -3153,6 +3154,166 @@ class AppShellTest {
                 assertTrue(asked.any { "schedule lunch with Alice" in it }, "confirmed draft must reach model: $asked")
                 waitUntil(timeoutMillis = 10_000) { !showing("End voice") }
             }
+        }
+    }
+
+    // CLAUDE.md testing standards 1 & 6: full-app Reins promise end-to-end against FakeShip,
+    // pinning exact reins-do poke bodies (permissionMode=default, no account, held host skipped,
+    // no Talon tool instructions in prompt, end-session + forget-session teardown).
+    @Test
+    fun `enabling Reins in Settings runs Assistant turns through FakeShip with exact reins-do poke bodies`() {
+        val responderScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val ai = FakeAiSettings().apply {
+            applyRemote(
+                io.nisfeb.talon.ai.AiSettings.Config(
+                    provider = io.nisfeb.talon.ai.AiSettings.Provider.Custom,
+                    apiKey = "",
+                    model = null,
+                    agentEnabled = true,
+                    askUrbitEnabled = true,
+                    savedProfile = io.nisfeb.talon.ai.AiProfile(
+                        providers = listOf(
+                            io.nisfeb.talon.ai.AiProvider(
+                                io.nisfeb.talon.ai.DEVICE_PROVIDER,
+                                io.nisfeb.talon.ai.ProviderKind.ThisDevice,
+                                "On this device",
+                            ),
+                        ),
+                        features = mapOf(
+                            io.nisfeb.talon.ai.AiFeature.Assistant to io.nisfeb.talon.ai.FeatureSetting(on = true),
+                            io.nisfeb.talon.ai.AiFeature.CatchUp to io.nisfeb.talon.ai.FeatureSetting(on = true),
+                        ),
+                    ),
+                ),
+            )
+        }
+        try {
+            app(
+                ai = ai,
+                setup = {
+                    scries["reins/dispatch"] = """
+                        {
+                          "projects": [],
+                          "machines": [{"ship": "~paused-host"}, {"ship": "~worker"}],
+                          "accounts": [{"account": "only-on-paused", "worst": 5, "limited": false}],
+                          "hermes": [],
+                          "defaults": {}
+                        }
+                    """.trimIndent()
+                    scries["reins/devices"] = """
+                        {
+                          "protocol": 21,
+                          "self": {"ship": "~zod", "protocol": 21, "state": "active"},
+                          "devices": [
+                            {"ship": "~paused-host", "online": true, "harness": "up", "protocol": 21, "state": "paused"},
+                            {"ship": "~worker", "online": true, "harness": "up", "protocol": 21, "state": "active"}
+                          ]
+                        }
+                    """.trimIndent()
+                    scries["reins/inventory"] = """{"harness":"down","agents":[]}"""
+                    scries["reins/inventory/~paused-host"] = """
+                        {"harness":"up","agents":[{"id":"claude-code","type":"claude-code","name":"Claude Code","meta":"{}"}]}
+                    """.trimIndent()
+                    scries["reins/inventory/~worker"] = """
+                        {
+                          "harness": "up",
+                          "agents": [
+                            {
+                              "id": "claude-code",
+                              "type": "claude-code",
+                              "name": "Claude Code",
+                              "meta": "{\"models\":[{\"id\":\"default\",\"label\":\"Default (latest)\"},{\"id\":\"claude-sonnet-5-5\",\"label\":\"Sonnet 5.5\"}]}"
+                            },
+                            {"id": "harness-config", "type": "harness-config", "name": "Harness settings", "meta": "{}"},
+                            {"id": "reclaim", "type": "reclaim", "name": "Free up space", "meta": "{}"},
+                            {"id": "drain-scan", "type": "drain-scan", "name": "Drain check", "meta": "{}"}
+                          ]
+                        }
+                    """.trimIndent()
+                    refuse = { p ->
+                        if (p.app == "reins" && p.mark == "reins-do") {
+                            val cmd = p.json.jsonObject["command"]!!.jsonObject
+                            val action = cmd["action"]!!.jsonPrimitive.content
+                            val sidObj = cmd["sid"]!!.jsonObject
+                            val controller = sidObj["controller"]!!.jsonPrimitive.content
+                            val key = sidObj["key"]!!.jsonPrimitive.content
+                            val watch = "reins/session/$controller/$key"
+                            responderScope.launch {
+                                val subId = subIds[watch] ?: 1L
+                                fun fact(seq: Long, event: String) =
+                                    """{"id":$subId,"response":"diff","json":{"sid":{"controller":"$controller","key":"$key"},"seq":$seq,"event":$event}}"""
+                                when (action) {
+                                    "start-session" -> emit(fact(0, """{"type":"status","status":"running","detail":""}"""))
+                                    "send-turn" -> {
+                                        emit(fact(1, """{"type":"output","content":"{\"turn\":\"working\"}"}"""))
+                                        emit(fact(2, """{"type":"output","content":"{\"text\":\"Reply from Reins harness!\"}"}"""))
+                                        emit(fact(3, """{"type":"output","content":"{\"turn\":\"idle\"}"}"""))
+                                    }
+                                    "end-session" -> emit(fact(4, """{"type":"status","status":"done","detail":""}"""))
+                                }
+                            }
+                        }
+                        null
+                    }
+                },
+            ) { ship ->
+                // 1. Open Settings -> AI, verify Reins discovery, and activate Reins models.
+                onNodeWithContentDescription("Settings").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Appearance") }
+                onNodeWithText("AI").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Use Reins models") }
+                onNodeWithText("Use Reins models").performScrollTo().performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Reins · Active backend") }
+
+                // 2. Return and open Assistant, then send a message.
+                onNodeWithContentDescription("Back").performClick()
+                home()
+                waitUntil(timeoutMillis = 10_000) { present("Assistant") }
+                onNodeWithContentDescription("Assistant").performClick()
+                waitUntil(timeoutMillis = 10_000) {
+                    onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
+                }
+                onNode(hasSetTextAction()).performTextInput("Hello from Reins E2E")
+                onNodeWithText("Send").performClick()
+
+                // 3. Streamed answer renders in Assistant and teardown pokes complete promptly.
+                waitUntil(timeoutMillis = 10_000) { showing("Reply from Reins harness!") }
+                waitUntil(timeoutMillis = 5_000) { ship.pokesTo("reins").size >= 4 }
+
+                val reinsPokes = ship.pokesTo("reins")
+                assertEquals(
+                    listOf("start-session", "send-turn", "end-session", "forget-session"),
+                    reinsPokes.map { it.json.jsonObject["command"]!!.jsonObject["action"]!!.jsonPrimitive.content },
+                )
+                assertTrue(reinsPokes.all { it.mark == "reins-do" })
+
+                // Pin exact start-session wire body against desk/lib/reins.hoon `de-do` / `de-command`.
+                val startBody = reinsPokes[0].json.jsonObject
+                assertEquals("~worker", startBody["host"]!!.jsonPrimitive.content, "paused host must be skipped")
+                val startCmd = startBody["command"]!!.jsonObject
+                assertEquals("claude-code", startCmd["agentId"]!!.jsonPrimitive.content)
+                assertEquals("", startCmd["cwd"]!!.jsonPrimitive.content)
+                val startSid = startCmd["sid"]!!.jsonObject
+                assertEquals("~zod", startSid["controller"]!!.jsonPrimitive.content)
+                val opts = kotlinx.serialization.json.Json.parseToJsonElement(
+                    startCmd["opts"]!!.jsonPrimitive.content,
+                ).jsonObject
+                assertEquals("true", opts["general"]!!.jsonPrimitive.content)
+                assertEquals("default", opts["permissionMode"]!!.jsonPrimitive.content)
+                assertTrue("account" !in opts, "account must be omitted from start-session opts")
+
+                // Pin send-turn prompt: contains user text and omits Talon tool instructions.
+                val sendText = reinsPokes[1].json.jsonObject["command"]!!.jsonObject["text"]!!.jsonPrimitive.content
+                assertTrue("Hello from Reins E2E" in sendText)
+                assertTrue("send_message" !in sendText, "Talon tool instructions must be omitted on Reins")
+                assertTrue("scry-agent" !in sendText, "MCP tool instructions must be omitted on Reins")
+
+                // Pin end-session & forget-session share the exact same sid.
+                assertEquals(startSid, reinsPokes[2].json.jsonObject["command"]!!.jsonObject["sid"]!!.jsonObject)
+                assertEquals(startSid, reinsPokes[3].json.jsonObject["command"]!!.jsonObject["sid"]!!.jsonObject)
+            }
+        } finally {
+            responderScope.cancel()
         }
     }
 }

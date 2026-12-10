@@ -33,8 +33,11 @@ enum class ReinsAvailability {
     /** `%reins` answered on `/~/scry/reins/dispatch.json`. */
     PRESENT,
 
-    /** `%reins` returned 404 (not installed on this ship) or 403. */
+    /** `%reins` returned HTTP 404 (not installed on this ship). */
     ABSENT,
+
+    /** Eyre returned HTTP 401/403 (session cookie lapsed — preserve the user's Reins choice). */
+    SIGNED_OUT,
 }
 
 /** An agent advertised by a `%reins` harness (`/~/scry/reins/inventory*.json`). */
@@ -91,7 +94,19 @@ data class ReinsDispatch(
     val accounts: List<ReinsAccountRank> = emptyList(),
     val hermes: List<ReinsHermesHost> = emptyList(),
     val defaults: Map<String, ReinsProjectDefaults> = emptyMap(),
+    /** Hosts listed under any project's `held` array (paused or draining). */
+    val heldHosts: Set<String> = emptySet(),
 )
+
+/** Parsed `/~/scry/reins/devices.json` snapshot (desk protocol and per-host state). */
+data class ReinsDevices(
+    val protocol: Int? = null,
+    val hostStates: Map<String, String> = emptyMap(),
+) {
+    /** Hosts currently paused or draining (any explicit state other than `"active"`). */
+    val heldHosts: Set<String>
+        get() = hostStates.filterValues { it.isNotBlank() && it != "active" }.keys
+}
 
 /** Resolved execution target on `%reins` for a selected model. */
 data class ReinsTarget(
@@ -179,7 +194,8 @@ class ReinsApi(
 
     /**
      * Probe `%reins` by scrying `/~/scry/reins/dispatch.json`.
-     * Returns `(PRESENT, dispatch)` on HTTP 200, `(ABSENT, null)` on 404/403,
+     * Returns `(PRESENT, dispatch)` on HTTP 200, `(ABSENT, null)` ONLY on HTTP 404,
+     * `(SIGNED_OUT, null)` on HTTP 401/403 (preserving the user's saved Reins choice),
      * and throws on transport or 5xx errors so callers treat them as [ReinsAvailability.UNKNOWN].
      */
     suspend fun probeDispatch(): Pair<ReinsAvailability, ReinsDispatch?> {
@@ -199,9 +215,31 @@ class ReinsApi(
                     .getOrElse { throw ReinsError.Garbled(it) }
                 ReinsAvailability.PRESENT to parseReinsDispatch(el)
             }
-            resp.status.value == 404 || resp.status.value == 403 -> ReinsAvailability.ABSENT to null
+            resp.status.value == 404 -> ReinsAvailability.ABSENT to null
+            resp.status.value == 401 || resp.status.value == 403 -> ReinsAvailability.SIGNED_OUT to null
             else -> throw ReinsError.Refused(resp.status.value, resp.bodyAsText().take(200))
         }
+    }
+
+    /**
+     * Scry `/~/scry/reins/devices.json` for desk protocol version and per-host
+     * `active` / `paused` / `draining` state. Returns null on non-2xx or garbled JSON
+     * so callers degrade gracefully on older desks.
+     */
+    suspend fun devices(): ReinsDevices? {
+        val resp = try {
+            http.get("$root/~/scry/reins/devices.json") {
+                timeout { requestTimeoutMillis = SCRY_TIMEOUT_MS }
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            throw ReinsError.Unreachable(t)
+        }
+        if (!resp.status.isSuccess()) return null
+        val body = resp.bodyAsText()
+        val el = runCatching { REINS_JSON.parseToJsonElement(body) }.getOrNull() ?: return null
+        return parseReinsDevices(el)
     }
 
     /**
@@ -302,14 +340,21 @@ fun reinsEndSession(sid: ReinsSid): JsonObject = buildJsonObject {
     put("sid", reinsSidObject(sid))
 }
 
+fun reinsForgetSession(sid: ReinsSid): JsonObject = buildJsonObject {
+    put("action", "forget-session")
+    put("sid", reinsSidObject(sid))
+}
+
 /**
  * Serializes `start-session` `opts` JSON for a general-purpose session
  * (`general: true`, optional `account`, `model`, `permissionMode`).
+ * Defaults to `permissionMode = "default"` so unattended turns cannot invoke
+ * mutating host tools without hitting Talon's permission-deny handler.
  */
 fun reinsStartOpts(
     account: String? = null,
     model: String? = null,
-    permissionMode: String? = "auto",
+    permissionMode: String? = "default",
     general: Boolean = true,
 ): String = buildJsonObject {
     if (general) put("general", true)
@@ -375,7 +420,40 @@ fun parseReinsDispatch(el: JsonElement?): ReinsDispatch {
             mode = d["mode"].asText().orEmpty(),
         )
     }.toMap()
-    return ReinsDispatch(machines = machines, accounts = accounts, hermes = hermes, defaults = defaults)
+    val heldHosts = linkedSetOf<String>()
+    for (proj in o["projects"].asArr().orEmpty()) {
+        val po = proj.asObj() ?: continue
+        for (held in po["held"].asArr().orEmpty()) {
+            val ship = held.asObj()?.get("ship").asText()
+            if (!ship.isNullOrBlank()) heldHosts += ship
+        }
+    }
+    return ReinsDispatch(
+        machines = machines,
+        accounts = accounts,
+        hermes = hermes,
+        defaults = defaults,
+        heldHosts = heldHosts,
+    )
+}
+
+/** Parse `/~/scry/reins/devices.json` (`protocol`, `self.state`, `devices[].state`). */
+fun parseReinsDevices(el: JsonElement?): ReinsDevices? {
+    val o = el.asObj() ?: return null
+    val protocol = o["protocol"].asLong()?.toInt()
+    val states = linkedMapOf<String, String>()
+    o["self"].asObj()?.let { self ->
+        val ship = self["ship"].asText()
+        val state = self["state"].asText()
+        if (!ship.isNullOrBlank() && !state.isNullOrBlank()) states[ship] = state
+    }
+    for (item in o["devices"].asArr().orEmpty()) {
+        val dev = item.asObj() ?: continue
+        val ship = dev["ship"].asText()
+        val state = dev["state"].asText()
+        if (!ship.isNullOrBlank() && !state.isNullOrBlank()) states[ship] = state
+    }
+    return ReinsDevices(protocol = protocol, hostStates = states)
 }
 
 /** Parse `/~/scry/reins/inventory*.json`: `{"harness":"up"|"down","agents":[...]}`. */
@@ -482,7 +560,28 @@ fun parseReinsOutputContent(content: String): ReinsOutputContent {
 // Harness model catalog discovery
 // ---------------------------------------------------------------------------
 
-/** Built-in Claude Code model list fallback for older harnesses that omit `meta.models`. */
+/** Minimum `%reins` desk protocol required for general sessions and image turns (reins protocol 16). */
+const val MIN_REINS_DESK_PROTOCOL = 16
+
+/** Image MIME types accepted by `%reins` (`desk/lib/reins.hoon` `++image-mimes`). */
+val REINS_SUPPORTED_IMAGE_MIMES: Set<String> = setOf(
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+)
+
+/** Explicit allowlist of interactive chat harness agents offered in Talon's model picker. */
+val REINS_CHAT_AGENTS: Set<String> = setOf(
+    "claude-code",
+    "antigravity",
+    "hermes",
+)
+
+/**
+ * Built-in Claude Code model list fallback for older harnesses that omit `meta.models`.
+ * Copied from reins `client/composeApp/src/commonMain/kotlin/io/nisfeb/reins/reins/Models.kt` (`BUILTIN_MODELS`).
+ */
 val REINS_BUILTIN_CLAUDE_MODELS: List<Pair<String, String>> = listOf(
     "default" to "Default (latest)",
     "claude-fable-5-2" to "Fable 5.2",
@@ -497,27 +596,15 @@ val REINS_BUILTIN_CLAUDE_MODELS: List<Pair<String, String>> = listOf(
     "claude-haiku-4-5" to "Haiku 4.5",
 )
 
-/** Antigravity models offered by `%reins` harnesses advertising the `antigravity` agent. */
+/**
+ * Antigravity models offered by `%reins` harnesses advertising the `antigravity` agent.
+ * Copied from reins `client/composeApp/src/commonMain/kotlin/io/nisfeb/reins/reins/Models.kt` (`GEMINI_MODELS`).
+ */
 val REINS_GEMINI_MODELS: List<Pair<String, String>> = listOf(
     "gemini-4-neon-high" to "Gemini 4 Neon (high)",
     "gemini-4-neon-xhigh" to "Gemini 4 Neon (extra high)",
     "gemini-4-neon-medium" to "Gemini 4 Neon (medium)",
     "gemini-4-neon-low" to "Gemini 4 Neon (low)",
-)
-
-/** Pseudo-agents that are maintenance/helper utilities rather than interactive chat models. */
-private val NON_CHAT_AGENTS = setOf(
-    "new-project",
-    "shell",
-    "echo",
-    "changes",
-    "backups",
-    "update-harness",
-    "handoff-copy",
-    "handoff-export",
-    "handoff-import",
-    "move-export",
-    "move-import",
 )
 
 /**
@@ -539,8 +626,12 @@ fun parseClaudeModelsFromMeta(meta: String): List<Pair<String, String>>? {
 }
 
 /**
- * Discover Talon [ModelInfo] entries from online `%reins` host inventories (ordered by preference)
- * and the `/dispatch` response.
+ * Discover Talon [ModelInfo] entries from active, online `%reins` host inventories (ordered
+ * by preference) and the `/dispatch` response.
+ *
+ * Only agents in [REINS_CHAT_AGENTS] (`claude-code`, `antigravity`, `hermes`) are exposed;
+ * maintenance/helper agents (`harness-config`, `reclaim`, `drain-scan`, etc.) are never listed.
+ * Talon's in-app tools are not forwarded over `%reins`, so every entry reports `tools = false`.
  *
  * Model IDs are encoded as `<agentId>/<modelId>` (e.g. `claude-code/claude-sonnet-5-5`,
  * `antigravity/gemini-4-neon-high`, `hermes/default`) so inference routing knows both the
@@ -549,11 +640,15 @@ fun parseClaudeModelsFromMeta(meta: String): List<Pair<String, String>>? {
 fun discoverReinsModels(
     inventoriesByHost: Map<String, ReinsInventory>,
     dispatch: ReinsDispatch = ReinsDispatch(),
+    heldHosts: Set<String> = dispatch.heldHosts,
 ): List<ModelInfo> {
     val models = LinkedHashMap<String, ModelInfo>()
-    val upInventories = inventoriesByHost.values.filter { it.isUp }
+    val upInventories = inventoriesByHost
+        .filterKeys { it !in heldHosts }
+        .values
+        .filter { it.isUp }
 
-    // 1. Claude Code agents — merge advertised models across all online hosts (preserving order).
+    // 1. Claude Code agents — merge advertised models across all active online hosts (preserving order).
     val claudeAgents = upInventories.flatMap { it.agents }.filter { it.id == "claude-code" }
     if (claudeAgents.isNotEmpty()) {
         val merged = LinkedHashMap<String, String>()
@@ -570,38 +665,25 @@ fun discoverReinsModels(
         }
         for ((id, label) in entries) {
             val modelId = "claude-code/$id"
-            models[modelId] = ModelInfo(id = modelId, name = "Claude Code · $label", tools = true)
+            models[modelId] = ModelInfo(id = modelId, name = "Claude Code · $label", tools = false)
         }
     }
 
     // 2. Antigravity (Gemini) agents.
-    val agAgents = upInventories.flatMap { it.agents }.filter { it.id == "antigravity" || it.id.startsWith("antigravity") }
+    val agAgents = upInventories.flatMap { it.agents }.filter { it.id == "antigravity" }
     if (agAgents.isNotEmpty()) {
-        val agentId = agAgents.first().id
         for ((id, label) in REINS_GEMINI_MODELS) {
-            val modelId = "$agentId/$id"
-            models[modelId] = ModelInfo(id = modelId, name = "Antigravity · $label", tools = true)
+            val modelId = "antigravity/$id"
+            models[modelId] = ModelInfo(id = modelId, name = "Antigravity · $label", tools = false)
         }
     }
 
-    // 3. Hermes (OpenRouter) agents — from inventory or dispatch.hermes.
-    val hasHermes = upInventories.any { inv -> inv.agents.any { it.id == "hermes" } } || dispatch.hermes.isNotEmpty()
+    // 3. Hermes (OpenRouter) agents — from active online inventory or non-held dispatch.hermes.
+    val hasHermes = upInventories.any { inv -> inv.agents.any { it.id == "hermes" } } ||
+        dispatch.hermes.any { it.ship !in heldHosts }
     if (hasHermes) {
         val modelId = "hermes/default"
-        models[modelId] = ModelInfo(id = modelId, name = "Hermes (OpenRouter)", tools = true)
-    }
-
-    // 4. Any other custom interactive chat agent advertised by a harness.
-    for (inv in upInventories) {
-        for (agent in inv.agents) {
-            if (agent.id == "claude-code" || agent.id.startsWith("antigravity") || agent.id == "hermes") continue
-            if (agent.id in NON_CHAT_AGENTS) continue
-            val modelId = "${agent.id}/default"
-            if (modelId !in models) {
-                val label = agent.name.ifBlank { agent.id }
-                models[modelId] = ModelInfo(id = modelId, name = label, tools = true)
-            }
-        }
+        models[modelId] = ModelInfo(id = modelId, name = "Hermes (OpenRouter)", tools = false)
     }
 
     return models.values.toList()

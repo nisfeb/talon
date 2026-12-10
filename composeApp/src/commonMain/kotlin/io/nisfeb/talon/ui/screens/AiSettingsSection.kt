@@ -207,11 +207,12 @@ fun AiSettingsSection(
                     }
                 }
                 val summary = when {
+                    reinsAvailability == ReinsAvailability.SIGNED_OUT -> "Sign in to your Groundwire node to reach %reins harnesses."
                     reinsRefreshing && offeredReinsModels.isEmpty() -> "Checking %reins harnesses on your fleet…"
-                    offeredReinsModels.isEmpty() -> "%reins is installed on your node, but no harness is currently online."
+                    offeredReinsModels.isEmpty() -> "%reins is installed on your node, but no active harness is currently online."
                     else -> {
                         val hosts = reins?.onlineHostCount() ?: 0
-                        val hostSuffix = if (hosts > 0) " across $hosts online host" + (if (hosts == 1) "" else "s") else ""
+                        val hostSuffix = if (hosts > 0) " across $hosts active online host" + (if (hosts == 1) "" else "s") else ""
                         "${offeredReinsModels.size} models available$hostSuffix."
                     }
                 }
@@ -276,7 +277,7 @@ fun AiSettingsSection(
                         },
                     ) { Text("Use Reins models") }
                 }
-                Quiet("Runs Assistant and Catch-up through %reins harnesses on your fleet instead of Armillary. Call transcripts still use Armillary.")
+                Quiet("Runs Assistant text chat and Catch-up through %reins harnesses on your fleet instead of Armillary. Groundwire's in-app tools are not available on Reins, and call transcripts still use Armillary.")
             }
         }
     }

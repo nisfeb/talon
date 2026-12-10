@@ -6,10 +6,14 @@ import io.nisfeb.talon.ai.AgentMessage
 import io.nisfeb.talon.ai.AgentTurn
 import io.nisfeb.talon.ai.AiClient
 import io.nisfeb.talon.ai.AiSettings
+import io.nisfeb.talon.urbit.PokeNacked
 import io.nisfeb.talon.urbit.UrbitEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -23,6 +27,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -50,7 +55,7 @@ class ReinsInferenceTest {
                 sid,
                 "claude-code",
                 cwd = "",
-                opts = reinsStartOpts(account = "work", model = "claude-sonnet-5-5", permissionMode = "auto", general = true),
+                opts = reinsStartOpts(model = "claude-sonnet-5-5", general = true),
             ),
         )
         assertEquals("~worker", start["host"]!!.jsonPrimitive.content)
@@ -61,13 +66,14 @@ class ReinsInferenceTest {
         assertEquals("0v1.abcde.12345", cmd["sid"]!!.jsonObject["key"]!!.jsonPrimitive.content)
         val optsObj = Json.parseToJsonElement(cmd["opts"]!!.jsonPrimitive.content).jsonObject
         assertEquals("true", optsObj["general"]!!.jsonPrimitive.content)
-        assertEquals("work", optsObj["account"]!!.jsonPrimitive.content)
+        assertNull(optsObj["account"], "account omitted by default")
         assertEquals("claude-sonnet-5-5", optsObj["model"]!!.jsonPrimitive.content)
-        assertEquals("auto", optsObj["permissionMode"]!!.jsonPrimitive.content)
+        assertEquals("default", optsObj["permissionMode"]!!.jsonPrimitive.content)
 
         // "default" model is omitted from opts so the harness picks its own latest default.
         val defOpts = Json.parseToJsonElement(reinsStartOpts(model = "default")).jsonObject
         assertNull(defOpts["model"])
+        assertEquals("default", defOpts["permissionMode"]!!.jsonPrimitive.content)
 
         // send-turn omits images when empty, encodes base64 when present.
         val plainTurn = reinsSendTurn(sid, "hello")
@@ -77,6 +83,12 @@ class ReinsInferenceTest {
         assertEquals(1, imgs.size)
         assertEquals("image/png", imgs[0].jsonObject["mime"]!!.jsonPrimitive.content)
         assertEquals("AQID", imgs[0].jsonObject["data"]!!.jsonPrimitive.content)
+
+        // forget-session matches de-command %forget-session.
+        val forget = reinsDo("~worker", reinsForgetSession(sid))
+        assertEquals("~worker", forget["host"]!!.jsonPrimitive.content)
+        assertEquals("forget-session", forget["command"]!!.jsonObject["action"]!!.jsonPrimitive.content)
+        assertEquals("0v1.abcde.12345", forget["command"]!!.jsonObject["sid"]!!.jsonObject["key"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -106,25 +118,35 @@ class ReinsInferenceTest {
     // ── Fake Eyre channel transport for E2E inference tests ────────
 
     private class FakeTransport(
-        private val onPoke: suspend (app: String, mark: String, payload: JsonObject, emit: (JsonElement) -> Unit) -> Unit,
+        private val onSubscribe: ((emitFrame: (JsonObject) -> Unit) -> Unit)? = null,
+        private val onPoke: suspend (app: String, mark: String, payload: JsonObject, emitFact: (JsonElement) -> Unit) -> Unit = { _, _, _, _ -> },
     ) : ReinsChannelTransport {
         val log = mutableListOf<String>()
         val pokes = mutableListOf<Pair<String, JsonObject>>()
         var deleted = false
-        var unsubscribedId: Long? = null
         val ackedIds = mutableListOf<Long>()
 
         private val inbox = Channel<UrbitEvent>(Channel.UNLIMITED)
         private var nextEventId = 1L
 
-        override suspend fun subscribe(app: String, path: String): Long {
-            log += "subscribe:$app:$path"
-            return 7L
+        fun emitRaw(frame: JsonObject) {
+            inbox.trySend(UrbitEvent(id = nextEventId++, body = frame))
         }
 
-        override suspend fun unsubscribe(subscriptionId: Long) {
-            log += "unsubscribe:$subscriptionId"
-            unsubscribedId = subscriptionId
+        fun emitFact(factJson: JsonElement) {
+            emitRaw(
+                buildJsonObject {
+                    put("id", 7L)
+                    put("response", "diff")
+                    put("json", factJson)
+                },
+            )
+        }
+
+        override suspend fun subscribe(app: String, path: String): Long {
+            log += "subscribe:$app:$path"
+            onSubscribe?.invoke(::emitRaw)
+            return 7L
         }
 
         override suspend fun poke(app: String, mark: String, payload: JsonElement, confirm: Boolean) {
@@ -132,19 +154,7 @@ class ReinsInferenceTest {
             val action = obj["command"]?.jsonObject?.get("action")?.jsonPrimitive?.content ?: "?"
             log += "poke:$app:$mark:$action"
             pokes += mark to obj
-            onPoke(app, mark, obj) { factJson ->
-                val eid = nextEventId++
-                inbox.trySend(
-                    UrbitEvent(
-                        id = eid,
-                        body = buildJsonObject {
-                            put("id", 7L)
-                            put("response", "diff")
-                            put("json", factJson)
-                        },
-                    ),
-                )
-            }
+            onPoke(app, mark, obj, ::emitFact)
         }
 
         override fun events(): Flow<UrbitEvent> = inbox.receiveAsFlow()
@@ -177,18 +187,22 @@ class ReinsInferenceTest {
         put("detail", detail)
     }
 
+    private fun permRequestEvent(reqId: String, tool: String, input: String = "{}"): JsonObject = buildJsonObject {
+        put("type", "permission-request")
+        put("reqId", reqId)
+        put("tool", tool)
+        put("input", input)
+    }
+
     // ── E2E AgentClient & AiClient routing through Reins ───────────
 
     @Test
-    fun `AgentClient streams Reins turn via Eyre subscribe-before-poke, tracks usage, and cleans up`() = runTest {
+    fun `AgentClient streams Reins turn with default permissionMode, omits account, forgets session, and deletes channel`() = runTest {
         val sid = ReinsSid("~zod", "0v1.aaaaa.bbbbb")
-        lateinit var transport: FakeTransport
-        transport = FakeTransport { _, _, payload, emit ->
+        val transport = FakeTransport { _, _, payload, emit ->
             val cmd = payload["command"]!!.jsonObject
             when (cmd["action"]!!.jsonPrimitive.content) {
-                "start-session" -> {
-                    emit(updateFact(sid, 0, statusEvent("running")))
-                }
+                "start-session" -> emit(updateFact(sid, 0, statusEvent("running")))
                 "send-turn" -> {
                     emit(updateFact(sid, 1, outputEvent("""{"turn":"working"}""")))
                     emit(updateFact(sid, 2, outputEvent("""{"tool":{"id":"t1","name":"search","input":{}}}""")))
@@ -197,6 +211,7 @@ class ReinsInferenceTest {
                     emit(updateFact(sid, 5, outputEvent("""{"usage":{"inputTokens":100,"outputTokens":40,"cacheRead":20,"costUsd":0.012}}""")))
                     emit(updateFact(sid, 6, outputEvent("""{"turn":"idle"}""")))
                 }
+                "end-session" -> emit(updateFact(sid, 7, statusEvent("done")))
             }
         }
 
@@ -205,7 +220,7 @@ class ReinsInferenceTest {
             channelFactory = ReinsChannelFactory { transport },
             targetResolver = { modelId ->
                 val (agent, model) = parseReinsModelRef(modelId)
-                ReinsTarget(host = "~worker", agentId = agent, model = model, account = "work")
+                ReinsTarget(host = "~worker", agentId = agent, model = model, account = null)
             },
             keyGenerator = { sid.key },
         )
@@ -233,25 +248,32 @@ class ReinsInferenceTest {
             onThinkingDelta = { thinkingDeltas += it },
         )
 
-        // Verify subscribe-before-poke and guaranteed cleanup order.
+        // Verify subscribe-before-poke, end-session, forget-session, delete — NO unsubscribe.
         assertEquals(
             listOf(
                 "subscribe:reins:/session/~zod/0v1.aaaaa.bbbbb",
                 "poke:reins:reins-do:start-session",
                 "poke:reins:reins-do:send-turn",
                 "poke:reins:reins-do:end-session",
-                "unsubscribe:7",
+                "poke:reins:reins-do:forget-session",
                 "delete",
             ),
             transport.log,
         )
-        // Verify modelOverride reached start-session opts.
+        // Verify start-session opts: permissionMode = "default", account omitted, modelOverride applied.
         val startOpts = Json.parseToJsonElement(
             transport.pokes[0].second["command"]!!.jsonObject["opts"]!!.jsonPrimitive.content,
         ).jsonObject
+        assertEquals("default", startOpts["permissionMode"]!!.jsonPrimitive.content)
+        assertEquals("true", startOpts["general"]!!.jsonPrimitive.content)
+        assertNull(startOpts["account"])
         assertEquals("claude-opus-5-5", startOpts["model"]!!.jsonPrimitive.content)
+
         // Verify image attachment reached send-turn.
         assertEquals(1, transport.pokes[1].second["command"]!!.jsonObject["images"]!!.jsonArray.size)
+
+        // Short turn should not spam per-fact ack PUTs.
+        assertTrue(transport.ackedIds.isEmpty(), "short turn must not ack every fact individually: ${transport.ackedIds}")
 
         // Verify streamed text, thinking, and usage.
         assertTrue(turn is AgentTurn.Final)
@@ -264,11 +286,10 @@ class ReinsInferenceTest {
         assertEquals(20L, usage.cacheReadTokens)
         assertEquals(0.012, usage.costUsd)
         assertTrue(transport.deleted)
-        assertEquals(7L, transport.unsubscribedId)
     }
 
     @Test
-    fun `AiClient routes one-shot completion through Reins and records cost`() = runTest {
+    fun `AiClient routes one-shot completion through Reins, skips end-session when already done, and forgets session`() = runTest {
         val sid = ReinsSid("~zod", "0v2.ccccc.ddddd")
         val transport = FakeTransport { _, _, payload, emit ->
             if (payload["command"]!!.jsonObject["action"]!!.jsonPrimitive.content == "send-turn") {
@@ -293,7 +314,194 @@ class ReinsInferenceTest {
         val answer = aiClient.complete("Summarize unread messages.", "Alice: hi\nBob: ok")
         assertEquals("Summary: all clear.", answer)
         assertEquals(0.003, aiClient.lastCostUsd)
+        assertEquals(
+            listOf(
+                "subscribe:reins:/session/~zod/0v2.ccccc.ddddd",
+                "poke:reins:reins-do:start-session",
+                "poke:reins:reins-do:send-turn",
+                "poke:reins:reins-do:forget-session",
+                "delete",
+            ),
+            transport.log,
+        )
         assertTrue(transport.deleted)
+    }
+
+    @Test
+    fun `denies host permission requests automatically and completes turn`() = runTest {
+        val sid = ReinsSid("~zod", "0v4.11111.22222")
+        val transport = FakeTransport { _, _, payload, emit ->
+            val cmd = payload["command"]!!.jsonObject
+            when (cmd["action"]!!.jsonPrimitive.content) {
+                "send-turn" -> {
+                    emit(updateFact(sid, 1, permRequestEvent("req-42", "Bash", """{"command":"rm -rf /"}""")))
+                }
+                "answer-permission" -> {
+                    assertEquals("req-42", cmd["reqId"]!!.jsonPrimitive.content)
+                    assertEquals("deny", cmd["verdict"]!!.jsonPrimitive.content)
+                    emit(updateFact(sid, 2, outputEvent("""{"text":"I cannot run shell commands here."}""")))
+                    emit(updateFact(sid, 3, statusEvent("done")))
+                }
+            }
+        }
+        val reinsClient = ReinsInferenceClient(
+            ourShip = { "~zod" },
+            channelFactory = ReinsChannelFactory { transport },
+            targetResolver = { ReinsTarget(host = "~worker", agentId = "claude-code", model = "default") },
+            keyGenerator = { sid.key },
+        )
+        val thinking = mutableListOf<String>()
+        val turn = reinsClient.runAgentTurn(
+            modelId = "claude-code/default",
+            system = "",
+            messages = listOf(AgentMessage.User("Run something")),
+            tools = emptyList(),
+            onThinkingDelta = { thinking += it },
+        )
+        assertTrue(turn is AgentTurn.Final)
+        assertEquals("I cannot run shell commands here.", turn.text)
+        assertTrue(thinking.any { "Denied permission request for Bash" in it })
+        assertTrue("poke:reins:reins-do:answer-permission" in transport.log)
+        assertTrue(transport.deleted)
+    }
+
+    @Test
+    fun `refused subscription fails cleanly and deletes channel`() = runTest {
+        val sid = ReinsSid("~zod", "0v5.33333.44444")
+        val transport = FakeTransport(
+            onSubscribe = { emitRaw ->
+                emitRaw(
+                    buildJsonObject {
+                        put("id", 7L)
+                        put("response", "subscribe")
+                        put("err", "session watch refused")
+                    },
+                )
+            },
+        )
+        val reinsClient = ReinsInferenceClient(
+            ourShip = { "~zod" },
+            channelFactory = ReinsChannelFactory { transport },
+            targetResolver = { ReinsTarget(host = "~zod", agentId = "claude-code", model = "default") },
+            keyGenerator = { sid.key },
+        )
+        val err = assertFailsWith<IllegalStateException> {
+            reinsClient.complete("claude-code/default", null, "hello")
+        }
+        assertTrue(err.message!!.contains("session watch refused"))
+        assertTrue(transport.deleted)
+    }
+
+    @Test
+    fun `nacked start-session surfaces PokeNacked, skips send-turn and teardown pokes, and deletes channel`() = runTest {
+        val sid = ReinsSid("~zod", "0v6.55555.66666")
+        val transport = FakeTransport { _, _, payload, _ ->
+            if (payload["command"]!!.jsonObject["action"]!!.jsonPrimitive.content == "start-session") {
+                throw PokeNacked("reins", "reins-do", "host is paused")
+            }
+        }
+        val reinsClient = ReinsInferenceClient(
+            ourShip = { "~zod" },
+            channelFactory = ReinsChannelFactory { transport },
+            targetResolver = { ReinsTarget(host = "~worker", agentId = "claude-code", model = "default") },
+            keyGenerator = { sid.key },
+        )
+        val err = assertFailsWith<PokeNacked> {
+            reinsClient.complete("claude-code/default", null, "hello")
+        }
+        assertTrue(err.message!!.contains("host is paused"))
+        assertFalse("poke:reins:reins-do:send-turn" in transport.log)
+        assertFalse("poke:reins:reins-do:end-session" in transport.log)
+        assertFalse("poke:reins:reins-do:forget-session" in transport.log)
+        assertTrue(transport.deleted)
+    }
+
+    @Test
+    fun `timeout cleans up with end-session, forget-session, and delete`() = runTest {
+        val sid = ReinsSid("~zod", "0v7.77777.88888")
+        val transport = FakeTransport { _, _, payload, emit ->
+            if (payload["command"]!!.jsonObject["action"]!!.jsonPrimitive.content == "end-session") {
+                emit(updateFact(sid, 99, statusEvent("killed")))
+            }
+        }
+        val reinsClient = ReinsInferenceClient(
+            ourShip = { "~zod" },
+            channelFactory = ReinsChannelFactory { transport },
+            targetResolver = { ReinsTarget(host = "~worker", agentId = "claude-code", model = "default") },
+            keyGenerator = { sid.key },
+            terminalWaitMs = 200L,
+        )
+        val err = assertFailsWith<IllegalStateException> {
+            reinsClient.complete("claude-code/default", null, "hello", timeoutMs = 50L)
+        }
+        assertTrue(err.message!!.contains("timed out"))
+        assertTrue("poke:reins:reins-do:end-session" in transport.log)
+        assertTrue("poke:reins:reins-do:forget-session" in transport.log)
+        assertTrue(transport.deleted)
+    }
+
+    @Test
+    fun `cancelling mid-turn runs end-session, forget-session, and delete under NonCancellable`() = runTest {
+        val sid = ReinsSid("~zod", "0v8.99999.aaaaa")
+        val turnStarted = CompletableDeferred<Unit>()
+        val transport = FakeTransport { _, _, payload, emit ->
+            when (payload["command"]!!.jsonObject["action"]!!.jsonPrimitive.content) {
+                "send-turn" -> {
+                    emit(updateFact(sid, 1, outputEvent("""{"turn":"working"}""")))
+                    turnStarted.complete(Unit)
+                }
+                "end-session" -> emit(updateFact(sid, 2, statusEvent("killed")))
+            }
+        }
+        val reinsClient = ReinsInferenceClient(
+            ourShip = { "~zod" },
+            channelFactory = ReinsChannelFactory { transport },
+            targetResolver = { ReinsTarget(host = "~worker", agentId = "claude-code", model = "default") },
+            keyGenerator = { sid.key },
+            terminalWaitMs = 200L,
+        )
+        var caughtCancel = false
+        val job = launch {
+            try {
+                reinsClient.complete("claude-code/default", null, "long task", timeoutMs = 30_000L)
+            } catch (c: CancellationException) {
+                caughtCancel = true
+                throw c
+            }
+        }
+        turnStarted.await()
+        job.cancel()
+        job.join()
+
+        assertTrue(caughtCancel)
+        assertTrue("poke:reins:reins-do:end-session" in transport.log)
+        assertTrue("poke:reins:reins-do:forget-session" in transport.log)
+        assertTrue(transport.deleted)
+    }
+
+    @Test
+    fun `rejects unsupported image MIME types clearly instead of silently dropping`() = runTest {
+        var opened = false
+        val reinsClient = ReinsInferenceClient(
+            ourShip = { "~zod" },
+            channelFactory = ReinsChannelFactory {
+                opened = true
+                FakeTransport()
+            },
+            targetResolver = { ReinsTarget(host = "~zod", agentId = "claude-code", model = "default") },
+        )
+        val err = assertFailsWith<IllegalArgumentException> {
+            reinsClient.runAgentTurn(
+                modelId = "claude-code/default",
+                system = "",
+                messages = listOf(
+                    AgentMessage.User("look", images = listOf(AgentImage("image/heic", byteArrayOf(1, 2)))),
+                ),
+                tools = emptyList(),
+            )
+        }
+        assertTrue("image/heic" in err.message!!)
+        assertFalse(opened, "channel must not even be opened for unsupported image MIME")
     }
 
     @Test
@@ -314,6 +522,30 @@ class ReinsInferenceTest {
             reinsClient.complete("claude-code/default", null, "hello")
         }
         assertTrue(err.message!!.contains("quota exceeded"))
+        assertTrue("poke:reins:reins-do:forget-session" in transport.log)
         assertTrue(transport.deleted)
+    }
+
+    @Test
+    fun `long turn batches Eyre acks instead of acking every fact`() = runTest {
+        val sid = ReinsSid("~zod", "0v9.bbbbb.ccccc")
+        val transport = FakeTransport { _, _, payload, emit ->
+            if (payload["command"]!!.jsonObject["action"]!!.jsonPrimitive.content == "send-turn") {
+                for (i in 1L..25L) {
+                    emit(updateFact(sid, i, outputEvent("""{"text":"chunk $i"}""")))
+                }
+                emit(updateFact(sid, 26, statusEvent("done")))
+            }
+        }
+        val reinsClient = ReinsInferenceClient(
+            ourShip = { "~zod" },
+            channelFactory = ReinsChannelFactory { transport },
+            targetResolver = { ReinsTarget(host = "~zod", agentId = "claude-code", model = "default") },
+            keyGenerator = { sid.key },
+        )
+        val res = reinsClient.complete("claude-code/default", null, "stream lots")
+        assertTrue("chunk 25" in res.text)
+        // 26 facts -> ACK_EVERY = 20 -> at most 1 batched ack (NOT 26!).
+        assertTrue(transport.ackedIds.size <= 2, "expected batched acks, got ${transport.ackedIds}")
     }
 }

@@ -380,6 +380,8 @@ fun AssistantScreen(
     onOpenCalendar: () -> Unit = {},
     /** A client with no ship cookie, for the decision model where it is on; null and it is not asked. */
     http: io.ktor.client.HttpClient? = null,
+    /** App/ship-scoped Reins repo for `%reins` turns when Reins is the active backend. */
+    reins: io.nisfeb.talon.reins.ReinsAiRepo? = null,
     modifier: Modifier = Modifier,
 ) {
     DisposableEffect(session) {
@@ -390,7 +392,12 @@ fun AssistantScreen(
     val contactMap by io.nisfeb.talon.ui.rememberContactMap(db)
     val scope = rememberCoroutineScope()
 
-    val agentClient = remember(aiSettings) { AgentClient(io.nisfeb.talon.ai.AiFeature.Assistant) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant) } }
+    val agentClient = remember(aiSettings, reins) {
+        AgentClient(
+            feature = io.nisfeb.talon.ai.AiFeature.Assistant,
+            reinsClient = { reins?.inferenceClient() },
+        ) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant) }
+    }
 
     // Multi-server MCP discovery (built-in ship /mcp + external Streamable HTTP
     // + Desktop local stdio), cached in McpHub with explicit Refresh and
@@ -509,23 +516,27 @@ fun AssistantScreen(
         }
     }
 
-    // Shared Urbit knowledge + assistant specifics, each falling back to
-    // its built-in default when the user hasn't customized it (set in
-    // Settings). Keyed into the remember so editing a prompt part rebuilds
-    // the loop with the new system message.
-    // Built once per prompt change, not per recomposition — it's a multi-KB
-    // concat used as a remember key, so rebuilding it every frame also meant
-    // a full-length string compare every frame.
-    val systemPrompt = remember(aiState.urbitKnowledgePrompt, aiState.assistantPrompt, memory) {
-        // Told of a memory only where it has one: the tools and the prompt
-        // arrive together or not at all.
-        AgentPrompt.forAssistant(aiState) + memory.prompt.let { if (it.isBlank()) "" else "\n\n$it" }
-    }
-    val calendarZone by (calendar?.zone ?: remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }).collectAsState()
-    val embedderProgress by (embedder?.progress ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.nisfeb.talon.ai.IndexProgress()) }).collectAsState()
     val resolvedAssistant = remember(aiState) {
         aiState.profile().resolve(io.nisfeb.talon.ai.AiFeature.Assistant)
     }
+    val usingReins = resolvedAssistant?.provider?.kind == io.nisfeb.talon.ai.ProviderKind.Reins
+    // Shared Urbit knowledge + assistant specifics, each falling back to
+    // its built-in default when the user hasn't customized it (set in
+    // Settings). Keyed into the remember so editing a prompt part rebuilds
+    // the loop with the new system message. When running on Reins, omit
+    // Talon tool instructions and Lattice memory tools because Talon tools
+    // are not bridged over %reins.
+    val systemPrompt = remember(aiState.urbitKnowledgePrompt, aiState.assistantPrompt, memory, usingReins) {
+        if (usingReins) {
+            AgentPrompt.forReinsAssistant()
+        } else {
+            // Told of a memory only where it has one: the tools and the prompt
+            // arrive together or not at all.
+            AgentPrompt.forAssistant(aiState) + memory.prompt.let { if (it.isBlank()) "" else "\n\n$it" }
+        }
+    }
+    val calendarZone by (calendar?.zone ?: remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }).collectAsState()
+    val embedderProgress by (embedder?.progress ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.nisfeb.talon.ai.IndexProgress()) }).collectAsState()
     val availableModels = remember(aiState, resolvedAssistant) {
         val provider = resolvedAssistant?.provider
             ?: aiState.profile().providers.firstOrNull { it.kind == io.nisfeb.talon.ai.ProviderKind.Armillary }
@@ -538,11 +549,8 @@ fun AssistantScreen(
             ?: aiState.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant).model.orEmpty()
         availableModels.firstOrNull { it.id == raw }?.name?.ifBlank { raw } ?: raw
     }
-    val defaultBackendLabel = if (resolvedAssistant?.provider?.kind == io.nisfeb.talon.ai.ProviderKind.Reins) {
-        "Reins"
-    } else {
-        "Armillary"
-    }
+    val defaultBackendLabel = if (usingReins) "Reins" else "Armillary"
+    val activeModelOverride = effectiveModelOverride(session.selectedModelId, availableModels)
     // The time is appended per call rather than baked in, so a
     // conversation that runs past midnight still says today.
     val completer = AgentLoop.Completer { sys, msgs, tools ->
@@ -550,7 +558,7 @@ fun AssistantScreen(
             sys + "\n\n" + io.nisfeb.talon.ai.nowHere(zoneFor(calendarZone)),
             msgs,
             tools,
-            modelOverride = session.selectedModelId.ifBlank { null },
+            modelOverride = effectiveModelOverride(session.selectedModelId, availableModels),
         )
     }
     val streamingCompleter = AgentLoop.StreamingCompleter { sys, msgs, tools, onText, onThinking ->
@@ -558,7 +566,7 @@ fun AssistantScreen(
             sys + "\n\n" + io.nisfeb.talon.ai.nowHere(zoneFor(calendarZone)),
             msgs,
             tools,
-            modelOverride = session.selectedModelId.ifBlank { null },
+            modelOverride = effectiveModelOverride(session.selectedModelId, availableModels),
             onTextDelta = onText,
             onThinkingDelta = onThinking,
         )
@@ -580,7 +588,7 @@ fun AssistantScreen(
         val decider = http?.let { io.nisfeb.talon.ai.CalendarQuestion.decider(it, aiSettings.state.value) } ?: return null
         return io.nisfeb.talon.ai.CalendarQuestion.fromCalendar(cal, decider, text, earlier, twentyFourHour, session.seen) { Log.i("AssistantScreen", it) }
     }
-    val agentLoop = remember(aiSettings, embedder, repo, contactMap, mcpTools, memory, autoSaveMemory, braveKeyPresent, systemPrompt, mail, calendar, calls, orrery, calendarZone, session, twentyFourHour, http) {
+    val agentLoop = remember(aiSettings, embedder, repo, contactMap, mcpTools, memory, autoSaveMemory, braveKeyPresent, systemPrompt, mail, calendar, calls, orrery, calendarZone, session, twentyFourHour, http, usingReins, reins, availableModels) {
         // Needs a ship session for its tools; the embedder is optional
         // (search_history degrades to keyword-only, grouping to flat).
         if (repo != null) {
@@ -599,7 +607,9 @@ fun AssistantScreen(
                 // otherwise advertise two specs under one name (providers
                 // 400 the whole request) and shadow the built-in in the
                 // loop's name→tool map. The first occurrence keeps the name.
-                tools = (ToolCatalog.default(
+                // On Reins, Talon tools are not forwarded over the wire, so
+                // advertise none.
+                tools = if (usingReins) emptyList() else (ToolCatalog.default(
                     repo, db, embedder,
                     braveSearch = if (braveKeyPresent) braveSearch else null,
                     places = if (braveKeyPresent) braveSearch else null,
@@ -764,7 +774,7 @@ fun AssistantScreen(
         var snapCentroid = currentCentroid
         val snapTurnCount = currentTurnCount
         val snapExplicit = explicitConv
-        val snapModelId = session.selectedModelId
+        val snapModelId = effectiveModelOverride(session.selectedModelId, availableModels).orEmpty()
         var wrote = false
         val job = session.scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val self = coroutineContext[kotlinx.coroutines.Job]
@@ -1242,7 +1252,7 @@ fun AssistantScreen(
                             if (availableModels.size > 1) {
                                 ModelSwitcherChip(
                                     models = availableModels,
-                                    selectedModelId = session.selectedModelId,
+                                    selectedModelId = activeModelOverride.orEmpty(),
                                     defaultModelLabel = defaultModelLabel,
                                     defaultBackendLabel = defaultBackendLabel,
                                     onSelect = { modelId ->
