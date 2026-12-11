@@ -593,6 +593,7 @@ fun main(args: Array<String>) {
                 androidx.compose.ui.platform.LocalUriHandler provides
                     io.nisfeb.talon.ui.DesktopUriHandler,
                 io.nisfeb.talon.ui.LocalWindowFullScreen provides fullScreen,
+                io.nisfeb.talon.ui.rememberLinuxPrimarySelectionLocal(window),
             ) {
                 App(
                     http = graph.ktorHttp,

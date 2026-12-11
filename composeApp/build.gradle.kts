@@ -716,6 +716,24 @@ tasks.register<JavaExec>("embedderSmoke") {
     mainClass.set("io.nisfeb.talon.ai.DesktopEmbedderSmokeKt")
 }
 
+// Live X11/Wayland smoke check for Linux PRIMARY selection publishing.
+// Unlike `desktopTest`, this JavaExec task is NOT forced headless so it
+// opens a real ComposeWindow, drags across a SelectionContainer with
+// AWT Robot, and verifies external PRIMARY vs CLIPBOARD via xsel.
+// Run under a display or virtual X11:
+//     xvfb-run -a ./gradlew :composeApp:primarySelectionSmoke
+tasks.register<JavaExec>("primarySelectionSmoke") {
+    description = "Verify Linux PRIMARY selection publishing in a live ComposeWindow via AWT Robot + xsel."
+    group = "verification"
+    val desktopTest = kotlin.targets.getByName("desktop")
+        .compilations.getByName("test")
+    classpath = files(
+        desktopTest.output.allOutputs,
+        desktopTest.runtimeDependencyFiles,
+    )
+    mainClass.set("io.nisfeb.talon.ui.LinuxPrimarySelectionSmokeKt")
+}
+
 // Room 2.7 KMP generates per-target. We attach the room-compiler
 // KSP processor to each leaf target individually so the generated
 // DAO impls + AppDatabase_Impl land in the right source set. The
