@@ -64,4 +64,25 @@ class ConversationGrouperTest {
         assertEquals(null, ConversationGrouper.centroidOf(emptyList()))
         assertEquals(null, ConversationGrouper.centroidOf(listOf(floatArrayOf(), floatArrayOf())))
     }
+
+    @Test
+    fun `512-dim iOS embeddings group cleanly and ignore 384-dim mismatches`() {
+        val topicA1 = FloatArray(512) { if (it < 256) 1f else 0f }
+        val topicA2 = FloatArray(512) { if (it < 200) 1f else 0f }
+        val topicB = FloatArray(512) { if (it >= 256) 1f else 0f }
+        val desktop384 = FloatArray(384) { 1f }
+
+        assertTrue(ConversationGrouper.continues(topicA2, topicA1))
+        assertFalse(ConversationGrouper.continues(topicB, topicA1))
+        assertFalse(ConversationGrouper.continues(topicA1, desktop384))
+        assertFalse(ConversationGrouper.continues(desktop384, topicA1))
+
+        val centroid = ConversationGrouper.centroidOf(listOf(topicA1, desktop384, topicA2))!!
+        assertEquals(512, centroid.size)
+        assertTrue(ConversationGrouper.continues(topicA1, centroid))
+        assertFalse(ConversationGrouper.continues(topicB, centroid))
+
+        val reset = ConversationGrouper.updateCentroid(desktop384, count = 3, vec = topicA1)
+        assertEquals(512, reset.size)
+    }
 }

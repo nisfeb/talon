@@ -501,14 +501,19 @@ class McpSuperchargeTest {
         override suspend fun close() {}
     }
 
-    private class SingleLoopDao(private val loop: LoopEntity) : LoopDao {
+    private class SingleLoopDao(private var loop: LoopEntity) : LoopDao {
         override suspend fun upsert(loop: LoopEntity): Long = loop.id
         override fun stream(): Flow<List<LoopEntity>> = flowOf(listOf(loop))
         override suspend fun enabled(): List<LoopEntity> = listOf(loop)
         override suspend fun get(id: Long): LoopEntity? = loop.takeIf { it.id == id }
         override suspend fun getByGid(gid: String): LoopEntity? = loop.takeIf { it.gid == gid }
         override suspend fun setEnabled(id: Long, enabled: Boolean, now: Long) {}
-        override suspend fun markRan(id: Long, ranAt: Long) {}
+        override suspend fun markRan(id: Long, ranAt: Long) { loop = loop.copy(lastRunAt = ranAt) }
+        override suspend fun claimRun(id: Long, expectedLastRunAt: Long, ranAt: Long): Int {
+            if (loop.id != id || loop.lastRunAt != expectedLastRunAt) return 0
+            loop = loop.copy(lastRunAt = ranAt)
+            return 1
+        }
         override suspend fun setWritesAuthorized(id: Long, authorized: Boolean) {}
         override suspend fun delete(id: Long) {}
         override suspend fun clearAll() {}

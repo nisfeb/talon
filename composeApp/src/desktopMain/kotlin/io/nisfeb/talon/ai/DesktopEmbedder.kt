@@ -61,10 +61,9 @@ open class DesktopEmbedder {
         runCatching {
             val p = ensurePredictor()
             val raw = p.predict(text)
-            // L2-normalize so cosine reduces to a dot product (matches
-            // the Android embedder's behavior; SemanticSearch.cosine
-            // works either way but the dot trick is faster).
-            val out = l2Normalize(raw)
+            // L2-normalize using shared EmbeddingMath.l2Normalize so cosine
+            // reduces to a dot product (matching Android and iOS embedders).
+            val out = l2Normalize(raw) ?: return@runCatching null
             if (clientDim == 0) clientDim = out.size
             out
         }.onFailure { err ->
@@ -103,16 +102,5 @@ open class DesktopEmbedder {
         // ships pre-converted ONNX exports of the same models.
         private const val MODEL_URL =
             "djl://ai.djl.huggingface.onnxruntime/sentence-transformers/all-MiniLM-L6-v2"
-
-        private fun l2Normalize(v: FloatArray): FloatArray {
-            var sumSq = 0f
-            for (x in v) sumSq += x * x
-            val norm = kotlin.math.sqrt(sumSq)
-            if (norm == 0f) return v
-            val inv = 1f / norm
-            val out = FloatArray(v.size)
-            for (i in v.indices) out[i] = v[i] * inv
-            return out
-        }
     }
 }

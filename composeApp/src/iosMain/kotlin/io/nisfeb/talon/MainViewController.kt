@@ -2,6 +2,10 @@ package io.nisfeb.talon
 
 import androidx.compose.ui.window.ComposeUIViewController
 import androidx.compose.ui.uikit.OnFocusBehavior
+import io.nisfeb.talon.ai.IosEmbedder
+import io.nisfeb.talon.ai.IosEmbeddingIndexer
+import io.nisfeb.talon.ai.IosLoopScheduler
+import io.nisfeb.talon.ai.IosSearchEmbedderClient
 import io.nisfeb.talon.ai.createAiSettings
 import io.nisfeb.talon.call.IosAudioDevices
 import io.nisfeb.talon.call.IosCallEngineProvider
@@ -9,6 +13,8 @@ import io.nisfeb.talon.call.IosCallSoundPlayer
 import io.nisfeb.talon.call.IosPeerLinkFactory
 import io.nisfeb.talon.call.NativeRtcFactory
 import io.nisfeb.talon.compose.App
+import io.nisfeb.talon.compose.LiveShipHandles
+import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.IosShipDataEraser
 import io.nisfeb.talon.data.createAppDatabase
 import io.nisfeb.talon.notify.IosNotifier
@@ -28,6 +34,7 @@ import io.nisfeb.talon.util.createAppHttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import platform.Foundation.NSLock
 import platform.UIKit.UIViewController
 
 /**
@@ -40,8 +47,10 @@ import platform.UIKit.UIViewController
  * restart (JSON under Application Support). UI settings use the in-memory default
  * (persistence pending — it needs the per-ship rail-visibility DB
  * projection). Update install is a no-op — App Store owns updates.
- * The semantic-search embedder and background digest gate off in
- * Capabilities.ios.kt; local triage and loops (while the app is up) are on.
+ * The semantic-search embedder uses Apple's built-in NaturalLanguage
+ * `NLEmbedding` (512-dim, zero binary cost), local triage uses Apple's
+ * system model / llama.cpp, and scheduled loops run both while open and in
+ * the background via `IosLoopScheduler` (`BGTaskScheduler`).
  */
 fun MainViewController(rtc: NativeRtcFactory?, models: io.nisfeb.talon.orrery.NativeModelFactory?): UIViewController {
     // The orrery triage's models live in Swift; the ladder asks this.
@@ -110,6 +119,85 @@ fun MainViewController(rtc: NativeRtcFactory?, models: io.nisfeb.talon.orrery.Na
     val callSounds = IosCallSoundPlayer()
     val pushTokenProvider = IosPushTokenProvider()
     val notifier = IosNotifier()
+    val embedder = IosEmbedder()
+    // Memoize the mounted ship's Room DB and track live App() handles so
+    // IosLoopScheduler reuses the exact same AppDatabase, TlonChatRepo, and
+    // UrbitSession while the UI process is alive instead of opening a second
+    // SQLite handle and Eyre channel.
+    val liveLock = NSLock()
+    var memoizedDbShip: String? = null
+    var memoizedDb: AppDatabase? = null
+    var liveShipHandles: LiveShipHandles? = null
+
+    val createDb: (String) -> AppDatabase = { shipKey ->
+        liveLock.lock()
+        try {
+            val existing = memoizedDb
+            if (existing != null && memoizedDbShip == shipKey) {
+                existing
+            } else {
+                createAppDatabase(shipKey).also { created ->
+                    memoizedDbShip = shipKey
+                    memoizedDb = created
+                }
+            }
+        } finally {
+            liveLock.unlock()
+        }
+    }
+
+    val onLiveShip: (LiveShipHandles?) -> Unit = { handles ->
+        liveLock.lock()
+        try {
+            if (handles != null) {
+                liveShipHandles = handles
+                memoizedDbShip = handles.ship
+                memoizedDb = handles.db
+            } else {
+                val previousDb = liveShipHandles?.db
+                liveShipHandles = null
+                // Clear memoizedDb only when it is the disposing ship's DB
+                // (not a newly-created DB from an in-progress ship switch).
+                if (previousDb != null && memoizedDb === previousDb) {
+                    memoizedDb = null
+                    memoizedDbShip = null
+                }
+            }
+        } finally {
+            liveLock.unlock()
+        }
+    }
+
+    IosLoopScheduler.attach(
+        sessionStore = sessionStore,
+        aiSettings = aiSettings,
+        embedder = embedder,
+        getDb = { ship ->
+            liveLock.lock()
+            try {
+                liveShipHandles?.takeIf { it.ship == ship }?.db
+                    ?: memoizedDb?.takeIf { memoizedDbShip == ship }
+            } finally {
+                liveLock.unlock()
+            }
+        },
+        getRepo = { ship ->
+            liveLock.lock()
+            try {
+                liveShipHandles?.takeIf { it.ship == ship }?.repo
+            } finally {
+                liveLock.unlock()
+            }
+        },
+        getSession = { ship ->
+            liveLock.lock()
+            try {
+                liveShipHandles?.takeIf { it.ship == ship }?.session
+            } finally {
+                liveLock.unlock()
+            }
+        },
+    )
     IosAppLifecycle.observe()
     // Moves are heard with the app closed: listen again as it starts.
     io.nisfeb.talon.orrery.IosLocationWatch.resume()
@@ -124,7 +212,8 @@ fun MainViewController(rtc: NativeRtcFactory?, models: io.nisfeb.talon.orrery.Na
             sessionStore = sessionStore,
             shipDataEraser = shipDataEraser,
             aiSettings = aiSettings,
-            createDb = { shipKey -> createAppDatabase(shipKey) },
+            createDb = createDb,
+            onLiveShip = onLiveShip,
             drafts = drafts,
             updateState = updateState,
             themePreference = themePreference,
@@ -154,6 +243,14 @@ fun MainViewController(rtc: NativeRtcFactory?, models: io.nisfeb.talon.orrery.Na
             appIconBadge = io.nisfeb.talon.notify.IosAppIconBadge,
             appForeground = IosAppLifecycle.foreground,
             notifier = notifier,
+            createSearchEmbedderClient = { db ->
+                IosSearchEmbedderClient(
+                    db = db,
+                    embedder = embedder,
+                    indexer = IosEmbeddingIndexer(db = db, embedder = embedder),
+                )
+            },
+            loopScheduler = IosLoopScheduler,
             // Without one the viewer hid its download: nothing could save.
             imageDownloader = imageDownloader,
             // These two were left to App's in-memory defaults and forgot

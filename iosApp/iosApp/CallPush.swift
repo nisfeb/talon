@@ -85,6 +85,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, PKPushRegistryDelegate, CXPr
         // A significant move relaunches the app with no window: listen
         // again here, or its fix is lost (IosLocationWatch).
         IosLocationWatch.shared.resume()
+        // BGTaskScheduler requires task handlers to be registered before
+        // didFinishLaunching returns; this runs due Loops in the background.
+        IosLoopScheduler.shared.register()
 
         pushRegistry = PKPushRegistry(queue: .main)
         pushRegistry.delegate = self

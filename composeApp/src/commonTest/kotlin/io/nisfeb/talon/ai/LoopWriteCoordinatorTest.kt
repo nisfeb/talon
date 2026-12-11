@@ -146,6 +146,11 @@ private class FakeLeaseCoordinator(
 private class LeaseFakeLoopDao(private var loop: LoopEntity) : LoopDao {
     override suspend fun enabled(): List<LoopEntity> = listOf(loop)
     override suspend fun markRan(id: Long, ranAt: Long) { loop = loop.copy(lastRunAt = ranAt) }
+    override suspend fun claimRun(id: Long, expectedLastRunAt: Long, ranAt: Long): Int {
+        if (loop.id != id || loop.lastRunAt != expectedLastRunAt) return 0
+        loop = loop.copy(lastRunAt = ranAt)
+        return 1
+    }
     override suspend fun get(id: Long): LoopEntity? = loop.takeIf { it.id == id }
     override suspend fun upsert(loop: LoopEntity): Long = loop.id
     override fun stream(): Flow<List<LoopEntity>> = flowOf(emptyList())

@@ -74,6 +74,12 @@ class LoopRunner(
         if (!aiConfig().loopsCanRun()) return
         val ts = now()
         loops.markRan(loop.id, ts)
+        executeClaimedLoop(loop, ts)
+    }
+
+    /** Execute a loop whose `lastRunAt` has already been stamped at [ts]
+     *  (either by [runLoop] or atomically via [LoopDao.claimRun] in [runDue]). */
+    private suspend fun executeClaimedLoop(loop: LoopEntity, ts: Long) {
         holds.deleteBefore(ts - HOLD_MS)
         // What this run held for the owner, said with its result.
         val held = mutableListOf<String>()
@@ -163,22 +169,46 @@ class LoopRunner(
      *  wake-up; this batches whatever has come due since. Skips entirely
      *  with no AI key set, so a keyless device records no error noise.
      *  [perLoopMs] is each loop's own time: one budget for the whole fire
-     *  left the loops after a slow one none, each cut short unrun. */
-    suspend fun runDue(perLoopMs: Long? = null) {
-        if (!aiConfig().loopsCanRun()) return
+     *  left the loops after a slow one none, each cut short unrun.
+     *
+     *  When [deadlineMs] is set (e.g. an iOS background processing budget),
+     *  any due loop whose remaining time is below [minLoopBudgetMs] is
+     *  skipped WITHOUT stamping `lastRunAt` (so it keeps its slot for the
+     *  next wake instead of losing it or recording [CUT_SHORT]).
+     *
+     *  Uses [LoopDao.claimRun] so concurrent runners in the same process
+     *  (foreground ticker + background wake) cannot double-run the same slot.
+     *
+     *  @return true when every due loop completed within budget (or none were
+     *    due); false when any loop was skipped for insufficient remaining
+     *    budget or timed out mid-flight. */
+    suspend fun runDue(
+        perLoopMs: Long? = null,
+        deadlineMs: Long? = null,
+        minLoopBudgetMs: Long = 0L,
+    ): Boolean {
+        if (!aiConfig().loopsCanRun()) return true
         val t = now()
         val zone = TimeZone.currentSystemDefault()
+        var skippedForBudget = false
+        var timedOut = false
         for (loop in loops.enabled()) {
             if (!LoopSchedule.isDue(t, loop, zone)) continue
+            val remaining = if (deadlineMs != null) deadlineMs - now() else null
+            if (remaining != null && remaining < minLoopBudgetMs) {
+                skippedForBudget = true
+                break
+            }
+            val stamp = now()
+            if (loops.claimRun(loop.id, loop.lastRunAt, stamp) == 0) continue
             if (loop.writesAuthorized && !coordinator.canCoordinate()) {
                 // No ship connection to take the lease with — NOBODY ran this
-                // fire, unlike a lost contest below. Still advance the slot
-                // (retrying every wake would spin the alarm), but leave a
+                // fire, unlike a lost contest below. Slot was already advanced
+                // above (retrying every wake would spin the alarm); leave a
                 // visible failure instead of silence.
-                loops.markRan(loop.id, t)
                 runs.insert(
                     LoopRunEntity(
-                        loopId = loop.id, ranAt = t, ok = false,
+                        loopId = loop.id, ranAt = stamp, ok = false,
                         output = "Skipped: couldn't reach your ship to coordinate " +
                             "this write-authorized job. It will try again next interval.",
                     ),
@@ -188,15 +218,31 @@ class LoopRunner(
                 continue
             }
             // Only one running device should perform a scheduled WRITE fire.
-            // If we lose the lease, stamp lastRunAt locally so we treat this
-            // slot as handled and don't re-contest every tick.
+            // If we lose the lease, the slot is already stamped locally so we
+            // treat it as handled and don't re-contest every tick.
             if (loop.writesAuthorized && !coordinator.claim(loop)) {
-                loops.markRan(loop.id, t)
                 continue
             }
-            runCatching { if (perLoopMs == null) runLoop(loop) else withTimeoutOrNull(perLoopMs) { runLoop(loop) } }
-                .onFailure { if (it is CancellationException) throw it }
+            val budget = when {
+                perLoopMs != null && remaining != null -> minOf(perLoopMs, remaining)
+                perLoopMs != null -> perLoopMs
+                remaining != null -> remaining
+                else -> null
+            }
+            val finishedInBudget = runCatching {
+                if (budget == null) {
+                    executeClaimedLoop(loop, stamp)
+                    true
+                } else {
+                    withTimeoutOrNull(budget) {
+                        executeClaimedLoop(loop, stamp)
+                        true
+                    } != null
+                }
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(true)
+            if (!finishedInBudget) timedOut = true
         }
+        return !skippedForBudget && !timedOut
     }
 
     companion object {

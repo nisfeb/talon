@@ -7,15 +7,21 @@ import io.nisfeb.talon.data.LoopHoldEntity
 import io.nisfeb.talon.data.LoopRunDao
 import io.nisfeb.talon.data.LoopRunEntity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -422,17 +428,139 @@ class LoopRunnerTest {
         assertEquals(listOf("${LoopRunner.CUT_SHORT}\n\nWaiting for you in Loops: $wantsGarden"), runs.inserted.map { it.output })
         assertEquals(1, holds.rows.size, "kept for the owner")
     }
+
+    @Test
+    fun `concurrent runDue callers sharing one LoopDao run a due loop only once`() = runBlocking {
+        // Hold both callers until both have read the pre-claim enabled() snapshot so
+        // they genuinely contest claimRun rather than the second caller skipping at isDue.
+        val barrierLock = Mutex()
+        var enabledReads = 0
+        val bothSnapshotted = CompletableDeferred<Unit>()
+        val loops = FakeLoopDao(
+            due = listOf(loop),
+            onAfterEnabled = {
+                val done = barrierLock.withLock { ++enabledReads >= 2 }
+                if (done) bothSnapshotted.complete(Unit) else bothSnapshotted.await()
+            },
+        )
+        val runs = FakeLoopRunDao()
+        var completions = 0
+        fun makeRunner() = LoopRunner(
+            loops = loops,
+            runs = runs,
+            holds = FakeLoopHoldDao(),
+            tools = emptyList(),
+            completer = { _, _, _ ->
+                completions++
+                kotlinx.coroutines.delay(50)
+                AgentTurn.Final("ok")
+            },
+            aiConfig = { config("k") },
+            notify = { _, _, _ -> },
+            now = { 10_000_000 },
+        )
+        val a = makeRunner()
+        val b = makeRunner()
+        val results = listOf(async { a.runDue() }, async { b.runDue() }).awaitAll()
+        assertEquals(listOf(true, true), results)
+        assertEquals(2, loops.claimAttempts, "both runners read the pre-claim snapshot and contested claimRun")
+        assertEquals(1, completions, "atomic claimRun prevents foreground + background double-run")
+        assertEquals(1, runs.inserted.size)
+    }
+
+    @Test
+    fun `runDue skips loop without stamping lastRunAt when remaining budget is below minimum`() = runBlocking {
+        val loops = FakeLoopDao(listOf(loop))
+        val runs = FakeLoopRunDao()
+        var asked = false
+        val notified = mutableListOf<String>()
+        val nowMs = 10_000_000L
+        val runner = LoopRunner(
+            loops = loops,
+            runs = runs,
+            holds = FakeLoopHoldDao(),
+            tools = emptyList(),
+            completer = { _, _, _ -> asked = true; AgentTurn.Final("done") },
+            aiConfig = { config("k") },
+            notify = { _, _, body -> notified += body },
+            now = { nowMs },
+        )
+        // Only 5s left until deadline, but minimum budget to start a loop is 20s.
+        val ok = runner.runDue(perLoopMs = 60_000L, deadlineMs = nowMs + 5_000L, minLoopBudgetMs = 20_000L)
+        assertFalse(ok, "insufficient remaining budget reports false to BGTaskScheduler")
+        assertFalse(asked, "model was never invoked")
+        assertNull(loops.lastMarkRan, "lastRunAt must not be stamped when skipped for budget")
+        assertEquals(0L, loops.get(loop.id)!!.lastRunAt)
+        assertTrue(runs.inserted.isEmpty(), "must not record CUT_SHORT when loop never started")
+        assertTrue(notified.isEmpty(), "must not notify CUT_SHORT when loop never started")
+    }
+
+    @Test
+    fun `runDue returns false when a loop times out mid-flight and true when all finish`() = runBlocking {
+        val loops = FakeLoopDao(listOf(loop))
+        val runs = FakeLoopRunDao()
+        val hanging = LoopRunner(
+            loops = loops,
+            runs = runs,
+            holds = FakeLoopHoldDao(),
+            tools = emptyList(),
+            completer = { _, _, _ -> kotlinx.coroutines.awaitCancellation() },
+            aiConfig = { config("k") },
+            notify = { _, _, _ -> },
+            now = { 10_000_000 },
+        )
+        assertFalse(hanging.runDue(perLoopMs = 50), "mid-flight timeout reports false")
+        assertEquals(listOf(LoopRunner.CUT_SHORT), runs.inserted.map { it.output })
+
+        val cleanLoops = FakeLoopDao(listOf(loop))
+        val clean = LoopRunner(
+            loops = cleanLoops,
+            runs = FakeLoopRunDao(),
+            holds = FakeLoopHoldDao(),
+            tools = emptyList(),
+            completer = { _, _, _ -> AgentTurn.Final("done") },
+            aiConfig = { config("k") },
+            notify = { _, _, _ -> },
+            now = { 10_000_000 },
+        )
+        assertTrue(clean.runDue(perLoopMs = 5_000, deadlineMs = 10_060_000, minLoopBudgetMs = 20_000))
+    }
 }
 
-private class FakeLoopDao(private val due: List<LoopEntity> = emptyList()) : LoopDao {
+private class FakeLoopDao(
+    due: List<LoopEntity> = emptyList(),
+    private val onAfterEnabled: (suspend () -> Unit)? = null,
+) : LoopDao {
+    private val rows = due.toMutableList()
+    private val claimLock = Mutex()
     var lastMarkRan: Pair<Long, Long>? = null
+    var claimAttempts: Int = 0
+        private set
     override suspend fun upsert(loop: LoopEntity): Long = loop.id
     override fun stream(): Flow<List<LoopEntity>> = flowOf(emptyList())
-    override suspend fun enabled(): List<LoopEntity> = due
-    override suspend fun get(id: Long): LoopEntity? = due.firstOrNull { it.id == id }
+    override suspend fun enabled(): List<LoopEntity> {
+        val snapshot = claimLock.withLock { rows.toList() }
+        onAfterEnabled?.invoke()
+        return snapshot
+    }
+    override suspend fun get(id: Long): LoopEntity? = claimLock.withLock { rows.firstOrNull { it.id == id } }
     override suspend fun getByGid(gid: String): LoopEntity? = null
     override suspend fun setEnabled(id: Long, enabled: Boolean, now: Long) {}
-    override suspend fun markRan(id: Long, ranAt: Long) { lastMarkRan = id to ranAt }
+    override suspend fun markRan(id: Long, ranAt: Long) {
+        claimLock.withLock {
+            lastMarkRan = id to ranAt
+            val idx = rows.indexOfFirst { it.id == id }
+            if (idx >= 0) rows[idx] = rows[idx].copy(lastRunAt = ranAt)
+        }
+    }
+    override suspend fun claimRun(id: Long, expectedLastRunAt: Long, ranAt: Long): Int = claimLock.withLock {
+        claimAttempts++
+        val idx = rows.indexOfFirst { it.id == id }
+        if (idx < 0 || rows[idx].lastRunAt != expectedLastRunAt) return@withLock 0
+        rows[idx] = rows[idx].copy(lastRunAt = ranAt)
+        lastMarkRan = id to ranAt
+        1
+    }
     override suspend fun setWritesAuthorized(id: Long, authorized: Boolean) {}
     override suspend fun delete(id: Long) {}
     override suspend fun clearAll() {}

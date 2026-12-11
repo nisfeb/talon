@@ -27,7 +27,7 @@ class IosNotifier : Notifier {
         // either, though "dm:" names a ship.
         val postsLocally = key == null ||
             key.startsWith("mail:") || key.startsWith("action:") || key == "armillary" ||
-            key.startsWith("dm:") || key.startsWith("invite:")
+            key.startsWith("dm:") || key.startsWith("invite:") || key.startsWith("loop:")
         if (!postsLocally) return
         val content = UNMutableNotificationContent()
         // The platform lib maps the properties read-only (the parent's
