@@ -742,7 +742,6 @@ fun DmChatScreen(
                 !paginating &&
                 !paginationExhausted
             ) {
-                paginating = true
                 // Older posts kept here first; the ship only past them.
                 val shown = rows.count { it is ChatListItem.Message }
                 // Another window's start, or, with less than a window left,
@@ -750,20 +749,42 @@ fun DmChatScreen(
                 val nextWindow = db.messages().sentMsAfterNewest(whom, shown + CHAT_WINDOW - 1)
                 if (nextWindow != null || db.messages().sentMsAfterNewest(whom, shown) != null) {
                     widenTo(nextWindow ?: Long.MIN_VALUE)
-                } else if (nowMs() - olderFailedAtMs >= OLDER_RETRY_MS) {
-                    widenTo(Long.MIN_VALUE)
-                    // A failed page is not the bottom: the next scroll asks
-                    // again, but not at once. A short chat keeps its top in
-                    // view, so every layout change asked again: eight failed
-                    // pages, sixty-four scries, in the first tenth of a second.
-                    runSuspendCatching { repo.loadOlder(whom) }
-                        .onSuccess { if (!it) paginationExhausted = true }
-                        .onFailure {
-                            olderFailedAtMs = nowMs()
-                            Log.w("DmChatScreen", "older $whom failed: ${it.message}")
+                } else {
+                    // Wait for the initial open-refresh to settle so a short/new
+                    // chat whose newest page already returned `older: null`
+                    // doesn't fire a redundant loadOlder scry on mount.
+                    snapshotFlow { refreshing }.first { !it }
+                    if (repo.isPaginationExhausted(whom)) {
+                        // Skip the retry backoff check and spinner once the repo
+                        // already knows there is nothing older.
+                        widenTo(Long.MIN_VALUE)
+                        paginationExhausted = true
+                    } else if (nowMs() - olderFailedAtMs >= OLDER_RETRY_MS) {
+                        widenTo(Long.MIN_VALUE)
+                        // A brand-new channel's optimistic row (`local_...`) is not
+                        // on the ship yet, so don't paginate older from it.
+                        val hasServerRow = rows.any {
+                            it is ChatListItem.Message && !isLocalOnly(it.row.m.id)
                         }
+                        if (hasServerRow) {
+                            paginating = true
+                            try {
+                                // A failed page is not the bottom: the next scroll asks
+                                // again, but not at once. A short chat keeps its top in
+                                // view, so every layout change asked again: eight failed
+                                // pages, sixty-four scries, in the first tenth of a second.
+                                runSuspendCatching { repo.loadOlder(whom) }
+                                    .onSuccess { if (!it) paginationExhausted = true }
+                                    .onFailure {
+                                        olderFailedAtMs = nowMs()
+                                        Log.w("DmChatScreen", "older $whom failed: ${it.message}")
+                                    }
+                            } finally {
+                                paginating = false
+                            }
+                        }
+                    }
                 }
-                paginating = false
             }
         }
     }
@@ -1401,22 +1422,22 @@ fun DmChatScreen(
                     }
                 }
             }
-            // reverseLayout floats this footer to the visual top — right
-            // where older history is loading in. Without it, hitting the
-            // top of the loaded window during a slow loadOlder is
-            // indistinguishable from "that's all there is".
-            if (paginating) {
-                item(key = "__paging") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    }
-                }
+        }
+
+        // Overlay at the top of the list rather than a LazyColumn footer item:
+        // keeps the loading indicator visible on slow ships for both short and
+        // long chats without shifting short-chat messages down by ~40 px or
+        // mutating LazyColumn's visibleItemsInfo (which caused a feedback loop).
+        if (paginating) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp),
+            ) {
+                CircularProgressIndicator(
+                    Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
             }
         }
 

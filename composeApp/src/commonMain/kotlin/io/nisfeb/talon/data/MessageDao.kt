@@ -177,10 +177,10 @@ abstract class MessageDao {
     @Query("SELECT * FROM messages WHERE id LIKE '%/' || :da AND whom NOT LIKE '%/%' LIMIT 1")
     abstract suspend fun findDmByDa(da: String): MessageEntity?
 
-    /** Oldest non-deleted top-level post id for a conversation (pagination cursor). */
+    /** Oldest non-deleted server top-level post id for a conversation (pagination cursor). */
     @Query("""
         SELECT id FROM messages
-        WHERE whom = :whom AND isDeleted = 0 AND parentId IS NULL
+        WHERE whom = :whom AND isDeleted = 0 AND parentId IS NULL AND id NOT LIKE 'local_%'
         ORDER BY sentMs ASC LIMIT 1
     """)
     abstract suspend fun oldestIdFor(whom: String): String?
