@@ -401,6 +401,7 @@ internal fun ModelSwitcherChip(
     defaultModelLabel: String,
     onSelect: (String) -> Unit,
     defaultBackendLabel: String = "Armillary",
+    modifier: Modifier = Modifier,
 ) {
     if (models.isEmpty()) return
     var menuOpen by remember { mutableStateOf(false) }
@@ -410,7 +411,7 @@ internal fun ModelSwitcherChip(
         models.firstOrNull { it.id == selectedModelId }?.name?.ifBlank { selectedModelId }
             ?: selectedModelId.substringAfterLast('/')
     }
-    Box {
+    Box(modifier = modifier) {
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.secondaryContainer,
@@ -426,7 +427,9 @@ internal fun ModelSwitcherChip(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 Icon(
                     TalonIcons.ExpandMore,

@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
@@ -1188,6 +1190,114 @@ class AssistantScreenTest {
                 noAgentResult is VoiceTurnOutcome.Error && "node session" in noAgentResult.message.lowercase(),
                 "missing agentLoop submit must invoke onFinished with error: $noAgentResult",
             )
+        }
+    }
+
+    @Test
+    fun `narrow phone header and bottom composer keep Assistant and Send on single lines`() {
+        val tmp = createTempDirectory(prefix = "talon-assistant-narrow-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val fakeShip = FakeShip("~zod")
+        val repo = TlonChatRepo(db).apply { attachForTest(fakeShip.channel, "~zod") }
+        fakeShip.channel.events().launchIn(scope)
+        val narrowSession = AssistantSession(scope)
+        val reinsModels = listOf(
+            io.nisfeb.talon.ai.ModelInfo("claude-code/fable-5-2", "Claude Code · Fable 5.2", tools = false),
+            io.nisfeb.talon.ai.ModelInfo("claude-code/sonnet", "Claude Code · Sonnet", tools = false),
+        )
+        val reinsProfile = io.nisfeb.talon.ai.AiProfile(
+            providers = listOf(
+                io.nisfeb.talon.ai.AiProvider(
+                    id = io.nisfeb.talon.ai.REINS_PROVIDER,
+                    kind = io.nisfeb.talon.ai.ProviderKind.Reins,
+                    label = "Reins",
+                    baseUrl = "https://ship.test",
+                    models = reinsModels,
+                ),
+            ),
+            defaultModel = io.nisfeb.talon.ai.ModelRef(io.nisfeb.talon.ai.REINS_PROVIDER, "claude-code/fable-5-2"),
+            features = mapOf(
+                io.nisfeb.talon.ai.AiFeature.Assistant to io.nisfeb.talon.ai.FeatureSetting(on = true),
+            ),
+        )
+        val ai = FakeAiSettings(
+            AiSettings.Config(
+                provider = AiSettings.Provider.Custom,
+                apiKey = "",
+                model = null,
+                agentEnabled = true,
+                savedProfile = reinsProfile,
+            ),
+        )
+        val fakeGlasses = object : GlassesCamera {
+            override val available = true
+            override suspend fun capture(interactive: Boolean): Result<ByteArray> = Result.failure(UnsupportedOperationException())
+        }
+        val controller = CapturingVoiceController()
+        try {
+            runComposeUiTest {
+                setContent {
+                    TalonTheme(darkTheme = true, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalGlassesCamera provides fakeGlasses,
+                            LocalVoiceController provides controller,
+                        ) {
+                            androidx.compose.foundation.layout.Box(
+                                modifier = androidx.compose.ui.Modifier.size(360.dp, 800.dp),
+                            ) {
+                                AssistantScreen(
+                                    db = db,
+                                    aiSettings = ai,
+                                    embedder = null,
+                                    onOpenMessage = { _, _, _ -> },
+                                    repo = repo,
+                                    session = narrowSession,
+                                    forceExpanded = false,
+                                    onBack = {},
+                                )
+                            }
+                        }
+                    }
+                }
+                waitForIdle()
+
+                val titleBounds = onNodeWithText("Assistant").fetchSemanticsNode().boundsInRoot
+                assertTrue(
+                    titleBounds.height < 45f && titleBounds.width > 80f,
+                    "Assistant title must stay on one line on a 360dp phone: $titleBounds",
+                )
+
+                val modelBounds = onNodeWithText("Claude Code · Fable 5.2").fetchSemanticsNode().boundsInRoot
+                assertTrue(
+                    modelBounds.top >= titleBounds.bottom - 4f,
+                    "Model switcher sits cleanly below the narrow TopAppBar title: model=$modelBounds title=$titleBounds",
+                )
+
+                val sendBounds = onNodeWithText("Send").fetchSemanticsNode().boundsInRoot
+                assertTrue(
+                    sendBounds.height < 52f && sendBounds.width >= 48f,
+                    "Send button must stay on one line and never stack letters vertically: $sendBounds",
+                )
+
+                val voiceBounds = onNodeWithText("Voice").fetchSemanticsNode().boundsInRoot
+                assertTrue(
+                    voiceBounds.height < 52f,
+                    "Voice button must stay on one line: $voiceBounds",
+                )
+
+                val briefBounds = onNodeWithText("Brief me").fetchSemanticsNode().boundsInRoot
+                assertTrue(
+                    briefBounds.height < 52f,
+                    "Brief me button must stay on one line: $briefBounds",
+                )
+            }
+        } finally {
+            narrowSession.disposeVoice()
+            runBlocking { scope.coroutineContext.job.cancelAndJoin() }
+            io.nisfeb.talon.urbit.closeAfter(db, repo)
+            tmp.deleteRecursively()
         }
     }
 }

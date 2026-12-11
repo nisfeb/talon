@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
@@ -1233,12 +1235,20 @@ fun AssistantScreen(
                     TopAppBar(
                         title = {
                             Column {
-                                Text("Assistant")
+                                Text(
+                                    "Assistant",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 if (embedderProgress.running && embedderProgress.total > 0) {
                                     Text(
                                         "Indexing ${embedderProgress.indexed}/${embedderProgress.total}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -1249,12 +1259,16 @@ fun AssistantScreen(
                             }
                         },
                         actions = {
-                            if (availableModels.size > 1) {
+                            // On wide layouts keep the model chip and usage pill in the top bar;
+                            // on narrow screens render them in a slim row underneath so the title
+                            // never wraps onto multiple lines.
+                            if (expanded && availableModels.size > 1) {
                                 ModelSwitcherChip(
                                     models = availableModels,
                                     selectedModelId = activeModelOverride.orEmpty(),
                                     defaultModelLabel = defaultModelLabel,
                                     defaultBackendLabel = defaultBackendLabel,
+                                    modifier = Modifier.widthIn(max = 240.dp),
                                     onSelect = { modelId ->
                                         session.selectedModelId = modelId
                                         currentConvId?.let { cid ->
@@ -1263,18 +1277,22 @@ fun AssistantScreen(
                                     },
                                 )
                             }
-                            session.lastUsage?.let { usage ->
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                ) {
-                                    Text(
-                                        formatUsageBadge(usage),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
+                            if (expanded) {
+                                session.lastUsage?.let { usage ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                    ) {
+                                        Text(
+                                            formatUsageBadge(usage),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
+                                    }
                                 }
                             }
                             if (mcpStatus != null) {
@@ -1463,6 +1481,50 @@ fun AssistantScreen(
                         .fillMaxSize()
                         .padding(padding),
                 ) {
+                    // On narrow screens, place the model switcher and usage pill in a dedicated
+                    // slim sub-header so TopAppBar's "Assistant" title never squishes or wraps.
+                    if (!expanded && (availableModels.size > 1 || session.lastUsage != null)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (availableModels.size > 1) {
+                                ModelSwitcherChip(
+                                    models = availableModels,
+                                    selectedModelId = activeModelOverride.orEmpty(),
+                                    defaultModelLabel = defaultModelLabel,
+                                    defaultBackendLabel = defaultBackendLabel,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    onSelect = { modelId ->
+                                        session.selectedModelId = modelId
+                                        currentConvId?.let { cid ->
+                                            scope.launch { convDao.setModel(cid, modelId) }
+                                        }
+                                    },
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            session.lastUsage?.let { usage ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                ) {
+                                    Text(
+                                        formatUsageBadge(usage),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (mcpStatus == null) HorizontalDivider()
+                    }
                     // Compact clickable MCP Tools status bar right under the header.
                     mcpStatus?.let { status ->
                         Row(
@@ -1483,6 +1545,8 @@ fun AssistantScreen(
                                 "Inspect",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                         HorizontalDivider()
@@ -1923,65 +1987,97 @@ fun AssistantScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    io.nisfeb.talon.ui.IconButton(
-                                        tip = "Attach picture",
-                                        enabled = !busy,
-                                        onClick = {
-                                            scope.launch {
-                                                runCatching { pickImage() }
-                                                    .onSuccess { picked ->
-                                                        if (picked != null) {
-                                                            session.pendingImages.add(
-                                                                io.nisfeb.talon.ai.AgentImage(picked.mimeType, picked.bytes, picked.displayName),
-                                                            )
-                                                        }
-                                                    }
-                                                    .onFailure { e ->
-                                                        error = io.nisfeb.talon.util.Problem(e.message ?: "Couldn't read image")
-                                                    }
-                                            }
-                                        },
+                                    // Keep secondary actions inside a flexible horizontally scrollable
+                                    // row with compact padding so Send/Stop never gets starved or wraps
+                                    // letter-by-letter on narrow phones or wide monospace fonts.
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Icon(TalonIcons.Image, contentDescription = "Attach picture")
-                                    }
-                                    if (glasses != null) {
                                         io.nisfeb.talon.ui.IconButton(
-                                            tip = "Take picture on Meta glasses",
-                                            enabled = !busy && !capturingGlasses,
+                                            tip = "Attach picture",
+                                            enabled = !busy,
+                                            modifier = Modifier.size(40.dp),
                                             onClick = {
-                                                capturingGlasses = true
                                                 scope.launch {
-                                                    glasses.capture(interactive = true)
-                                                        .onSuccess { bytes ->
-                                                            session.pendingImages.add(
-                                                                io.nisfeb.talon.ai.AgentImage("image/jpeg", bytes, "glasses.jpg"),
-                                                            )
+                                                    runCatching { pickImage() }
+                                                        .onSuccess { picked ->
+                                                            if (picked != null) {
+                                                                session.pendingImages.add(
+                                                                    io.nisfeb.talon.ai.AgentImage(picked.mimeType, picked.bytes, picked.displayName),
+                                                                )
+                                                            }
                                                         }
                                                         .onFailure { e ->
-                                                            error = io.nisfeb.talon.util.Problem(e.message ?: "Glasses capture failed")
+                                                            error = io.nisfeb.talon.util.Problem(e.message ?: "Couldn't read image")
                                                         }
-                                                    capturingGlasses = false
                                                 }
                                             },
                                         ) {
-                                            Icon(io.nisfeb.talon.ui.GlassesGlyph, contentDescription = "Take picture on Meta glasses")
+                                            Icon(TalonIcons.Image, contentDescription = "Attach picture")
+                                        }
+                                        if (glasses != null) {
+                                            io.nisfeb.talon.ui.IconButton(
+                                                tip = "Take picture on Meta glasses",
+                                                enabled = !busy && !capturingGlasses,
+                                                modifier = Modifier.size(40.dp),
+                                                onClick = {
+                                                    capturingGlasses = true
+                                                    scope.launch {
+                                                        glasses.capture(interactive = true)
+                                                            .onSuccess { bytes ->
+                                                                session.pendingImages.add(
+                                                                    io.nisfeb.talon.ai.AgentImage("image/jpeg", bytes, "glasses.jpg"),
+                                                                )
+                                                            }
+                                                            .onFailure { e ->
+                                                                error = io.nisfeb.talon.util.Problem(e.message ?: "Glasses capture failed")
+                                                            }
+                                                        capturingGlasses = false
+                                                    }
+                                                },
+                                            ) {
+                                                Icon(io.nisfeb.talon.ui.GlassesGlyph, contentDescription = "Take picture on Meta glasses")
+                                            }
+                                        }
+                                        if (voiceController != null && !busy) {
+                                            OutlinedButton(
+                                                onClick = { voiceController.tap() },
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            ) {
+                                                Text(
+                                                    if (voiceRunning) "Stop voice" else "Voice",
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                )
+                                            }
+                                        }
+                                        if (!busy) {
+                                            OutlinedButton(
+                                                onClick = { briefMe() },
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            ) {
+                                                Text(BRIEF_ME, maxLines = 1, softWrap = false)
+                                            }
                                         }
                                     }
-                                    if (voiceController != null && !busy) {
-                                        OutlinedButton(onClick = { voiceController.tap() }) {
-                                            Text(if (voiceRunning) "Stop voice" else "Voice")
-                                        }
-                                    }
-                                    if (!busy) OutlinedButton(onClick = { briefMe() }) { Text(BRIEF_ME) }
-                                    Box(modifier = Modifier.weight(1f))
                                     if (busy) {
-                                        OutlinedButton(onClick = { session.stop() }) { Text("Stop") }
+                                        OutlinedButton(
+                                            onClick = { session.stop() },
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                        ) {
+                                            Text("Stop", maxLines = 1, softWrap = false)
+                                        }
                                     } else {
                                         Button(
                                             onClick = { submit() },
                                             enabled = questionField.text.isNotBlank() || session.pendingImages.isNotEmpty(),
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                                         ) {
-                                            Text("Send")
+                                            Text("Send", maxLines = 1, softWrap = false)
                                         }
                                     }
                                 }
