@@ -28,6 +28,12 @@ enum class ProviderKind(val label: String) {
      * ever carries this one (see [forSync]).
      */
     Armillary("Armillary"),
+
+    /**
+     * Inference routed through `%reins` harnesses on the owner's ship/fleet.
+     * Ship-local like [Armillary]: never travels in synced profiles.
+     */
+    Reins("Reins"),
 }
 
 @Serializable
@@ -135,24 +141,47 @@ data class AiProfile(
     fun provider(id: String): AiProvider? = providers.firstOrNull { it.id == id }
 
     /**
-     * What [f] runs on, whether or not it is on. Armillary only
+     * What [f] runs on, whether or not it is on. Armillary by default
      * (docs/superpowers/specs/2026-10-16-armillary-only-design.md): the
      * vendor's model for the feature, else its default, else the row's
-     * first chat model. Triage reads every message unasked, so it stays
-     * on this device. A dictation the vendor names no model for runs on
-     * the assistant's. Null with no Armillary row: nothing runs.
+     * first chat model. When `%reins` is present on the ship and the owner
+     * chose Reins as the active backend ([usingReins]), text chat features
+     * (Assistant, Catch-up, OrreryGenerator) route through Reins instead;
+     * Dictation / Archie ([AiFeature.Dictation], which relies on Talon's
+     * in-app tool loop) and Call transcripts ([AiFeature.Transcription])
+     * stay on Armillary, and Triage stays on this device.
      */
     fun resolve(f: AiFeature): Resolved? = when (f) {
         AiFeature.OrreryTriage -> Resolved(
             provider(DEVICE_PROVIDER) ?: AiProvider(DEVICE_PROVIDER, ProviderKind.ThisDevice, ProviderKind.ThisDevice.label),
             features[f]?.model?.takeIf { it.provider == DEVICE_PROVIDER }?.model.orEmpty(),
         )
-        AiFeature.Dictation -> vendorModel(f) ?: resolve(AiFeature.Assistant)
-        else -> vendorModel(f) ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
+        AiFeature.Transcription -> vendorModel(f) ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
+        // Dictation / Archie relies on Talon's in-app tools, which `%reins` does not run.
+        // Fall back to Armillary's dictation model, else Armillary's assistant/default model,
+        // never to Reins.
+        AiFeature.Dictation -> vendorModel(f)
+            ?: vendorModel(AiFeature.Assistant)
+            ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
+        else -> reinsModel(f) ?: vendorModel(f) ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
     }
 
     /** The Armillary row, where this device buys from its ship. */
     fun armillary(): AiProvider? = providers.firstOrNull { it.kind == ProviderKind.Armillary }
+
+    /** The Reins row, where this device dispatches to `%reins` harnesses on its ship/fleet. */
+    fun reins(): AiProvider? = providers.firstOrNull { it.kind == ProviderKind.Reins }
+
+    /** Whether the owner has chosen Reins instead of Armillary as the active chat backend. */
+    fun usingReins(): Boolean = reins() != null && defaultModel?.provider == REINS_PROVIDER
+
+    /** The Reins model for [f] when [usingReins] is active, or null otherwise. */
+    fun reinsModel(f: AiFeature): Resolved? {
+        if (!usingReins()) return null
+        if (f == AiFeature.OrreryTriage || f == AiFeature.Transcription || f == AiFeature.Dictation) return null
+        val ref = features[f]?.model?.takeIf { it.provider == REINS_PROVIDER } ?: defaultModel
+        return resolve(ref)
+    }
 
     /** The vendor's model for [f] on the Armillary row, or null where the vendor names none. */
     fun vendorModel(f: AiFeature): Resolved? {
@@ -200,7 +229,7 @@ data class AiProfile(
         // Armillary's is the vendor's default where it names one
         // (armillary 19), so a blank Armillary default runs what Settings
         // calls "Default".
-        val listOnly = p.kind == ProviderKind.Armillary || p.kind == ProviderKind.OpenAiCompatible
+        val listOnly = p.kind == ProviderKind.Armillary || p.kind == ProviderKind.OpenAiCompatible || p.kind == ProviderKind.Reins
         val model = when {
             ref.model.isNotBlank() || !listOnly -> ref.model
             else -> p.suggested["default"]?.takeIf { it.isNotBlank() } ?: p.firstChatModel().orEmpty()
@@ -294,10 +323,10 @@ data class Resolved(val provider: AiProvider, val model: String) {
         return when {
             providerOf(p.kind) == null -> "${p.label} runs no chat model."
             p.kind == ProviderKind.OpenAiCompatible && p.baseUrl.isNullOrBlank() -> "${p.label} has no address."
-            p.kind != ProviderKind.OpenAiCompatible && p.apiKey.isBlank() -> "${p.label} has no key."
-            // A server of your own, or Armillary, before a model is picked
+            p.kind != ProviderKind.OpenAiCompatible && p.kind != ProviderKind.Reins && p.apiKey.isBlank() -> "${p.label} has no key."
+            // A server of your own, Armillary, or Reins before a model is picked
             // or listed: every call failed with "requires a model name".
-            model.isBlank() && (p.kind == ProviderKind.OpenAiCompatible || p.kind == ProviderKind.Armillary) -> "${p.label} has no model chosen."
+            model.isBlank() && (p.kind == ProviderKind.OpenAiCompatible || p.kind == ProviderKind.Armillary || p.kind == ProviderKind.Reins) -> "${p.label} has no model chosen."
             else -> null
         }
     }
@@ -321,6 +350,9 @@ const val SPEECH_PROVIDER = "speech"
 /** The one Armillary row: a device buys from one ship, its own. */
 const val ARMILLARY_PROVIDER = "armillary"
 
+/** The one Reins row: dispatches through `%reins` on the active ship. */
+const val REINS_PROVIDER = "reins"
+
 /**
  * How long a call through Armillary may wait: its proxy waits up to ten
  * minutes for an upstream (armillary 33), and a minute more covers the
@@ -336,6 +368,7 @@ internal fun providerOf(k: ProviderKind): AiSettings.Provider? = when (k) {
     // Armillary answers the OpenAI shape, whether the base is the
     // vendor's proxy or the model provider a lease points straight at.
     ProviderKind.Armillary -> AiSettings.Provider.Custom
+    ProviderKind.Reins -> AiSettings.Provider.Reins
     ProviderKind.ThisDevice -> null
 }
 
@@ -374,11 +407,12 @@ fun AiProfile.allOn(): AiProfile = copy(features = features + PAID_FEATURES.asso
 fun AiSettings.Config.armillaryOnly(): AiSettings.Config {
     if (savedProfile?.armillaryOnly == true) return this
     val p = profile()
-    val kept = p.providers.filter { it.kind == ProviderKind.Armillary || it.kind == ProviderKind.ThisDevice }
+    val kept = p.providers.filter { it.kind == ProviderKind.Armillary || it.kind == ProviderKind.Reins || it.kind == ProviderKind.ThisDevice }
     val hadOwn = kept.size != p.providers.size || apiKey.isNotBlank() || sttApiKey.isNotBlank() || braveApiKey.isNotBlank() || privateApiKey.isNotBlank()
     val triage = p.features[AiFeature.OrreryTriage]?.let { s -> s.copy(model = s.model?.takeIf { it.provider == DEVICE_PROVIDER }, own = false) }
     val profile = AiProfile(
         providers = kept.ifEmpty { listOf(AiProvider(DEVICE_PROVIDER, ProviderKind.ThisDevice, ProviderKind.ThisDevice.label)) },
+        defaultModel = p.defaultModel?.takeIf { it.provider == REINS_PROVIDER },
         features = listOfNotNull(triage?.let { AiFeature.OrreryTriage to it }, p.features[AiFeature.OrreryGenerator]?.let { AiFeature.OrreryGenerator to it.copy(model = null, own = false) }).toMap(),
         jev = p.jev,
         orrery = p.orrery,
@@ -421,7 +455,11 @@ fun AiSettings.Config.forFeature(f: AiFeature): AiSettings.Config {
         // vendor's own proxy otherwise.
         usageInclude = r.provider.kind == ProviderKind.OpenRouter || r.provider.kind == ProviderKind.Armillary,
         zdrOnly = profile().vendorZdr(f),
-        upstreamTimeoutMs = if (r.provider.kind == ProviderKind.Armillary) ARMILLARY_WAIT_MS else 0,
+        upstreamTimeoutMs = when (r.provider.kind) {
+            ProviderKind.Armillary -> ARMILLARY_WAIT_MS
+            ProviderKind.Reins -> io.nisfeb.talon.reins.ReinsInferenceClient.REINS_WAIT_MS
+            else -> 0
+        },
     )
 }
 
@@ -469,7 +507,7 @@ fun isPrivateUrl(url: String?): Boolean {
  * for this device, and goes nowhere else.
  */
 fun AiProfile.keys(): Map<String, String> =
-    providers.filter { it.apiKey.isNotBlank() && it.kind != ProviderKind.Armillary }.associate { it.id to it.apiKey }
+    providers.filter { it.apiKey.isNotBlank() && it.kind != ProviderKind.Armillary && it.kind != ProviderKind.Reins }.associate { it.id to it.apiKey }
 
 /**
  * A profile from elsewhere keeps this device's keys and model lists for
@@ -486,10 +524,11 @@ fun AiProfile.keepingLocal(local: AiProfile?): AiProfile {
             offersJev = p.offersJev || (p.models.isEmpty() && mine?.offersJev == true),
         )
     }
-    // Nothing from elsewhere carries an Armillary row, so this device's
-    // own is put back rather than dropped by a profile that arrives.
-    val ours = local.providers.filter { it.kind == ProviderKind.Armillary && provider(it.id) == null }
-    return copy(providers = arrived + ours)
+    // Nothing from elsewhere carries an Armillary or Reins row, so this device's
+    // own ship-local rows are put back rather than dropped by a profile that arrives.
+    val ours = local.providers.filter { (it.kind == ProviderKind.Armillary || it.kind == ProviderKind.Reins) && provider(it.id) == null }
+    val keptDefault = defaultModel ?: local.defaultModel?.takeIf { it.provider == REINS_PROVIDER }
+    return copy(providers = arrived + ours, defaultModel = keptDefault)
 }
 
 /**
@@ -550,7 +589,8 @@ fun AiProfile.legacyInto(cfg: AiSettings.Config): AiSettings.Config {
         apiKey = cfg.apiKey.takeUnless { it in minted }.orEmpty(),
         privateApiKey = cfg.privateApiKey.takeUnless { it in minted }.orEmpty(),
     )
-    val def = defaultModel?.let { ref -> provider(ref.provider)?.let { it to ref } }?.takeIf { it.first.kind != ProviderKind.Armillary }
+    val def = defaultModel?.let { ref -> provider(ref.provider)?.let { it to ref } }
+        ?.takeIf { it.first.kind != ProviderKind.Armillary && it.first.kind != ProviderKind.Reins }
     def?.let { (p, ref) ->
         providerOf(p.kind)?.let { kind ->
             c = c.copy(provider = kind, apiKey = p.apiKey.ifBlank { c.apiKey }, model = ref.model.ifBlank { null }, baseUrl = p.baseUrl)

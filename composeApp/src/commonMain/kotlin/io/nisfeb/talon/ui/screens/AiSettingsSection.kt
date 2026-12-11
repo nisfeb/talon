@@ -47,6 +47,9 @@ import io.nisfeb.talon.ai.AiFeature
 import io.nisfeb.talon.ai.AiProfile
 import io.nisfeb.talon.ai.AiProvider
 import io.nisfeb.talon.ai.ARMILLARY_PROVIDER
+import io.nisfeb.talon.ai.REINS_PROVIDER
+import io.nisfeb.talon.ai.ModelInfo
+import io.nisfeb.talon.ai.ModelRef
 import io.nisfeb.talon.ai.AiSettings
 import io.nisfeb.talon.ai.AiSettingsRepository
 import io.nisfeb.talon.ai.AiSpend
@@ -71,6 +74,8 @@ import io.nisfeb.talon.armillary.Payment
 import io.nisfeb.talon.armillary.Plan
 import io.nisfeb.talon.armillary.money
 import io.nisfeb.talon.armillary.keyProblemLine
+import io.nisfeb.talon.reins.ReinsAiRepo
+import io.nisfeb.talon.reins.ReinsAvailability
 import io.nisfeb.talon.orrery.DecideSettings
 import io.nisfeb.talon.orrery.OrreryAvailability
 import io.nisfeb.talon.orrery.OrreryRepo
@@ -103,9 +108,12 @@ fun AiSettingsSection(
     armillary: ArmillaryRepo? = null,
     /** Ship pages open in the app, signed in; a test's own. */
     inApp: Boolean = io.nisfeb.talon.ui.isUrbWebViewSupported,
+    /** Reins on the ship, for using `%reins` harnesses instead of Armillary when installed. */
+    reins: ReinsAiRepo? = null,
 ) {
     val uri = LocalUriHandler.current
     val shipUrl = io.nisfeb.talon.ui.LocalShipUrl.current
+    val scope = rememberCoroutineScope()
     val cfg by aiSettings.state.collectAsState()
     val profile = cfg.profile()
     val spend by AiSpend.month.collectAsState()
@@ -116,11 +124,23 @@ fun AiSettingsSection(
     val deletion by (armillary?.deletion ?: noDeletion).collectAsState()
     val noInference = remember { MutableStateFlow<Inference?>(null) }
     val inference by (armillary?.inference ?: noInference).collectAsState()
+    val noReinsAvail = remember { MutableStateFlow(ReinsAvailability.UNKNOWN) }
+    val reinsAvailability by (reins?.availability ?: noReinsAvail).collectAsState()
+    val noReinsModels = remember { MutableStateFlow<List<ModelInfo>>(emptyList()) }
+    val liveReinsModels by (reins?.models ?: noReinsModels).collectAsState()
+    val noReinsBusy = remember { MutableStateFlow(false) }
+    val reinsRefreshing by (reins?.refreshing ?: noReinsBusy).collectAsState()
+    val noReinsErr = remember { MutableStateFlow<String?>(null) }
+    val reinsError by (reins?.error ?: noReinsErr).collectAsState()
     // Always from the settings as they are now, not as this screen last drew them.
     fun edit(change: (AiProfile) -> AiProfile) = aiSettings.setProfile(change(aiSettings.state.value.profile()))
     fun setOn(f: AiFeature, on: Boolean) =
         edit { p -> p.copy(features = p.features + (f to (p.features[f] ?: FeatureSetting()).copy(on = on))) }
     val row = profile.armillary()
+    val reinsRow = profile.reins()
+    val usingReins = profile.usingReins()
+    val offeredReinsModels = if (reinsAvailability == ReinsAvailability.ABSENT) emptyList() else liveReinsModels.ifEmpty { reinsRow?.models.orEmpty() }
+    val showReins = reinsAvailability == ReinsAvailability.PRESENT || reinsRow != null
 
     Heading("Armillary")
     Quiet(armillaryIntro(io.nisfeb.talon.ui.isArmillaryPurchaseSupported))
@@ -162,6 +182,111 @@ fun AiSettingsSection(
         Quiet("Pick your own models, or use your own provider key, on Armillary's page on your Groundwire node.")
     }
 
+    // ── Reins (optional ship AI backend when %reins is installed) ──
+    if (showReins) {
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider()
+        Heading("Reins")
+        OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        when {
+                            reinsAvailability == ReinsAvailability.ABSENT -> "Reins · Not installed on this node"
+                            usingReins -> "Reins · Active backend"
+                            else -> "Reins · Available on your node"
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (reins != null) {
+                        TextButton(
+                            enabled = !reinsRefreshing,
+                            onClick = { scope.launch { reins.refresh() } },
+                        ) { Text(if (reinsRefreshing) "Checking…" else "Refresh") }
+                    }
+                }
+                val summary = when {
+                    reinsAvailability == ReinsAvailability.ABSENT -> "%reins is not installed on this Groundwire node. Switch back to Armillary here, or switch to a node with %reins."
+                    reinsAvailability == ReinsAvailability.SIGNED_OUT -> "Sign in to your Groundwire node to reach %reins harnesses."
+                    reinsRefreshing && offeredReinsModels.isEmpty() -> "Checking %reins harnesses on your fleet…"
+                    offeredReinsModels.isEmpty() -> "%reins is installed on your node, but no active harness is currently online."
+                    else -> {
+                        val hosts = reins?.onlineHostCount() ?: 0
+                        val hostSuffix = if (hosts > 0) " across $hosts active online host" + (if (hosts == 1) "" else "s") else ""
+                        "${offeredReinsModels.size} models available$hostSuffix."
+                    }
+                }
+                Quiet(summary)
+                reinsError?.let { Quiet(it, error = true) }
+
+                if (usingReins) {
+                    val selectedId = profile.defaultModel?.model?.takeIf { it.isNotBlank() }
+                        ?: offeredReinsModels.firstOrNull()?.id.orEmpty()
+                    val selectedLabel = offeredReinsModels.firstOrNull { it.id == selectedId }?.name
+                        ?: selectedId.ifBlank { "Choose model" }
+                    var modelMenuOpen by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.foundation.layout.Box {
+                            OutlinedButton(
+                                enabled = offeredReinsModels.isNotEmpty(),
+                                onClick = { modelMenuOpen = true },
+                            ) {
+                                Text(selectedLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            DropdownMenu(expanded = modelMenuOpen, onDismissRequest = { modelMenuOpen = false }) {
+                                offeredReinsModels.forEach { m ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                m.name.ifBlank { m.id },
+                                                fontWeight = if (m.id == selectedId) FontWeight.SemiBold else FontWeight.Normal,
+                                            )
+                                        },
+                                        onClick = {
+                                            modelMenuOpen = false
+                                            edit { p ->
+                                                val updatedRow = (p.reins() ?: AiProvider(REINS_PROVIDER, ProviderKind.Reins, ProviderKind.Reins.label))
+                                                    .copy(baseUrl = shipUrl, models = offeredReinsModels)
+                                                val nextProviders = p.providers.filterNot { it.id == REINS_PROVIDER } + updatedRow
+                                                p.copy(providers = nextProviders, defaultModel = ModelRef(REINS_PROVIDER, m.id))
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        TextButton(onClick = { edit { it.copy(defaultModel = null) } }) {
+                            Text("Use Armillary")
+                        }
+                    }
+                } else {
+                    Button(
+                        enabled = offeredReinsModels.isNotEmpty(),
+                        onClick = {
+                            val firstModel = offeredReinsModels.firstOrNull()?.id.orEmpty()
+                            edit { p ->
+                                val nextRow = (p.reins() ?: AiProvider(REINS_PROVIDER, ProviderKind.Reins, ProviderKind.Reins.label))
+                                    .copy(baseUrl = shipUrl, models = offeredReinsModels)
+                                val nextProviders = p.providers.filterNot { it.id == REINS_PROVIDER } + nextRow
+                                p.copy(providers = nextProviders, defaultModel = ModelRef(REINS_PROVIDER, firstModel))
+                            }
+                        },
+                    ) { Text("Use Reins models") }
+                }
+                Quiet("Runs Assistant text chat and Catch-up through %reins harnesses on your fleet instead of Armillary. Groundwire's in-app tools are not available on Reins, and call transcripts still use Armillary.")
+            }
+        }
+    }
+
     // ── Features ───────────────────────────────────────────────
     Spacer(Modifier.height(12.dp))
     HorizontalDivider()
@@ -174,17 +299,28 @@ fun AiSettingsSection(
         row.apiKey.isBlank() -> "Waiting on this device's key from your Groundwire node."
         else -> null
     }
+    val chatWaiting: String? = if (usingReins) {
+        when {
+            reinsAvailability == ReinsAvailability.ABSENT -> "%reins is not installed on this Groundwire node."
+            reinsAvailability == ReinsAvailability.SIGNED_OUT -> "Sign in to your Groundwire node to reach %reins."
+            offeredReinsModels.isEmpty() -> "No Reins harness is currently online."
+            else -> null
+        }
+    } else {
+        waiting
+    }
     @Composable
-    fun Paid(f: AiFeature, title: String, line: String) = FeatureRow(
+    fun Paid(f: AiFeature, title: String, line: String, reason: String? = waiting) = FeatureRow(
         title, line, on = profile.isOn(f), spent = spend[f.name], onSwitch = { setOn(f, it) },
-    ) { waiting?.let { Quiet(it) } }
-    Paid(AiFeature.CatchUp, "Catch-up", "Offers a summary when you open a chat with unread messages. Those messages go to the model when you tap it.")
+    ) { reason?.let { Quiet(it) } }
+    Paid(AiFeature.CatchUp, "Catch-up", "Offers a summary when you open a chat with unread messages. Those messages go to the model when you tap it.", reason = chatWaiting)
     if (isAssistantSupported) Paid(
         AiFeature.Assistant, "Assistant",
         assistantLine(isQuickDictationSupported),
+        reason = chatWaiting,
     )
     // Where a party line can be recorded: there is nothing to transcribe elsewhere.
-    if (isCallRecordingSupported) Paid(AiFeature.Transcription, "Call transcripts", "Writes recorded calls and party lines up as text, through Armillary's speech model.")
+    if (isCallRecordingSupported) Paid(AiFeature.Transcription, "Call transcripts", "Writes recorded calls and party lines up as text, through Armillary's speech model.", reason = waiting)
     // The on-device index: search by meaning, topics and highlights. No credit needed.
     if (isOnDeviceAiSupported) AiSettings.Feature.values()
         .filter { !it.requiresCloudKey && isOnDeviceAiFeatureSupported(it) }

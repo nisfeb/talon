@@ -249,6 +249,8 @@ fun DmChatScreen(
      *  screen never unmounts). */
     scrollState: LazyListState? = null,
     scrollAnchored: MutableState<Boolean>? = null,
+    /** Reins repo for Catch-up turns when Reins is selected as the active AI backend. */
+    reins: io.nisfeb.talon.reins.ReinsAiRepo? = null,
     modifier: Modifier = Modifier,
 ) {
     io.nisfeb.talon.notify.ClearNotificationsWhileShown(whom)
@@ -261,8 +263,13 @@ fun DmChatScreen(
     // The owner's contact book: their bubbles take the contacts' colour.
     val book by repo.bookContacts.collectAsState()
     val powerFeaturesEnabled by uiSettings.powerFeaturesEnabled.collectAsState()
-    val aiFeatures = remember(aiSettings) {
-        AiFeatures(AiClient(io.nisfeb.talon.ai.AiFeature.CatchUp) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.CatchUp) })
+    val aiFeatures = remember(aiSettings, reins) {
+        AiFeatures(
+            AiClient(
+                feature = io.nisfeb.talon.ai.AiFeature.CatchUp,
+                reinsClient = { reins?.inferenceClient() },
+            ) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.CatchUp) },
+        )
     }
     var catchUpSummary by remember(whom) { mutableStateOf<String?>(null) }
     var catchingUp by remember(whom) { mutableStateOf(false) }

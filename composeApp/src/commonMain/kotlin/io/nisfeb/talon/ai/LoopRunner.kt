@@ -93,8 +93,12 @@ class LoopRunner(
         // can reason about "now" (e.g. "what happened today?") — a headless
         // run has no other way to know when it fired.
         val question = "Current local date and time: ${formatFullLocal(ts)}.\n\n${loop.prompt}"
+        val cfg = aiConfig()
+        val onReins = cfg.profile().usingReins()
+        val effectiveTools = if (onReins) emptyList() else active
+        val effectivePrompt = if (onReins) LoopPrompt.forReinsLoop() else LoopPrompt.forLoop(cfg)
         val outcome = runCatching {
-            AgentLoop(completer = completer, tools = active, systemPrompt = LoopPrompt.forLoop(aiConfig()))
+            AgentLoop(completer = completer, tools = effectiveTools, systemPrompt = effectivePrompt)
                 .run(question = question, confirm = { _, _ -> loop.writesAuthorized })
         }
         val output = outcome.getOrElse {

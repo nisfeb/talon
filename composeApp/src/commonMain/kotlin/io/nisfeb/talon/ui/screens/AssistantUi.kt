@@ -378,13 +378,29 @@ private fun ToolStepRow(step: ToolStep) {
     }
 }
 
-/** Per-conversation Armillary model switcher in the Assistant header. */
+/**
+ * Filters a persisted per-conversation [selectedModelId] against the active
+ * backend's [availableModels]. Returns null when blank or not offered by the
+ * active backend so an Armillary id (`anthropic/...`) is never sent to Reins
+ * and a Reins id (`claude-code/...`) is never sent to Armillary.
+ */
+internal fun effectiveModelOverride(
+    selectedModelId: String,
+    availableModels: List<ModelInfo>,
+): String? {
+    val trimmed = selectedModelId.trim()
+    if (trimmed.isEmpty()) return null
+    return trimmed.takeIf { id -> availableModels.any { it.id == id } }
+}
+
+/** Per-conversation model switcher in the Assistant header (Armillary or Reins). */
 @Composable
 internal fun ModelSwitcherChip(
     models: List<ModelInfo>,
     selectedModelId: String,
     defaultModelLabel: String,
     onSelect: (String) -> Unit,
+    defaultBackendLabel: String = "Armillary",
 ) {
     if (models.isEmpty()) return
     var menuOpen by remember { mutableStateOf(false) }
@@ -424,7 +440,7 @@ internal fun ModelSwitcherChip(
             DropdownMenuItem(
                 text = {
                     Text(
-                        "Default (${defaultModelLabel.substringAfterLast('/').ifBlank { "Armillary" }})",
+                        "Default (${defaultModelLabel.substringAfterLast('/').ifBlank { defaultBackendLabel }})",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 },

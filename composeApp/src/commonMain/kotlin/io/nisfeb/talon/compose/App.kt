@@ -1284,14 +1284,33 @@ fun App(
         val armillaryRepo = remember(session, aiSettings, notifier, noticeRepo) {
             io.nisfeb.talon.armillary.ArmillaryRepo(session.http, loopScope, aiSettings, notifier, noticeRepo)
         }
-        LaunchedEffect(armillaryRepo, mailShipUrl, loggedInShip) {
+        val reinsRepo = remember(session, aiSettings) {
+            io.nisfeb.talon.reins.ReinsAiRepo(session.http, loopScope, aiSettings, sessionProvider = { session })
+        }
+        androidx.compose.runtime.DisposableEffect(reinsRepo) {
+            onDispose { runCatching { reinsRepo.detach() } }
+        }
+        LaunchedEffect(armillaryRepo, reinsRepo, mailShipUrl, loggedInShip) {
             val ship = loggedInShip
-            if (mailShipUrl != null && ship != null) armillaryRepo.attach(mailShipUrl, ship) else armillaryRepo.detach()
+            if (mailShipUrl != null && ship != null) {
+                armillaryRepo.attach(mailShipUrl, ship)
+                reinsRepo.attach(mailShipUrl, ship)
+            } else {
+                armillaryRepo.detach()
+                reinsRepo.detach()
+            }
         }
         // Back in front: the vendor's picks and the account read again.
         val armillaryWindow = androidx.compose.ui.platform.LocalWindowInfo.current
-        LaunchedEffect(armillaryRepo) {
-            androidx.compose.runtime.snapshotFlow { armillaryWindow.isWindowFocused }.collect { if (it) armillaryRepo.resumed() else armillaryRepo.paused() }
+        LaunchedEffect(armillaryRepo, reinsRepo) {
+            androidx.compose.runtime.snapshotFlow { armillaryWindow.isWindowFocused }.collect {
+                if (it) {
+                    armillaryRepo.resumed()
+                    reinsRepo.resumed()
+                } else {
+                    armillaryRepo.paused()
+                }
+            }
         }
         val orreryActions by orreryRepo.actions.collectAsState()
         // Whether the menu offers Orrery: on, and not known to be missing.
@@ -1324,8 +1343,11 @@ fun App(
         androidx.compose.runtime.DisposableEffect(loopBareHttp) {
             onDispose { loopBareHttp.close() }
         }
-        val loopRunner = remember(db, repo, searchEmbedderClient, loopWebOn, loopBraveOn, mailRepo, calendarRepo, loopBareHttp) {
-            val agentClient = io.nisfeb.talon.ai.AgentClient(io.nisfeb.talon.ai.AiFeature.Assistant) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant) }
+        val loopRunner = remember(db, repo, searchEmbedderClient, loopWebOn, loopBraveOn, mailRepo, calendarRepo, loopBareHttp, reinsRepo) {
+            val agentClient = io.nisfeb.talon.ai.AgentClient(
+                feature = io.nisfeb.talon.ai.AiFeature.Assistant,
+                reinsClient = { reinsRepo.inferenceClient() },
+            ) { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant) }
             io.nisfeb.talon.ai.LoopRunner(
                 loops = db.loops(),
                 runs = db.loopRuns(),
@@ -2403,6 +2425,7 @@ fun App(
                             aiSettings = aiSettings,
                             uiSettings = uiSettings,
                             calendar = calendarRepo,
+                            reins = reinsRepo,
                             ourPatp = me,
                             whom = whom,
                             initialScrollMessageId = openChatFocusMessageId,
@@ -2884,6 +2907,7 @@ fun App(
                             onSetAllGroupsNotify = { level -> repo.setEveryGroupLevel(level) },
                             orrery = orreryRepo,
                             armillary = armillaryRepo,
+                            reins = reinsRepo,
                             mailRepo = mailRepo,
                             shipHttp = repo.shipHttp,
                             shipBaseUrl = repo.shipBaseUrl,
@@ -3428,6 +3452,7 @@ fun App(
                                     aiSettings = aiSettings,
                                     uiSettings = uiSettings,
                                     calendar = calendarRepo,
+                                    reins = reinsRepo,
                                     ourPatp = ship,
                                     whom = openChat!!,
                                     initialScrollMessageId = openChatFocusMessageId,
@@ -4200,6 +4225,7 @@ fun App(
                                         onOpenChat = jumpToChat,
                                         onOpenCalendar = { showAssistant = false; assistantListen = false; onOpenCalendar() },
                                         http = http,
+                                        reins = reinsRepo,
                                         // Opened over Home, Mail or Calendar, which
                                         // take the whole area: the chat goes to a
                                         // tab that shows it.

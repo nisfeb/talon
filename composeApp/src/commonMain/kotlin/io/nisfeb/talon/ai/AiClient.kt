@@ -41,6 +41,8 @@ class AiClient(
     private val feature: AiFeature? = null,
     /** Its own by default; a test hands in one that answers for the providers. */
     private val http: io.ktor.client.HttpClient = createAppHttpClient(),
+    /** Reins Eyre session adapter, passed explicitly from app/ship-scoped [io.nisfeb.talon.reins.ReinsAiRepo]. */
+    private val reinsClient: () -> io.nisfeb.talon.reins.ReinsInferenceClient? = { null },
     private val settingsProvider: () -> AiSettings.Config,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -96,6 +98,18 @@ class AiClient(
                     ),
                     timeoutMs = wait,
                 )
+            }
+            AiSettings.Provider.Reins -> {
+                val reins = reinsClient()
+                    ?: error("Reins is not connected on this Groundwire node.")
+                val result = reins.complete(
+                    modelId = cfg.model ?: "claude-code/default",
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    timeoutMs = wait,
+                )
+                lastCostUsd = result.usage?.costUsd
+                result.text
             }
         }
         feature?.let { AiSpend.add(it.name, lastCostUsd) }

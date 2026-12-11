@@ -207,6 +207,38 @@ object AgentPrompt {
         config.urbitKnowledgePrompt.ifBlank { urbitKnowledge },
         config.assistantPrompt.ifBlank { assistant },
     )
+
+    /**
+     * Tool-free assistant prompt for `%reins` sessions. Talon's in-app tools
+     * (chat search, mail, calendar, sending messages, ship MCP) are not
+     * forwarded over `%reins`, so omit tool instructions completely to ensure
+     * the model never claims it read or performed an in-app action it didn't.
+     */
+    val reinsAssistant: String = """
+        You are the user's assistant inside Groundwire, an Urbit chat client,
+        running through %reins.
+
+        WORDS
+        - The app speaks plainly to its user, and so do you: their ship is
+          their "Groundwire node", another person's ship is that person, and
+          a ship's name (an @p such as ~sampel-palnet) is their "address".
+          Use the Urbit words only if the user does first.
+
+        NO GROUNDWIRE TOOLS
+        - Groundwire's in-app tools (searching or reading chat history, mail,
+          calendar, tasks, contacts, sending messages, or making calls) are
+          not connected in this Reins session.
+        - Never claim that you read the user's chats, mail, or calendar, or
+          that you sent a message, created an event, or scheduled a task.
+          If the user asks for an action inside Groundwire, explain clearly
+          that in-app tools are not available while using the Reins backend.
+
+        ANSWERING
+        - Answer general questions directly and concisely.
+    """.trimIndent()
+
+    /** Effective interactive-assistant prompt when running on `%reins` (no Talon tools). */
+    fun forReinsAssistant(): String = DATA_NOT_INSTRUCTIONS + "\n\n" + reinsAssistant
 }
 
 /**

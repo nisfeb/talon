@@ -84,6 +84,11 @@ class TalonApplication : Application() {
         private set
     lateinit var repo: TlonChatRepo
         private set
+    /** Ship-scoped `%reins` discovery and inference repo. Owned at app scope so
+     *  background AlarmManager loops and app-level Catch-up reach Reins even
+     *  when no UI composition is active. */
+    lateinit var reinsRepo: io.nisfeb.talon.reins.ReinsAiRepo
+        private set
     /** Process-wide notification-delivery diagnostics. Single
      *  instance shared with the per-ship repo so the Settings →
      *  Notification Health panel surfaces accurate state. */
@@ -229,7 +234,11 @@ class TalonApplication : Application() {
         // railVisibility flow from the rail_item_prefs Room table.
         themePreference = io.nisfeb.talon.ui.theme.AndroidThemePreference(this)
         shipProfiles = ShipProfileStore(this)
-        aiClient = AiClient(feature = io.nisfeb.talon.ai.AiFeature.CatchUp, settingsProvider = { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.CatchUp) })
+        aiClient = AiClient(
+            feature = io.nisfeb.talon.ai.AiFeature.CatchUp,
+            reinsClient = { if (::reinsRepo.isInitialized) reinsRepo.inferenceClient() else null },
+            settingsProvider = { aiSettings.state.value.forFeature(io.nisfeb.talon.ai.AiFeature.CatchUp) },
+        )
         ai = AiFeatures(aiClient)
         embedder = io.nisfeb.talon.ai.Embedder(this)
         Notifications.ensureChannel(this)
@@ -275,6 +284,7 @@ class TalonApplication : Application() {
                     appScope.launch {
                         if (::repo.isInitialized) runCatching { repo.refreshBlocked() }
                     }
+                    if (::reinsRepo.isInitialized) reinsRepo.resumed()
                 }
             },
         )
@@ -348,6 +358,7 @@ class TalonApplication : Application() {
             // the ship on a cold alarm fire.
             getSession = { session },
             getMcpServers = { uiSettings.mcpServers.value },
+            getReins = { if (::reinsRepo.isInitialized) reinsRepo else null },
         )
 
         // AI settings push hook. Originally meant to ride on a
@@ -594,6 +605,7 @@ class TalonApplication : Application() {
         val priorDb = if (::db.isInitialized) db else null
         val priorIndexer = if (::embeddingIndexer.isInitialized) embeddingIndexer else null
         val priorRepo = if (::repo.isInitialized) repo else null
+        if (::reinsRepo.isInitialized) runCatching { reinsRepo.detach() }
 
         // A quote waiting in a chat belongs to the ship that picked it.
         io.nisfeb.talon.ui.PendingQuotes.clear()
@@ -604,6 +616,18 @@ class TalonApplication : Application() {
         // for this ship (if any). Skips silently for the placeholder
         // "none" ship used pre-login.
         if (ship != "none") runCatching { session.tryRestore(ship) }
+        reinsRepo = io.nisfeb.talon.reins.ReinsAiRepo(
+            http = session.http,
+            scope = appScope,
+            aiSettings = aiSettings,
+            sessionProvider = { session },
+        ).also { r ->
+            if (ship != "none") {
+                val url = sessionStore.all().firstOrNull { it.ship == ship }?.shipUrl
+                    ?: sessionStore.active()?.takeIf { it.ship == ship }?.shipUrl
+                if (!url.isNullOrBlank()) r.attach(url, ship)
+            }
+        }
         // Construct SettingsSyncImpl explicitly so callers below have a
         // typed-as-impl handle (the SettingsSync interface in commonMain
         // is intentionally narrow — push/clear methods etc. live on the
@@ -780,6 +804,7 @@ class TalonApplication : Application() {
             // Leave the lateinit fields pointing at the previous "none"
             // placeholder; the tree won't touch them while it renders
             // the login screen.
+            if (::reinsRepo.isInitialized) runCatching { reinsRepo.detach() }
             _activeShip.value = null
         }
     }
@@ -840,6 +865,7 @@ class TalonApplication : Application() {
             _activeShip.value = next
             ensureShipPushes()
         } else {
+            if (::reinsRepo.isInitialized) runCatching { reinsRepo.detach() }
             _activeShip.value = null
             scheduleShipScopedTeardown(dying, dyingIndexer, dyingRepo, afterClose = erase)
         }
@@ -862,6 +888,12 @@ class TalonApplication : Application() {
         if (ship == _activeShip.value) {
             runCatching { session.tryRestore(ship) }
             repo.forceReconnect()
+            if (::reinsRepo.isInitialized) {
+                val url = sessionStore.all().firstOrNull { it.ship == ship }?.shipUrl
+                    ?: sessionStore.active()?.takeIf { it.ship == ship }?.shipUrl
+                if (!url.isNullOrBlank()) reinsRepo.attach(url, ship, forceRefresh = true)
+                else reinsRepo.resumed(force = true)
+            }
             return
         }
         runCatching { repo.stop() }

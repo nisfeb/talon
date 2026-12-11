@@ -29,6 +29,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.nisfeb.talon.ai.ARMILLARY_PROVIDER
+import io.nisfeb.talon.ai.REINS_PROVIDER
 import io.nisfeb.talon.ai.AiFeature
 import io.nisfeb.talon.ai.AiProfile
 import io.nisfeb.talon.ai.AiProvider
@@ -42,6 +43,8 @@ import io.nisfeb.talon.armillary.Checkout
 import io.nisfeb.talon.armillary.LedgerRow
 import io.nisfeb.talon.armillary.Payment
 import io.nisfeb.talon.armillary.Plan
+import io.nisfeb.talon.reins.ReinsAiRepo
+import io.nisfeb.talon.reins.ReinsAvailability
 import io.nisfeb.talon.ui.screens.connectionLine
 import io.nisfeb.talon.ui.screens.balanceWarning
 import io.nisfeb.talon.ui.screens.dollarsToMicro
@@ -616,5 +619,44 @@ class AiSettingsSectionTest {
         listOf("Top up", "Empty:", "No credit", "Pay as you go.").forEach {
             assertTrue(onAllNodesWithText(it, substring = it != "Top up").fetchSemanticsNodes().isEmpty(), "no '$it' for a ship that pays nothing")
         }
+    }
+
+    @Test
+    fun `a ship without reins shows ABSENT status while preserving the shared Reins setting`() = runComposeUiTest {
+        val reinsRow = AiProvider(
+            id = REINS_PROVIDER,
+            kind = ProviderKind.Reins,
+            label = "Reins",
+            models = listOf(ModelInfo("claude-code/default", "Claude Code · Default", tools = false)),
+        )
+        val profile = AiProfile(
+            providers = listOf(
+                AiProvider(ARMILLARY_PROVIDER, ProviderKind.Armillary, "Armillary"),
+                reinsRow,
+            ),
+            defaultModel = ModelRef(REINS_PROVIDER, "claude-code/default"),
+        )
+        val ai = FakeAiSettings().withProfile(profile)
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound, jsonHeaders) })
+        val reinsRepo = ReinsAiRepo(http, CoroutineScope(Dispatchers.Default), ai)
+        reinsRepo.attach("https://secondary.example", "~bus")
+        runBlocking { reinsRepo.refresh() }
+        assertEquals(ReinsAvailability.ABSENT, reinsRepo.availability.value)
+
+        setContent {
+            TalonTheme(darkTheme = false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AiSettingsSection(ai, orrery = null, reins = reinsRepo)
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Reins · Not installed on this node").assertExists()
+        onNodeWithText("%reins is not installed on this Groundwire node.", substring = true).assertExists()
+        onNodeWithText("Use Armillary").assertExists()
+        // Setting was preserved for the user's primary ship until they explicitly switch.
+        assertEquals(reinsRow, ai.state.value.profile().reins())
+        assertEquals(ModelRef(REINS_PROVIDER, "claude-code/default"), ai.state.value.profile().defaultModel)
+        reinsRepo.detach()
     }
 }

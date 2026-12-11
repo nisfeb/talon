@@ -40,4 +40,17 @@ object LoopPrompt {
         config.urbitKnowledgePrompt.ifBlank { AgentPrompt.urbitKnowledge },
         config.loopPrompt.ifBlank { loop },
     )
+
+    /** Tool-free loop prompt for `%reins` sessions where Groundwire's in-app tools are not connected. */
+    val reinsLoop: String = """
+        You are running a saved, scheduled task for the user through %reins.
+        No one is watching, so do not ask follow-up questions, and return ONE
+        self-contained result concise enough to read at a glance as a notification.
+        Groundwire's in-app tools (chat history, mail, calendar, sending messages)
+        are not connected in this Reins session: never claim you read chats,
+        mail, or calendar events or performed an action inside Groundwire.
+    """.trimIndent()
+
+    /** Effective headless-loop prompt when running on `%reins` (no Talon tools). */
+    fun forReinsLoop(): String = DATA_NOT_INSTRUCTIONS + "\n\n" + reinsLoop
 }
