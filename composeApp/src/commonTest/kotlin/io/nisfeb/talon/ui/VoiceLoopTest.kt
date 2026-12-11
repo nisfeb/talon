@@ -218,4 +218,180 @@ class VoiceLoopTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `host-scoped VoiceController persists across desk rebinding and routes permissions to latest desk`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val speech = FakeSpeech()
+            val prefs = object : VoicePrefs {
+                override val confirmBeforeSend = false
+                override var voiceSpeed = 1.0f
+            }
+            lateinit var controller: HostVoiceController
+            lateinit var desk2: FakeDesk
+            val desk1 = FakeDesk { q, _ ->
+                // Simulate leaving AssistantScreen and returning to a recomposed screen while
+                // the host-scoped voice loop stays alive between turns.
+                controller.bindDesk(desk2)
+                VoiceTurnOutcome.Answer("From first desk: $q")
+            }
+            desk2 = FakeDesk { q, _ ->
+                desk2.pendingFlow.value = VoicePendingAction("p1", "Send reply to Alice")
+                withTimeout(3_000) {
+                    while (desk2.answered == null) delay(5)
+                }
+                VoiceTurnOutcome.Answer("From second desk after permission: $q")
+            }
+            val dictation = FakeDictation(
+                scope,
+                ArrayDeque(listOf("first question", "second question", "allow", "stop")),
+            )
+            controller = HostVoiceController(
+                speech = speech,
+                dictation = dictation,
+                prefs = prefs,
+                scope = scope,
+                listenDelayMs = 0L,
+            )
+            controller.bindDesk(desk1)
+            assertTrue(controller.hasDesk)
+
+            controller.start()
+            waitIdle(controller.loop)
+
+            assertEquals(listOf("first question"), desk1.asked.map { it.first })
+            assertEquals(listOf("second question"), desk2.asked.map { it.first })
+            assertEquals(true, desk2.answered, "spoken allow must reach the newly bound desk")
+            assertTrue(speech.spoken.any { "From first desk" in it }, "${speech.spoken}")
+            assertTrue(speech.spoken.any { "From second desk after permission" in it }, "${speech.spoken}")
+            assertTrue(Cue.NeedsYou in speech.cues)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `host-scoped VoiceController started from Home requests and awaits desk before asking`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val speech = FakeSpeech()
+            val prefs = object : VoicePrefs {
+                override val confirmBeforeSend = false
+                override var voiceSpeed = 1.0f
+            }
+            val desk = FakeDesk { q, _ -> VoiceTurnOutcome.Answer("Answered from lazy desk: $q") }
+            var needed = 0
+            lateinit var controller: HostVoiceController
+            val dictation = FakeDictation(scope, ArrayDeque(listOf("what is next today", "stop")))
+            controller = HostVoiceController(
+                speech = speech,
+                dictation = dictation,
+                prefs = prefs,
+                scope = scope,
+                listenDelayMs = 0L,
+                onNeedDesk = {
+                    needed++
+                    scope.launch {
+                        delay(15)
+                        controller.bindDesk(desk)
+                    }
+                },
+            )
+            assertFalse(controller.hasDesk)
+
+            controller.start()
+            waitIdle(controller.loop)
+
+            assertEquals(1, needed, "starting from Home with no desk must invoke onNeedDesk")
+            assertTrue(controller.hasDesk)
+            assertEquals(listOf("what is next today"), desk.asked.map { it.first })
+            assertTrue(speech.spoken.any { "Answered from lazy desk" in it }, "${speech.spoken}")
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `host-scoped VoiceController fails cleanly when no desk binds before timeout`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val speech = FakeSpeech()
+            val prefs = object : VoicePrefs {
+                override val confirmBeforeSend = false
+                override var voiceSpeed = 1.0f
+            }
+            val dictation = FakeDictation(scope, ArrayDeque(listOf("hello")))
+            val controller = HostVoiceController(
+                speech = speech,
+                dictation = dictation,
+                prefs = prefs,
+                scope = scope,
+                listenDelayMs = 0L,
+                deskTimeoutMs = 40L,
+            )
+            controller.start()
+            waitIdle(controller.loop)
+
+            assertTrue(Cue.Error in speech.cues, "missing desk should play Error cue")
+            assertTrue(speech.spoken.any { "not ready" in it.lowercase() }, "${speech.spoken}")
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `AssistantSession owns and disposes attached host voice controller`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val session = io.nisfeb.talon.ui.screens.AssistantSession(scope)
+            val speech = FakeSpeech()
+            val prefs = object : VoicePrefs {
+                override val confirmBeforeSend = false
+                override var voiceSpeed = 1.0f
+            }
+            val dictation = object : Dictation {
+                override val available = true
+                override val state = MutableStateFlow<DictationState>(DictationState.Idle)
+                override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+                    state.value = DictationState.Listening
+                }
+                override fun stop() { state.value = DictationState.Idle }
+                override fun cancel() { state.value = DictationState.Idle }
+            }
+            val controller = HostVoiceController(
+                speech = speech,
+                dictation = dictation,
+                prefs = prefs,
+                scope = scope,
+                listenDelayMs = 0L,
+            )
+            val desk = FakeDesk { _, _ -> VoiceTurnOutcome.Answer("ok") }
+            controller.bindDesk(desk)
+            session.attachVoice(controller)
+
+            assertEquals(controller, session.voice)
+            controller.start()
+            withTimeout(2_000) {
+                while (!controller.running.value) delay(5)
+            }
+            assertTrue(controller.running.value)
+
+            controller.stop()
+            assertFalse(controller.running.value)
+
+            controller.tap()
+            withTimeout(2_000) {
+                while (!controller.running.value) delay(5)
+            }
+            assertTrue(controller.running.value)
+
+            session.disposeVoice()
+            assertFalse(controller.running.value)
+            assertFalse(controller.hasDesk)
+            assertNull(session.voice)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

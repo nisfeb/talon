@@ -1633,16 +1633,27 @@ fun TalonApp(
     val callTarget: ((String) -> Unit)? = remember(callController, trunkWire > 0) {
         if (callController != null && trunkWire > 0) { peer: String -> callController.placeCall(peer) } else null
     }
-    val dictationEngine = rememberDictationEngine()
-    val voiceSpeedState = remember { mutableStateOf(1.0f) }
-    val speechEngine = rememberSpeech(voiceSpeed = { voiceSpeedState.value })
+    val openAssistantForVoice: () -> Unit = {
+        sections.leave {
+            closeSections()
+            assistantOpen = true
+        }
+    }
+    val hostVoice = rememberHostVoice(
+        assistantSession = assistantSession,
+        uiSettings = app.uiSettings,
+        onNeedDesk = openAssistantForVoice,
+    )
+    val voiceController = hostVoice.controller
+    val voiceRunning = hostVoice.running
     LaunchedEffect(app) {
         io.nisfeb.talon.ui.BuiltInSpeech.forContext(app).warm()
     }
     androidx.compose.runtime.CompositionLocalProvider(
-        LocalDictation provides dictationEngine,
-        LocalSpeech provides speechEngine,
-        io.nisfeb.talon.ui.LocalVoiceSpeed provides voiceSpeedState,
+        LocalDictation provides hostVoice.dictation,
+        LocalSpeech provides hostVoice.speech,
+        io.nisfeb.talon.ui.LocalVoiceSpeed provides hostVoice.voiceSpeed,
+        LocalVoiceController provides voiceController,
         // The density setting and the font scale, as App.kt provides them.
         *io.nisfeb.talon.ui.chatDensityLocals(app.uiSettings),
         io.nisfeb.talon.ui.LocalFontRepo provides io.nisfeb.talon.ui.rememberFontRepo(
@@ -1734,7 +1745,8 @@ fun TalonApp(
     // it was drawn first and covered, so a live call showed no bar until
     // the chat slot rendered its inline one.
     val rootCallUi = callController?.state?.collectAsState()?.value
-    val rootCallFloats = partyFloats || (
+    val voiceFloats = voiceRunning && !assistantOpen
+    val rootCallFloats = partyFloats || voiceFloats || (
         !inlineCallUiShown.value &&
             (rootCallUi is io.nisfeb.talon.call.CallUiState.Active ||
                 rootCallUi is io.nisfeb.talon.call.CallUiState.Ended)
@@ -1782,6 +1794,12 @@ fun TalonApp(
                 // from here.
             )
         }
+    }
+    if (voiceFloats && voiceController != null) {
+        ActiveVoiceBar(
+            controller = voiceController,
+            onOpenAssistant = openAssistantForVoice,
+        )
     }
     }
     androidx.compose.foundation.layout.Box(
@@ -2350,6 +2368,9 @@ fun TalonApp(
                     // Archie: a spoken check-in on the dictation card.
                     onTalk = if (io.nisfeb.talon.ui.isQuickDictationSupported) {
                         {
+                            // Stop any active host hands-free voice loop so Quick Dictation
+                            // gets exclusive microphone/TTS access without contention.
+                            if (voiceController?.running?.value == true) voiceController.stop()
                             context.startActivity(
                                 android.content.Intent(context, io.nisfeb.talon.QuickDictationActivity::class.java)
                                     .putExtra(io.nisfeb.talon.QuickDictationActivity.EXTRA_CONVERSE, true),

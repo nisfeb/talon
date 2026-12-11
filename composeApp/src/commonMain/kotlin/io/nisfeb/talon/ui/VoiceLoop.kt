@@ -582,3 +582,136 @@ class AssistantVoiceLoop(
         const val TAG = "AssistantVoiceLoop"
     }
 }
+
+/**
+ * Host-scoped [AssistantVoiceDesk] proxy that outlives [io.nisfeb.talon.ui.screens.AssistantScreen].
+ *
+ * The active screen binds its live desk while composed, and the most recently bound desk
+ * remains usable after navigating away so hands-free voice stays active across tabs and
+ * screens. If a voice turn starts before a desk has ever bound (e.g. starting voice directly
+ * from Home), [onNeedDesk] can open Assistant and [HostVoiceDesk] waits up to [deskTimeoutMs]
+ * for the desk to attach before failing cleanly.
+ */
+class HostVoiceDesk(
+    private val scope: CoroutineScope,
+    private val onNeedDesk: (() -> Unit)? = null,
+    private val deskTimeoutMs: Long = 5_000L,
+) : AssistantVoiceDesk {
+    private val delegate = MutableStateFlow<AssistantVoiceDesk?>(null)
+    private val _pending = MutableStateFlow<VoicePendingAction?>(null)
+    override val pending: StateFlow<VoicePendingAction?> = _pending
+    private var pendingJob: Job? = null
+
+    val hasDesk: Boolean get() = delegate.value != null
+
+    /** Bind or refresh the active desk without interrupting an in-flight voice loop. */
+    fun bind(desk: AssistantVoiceDesk) {
+        if (delegate.value === desk) return
+        delegate.value = desk
+        pendingJob?.cancel()
+        _pending.value = desk.pending.value
+        pendingJob = scope.launch {
+            desk.pending.collect { _pending.value = it }
+        }
+    }
+
+    /** Detach the bound desk when the host ship session itself is disposed. */
+    fun clear() {
+        pendingJob?.cancel()
+        pendingJob = null
+        delegate.value = null
+        _pending.value = null
+    }
+
+    private suspend fun resolveDesk(): AssistantVoiceDesk? {
+        delegate.value?.let { return it }
+        onNeedDesk?.invoke()
+        return withTimeoutOrNull(deskTimeoutMs) { delegate.first { it != null } }
+    }
+
+    override suspend fun ask(text: String, images: List<AgentImage>): VoiceTurnOutcome {
+        val d = resolveDesk() ?: return VoiceTurnOutcome.Error("Assistant is not ready yet.")
+        return d.ask(text, images)
+    }
+
+    override suspend fun askStreaming(
+        text: String,
+        images: List<AgentImage>,
+        onStepReset: () -> Unit,
+        onTextDelta: (String) -> Unit,
+    ): VoiceTurnOutcome {
+        val d = resolveDesk() ?: return VoiceTurnOutcome.Error("Assistant is not ready yet.")
+        return d.askStreaming(text, images, onStepReset, onTextDelta)
+    }
+
+    override fun answerPending(allow: Boolean) {
+        delegate.value?.answerPending(allow)
+    }
+}
+
+/**
+ * Host-scoped hands-free voice controller shared across Home, Assistant, and the app shell.
+ */
+interface VoiceController {
+    val running: StateFlow<Boolean>
+    val doing: StateFlow<VoiceDoing>
+    val heard: StateFlow<String>
+    val hasDesk: Boolean
+
+    fun bindDesk(desk: AssistantVoiceDesk)
+    fun start()
+    fun tap()
+    fun stop()
+}
+
+/**
+ * Concrete host-scoped [VoiceController] pairing a rebindable [HostVoiceDesk] with an
+ * [AssistantVoiceLoop] owned by the ship/host scope rather than a single screen composition.
+ */
+class HostVoiceController(
+    speech: Speech,
+    dictation: Dictation,
+    prefs: VoicePrefs,
+    scope: CoroutineScope,
+    night: () -> Boolean = { false },
+    clock: () -> Long = { nowMs() },
+    glasses: GlassesCamera? = null,
+    listenDelayMs: Long = HANDS_FREE_LISTEN_DELAY_MS,
+    onNeedDesk: (() -> Unit)? = null,
+    deskTimeoutMs: Long = 5_000L,
+) : VoiceController {
+    val desk = HostVoiceDesk(
+        scope = scope,
+        onNeedDesk = onNeedDesk,
+        deskTimeoutMs = deskTimeoutMs,
+    )
+    val loop = AssistantVoiceLoop(
+        desk = desk,
+        speech = speech,
+        dictation = dictation,
+        prefs = prefs,
+        scope = scope,
+        night = night,
+        clock = clock,
+        glasses = glasses,
+        listenDelayMs = listenDelayMs,
+    )
+
+    override val running: StateFlow<Boolean> get() = loop.running
+    override val doing: StateFlow<VoiceDoing> get() = loop.doing
+    override val heard: StateFlow<String> get() = loop.heard
+    override val hasDesk: Boolean get() = desk.hasDesk
+
+    override fun bindDesk(desk: AssistantVoiceDesk) = this.desk.bind(desk)
+
+    override fun start() = loop.start()
+
+    override fun tap() = loop.tap()
+
+    override fun stop() = loop.quiet()
+
+    fun dispose() {
+        loop.quiet()
+        desk.clear()
+    }
+}

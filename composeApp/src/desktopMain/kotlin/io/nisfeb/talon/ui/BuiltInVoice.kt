@@ -221,29 +221,12 @@ internal class BuiltInVoice(
  */
 internal object Earcon {
     private const val TAG = "Earcon"
-    private const val RATE = 22050
+    private const val RATE = EARCON_SAMPLE_RATE
 
     /** [cue] as notes: frequency in Hz and length in ms, 0 Hz a rest. */
-    fun notes(cue: Cue): List<Pair<Int, Int>> = when (cue) {
-        Cue.Listening -> listOf(880 to 110)
-        Cue.Sent -> listOf(660 to 80, 0 to 30, 990 to 110)
-        Cue.Done -> listOf(990 to 90, 0 to 30, 660 to 150)
-        Cue.NeedsYou -> listOf(1175 to 70, 0 to 60, 1175 to 70, 0 to 60, 1175 to 70)
-        Cue.Error -> listOf(330 to 300)
-    }
+    fun notes(cue: Cue): List<Pair<Int, Int>> = cueNotes(cue)
 
-    fun samples(cue: Cue): FloatArray {
-        val out = ArrayList<Float>()
-        for ((hz, ms) in notes(cue)) {
-            val n = RATE * ms / 1000
-            val edge = minOf(n / 4, RATE / 200)
-            for (i in 0 until n) {
-                val env = if (edge == 0) 1f else minOf(1f, i / edge.toFloat(), (n - 1 - i) / edge.toFloat())
-                out += if (hz == 0) 0f else (kotlin.math.sin(2 * Math.PI * hz * i / RATE).toFloat() * 0.35f * env)
-            }
-        }
-        return out.toFloatArray()
-    }
+    fun samples(cue: Cue): FloatArray = cueSamples(cue, RATE)
 
     fun play(cue: Cue) {
         thread(name = "talon-earcon", isDaemon = true) {

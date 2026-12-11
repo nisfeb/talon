@@ -241,7 +241,10 @@ class AssistantScreenTest {
         withOrrery: Boolean = false,
         decisions: String? = null,
         withLattice: Boolean = false,
+        withRepo: Boolean = true,
         dictation: Dictation? = null,
+        speech: Speech? = null,
+        voiceController: VoiceController? = null,
         listenOnOpen: Boolean = false,
         seed: suspend AppDatabase.() -> Unit = {},
         block: ComposeUiTest.(AppDatabase) -> Unit,
@@ -288,20 +291,38 @@ class AssistantScreenTest {
         ship = FakeShip("~zod")
         io.nisfeb.talon.ai.LatticeKeys.forget()
         runBlocking { db.seed() }
-        val repo = TlonChatRepo(db).apply {
-            if (withLattice) attachForTest(ship.channel, "~zod", http = latticeOwner, base = "https://ship.test") else attachForTest(ship.channel, "~zod")
-        }
+        val repo = if (withRepo) {
+            TlonChatRepo(db).apply {
+                if (withLattice) attachForTest(ship.channel, "~zod", http = latticeOwner, base = "https://ship.test") else attachForTest(ship.channel, "~zod")
+            }
+        } else null
         ship.channel.events().launchIn(sessionScope)
         val calendar = if (withCalendar) calendarOn(sessionScope).also { calRepo = it } else null
         val mail = if (withMail) mailOn(sessionScope) else null
         val orrery = if (withOrrery) orreryOn(sessionScope, db).also { orrery = it } else null
         // The host's, as the shells keep it: it outlives the screen.
         session = AssistantSession(sessionScope)
+        val effectiveVoice: VoiceController? = voiceController ?: if (dictation != null && speech != null && dictation.available && speech.available) {
+            HostVoiceController(
+                speech = speech,
+                dictation = dictation,
+                prefs = object : VoicePrefs {
+                    override val confirmBeforeSend = false
+                    override var voiceSpeed = 1.0f
+                },
+                scope = sessionScope,
+                listenDelayMs = 0L,
+            ).also { session.attachVoice(it) }
+        } else null
         try {
             runComposeUiTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
-                        androidx.compose.runtime.CompositionLocalProvider(LocalDictation provides dictation) {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalDictation provides dictation,
+                            LocalSpeech provides speech,
+                            LocalVoiceController provides effectiveVoice,
+                        ) {
                             if (showing.value) AssistantScreen(
                                 db = db, aiSettings = ai, embedder = null, onOpenMessage = { _, _, _ -> }, repo = repo,
                                 session = session, forceExpanded = true, calendar = calendar, mail = mail, orrery = orrery,
@@ -316,10 +337,11 @@ class AssistantScreenTest {
                 block(db)
             }
         } finally {
+            session.disposeVoice()
             stall.countDown()
             runBlocking { sessionScope.coroutineContext.job.cancelAndJoin() }
             server.stop(0)
-            io.nisfeb.talon.urbit.closeAfter(db, repo)
+            if (repo != null) io.nisfeb.talon.urbit.closeAfter(db, repo) else db.close()
             tmp.deleteRecursively()
         }
     }
@@ -1093,6 +1115,79 @@ class AssistantScreenTest {
             onNode(hasSetTextAction()).assertTextContains("Check on flight status", substring = true)
             // Must NOT auto-submit on manual mic tap.
             assertEquals(0, asked.size, "manual dictation should keep draft for review, not auto-submit")
+        }
+    }
+
+    private class CapturingVoiceController : VoiceController {
+        override val running = kotlinx.coroutines.flow.MutableStateFlow(false)
+        override val doing = kotlinx.coroutines.flow.MutableStateFlow(VoiceDoing.Idle)
+        override val heard = kotlinx.coroutines.flow.MutableStateFlow("")
+        @Volatile var boundDesk: AssistantVoiceDesk? = null
+        override val hasDesk: Boolean get() = boundDesk != null
+        var taps = 0
+        override fun bindDesk(desk: AssistantVoiceDesk) { boundDesk = desk }
+        override fun start() { running.value = true; doing.value = VoiceDoing.Listening }
+        override fun tap() { taps++; if (running.value) stop() else start() }
+        override fun stop() { running.value = false; doing.value = VoiceDoing.Idle }
+    }
+
+    @Test
+    fun `Voice button delegates to shell-provided LocalVoiceController and binds desk`() {
+        val controller = CapturingVoiceController()
+        assistant(voiceController = controller) {
+            waitUntil(timeoutMillis = 5_000) { controller.boundDesk != null }
+            onNodeWithText("Voice").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("End voice") }
+            assertEquals(1, controller.taps)
+            assertTrue(controller.running.value)
+            onNodeWithText("End voice").performClick()
+            waitUntil(timeoutMillis = 5_000) { !shows("End voice") }
+            assertTrue(!controller.running.value)
+        }
+    }
+
+    @Test
+    fun `submit early-return paths for empty, busy, and missing agent still invoke onFinished`() {
+        val controller = CapturingVoiceController()
+        assistant(voiceController = controller) {
+            waitUntil(timeoutMillis = 5_000) { controller.boundDesk != null }
+            val desk = controller.boundDesk!!
+
+            // 1. Empty question returns an Error immediately instead of hanging.
+            val emptyResult = runBlocking {
+                kotlinx.coroutines.withTimeout(3_000) { desk.ask("   ") }
+            }
+            assertTrue(
+                emptyResult is VoiceTurnOutcome.Error && "Nothing to ask" in emptyResult.message,
+                "empty submit must invoke onFinished with error: $emptyResult",
+            )
+
+            // 2. Busy session returns an Error immediately instead of hanging.
+            stallFrom = 1
+            ask("first question")
+            waitUntil(timeoutMillis = 5_000) { asked.size == 1 && session.busy }
+            val busyResult = runBlocking {
+                kotlinx.coroutines.withTimeout(3_000) { desk.ask("second question while busy") }
+            }
+            assertTrue(
+                busyResult is VoiceTurnOutcome.Error && "busy" in busyResult.message.lowercase(),
+                "busy submit must invoke onFinished with error: $busyResult",
+            )
+            stall.countDown()
+            waitUntil(timeoutMillis = 5_000) { !session.busy }
+        }
+
+        // 3. Missing agent (no repo / node session) returns an Error immediately instead of hanging.
+        val noAgentController = CapturingVoiceController()
+        assistant(withRepo = false, voiceController = noAgentController) {
+            waitUntil(timeoutMillis = 5_000) { noAgentController.boundDesk != null }
+            val noAgentResult = runBlocking {
+                kotlinx.coroutines.withTimeout(3_000) { noAgentController.boundDesk!!.ask("hello?") }
+            }
+            assertTrue(
+                noAgentResult is VoiceTurnOutcome.Error && "node session" in noAgentResult.message.lowercase(),
+                "missing agentLoop submit must invoke onFinished with error: $noAgentResult",
+            )
         }
     }
 }

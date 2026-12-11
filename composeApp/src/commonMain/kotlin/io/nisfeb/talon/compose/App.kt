@@ -2026,13 +2026,18 @@ fun App(
           }
           // Live location rides orrery: none where the ship has none, or Orrery is off.
           val liveLocation = orreryRepo.live.takeIf { orreryRepo.availability.collectAsState().value == io.nisfeb.talon.orrery.OrreryAvailability.PRESENT }
-          val dictationEngine = io.nisfeb.talon.ui.rememberDictationEngine()
-          val voiceSpeedState = remember { mutableStateOf(1.0f) }
-          val speechEngine = io.nisfeb.talon.ui.rememberSpeech(voiceSpeed = { voiceSpeedState.value })
+          val hostVoice = io.nisfeb.talon.ui.rememberHostVoice(
+              assistantSession = assistantSession,
+              uiSettings = uiSettings,
+              onNeedDesk = { leaveAllFor { showAssistant = true } },
+          )
+          val voiceController = hostVoice.controller
+          val voiceRunning = hostVoice.running
           androidx.compose.runtime.CompositionLocalProvider(
-              io.nisfeb.talon.ui.LocalDictation provides dictationEngine,
-              io.nisfeb.talon.ui.LocalSpeech provides speechEngine,
-              io.nisfeb.talon.ui.LocalVoiceSpeed provides voiceSpeedState,
+              io.nisfeb.talon.ui.LocalDictation provides hostVoice.dictation,
+              io.nisfeb.talon.ui.LocalSpeech provides hostVoice.speech,
+              io.nisfeb.talon.ui.LocalVoiceSpeed provides hostVoice.voiceSpeed,
+              io.nisfeb.talon.ui.LocalVoiceController provides voiceController,
               io.nisfeb.talon.orrery.LocalLiveLocation provides liveLocation,
               io.nisfeb.talon.ui.LocalImageDownloader provides imageDownloader,
               io.nisfeb.talon.ui.LocalInlineMediaPlayer provides io.nisfeb.talon.ui.platformInlineMediaPlayer(),
@@ -2177,7 +2182,8 @@ fun App(
                     callUi is io.nisfeb.talon.call.CallUiState.Ended)
             val partyFloats = !inlineCallUiShown.value &&
                 !partyIdle && !meetingOpen
-            val floats = callFloats || partyFloats
+            val voiceFloats = voiceRunning && !showAssistant
+            val floats = callFloats || partyFloats || voiceFloats
             // Keys are handled here, above the call strip, the party-line
             // bar and the meeting view as well as the screens, so nothing
             // in the window can hold focus outside it. When nothing does
@@ -2342,6 +2348,12 @@ fun App(
                                 // host ship from here.
                             )
                         }
+                    }
+                    if (voiceFloats && voiceController != null) {
+                        io.nisfeb.talon.ui.ActiveVoiceBar(
+                            controller = voiceController,
+                            onOpenAssistant = { leaveAllFor { showAssistant = true } },
+                        )
                     }
                 }
                 androidx.compose.foundation.layout.Box(
@@ -4044,6 +4056,17 @@ fun App(
                                         onOpenAssistant = if (assistantEnabled) {
                                             { listen -> assistantListen = listen; openAssistantAction() }
                                         } else null,
+                                        onTalk = if (assistantEnabled && voiceController != null) {
+                                            {
+                                                if (voiceController.running.value) {
+                                                    voiceController.tap()
+                                                } else {
+                                                    if (!voiceController.hasDesk) openAssistantAction()
+                                                    voiceController.start()
+                                                }
+                                            }
+                                        } else null,
+                                        talkActive = voiceRunning,
                                         contacts = callContacts,
                                         ourShip = ship,
                                         place = homePlace,
