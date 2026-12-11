@@ -160,8 +160,31 @@ run {
     if (!out.exists() || out.readText() != text) out.writeText(text)
 }
 
+// Silero VAD model for Android QuickDictation neural voice activity detection
+// (handles steady road/car/fan noise where energy-only thresholds stall).
+// Kept out of shared `speechAssets` so Desktop AppImages don't carry an unused
+// 629 KB model — Desktop dictation uses streaming Kroko endpointing (SpeechEnd).
+val vadModel = File(speechDir, "silero_vad.onnx")
+fetchChecked(
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+    "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    vadModel,
+)
+val androidSpeechAssets = File(speechDir, "android-assets")
+run {
+    // Clean any stale copy in shared speechAssets from earlier checkouts.
+    File(speechAssets, "vad").deleteRecursively()
+    val out = File(androidSpeechAssets, "vad/silero_vad.onnx")
+    if (!out.exists() || out.length() != vadModel.length()) {
+        out.parentFile.mkdirs()
+        vadModel.copyTo(out, overwrite = true)
+    }
+}
+
 extra["sherpaAar"] = sherpaAar
 extra["sherpaClasses"] = sherpaClasses
 extra["sherpaJvm"] = sherpaJvm
 extra["sherpaNative"] = sherpaNative
 extra["speechAssets"] = speechAssets
+extra["androidSpeechAssets"] = androidSpeechAssets
+extra["vadModel"] = vadModel

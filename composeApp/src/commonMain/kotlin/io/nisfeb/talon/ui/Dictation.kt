@@ -38,8 +38,15 @@ interface Dictation {
      * replacing the last; [onFinal] receives the finished text once before
      * [state] returns to [DictationState.Idle] (not called on silence or error).
      * Ignored while already [DictationState.active].
+     *
+     * [handsFree] = true selects [SpeechEnd.handsFree] (shorter post-speech
+     * pause for hands-free voice-loop turns); false selects [SpeechEnd.tapped].
      */
-    fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit)
+    fun start(
+        onPartial: (String) -> Unit,
+        onFinal: (String) -> Unit,
+        handsFree: Boolean = false,
+    )
 
     /** Stop listening and finalize whatever was heard. */
     fun stop()
@@ -54,7 +61,7 @@ interface Dictation {
         val Noop: Dictation = object : Dictation {
             override val available: Boolean = false
             override val state: StateFlow<DictationState> = MutableStateFlow(DictationState.Idle)
-            override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {}
+            override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {}
             override fun stop() {}
             override fun cancel() {}
         }

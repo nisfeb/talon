@@ -364,6 +364,10 @@ tasks.withType<Test>().configureEach {
     // RuntimeClassVersionTest reads the release's JDK from here: a change
     // to it runs the tests again rather than reusing a cached pass.
     inputs.file(rootDir.resolve(".github/workflows/release.yml"))
+    // Silero VAD ONNX model path for JVM-hosted VAD unit tests (Android-only asset, not bundled in desktopMain).
+    val vadFile = rootProject.extra["vadModel"] as File
+    systemProperty("talon.vadModel", vadFile.absolutePath)
+    inputs.file(vadFile)
 }
 
 // Single source of truth for the app version. `derivePackageVersion`

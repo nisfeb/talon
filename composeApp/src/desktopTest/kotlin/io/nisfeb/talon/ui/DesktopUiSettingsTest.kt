@@ -308,5 +308,19 @@ class DesktopUiSettingsTest {
             io.nisfeb.talon.util.ClockStyle.twentyFourHour.value = false
         }
     }
+
+    @Test
+    fun `desktopMicDevice persists across reload and defaults to empty without touching disk`() {
+        assertEquals("", newStore().desktopMicDevice.value)
+        newStore().setDesktopMicDevice("")
+        assertFalse(file.exists(), "setting default empty mic touches nothing")
+
+        newStore().setDesktopMicDevice("  USB Condenser Mic  ")
+        assertTrue(file.exists())
+        assertEquals("USB Condenser Mic", newStore().desktopMicDevice.value)
+
+        newStore().setDesktopMicDevice("")
+        assertEquals("", newStore().desktopMicDevice.value)
+    }
 }
 

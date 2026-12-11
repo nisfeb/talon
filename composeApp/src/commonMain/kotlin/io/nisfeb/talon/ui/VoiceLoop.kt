@@ -336,7 +336,7 @@ class AssistantVoiceLoop(
         _heard.value = ""
         _doing.value = VoiceDoing.Listening
         val got = CompletableDeferred<String>()
-        dictation.start(onPartial = { _heard.value = it }, onFinal = { got.complete(it) })
+        dictation.start(onPartial = { _heard.value = it }, onFinal = { got.complete(it) }, handsFree = true)
         if (!got.isCompleted) {
             if (!dictation.state.value.active) {
                 if (withTimeoutOrNull(5_000) { dictation.state.first { it.active } } == null && !got.isCompleted) {

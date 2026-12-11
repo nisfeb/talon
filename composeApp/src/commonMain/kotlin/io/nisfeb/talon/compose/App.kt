@@ -251,6 +251,8 @@ fun App(
      *  show the install prompt rather than swallowing taps. */
     urbLinkLauncher: io.nisfeb.talon.urbit.UrbLinkLauncher =
         io.nisfeb.talon.urbit.NoopUrbLinkLauncher,
+    /** Desktop dictation microphone selector; Noop on mobile where the OS owns audio routing. */
+    desktopMicPicker: io.nisfeb.talon.ui.DesktopMicPicker = io.nisfeb.talon.ui.DesktopMicPicker.Noop,
     /** Handed the way to stop the signed-in ship's work and wait for it,
      *  or null when it goes: a host closing the database itself (quitting,
      *  restarting for an update) runs it first. See closeAfterWork. */
@@ -782,6 +784,10 @@ fun App(
         // The mic processing choice is read by every audio source at creation.
         LaunchedEffect(uiSettings) {
             uiSettings.micProcessing.collect { io.nisfeb.talon.call.MicProcessingSettings.current = it }
+        }
+        // Preferred desktop dictation microphone mixer ("" = system default).
+        LaunchedEffect(uiSettings, desktopMicPicker) {
+            uiSettings.desktopMicDevice.collect { desktopMicPicker.selectDevice(it) }
         }
 
         // tryRestore() pulls the saved ship's cookie + baseUrl into
@@ -2035,6 +2041,7 @@ fun App(
           val voiceRunning = hostVoice.running
           androidx.compose.runtime.CompositionLocalProvider(
               io.nisfeb.talon.ui.LocalDictation provides hostVoice.dictation,
+              io.nisfeb.talon.ui.LocalDesktopMicPicker provides desktopMicPicker,
               io.nisfeb.talon.ui.LocalSpeech provides hostVoice.speech,
               io.nisfeb.talon.ui.LocalVoiceSpeed provides hostVoice.voiceSpeed,
               io.nisfeb.talon.ui.LocalVoiceController provides voiceController,

@@ -48,7 +48,7 @@ class ChatComposerDictationTest {
         private var partialCb: ((String) -> Unit)? = null
         private var finalCb: ((String) -> Unit)? = null
 
-        override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+        override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
             starts++
             partialCb = onPartial
             finalCb = onFinal

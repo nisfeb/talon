@@ -68,6 +68,8 @@ class SettingsScreenTest {
         updateState: io.nisfeb.talon.update.UpdateState? = null,
         pinCandidates: List<Pair<String, String>> = emptyList(),
         ai: FakeAiSettings = FakeAiSettings(),
+        dictation: Dictation? = null,
+        micPicker: DesktopMicPicker = DesktopMicPicker.Noop,
         fontRepo: FontRepo? = null,
         stickerRepo: io.nisfeb.talon.urbit.StickerRepo? = null,
         allGroups: (suspend (String) -> Int)? = null,
@@ -78,6 +80,8 @@ class SettingsScreenTest {
     ) = runComposeUiTest {
         setContent {
             CompositionLocalProvider(
+                LocalDictation provides dictation,
+                LocalDesktopMicPicker provides micPicker,
                 LocalFontRepo provides fontRepo,
                 io.nisfeb.talon.urbit.LocalStickerRepo provides stickerRepo,
                 LocalClipboardManager provides object : ClipboardManager {
@@ -739,6 +743,35 @@ class SettingsScreenTest {
             tap("Off")
             waitUntil(timeoutMillis = 5_000) { shows("Set for 3 groups.") }
             assertEquals(listOf("none"), set)
+        }
+    }
+
+    @Test
+    fun `AI tab hides desktop microphone picker when local dictation is unavailable and shows it when available`() {
+        val fakePicker = object : DesktopMicPicker {
+            override suspend fun listDevices(): List<String> = listOf("Built-in Mic", "USB Condenser")
+            override fun selectDevice(name: String) {}
+        }
+        // Unavailable dictation -> microphone picker is hidden.
+        settings(dictation = Dictation.Noop, micPicker = fakePicker) {
+            tap("AI")
+            assertFalse(shows("Input device used for built-in voice dictation"))
+        }
+        // Available local dictation -> microphone picker is shown and updates desktopMicDevice.
+        val availableDictation = object : Dictation {
+            override val available = true
+            override val state = kotlinx.coroutines.flow.MutableStateFlow<DictationState>(DictationState.Idle)
+            override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {}
+            override fun stop() {}
+            override fun cancel() {}
+        }
+        settings(dictation = availableDictation, micPicker = fakePicker) {
+            tap("AI")
+            waitUntil(timeoutMillis = 5_000) { shows("Input device used for built-in voice dictation") }
+            tap("System default")
+            waitUntil(timeoutMillis = 5_000) { shows("USB Condenser") }
+            tap("USB Condenser")
+            assertEquals("USB Condenser", ui.desktopMicDevice.value)
         }
     }
 }

@@ -3019,7 +3019,7 @@ class AppShellTest {
         override val state = kotlinx.coroutines.flow.MutableStateFlow<DictationState>(DictationState.Idle)
         @Volatile private var activeToken = 0
 
-        override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+        override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
             val token = ++activeToken
             state.value = DictationState.Listening
             val queue = utterances ?: return

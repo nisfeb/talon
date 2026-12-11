@@ -12,6 +12,7 @@ actual val isLocalMcpSupported: Boolean = false
 actual val isTouchSwipeNavSupported: Boolean = true
 actual val hasSoftKeyboard: Boolean = true
 actual val isDictationSupported: Boolean = true
+actual val isDesktopMicPickerSupported: Boolean = false
 actual val isQuickDictationSupported: Boolean = true
 actual val isTapToOpenMenuSupported: Boolean = true
 

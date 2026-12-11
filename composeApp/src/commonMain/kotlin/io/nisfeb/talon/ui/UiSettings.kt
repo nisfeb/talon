@@ -305,6 +305,13 @@ interface UiSettings {
     /** Whether animated stickers play in chat (off draws frame 0). Per-device. */
     val animateStickers: StateFlow<Boolean> get() = DefaultTrueFlow
     fun setAnimateStickers(animate: Boolean) {}
+
+    /**
+     * Preferred desktop microphone mixer name for built-in dictation; "" uses
+     * the system default. Per-device and desktop-only (never synced).
+     */
+    val desktopMicDevice: StateFlow<String> get() = EmptyStringFlow
+    fun setDesktopMicDevice(name: String) {}
 }
 
 const val FONT_SCALE_MIN = 0.7f
@@ -591,6 +598,12 @@ class InMemoryUiSettings(
     override val voiceConfirmBeforeSend: StateFlow<Boolean> = _voiceConfirmBeforeSend.asStateFlow()
     override fun setVoiceConfirmBeforeSend(on: Boolean) {
         _voiceConfirmBeforeSend.value = on
+    }
+
+    private val _desktopMicDevice = MutableStateFlow("")
+    override val desktopMicDevice: StateFlow<String> = _desktopMicDevice.asStateFlow()
+    override fun setDesktopMicDevice(name: String) {
+        _desktopMicDevice.value = name.trim()
     }
 }
 

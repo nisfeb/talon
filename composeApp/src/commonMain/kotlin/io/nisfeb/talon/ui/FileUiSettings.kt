@@ -95,6 +95,7 @@ class FileUiSettings(
         val mcpServers: List<io.nisfeb.talon.ai.McpServerConfig> = emptyList(),
         val assistantAutoSaveMemory: Boolean = true,
         val voiceConfirmBeforeSend: Boolean = false,
+        val desktopMicDevice: String = "",
     )
 
     private val initial = loadInitial()
@@ -328,6 +329,9 @@ class FileUiSettings(
     private val _animateStickers = MutableStateFlow(initial.animateStickers)
     override val animateStickers: StateFlow<Boolean> = _animateStickers.asStateFlow()
 
+    private val _desktopMicDevice = MutableStateFlow(initial.desktopMicDevice.trim())
+    override val desktopMicDevice: StateFlow<String> = _desktopMicDevice.asStateFlow()
+
     private val _railItemOrder = MutableStateFlow(
         sanitizeRailItemOrder(
             initial.railItemOrder.mapNotNull { railItemOrNull(it) },
@@ -463,6 +467,13 @@ class FileUiSettings(
         persistCurrent()
     }
 
+    override fun setDesktopMicDevice(name: String) {
+        val cleaned = name.trim()
+        if (_desktopMicDevice.value == cleaned) return
+        _desktopMicDevice.value = cleaned
+        persistCurrent()
+    }
+
     override fun setRailItemOrder(items: List<RailItem>) {
         val sanitized = sanitizeRailItemOrder(items)
         if (_railItemOrder.value == sanitized) return
@@ -518,6 +529,7 @@ class FileUiSettings(
                 mcpServers = _mcpServers.value,
                 assistantAutoSaveMemory = _assistantAutoSaveMemory.value,
                 voiceConfirmBeforeSend = _voiceConfirmBeforeSend.value,
+                desktopMicDevice = _desktopMicDevice.value,
             ),
         )
     }

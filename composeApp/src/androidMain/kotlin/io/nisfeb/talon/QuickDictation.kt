@@ -373,7 +373,7 @@ class DictationService : Service() {
         val thread = QuickDictation.thread
         try {
             val heard = try {
-                record(EndOfSpeech(DictationRun.RATE))
+                record(newSpeechGate())
             } finally {
                 withContext(Dispatchers.Main) { listening = false }
                 // Off the listening card, so how it ended can be said there.
@@ -530,7 +530,7 @@ class DictationService : Service() {
         update("Listening…")
         QuickDictation.show(QuickDictation.Stage.Listening(0f))
         val heard = try {
-            record(EndOfSpeech(DictationRun.RATE))
+            record(newSpeechGate())
         } finally {
             withContext(Dispatchers.Main) { listening = false }
             update("Talking with $ARCHIE…")
@@ -560,47 +560,71 @@ class DictationService : Service() {
         return runCatching { app.loops.prepareDictation() }.onFailure { Log.w(TAG, "could not prepare the run", it) }.getOrNull()
     }
 
+    /** Build an [EndOfSpeech] backed by Silero VAD when bundled, else energy-gate fallback. */
+    private fun newSpeechGate(
+        endSilenceMs: Long = 1_800,
+        giveUpMs: Long = 8_000,
+        maxMs: Long = 120_000,
+    ): EndOfSpeech {
+        val vad = io.nisfeb.talon.ai.SileroVad.create(
+            assets = assets,
+            sampleRate = DictationRun.RATE,
+            minSilenceDurationSec = io.nisfeb.talon.ai.SileroVad.MIN_SILENCE_DURATION_SEC,
+        )
+        return EndOfSpeech(
+            sampleRate = DictationRun.RATE,
+            endSilenceMs = endSilenceMs,
+            giveUpMs = giveUpMs,
+            maxMs = maxMs,
+            detector = vad,
+        )
+    }
+
     /**
      * The recording and whether there was speech in it, or null when
      * cancelled. [level] says how loud, for the card, while listening to
      * a dictation; the spoken answer to "send?" shows none.
      */
     private fun record(gate: EndOfSpeech, level: Boolean = true): Pair<ByteArray, Boolean>? {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            error("Groundwire needs the microphone to hear a dictation.")
-        }
-        val frame = ByteArray(DictationRun.RATE / 10 * 2) // 100 ms
-        val min = AudioRecord.getMinBufferSize(DictationRun.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val rec = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION, DictationRun.RATE,
-            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, frame.size * 4),
-        )
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            rec.release()
-            error("The microphone did not open. Another app may be using it.")
-        }
-        val out = ByteArrayOutputStream()
-        // The numbers the thresholds are tuned by, in a release logcat.
-        fun said(how: String) = Log.i(TAG, "listened ${out.size() * 500L / DictationRun.RATE} ms, $how: heard=${gate.heard} peak=${gate.peak.toInt()} floor=${gate.floor.toInt()}")
         try {
-            rec.startRecording()
-            while (true) {
-                when (QuickDictation.ending) {
-                    QuickDictation.Ending.Cancel -> return null.also { said("cancelled") }
-                    // Pressed Done: sent even if the gate heard nothing, since the owner says they spoke.
-                    QuickDictation.Ending.Done -> return (out.toByteArray() to (out.size() > 0)).also { said("done pressed") }
-                    null -> Unit
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                error("Groundwire needs the microphone to hear a dictation.")
+            }
+            val frame = ByteArray(DictationRun.RATE / 10 * 2) // 100 ms
+            val min = AudioRecord.getMinBufferSize(DictationRun.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val rec = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION, DictationRun.RATE,
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, frame.size * 4),
+            )
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                error("The microphone did not open. Another app may be using it.")
+            }
+            val out = ByteArrayOutputStream()
+            // The numbers the thresholds are tuned by, in a release logcat.
+            fun said(how: String) = Log.i(TAG, "listened ${out.size() * 500L / DictationRun.RATE} ms, $how: vad=${gate.usingNeuralVad} heard=${gate.heard} peak=${gate.peak.toInt()} floor=${gate.floor.toInt()}")
+            try {
+                rec.startRecording()
+                while (true) {
+                    when (QuickDictation.ending) {
+                        QuickDictation.Ending.Cancel -> return null.also { said("cancelled") }
+                        // Pressed Done: sent even if the gate heard nothing, since the owner says they spoke.
+                        QuickDictation.Ending.Done -> return (out.toByteArray() to (out.size() > 0)).also { said("done pressed") }
+                        null -> Unit
+                    }
+                    val n = rec.read(frame, 0, frame.size)
+                    if (n < 0) error("The microphone stopped ($n).")
+                    out.write(frame, 0, n)
+                    val more = gate.offer(frame, n)
+                    if (level) QuickDictation.show(QuickDictation.Stage.Listening(gate.level))
+                    if (!more) return (out.toByteArray() to gate.heard).also { said("gate ended") }
                 }
-                val n = rec.read(frame, 0, frame.size)
-                if (n < 0) error("The microphone stopped ($n).")
-                out.write(frame, 0, n)
-                val more = gate.offer(frame, n)
-                if (level) QuickDictation.show(QuickDictation.Stage.Listening(gate.level))
-                if (!more) return (out.toByteArray() to gate.heard).also { said("gate ended") }
+            } finally {
+                runCatching { rec.stop() }
+                rec.release()
             }
         } finally {
-            runCatching { rec.stop() }
-            rec.release()
+            runCatching { gate.close() }
         }
     }
 
@@ -814,7 +838,7 @@ class DictationService : Service() {
     ) {
         QuickDictation.ending = null
         // Eight seconds: the owner reads the card first (five was too few on the phone).
-        val clip = record(EndOfSpeech(DictationRun.RATE, endSilenceMs = 800, giveUpMs = 8_000, maxMs = 9_000), level = false)
+        val clip = record(newSpeechGate(endSilenceMs = 800, giveUpMs = 8_000, maxMs = 9_000), level = false)
         val text = if (clip != null && clip.second) runCatching { transcribe(WavFile.encode(clip.first, DictationRun.RATE)) }.getOrNull() else null
         val yes = text?.let(DictationFlow::heard)
         Log.i(TAG, "spoken answer: ${if (text == null) "none" else "\"$text\""} -> $yes")
