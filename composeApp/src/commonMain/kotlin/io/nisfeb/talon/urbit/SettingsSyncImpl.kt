@@ -8,6 +8,12 @@ import io.nisfeb.talon.util.nowMs
 
 import io.nisfeb.talon.ai.AiSettings
 import io.nisfeb.talon.ai.AiSettingsRepository
+import io.nisfeb.talon.ai.McpHub
+import io.nisfeb.talon.ai.McpSecretStore
+import io.nisfeb.talon.ai.McpSecretStores
+import io.nisfeb.talon.ai.McpSyncCodec
+import io.nisfeb.talon.ai.applyMcpSyncSideEffects
+import io.nisfeb.talon.ai.mergeRemoteMcpServers
 import io.nisfeb.talon.util.Log
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.BookmarkEntity
@@ -67,6 +73,7 @@ class SettingsSyncImpl(
      *  Android Loops facade, so the host injects this. No-op on desktop /
      *  tests (the while-open ticker re-reads loops every tick). */
     private val rearmLoops: () -> Unit = {},
+    private val mcpSecretStore: () -> McpSecretStore = { McpSecretStores.default },
 ) : SettingsSync {
 
     companion object {
@@ -176,6 +183,10 @@ class SettingsSyncImpl(
         // live on the ship's grubbery (see FontRepo). Text size stays
         // per device, like density.
         const val ENTRY_FONTS = "fonts"
+        // Non-secret external MCP server list & URLs (schemaVersion: 1); credentials
+        // stay in McpSecretStore, trustPolicy/approvedSurfaces stay device-local,
+        // and Desktop stdio + localOnly ("Don't sync") servers never travel.
+        const val ENTRY_MCP_SERVERS = "mcp-servers"
         // Assistant history (Stage 2). Conversation metadata + append-only
         // turns, keyed by global id; embeddings stay device-local.
         const val BUCKET_ASSISTANT_CONVERSATIONS = "assistant-conversations"
@@ -361,6 +372,17 @@ class SettingsSyncImpl(
         watch(settings.accentSettings, ENTRY_ACCENT, ::encodeAccent)
         watch(settings.themeSettings, ENTRY_THEMES, ::encodeThemes)
         watch(settings.fontSettings, ENTRY_FONTS, ::encodeFonts)
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            settings.mcpServers.drop(1).collect { servers ->
+                val meta = settings.mcpSyncMetadata.value
+                val encoded = encodeMcpServers(servers, meta)
+                val prev = lastSyncedUiPref(ENTRY_MCP_SERVERS)
+                if (prev == encoded) return@collect
+                if (prev == null && !McpSyncCodec.hasAnySyncableContent(servers, meta)) return@collect
+                runCatching { pokePutEntry(BUCKET_UI_PREFS, ENTRY_MCP_SERVERS, encoded) }
+                    .onSuccess { noteSyncedUiPref(ENTRY_MCP_SERVERS, encoded) }
+            }
+        }
     }
 
     @Volatile private var watching: kotlinx.coroutines.Job? = null
@@ -379,6 +401,18 @@ class SettingsSyncImpl(
     }
 
     private fun encodeFonts(f: io.nisfeb.talon.ui.FontSettings): JsonElement = Json.parseToJsonElement(f.toJson())
+
+    private fun encodeMcpServers(
+        servers: List<io.nisfeb.talon.ai.McpServerConfig>,
+        metadata: io.nisfeb.talon.ai.McpSyncMetadata = io.nisfeb.talon.ai.McpSyncMetadata.Empty,
+    ): JsonElement = McpSyncCodec.encodePayload(servers, metadata)
+
+    override suspend fun pushMcpServers() {
+        val settings = ui ?: return
+        val encoded = encodeMcpServers(settings.mcpServers.value, settings.mcpSyncMetadata.value)
+        runCatching { pokePutEntry(BUCKET_UI_PREFS, ENTRY_MCP_SERVERS, encoded) }
+            .onSuccess { noteSyncedUiPref(ENTRY_MCP_SERVERS, encoded) }
+    }
 
     private fun encodeRailItemOrder(order: List<RailItem>): JsonElement =
         buildJsonObject {
@@ -477,6 +511,30 @@ class SettingsSyncImpl(
                 val encoded = encodeFonts(merged)
                 applyLocal(entry, encoded) { settings.setFontSettings(merged) }
                 if (merged != remote) pushScope?.launch { runCatching { pokePutEntry(BUCKET_UI_PREFS, entry, encoded) } }
+            }
+            // Per-id merge with updatedAt timestamps, tombstones, and raw-JSON
+            // preservation for unknown/future entries. Trust policy, approved
+            // surfaces, Desktop stdio, localOnly servers, and McpSecretStore
+            // stay strictly device-local; deleted or origin-changed servers
+            // clean up / drop their credentials.
+            ENTRY_MCP_SERVERS -> McpSyncCodec.decodePayload(obj)?.let { remote ->
+                val result = mergeRemoteMcpServers(
+                    local = settings.mcpServers.value,
+                    localMetadata = settings.mcpSyncMetadata.value,
+                    remote = remote,
+                )
+                applyMcpSyncSideEffects(result, mcpSecretStore())
+                val toEvict = result.deletedServerIds + result.originChangedServerIds
+                if (toEvict.isNotEmpty()) {
+                    pushScope?.launch { toEvict.forEach { McpHub.evict(it) } }
+                }
+                val encoded = encodeMcpServers(result.servers, result.metadata)
+                applyLocal(entry, encoded) {
+                    settings.setMcpServersAndSyncMetadata(result.servers, result.metadata)
+                }
+                if (result.shouldPushBack) {
+                    pushScope?.launch { runCatching { pokePutEntry(BUCKET_UI_PREFS, entry, encoded) } }
+                }
             }
         }
     }
@@ -601,16 +659,30 @@ class SettingsSyncImpl(
                 Log.i(TAG, "ship missing ui-prefs bucket — seeding from local")
                 runCatching { pushUiPrefsFromLocal() }
                     .onFailure { Log.w(TAG, "ui-prefs seed push failed", it) }
-            } else if ((deskMap[BUCKET_UI_PREFS] as? JsonObject)?.containsKey(ENTRY_FONTS) != true) {
-                // A list that never got up (its push went while the channel
-                // was down) was not sent again: the fonts' files sat on the
-                // ship and no other device offered them. The list merges,
-                // so this device's can always go up; one with none sends
-                // nothing.
-                ui?.fontSettings?.value?.takeIf { it.fonts.isNotEmpty() || it.removed.isNotEmpty() }?.let { f ->
-                    val encoded = encodeFonts(f)
-                    noteSyncedUiPref(ENTRY_FONTS, encoded)
-                    runCatching { pokePutEntry(BUCKET_UI_PREFS, ENTRY_FONTS, encoded, keep = false) }
+            } else {
+                val uiBucket = deskMap[BUCKET_UI_PREFS] as? JsonObject
+                if (uiBucket?.containsKey(ENTRY_FONTS) != true) {
+                    // A list that never got up (its push went while the channel
+                    // was down) was not sent again: the fonts' files sat on the
+                    // ship and no other device offered them. The list merges,
+                    // so this device's can always go up; one with none sends
+                    // nothing.
+                    ui?.fontSettings?.value?.takeIf { it.fonts.isNotEmpty() || it.removed.isNotEmpty() }?.let { f ->
+                        val encoded = encodeFonts(f)
+                        noteSyncedUiPref(ENTRY_FONTS, encoded)
+                        runCatching { pokePutEntry(BUCKET_UI_PREFS, ENTRY_FONTS, encoded, keep = false) }
+                    }
+                }
+                if (uiBucket?.containsKey(ENTRY_MCP_SERVERS) != true) {
+                    ui?.let { settings ->
+                        val local = settings.mcpServers.value
+                        val meta = settings.mcpSyncMetadata.value
+                        if (McpSyncCodec.hasAnySyncableContent(local, meta)) {
+                            val encoded = encodeMcpServers(local, meta)
+                            noteSyncedUiPref(ENTRY_MCP_SERVERS, encoded)
+                            runCatching { pokePutEntry(BUCKET_UI_PREFS, ENTRY_MCP_SERVERS, encoded, keep = false) }
+                        }
+                    }
                 }
             }
             if ((deskMap[BUCKET_UI_PREFS] as? JsonObject)?.containsKey(ENTRY_UPLOAD_SALT) != true) {
@@ -916,6 +988,11 @@ class SettingsSyncImpl(
             push(ENTRY_ACCENT, encodeAccent(settings.accentSettings.value))
             push(ENTRY_THEMES, encodeThemes(settings.themeSettings.value))
             push(ENTRY_FONTS, encodeFonts(settings.fontSettings.value))
+            val localMcp = settings.mcpServers.value
+            val mcpMeta = settings.mcpSyncMetadata.value
+            if (McpSyncCodec.hasAnySyncableContent(localMcp, mcpMeta)) {
+                push(ENTRY_MCP_SERVERS, encodeMcpServers(localMcp, mcpMeta))
+            }
         }
         push(ENTRY_ALWAYS_PATP, bool(io.nisfeb.talon.ui.ShipNames.alwaysPatp.value))
         push(ENTRY_NON_COMET_NAMES, bool(io.nisfeb.talon.ui.AzimuthNames.enabled.value))

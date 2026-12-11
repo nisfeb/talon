@@ -176,6 +176,13 @@
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="application/*" />
             </intent-filter>
+            <!-- MCP OAuth 2.1 redirect callback (McpOAuthPlatform.android.kt). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="talon" android:host="mcp-oauth-callback" />
+            </intent-filter>
 
             <meta-data
                 android:name="android.app.shortcuts"

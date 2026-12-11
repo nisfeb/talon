@@ -93,6 +93,7 @@ class FileUiSettings(
         val telegramBotToken: String = "",
         val animateStickers: Boolean = true,
         val mcpServers: List<io.nisfeb.talon.ai.McpServerConfig> = emptyList(),
+        val mcpSyncMetadata: io.nisfeb.talon.ai.McpSyncMetadata = io.nisfeb.talon.ai.McpSyncMetadata.Empty,
         val assistantAutoSaveMemory: Boolean = true,
         val voiceConfirmBeforeSend: Boolean = false,
         val desktopMicDevice: String = "",
@@ -160,8 +161,34 @@ class FileUiSettings(
     private val _mcpServers = MutableStateFlow(initial.mcpServers)
     override val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> = _mcpServers.asStateFlow()
     override fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {
-        if (_mcpServers.value == servers) return
-        _mcpServers.value = servers
+        val (scrubbed, _) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(
+            servers,
+            io.nisfeb.talon.ai.McpSecretStores.default,
+        )
+        if (_mcpServers.value == scrubbed) return
+        _mcpServers.value = scrubbed
+        persistCurrent()
+    }
+    private val _mcpSyncMetadata = MutableStateFlow(initial.mcpSyncMetadata)
+    override val mcpSyncMetadata: StateFlow<io.nisfeb.talon.ai.McpSyncMetadata> = _mcpSyncMetadata.asStateFlow()
+    override fun setMcpSyncMetadata(metadata: io.nisfeb.talon.ai.McpSyncMetadata) {
+        if (_mcpSyncMetadata.value == metadata) return
+        _mcpSyncMetadata.value = metadata
+        persistCurrent()
+    }
+    override fun setMcpServersAndSyncMetadata(
+        servers: List<io.nisfeb.talon.ai.McpServerConfig>,
+        metadata: io.nisfeb.talon.ai.McpSyncMetadata,
+    ) {
+        val (scrubbed, _) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(
+            servers,
+            io.nisfeb.talon.ai.McpSecretStores.default,
+        )
+        val metaChanged = _mcpSyncMetadata.value != metadata
+        val serversChanged = _mcpServers.value != scrubbed
+        if (!metaChanged && !serversChanged) return
+        _mcpSyncMetadata.value = metadata
+        _mcpServers.value = scrubbed
         persistCurrent()
     }
     private val _assistantAutoSaveMemory = MutableStateFlow(initial.assistantAutoSaveMemory)
@@ -527,6 +554,7 @@ class FileUiSettings(
                 telegramBotToken = _telegramBotToken.value,
                 animateStickers = _animateStickers.value,
                 mcpServers = _mcpServers.value,
+                mcpSyncMetadata = _mcpSyncMetadata.value,
                 assistantAutoSaveMemory = _assistantAutoSaveMemory.value,
                 voiceConfirmBeforeSend = _voiceConfirmBeforeSend.value,
                 desktopMicDevice = _desktopMicDevice.value,
@@ -536,8 +564,16 @@ class FileUiSettings(
 
     private fun loadInitial(): Persisted {
         val text = runCatching { store.read() }.getOrNull() ?: return Persisted()
-        return runCatching { JSON.decodeFromString<Persisted>(text) }
+        val parsed = runCatching { JSON.decodeFromString<Persisted>(text) }
             .getOrElse { Persisted() }
+        val (scrubbed, migrated) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(
+            parsed.mcpServers,
+            io.nisfeb.talon.ai.McpSecretStores.default,
+        )
+        if (!migrated) return parsed
+        val cleaned = parsed.copy(mcpServers = scrubbed)
+        persist(cleaned)
+        return cleaned
     }
 
     private fun persist(value: Persisted) {

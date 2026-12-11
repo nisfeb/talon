@@ -74,11 +74,29 @@ interface UiSettings {
 
     /**
      * Configured MCP servers (ship preset overrides, external Streamable HTTP,
-     * and Desktop local stdio). Stored locally per-device so bearer tokens and
-     * local command paths never leak into ship sync logs.
+     * and Desktop local stdio). Non-secret remote/ship definitions sync across
+     * devices via `%settings`; credentials live exclusively in
+     * [io.nisfeb.talon.ai.McpSecretStore], and local `stdio` servers stay
+     * per-device on Desktop.
      */
     val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> get() = NoMcpServers
     fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {}
+
+    /**
+     * Device-local `%settings` sync metadata for MCP servers (deletion tombstones
+     * and preserved unknown/future JSON entries & fields).
+     */
+    val mcpSyncMetadata: StateFlow<io.nisfeb.talon.ai.McpSyncMetadata> get() = EmptyMcpSyncMetadata
+    fun setMcpSyncMetadata(metadata: io.nisfeb.talon.ai.McpSyncMetadata) {}
+
+    /** Atomically update [mcpSyncMetadata] before [mcpServers] so sync watchers see one consistent snapshot. */
+    fun setMcpServersAndSyncMetadata(
+        servers: List<io.nisfeb.talon.ai.McpServerConfig>,
+        metadata: io.nisfeb.talon.ai.McpSyncMetadata,
+    ) {
+        setMcpSyncMetadata(metadata)
+        setMcpServers(servers)
+    }
 
     /** Whether Lattice memory writes (`memory_save`/`verify`/`supersede`/`tag`) run without per-call confirmation. */
     val assistantAutoSaveMemory: StateFlow<Boolean> get() = DefaultTrueFlow
@@ -444,6 +462,11 @@ class InMemoryUiSettings(
     override fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {
         _mcpServers.value = servers
     }
+    private val _mcpSyncMetadata = MutableStateFlow(io.nisfeb.talon.ai.McpSyncMetadata.Empty)
+    override val mcpSyncMetadata: StateFlow<io.nisfeb.talon.ai.McpSyncMetadata> = _mcpSyncMetadata.asStateFlow()
+    override fun setMcpSyncMetadata(metadata: io.nisfeb.talon.ai.McpSyncMetadata) {
+        _mcpSyncMetadata.value = metadata
+    }
     override fun setThemeSettings(settings: io.nisfeb.talon.ui.theme.ThemeSettings) {
         _themeSettings.value = settings
     }
@@ -614,6 +637,7 @@ private val DefaultFalseFlow: StateFlow<Boolean> = MutableStateFlow(false).asSta
 /** [UiSettings.keybinds] where a host keeps none: the defaults alone. */
 private val NoKeybinds: StateFlow<Map<String, KeyCombo?>> = MutableStateFlow<Map<String, KeyCombo?>>(emptyMap()).asStateFlow()
 private val NoMcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> = MutableStateFlow<List<io.nisfeb.talon.ai.McpServerConfig>>(emptyList()).asStateFlow()
+private val EmptyMcpSyncMetadata: StateFlow<io.nisfeb.talon.ai.McpSyncMetadata> = MutableStateFlow(io.nisfeb.talon.ai.McpSyncMetadata.Empty).asStateFlow()
 
 /** The shell's [UiSettings], for a sheet with no path to them otherwise: a profile's favourite star. Null in a tree with none. */
 val LocalUiSettings = androidx.compose.runtime.staticCompositionLocalOf<UiSettings?> { null }

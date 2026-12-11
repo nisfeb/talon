@@ -23,6 +23,8 @@ actual val isQrScanSupported: Boolean = true
 actual val isLocalTriageSupported: Boolean = true
 actual val isLocalCometSupported: Boolean = false
 actual val isLocalMcpSupported: Boolean = false
+// Gated off until ASWebAuthenticationSession + Mac/device QA land.
+actual val isMcpOAuthSupported: Boolean = false
 actual val isTouchSwipeNavSupported: Boolean = true
 actual val hasSoftKeyboard: Boolean = true
 actual val isDictationSupported: Boolean = true

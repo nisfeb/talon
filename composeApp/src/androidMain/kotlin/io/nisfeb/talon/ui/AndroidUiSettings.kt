@@ -123,18 +123,59 @@ class AndroidUiSettings(
             .apply()
         _micProcessing.value = value
     }
+    private val mcpSecretStore: io.nisfeb.talon.ai.McpSecretStore =
+        io.nisfeb.talon.ai.AndroidMcpSecretStore(context.applicationContext)
+            .also { io.nisfeb.talon.ai.McpSecretStores.install(it) }
     private val _mcpServers = MutableStateFlow(loadMcpServers())
     override val mcpServers: StateFlow<List<io.nisfeb.talon.ai.McpServerConfig>> = _mcpServers.asStateFlow()
     override fun setMcpServers(servers: List<io.nisfeb.talon.ai.McpServerConfig>) {
-        if (_mcpServers.value == servers) return
-        val encoded = runCatching { MCP_JSON.encodeToString(servers) }.getOrNull() ?: return
+        val (scrubbed, _) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(servers, mcpSecretStore)
+        if (_mcpServers.value == scrubbed) return
+        val encoded = runCatching { MCP_JSON.encodeToString(scrubbed) }.getOrNull() ?: return
         prefs.edit().putString(KEY_MCP_SERVERS, encoded).apply()
-        _mcpServers.value = servers
+        _mcpServers.value = scrubbed
+    }
+    private val _mcpSyncMetadata = MutableStateFlow(loadMcpSyncMetadata())
+    override val mcpSyncMetadata: StateFlow<io.nisfeb.talon.ai.McpSyncMetadata> = _mcpSyncMetadata.asStateFlow()
+    override fun setMcpSyncMetadata(metadata: io.nisfeb.talon.ai.McpSyncMetadata) {
+        if (_mcpSyncMetadata.value == metadata) return
+        val encoded = runCatching { MCP_JSON.encodeToString(metadata) }.getOrNull() ?: return
+        prefs.edit().putString(KEY_MCP_SYNC_METADATA, encoded).apply()
+        _mcpSyncMetadata.value = metadata
+    }
+    override fun setMcpServersAndSyncMetadata(
+        servers: List<io.nisfeb.talon.ai.McpServerConfig>,
+        metadata: io.nisfeb.talon.ai.McpSyncMetadata,
+    ) {
+        val (scrubbed, _) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(servers, mcpSecretStore)
+        val metaChanged = _mcpSyncMetadata.value != metadata
+        val serversChanged = _mcpServers.value != scrubbed
+        if (!metaChanged && !serversChanged) return
+        val encodedServers = runCatching { MCP_JSON.encodeToString(scrubbed) }.getOrNull() ?: return
+        val encodedMeta = runCatching { MCP_JSON.encodeToString(metadata) }.getOrNull() ?: return
+        prefs.edit()
+            .putString(KEY_MCP_SERVERS, encodedServers)
+            .putString(KEY_MCP_SYNC_METADATA, encodedMeta)
+            .apply()
+        _mcpSyncMetadata.value = metadata
+        _mcpServers.value = scrubbed
+    }
+    private fun loadMcpSyncMetadata(): io.nisfeb.talon.ai.McpSyncMetadata {
+        val raw = prefs.getString(KEY_MCP_SYNC_METADATA, null) ?: return io.nisfeb.talon.ai.McpSyncMetadata.Empty
+        return runCatching { MCP_JSON.decodeFromString<io.nisfeb.talon.ai.McpSyncMetadata>(raw) }
+            .getOrDefault(io.nisfeb.talon.ai.McpSyncMetadata.Empty)
     }
     private fun loadMcpServers(): List<io.nisfeb.talon.ai.McpServerConfig> {
         val raw = prefs.getString(KEY_MCP_SERVERS, null) ?: return emptyList()
-        return runCatching { MCP_JSON.decodeFromString<List<io.nisfeb.talon.ai.McpServerConfig>>(raw) }
+        val parsed = runCatching { MCP_JSON.decodeFromString<List<io.nisfeb.talon.ai.McpServerConfig>>(raw) }
             .getOrDefault(emptyList())
+        val (scrubbed, migrated) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(parsed, mcpSecretStore)
+        if (migrated) {
+            runCatching { MCP_JSON.encodeToString(scrubbed) }.getOrNull()?.let { encoded ->
+                prefs.edit().putString(KEY_MCP_SERVERS, encoded).apply()
+            }
+        }
+        return scrubbed
     }
     private val _assistantAutoSaveMemory = MutableStateFlow(prefs.getBoolean(KEY_ASSISTANT_AUTO_SAVE_MEMORY, true))
     override val assistantAutoSaveMemory: StateFlow<Boolean> = _assistantAutoSaveMemory.asStateFlow()
@@ -581,6 +622,7 @@ private const val KEY_ALWAYS_PATP = "always_patp"
         private const val KEY_TELEGRAM_BOT_TOKEN = "telegram_bot_token"
         private const val KEY_ANIMATE_STICKERS = "animate_stickers"
         private const val KEY_MCP_SERVERS = "mcp_servers"
+        private const val KEY_MCP_SYNC_METADATA = "mcp_sync_metadata"
         private const val KEY_ASSISTANT_AUTO_SAVE_MEMORY = "assistant_auto_save_memory"
         private const val KEY_VOICE_CONFIRM_BEFORE_SEND = "voice_confirm_before_send"
         private val MCP_JSON = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
