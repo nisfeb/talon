@@ -100,6 +100,12 @@ fun OrreryRepoScreen(
     onBack: () -> Unit,
     onOpenAction: (OrreryAction) -> Unit,
     modifier: Modifier = Modifier,
+    /** Whether Orrery is switched on in Settings. False shows a setup prompt without contacting the ship. */
+    orreryEnabled: Boolean = true,
+    /** Opens Settings on the Orrery/Assistant tab so the user can enable Orrery. */
+    onOpenSettings: (() -> Unit)? = null,
+    /** Opens Settings → Apps so the user can install Orrery on their ship. */
+    onOpenApps: (() -> Unit)? = null,
     openItem: String? = null,
     onOpenedItem: () -> Unit = {},
     /** If set, tapping Back from the root [openItem] returns to the caller (e.g. Evening Review) instead of Orrery's tabs. */
@@ -108,6 +114,42 @@ fun OrreryRepoScreen(
     calendar: io.nisfeb.talon.calendar.CalendarRepo? = null,
     onEveningReview: (() -> Unit)? = null,
 ) {
+    val availability by orreryRepo.availability.collectAsState()
+    when {
+        !orreryEnabled -> {
+            OrrerySetupScreen(
+                onBack = onBack,
+                title = "Orrery isn't enabled yet",
+                body = "Orrery is a private notebook kept on your Groundwire node that tracks actions, upcoming events, and context across your chats, mail, and calendar. Turn it on in Settings to get started.",
+                actionLabel = onOpenSettings?.let { "Open Orrery settings" },
+                onAction = onOpenSettings,
+                modifier = modifier,
+            )
+            return
+        }
+        availability == io.nisfeb.talon.orrery.OrreryAvailability.MISSING -> {
+            OrrerySetupScreen(
+                onBack = onBack,
+                title = "Orrery isn't installed on your Groundwire node",
+                body = "Install Orrery from Settings → Apps to use it here.",
+                actionLabel = onOpenApps?.let { "Open Apps settings" },
+                onAction = onOpenApps,
+                modifier = modifier,
+            )
+            return
+        }
+        availability == io.nisfeb.talon.orrery.OrreryAvailability.SIGNED_OUT -> {
+            OrrerySetupScreen(
+                onBack = onBack,
+                title = "Signed out of your Groundwire node",
+                body = "Sign in to your Groundwire node to use Orrery.",
+                actionLabel = null,
+                onAction = null,
+                modifier = modifier,
+            )
+            return
+        }
+    }
     val told by orreryRepo.told.collectAsState()
     val failed by orreryRepo.failed.collectAsState()
     val answerProblem by orreryRepo.answerProblem.collectAsState()
@@ -991,6 +1033,50 @@ private fun NotOnHere(turnOn: suspend () -> Result<Unit>, onOn: () -> Unit) {
             }
         }) { Text(if (busy) "Setting up…" else "Try again") }
         why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/**
+ * Shown when the user opens Orrery from the sidebar or menu before it is
+ * enabled in Settings or installed on their node. Makes no requests to
+ * `/apps/orrery`.
+ */
+@Composable
+private fun OrrerySetupScreen(
+    onBack: () -> Unit,
+    title: String,
+    body: String,
+    actionLabel: String?,
+    onAction: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            io.nisfeb.talon.ui.NavIcon(onBack = onBack)
+            Text(
+                "Orrery",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
+        HorizontalDivider()
+        Column(
+            modifier = Modifier.padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (actionLabel != null && onAction != null) {
+                Button(onClick = onAction) { Text(actionLabel) }
+            }
+        }
     }
 }
 

@@ -52,6 +52,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performTextReplacement
 import kotlinx.serialization.json.jsonObject
@@ -95,6 +96,8 @@ class AppShellTest {
         onDb: ((AppDatabase) -> Unit)? = null,
         /** Optional %settings sync factory (matching Main.kt); null keeps other shell tests silent on settings. */
         createSettingsSync: ((AppDatabase) -> io.nisfeb.talon.urbit.SettingsSync)? = null,
+        /** Optional per-ship UiSettings factory (matching Main.kt) for tests that exercise Room-backed railVisibility. */
+        createUiSettings: ((AppDatabase, CoroutineScope) -> UiSettings)? = null,
         /** Wait for the home list before entering [block]; false when cold-start lands directly in a section. */
         waitForHome: Boolean = true,
         /** Optional fake dictation / speech engines injected into [rememberHostVoice] for end-to-end voice tests. */
@@ -153,7 +156,7 @@ class AppShellTest {
                             drafts = drafts,
                             relaySettings = relay,
                             updateState = UpdateState(scope, StaticUpdateRuntime(), NoopUpdateInstallerHook()),
-                            createUiSettings = { ui },
+                            createUiSettings = { db -> createUiSettings?.invoke(db, scope) ?: ui },
                             createSettingsSync = createSettingsSync,
                             callEngineProvider = calls,
                             notifier = notifier,
@@ -674,7 +677,8 @@ class AppShellTest {
     }
 
     // Review B1-2: below 840dp the More menu is the only navigation, and
-    // it had no Home. Orrery is offered there only while it is on.
+    // it had no Home. Unconfigured destinations (Assistant, Orrery) are
+    // still offered there and prompt setup when opened.
     @Test
     fun `with no rail the More menu opens Home`() = app(width = 600.dp) {
         // Its click action: a pointer pressed as the shell first settles
@@ -683,7 +687,8 @@ class AppShellTest {
         // An entry only the open menu has: "Sign out of" is in the ship
         // switcher, which is composed while closed, so it proved nothing.
         waitUntil(timeoutMillis = 20_000) { showing("People & sidebar") }
-        assertTrue(!showing("Orrery"), "Orrery is off")
+        assertTrue(showing("Assistant"), "Assistant is offered in the menu to prompt setup")
+        assertTrue(showing("Orrery"), "Orrery is offered in the menu to prompt setup")
         onNodeWithText("Home").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Set a location") }
         assertTrue(!present("New message"), "the home page, not the list")
@@ -3736,6 +3741,138 @@ class AppShellTest {
             }
         } finally {
             io.nisfeb.talon.ai.McpSecretStores.reset()
+        }
+    }
+
+    @Test
+    fun `unconfigured Assistant and Orrery stay on the rail and prompt setup, and hiding Tasks moves it to More`() {
+        val ui = InMemoryUiSettings(initialRailVisibility = mapOf(RailItem.Tasks to false))
+        app(ui = ui, setup = withCalendar()) { ship ->
+            // Default FakeAiSettings has no AI model and Orrery off: both
+            // still appear on the rail because they are left on in Sidebar settings,
+            // while hidden Tasks moves to the More menu.
+            assertTrue(present("Assistant"), "Assistant stays on the rail when visible")
+            assertTrue(present("Orrery"), "Orrery stays on the rail when visible")
+            assertTrue(!present("Tasks"), "hidden Tasks is off the rail")
+
+            // Clicking Assistant opens the setup prompt and deep-links to Settings -> AI.
+            onNodeWithContentDescription("Assistant").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
+            onNodeWithText("Open AI settings").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Features") }
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
+
+            // Clicking Orrery opens the setup prompt without contacting /apps/orrery,
+            // and deep-links to Settings -> Assistant (Orrery).
+            onNodeWithContentDescription("Orrery").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Orrery isn't enabled yet") }
+            assertTrue(
+                ship.api.none { "/apps/orrery" in it } && ship.requests.none { "/apps/orrery" in it },
+                "off Orrery must not contact the ship: api=${ship.api}, req=${ship.requests}",
+            )
+            onNodeWithText("Open Orrery settings").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Enable Groundwire Assistant") }
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Orrery isn't enabled yet") }
+            onNodeWithContentDescription("Back").performClick()
+            onNodeWithContentDescription("Chats").performClick()
+            home()
+
+            // Hidden Tasks is still reachable from the More menu.
+            onNodeWithContentDescription("More").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Tasks") }
+            onNodeWithText("Tasks").performClick()
+            waitUntil(timeoutMillis = 10_000) { present("New task") }
+        }
+    }
+
+    @Test
+    fun `Assistant turned off in AI settings shows a turn-on prompt`() {
+        val ai = FakeAiSettings(
+            io.nisfeb.talon.ai.paidSettings().copy(
+                agentEnabled = false,
+                askUrbitEnabled = false,
+            ),
+        )
+        app(ai = ai) {
+            onNodeWithContentDescription("Assistant").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Assistant is turned off") }
+            assertTrue(showing("Open AI settings"))
+        }
+    }
+
+    @Test
+    fun `Orrery enabled but missing on ship prompts installation from Apps settings`() {
+        app(
+            ai = orreryOn,
+            setup = {
+                answerApi = { _, path, _ ->
+                    // Returning null causes FakeShip to answer 404 -> OrreryAvailability.MISSING.
+                    if (path.startsWith("/apps/orrery")) null else null
+                }
+            },
+        ) {
+            onNodeWithContentDescription("Orrery").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Orrery isn't installed on your Groundwire node") }
+            onNodeWithText("Open Apps settings").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Apps") }
+        }
+    }
+
+    @Test
+    fun `toggling sidebar items in Settings updates the rail and keeps enabled Assistant visible without AI setup`() {
+        val ai = FakeAiSettings()
+        val uiFile = File(createTempDirectory(prefix = "talon-ui-rail-").toFile(), "ui.json")
+        try {
+            app(
+                ai = ai,
+                createUiSettings = { db, scope ->
+                    DesktopUiSettings(file = uiFile, db = db, scope = scope)
+                },
+                createSettingsSync = { db ->
+                    io.nisfeb.talon.urbit.SettingsSyncImpl(db = db, aiSettings = ai)
+                },
+            ) {
+                fun ComposeUiTest.toggleSidebarRow(label: String) {
+                    onNode(androidx.compose.ui.test.hasScrollAction())
+                        .performScrollToNode(androidx.compose.ui.test.hasText(label))
+                    val y = onAllNodesWithText(label)[0].fetchSemanticsNode().boundsInRoot.center.y
+                    val switches = onAllNodes(androidx.compose.ui.test.isToggleable())
+                    val idx = switches.fetchSemanticsNodes().indices.minBy {
+                        kotlin.math.abs(switches[it].fetchSemanticsNode().boundsInRoot.center.y - y)
+                    }
+                    switches[idx].performClick()
+                }
+
+                // Open Settings -> General -> Sidebar.
+                onNodeWithContentDescription("Settings").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("General") }
+                onNodeWithText("General").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Sidebar") }
+                onNodeWithText("Sidebar").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Chats") }
+
+                // Hide Mail, and toggle Assistant off then immediately back on.
+                toggleSidebarRow("Mail")
+                toggleSidebarRow("Assistant")
+                waitForIdle()
+                toggleSidebarRow("Assistant")
+
+                // Return to the main shell right away.
+                onNodeWithContentDescription("Back").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("General") }
+                onNodeWithContentDescription("Back").performClick()
+                home()
+
+                // Mail is hidden from the rail and moved into More, while Assistant
+                // stays visible on the rail even with no AI/Armillary configured.
+                waitUntil(timeoutMillis = 5_000) { !present("Mail") && present("Assistant") }
+                onNodeWithContentDescription("Assistant").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
+            }
+        } finally {
+            uiFile.parentFile?.deleteRecursively()
         }
     }
 }

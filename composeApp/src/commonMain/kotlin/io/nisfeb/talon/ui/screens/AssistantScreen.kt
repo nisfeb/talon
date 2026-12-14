@@ -142,6 +142,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.nisfeb.talon.ui.icons.TalonIcons
 import io.nisfeb.talon.ai.hasModelFor
+import io.nisfeb.talon.ai.modelProblem
 
 /**
  * Talon Assistant (docs/assistant.md). One opt-in agent: it answers
@@ -372,6 +373,9 @@ fun AssistantScreen(
     /** Opens Settings, AI on the top-up sheet, for a failure that was
      *  the empty Armillary balance. Null where the shell has no way there. */
     onTopUp: (() -> Unit)? = null,
+    /** Opens Settings on the AI tab so the user can configure or enable
+     *  the assistant when it isn't ready yet. */
+    onOpenSettings: (() -> Unit)? = null,
     /** The run and what it shows, kept by the host so it goes on when the screen goes. */
     session: AssistantSession,
     /** The app's clock setting, for the times on a card. */
@@ -391,6 +395,19 @@ fun AssistantScreen(
         onDispose { session.shown = false }
     }
     val aiState by aiSettings.state.collectAsState()
+    val assistantReady = aiState.assistantOn() &&
+        (aiState.hasModelFor(io.nisfeb.talon.ai.AiFeature.Assistant) ||
+            (aiState.savedProfile == null && aiState.apiKey.isNotBlank()))
+    if (!assistantReady) {
+        AssistantSetupPrompt(
+            assistantOff = !aiState.assistantOn(),
+            modelProblem = aiState.modelProblem(io.nisfeb.talon.ai.AiFeature.Assistant),
+            onBack = onBack,
+            onOpenSettings = onOpenSettings,
+            modifier = modifier,
+        )
+        return
+    }
     val contactMap by io.nisfeb.talon.ui.rememberContactMap(db)
     val scope = rememberCoroutineScope()
 
@@ -2544,4 +2561,70 @@ private fun describe(
         "  $k: $shown"
     }
     return "${call.name}\n$args"
+}
+
+/**
+ * Shown when the user opens Assistant from the sidebar or menu before AI is
+ * configured or while Assistant is switched off in Settings.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AssistantSetupPrompt(
+    assistantOff: Boolean,
+    modelProblem: String?,
+    onBack: (() -> Unit)?,
+    onOpenSettings: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val title = if (assistantOff) {
+        "Assistant is turned off"
+    } else {
+        "Set up AI to use Assistant"
+    }
+    val body = if (assistantOff) {
+        "Turn on Assistant in AI settings to ask questions about your chats, mail, calendar, and connected tools."
+    } else {
+        val reason = modelProblem?.takeUnless { it == "No model is set." }?.let { "$it " }.orEmpty()
+        "${reason}Connect Armillary or configure a model in AI settings to start using Assistant."
+    }
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        "Assistant",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    onBack?.let { back ->
+                        io.nisfeb.talon.ui.NavIcon(onBack = back)
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Text(
+                body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (onOpenSettings != null) {
+                io.nisfeb.talon.ui.Button(onClick = onOpenSettings) {
+                    Text("Open AI settings")
+                }
+            }
+        }
+    }
 }

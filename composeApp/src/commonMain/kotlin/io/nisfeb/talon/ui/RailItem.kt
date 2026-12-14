@@ -71,6 +71,20 @@ fun Map<RailItem, Boolean>.isVisible(item: RailItem): Boolean {
 }
 
 /**
+ * Rail items currently shown on the desktop sidebar: user-ordered,
+ * respecting visibility (with Chats always on). Unconfigured features
+ * (Assistant, Orrery) remain visible when toggled on and prompt the user
+ * to configure them when opened.
+ */
+fun enabledRailItems(
+    order: List<RailItem>,
+    visibility: Map<RailItem, Boolean>,
+    canOpen: (RailItem) -> Boolean = { true },
+): List<RailItem> = order.filter { item ->
+    visibility.isVisible(item) && canOpen(item)
+}
+
+/**
  * Which sections the drawer shows, and the one it may never drop.
  *
  * A phone has no rail and, since the sections moved into the

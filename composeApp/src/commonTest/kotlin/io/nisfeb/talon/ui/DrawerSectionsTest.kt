@@ -35,4 +35,19 @@ class DrawerSectionsTest {
         val reversed = all.reversed()
         assertEquals(reversed, drawerSections(reversed, emptyMap()))
     }
+
+    @Test
+    fun `keeps Settings when hidden while respecting other visibility toggles`() {
+        // Mirrors App.kt's SectionsDrawer call: hiding Settings on desktop syncs
+        // Settings=false, yet the phone drawer must keep Settings reachable, and
+        // unconfigured features (Assistant, Orrery) remain visible when left on.
+        val out = drawerSections(
+            order = all,
+            visibility = mapOf(RailItem.Settings to false, RailItem.Mail to false),
+        )
+        assertTrue(RailItem.Settings in out, "Settings must stay in the phone drawer")
+        assertTrue(RailItem.Mail !in out, "user-hidden item stays hidden")
+        assertTrue(RailItem.Assistant in out, "Assistant stays visible so it can prompt setup")
+        assertTrue(RailItem.Actions in out, "Orrery stays visible so it can prompt setup")
+    }
 }

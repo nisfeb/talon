@@ -62,4 +62,26 @@ class RailItemTest {
         val remaining = RailItem.entries.filter { it !in partial }
         assertEquals(remaining, out.drop(2))
     }
+
+    // ---- enabledRailItems --------------------------------------------
+
+    @Test
+    fun `enabledRailItems applies order, visibility, and Chats always-on without feature gating`() {
+        val order = listOf(RailItem.Assistant, RailItem.Actions, RailItem.Chats, RailItem.Mail, RailItem.Tasks)
+        val visibility = mapOf(RailItem.Chats to false, RailItem.Mail to false)
+
+        assertEquals(
+            listOf(RailItem.Assistant, RailItem.Actions, RailItem.Chats, RailItem.Tasks),
+            enabledRailItems(order, visibility),
+        )
+    }
+
+    @Test
+    fun `enabledRailItems drops items excluded by canOpen capability filter`() {
+        val order = listOf(RailItem.Chats, RailItem.Assistant, RailItem.Actions)
+        assertEquals(
+            listOf(RailItem.Chats, RailItem.Actions),
+            enabledRailItems(order, emptyMap()) { it != RailItem.Assistant },
+        )
+    }
 }

@@ -39,6 +39,7 @@ import io.nisfeb.talon.ui.RailItem
 import io.nisfeb.talon.ui.UiSettings
 import io.nisfeb.talon.ui.isVisible
 import io.nisfeb.talon.urbit.TlonChatRepo
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -122,14 +123,24 @@ fun SidebarSettingsScreen(
                         item = item,
                         visible = railVisibility.isVisible(item),
                         onToggle = { newVisible ->
-                            scope.launch {
-                                val sync = repo.settingsSync
-                                syncError = when {
-                                    sync == null -> "Couldn't save — settings sync unavailable."
+                            val sync = repo.settingsSync
+                            if (sync == null) {
+                                syncError = "Couldn't save — settings sync unavailable."
+                            } else {
+                                // Run on repo.pushScope so leaving this screen right
+                                // after flipping toggles doesn't cancel queued
+                                // outbox/poke writes on SettingsSync's sending mutex.
+                                val write = repo.pushScope.async {
                                     runCatching {
                                         sync.setRailItemVisibility(item, newVisible)
-                                    }.isFailure -> "Couldn't save — check your connection."
-                                    else -> null
+                                    }
+                                }
+                                scope.launch {
+                                    syncError = if (write.await().isFailure) {
+                                        "Couldn't save — check your connection."
+                                    } else {
+                                        null
+                                    }
                                 }
                             }
                         },
@@ -176,26 +187,20 @@ private fun SidebarItemRow(
                 )
             }
         }
-        when {
-            state.fixedAlwaysOn -> {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                ) {
-                    Text(
-                        "On",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
+        if (state.fixedAlwaysOn) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Text(
+                    "On",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
             }
-            state.gatedOff -> {
-                Switch(checked = false, onCheckedChange = null, enabled = false)
-            }
-            else -> {
-                Switch(checked = visible, onCheckedChange = { onToggle(it) })
-            }
+        } else {
+            Switch(checked = visible, onCheckedChange = { onToggle(it) })
         }
     }
 }
@@ -204,7 +209,6 @@ private data class SidebarRowState(
     val label: String,
     val subtitle: String?,
     val fixedAlwaysOn: Boolean,
-    val gatedOff: Boolean,
 )
 
 private fun sidebarRowState(item: RailItem): SidebarRowState = when (item) {
@@ -212,22 +216,19 @@ private fun sidebarRowState(item: RailItem): SidebarRowState = when (item) {
         label = "Chats",
         subtitle = if (io.nisfeb.talon.ui.isDrawerNavigation) "Always in the menu" else "Always on the sidebar",
         fixedAlwaysOn = true,
-        gatedOff = false,
     )
-    RailItem.Home -> SidebarRowState("Home", null, false, false)
-    RailItem.Mail -> SidebarRowState("Mail", null, false, false)
-    RailItem.Calendar -> SidebarRowState("Calendar", null, false, false)
-    RailItem.Tasks -> SidebarRowState("Tasks", "The calendar's task list", false, false)
-    RailItem.Statuses -> SidebarRowState("Statuses", null, false, false)
-    RailItem.Bookmarks -> SidebarRowState("Bookmarks", null, false, false)
-    RailItem.Activity -> SidebarRowState("Activity", null, false, false)
-    // Visibility preference only — whether the assistant appears at all is
-    // gated on it being enabled (App.kt / the kebab's onOpenAssistant).
-    RailItem.Assistant -> SidebarRowState("Assistant", null, false, false)
-    RailItem.Profile -> SidebarRowState("My profile", null, false, false)
-    RailItem.Administration -> SidebarRowState("Group Moderation", null, false, false)
-    RailItem.Invites -> SidebarRowState("Invites", null, false, false)
-    RailItem.Actions -> SidebarRowState("Orrery", null, false, false)
+    RailItem.Home -> SidebarRowState("Home", null, false)
+    RailItem.Mail -> SidebarRowState("Mail", null, false)
+    RailItem.Calendar -> SidebarRowState("Calendar", null, false)
+    RailItem.Tasks -> SidebarRowState("Tasks", "The calendar's task list", false)
+    RailItem.Statuses -> SidebarRowState("Statuses", null, false)
+    RailItem.Bookmarks -> SidebarRowState("Bookmarks", null, false)
+    RailItem.Activity -> SidebarRowState("Activity", null, false)
+    RailItem.Assistant -> SidebarRowState("Assistant", null, false)
+    RailItem.Profile -> SidebarRowState("My profile", null, false)
+    RailItem.Administration -> SidebarRowState("Group Moderation", null, false)
+    RailItem.Invites -> SidebarRowState("Invites", null, false)
+    RailItem.Actions -> SidebarRowState("Orrery", null, false)
     // On a phone the drawer is the only thing that opens Settings,
     // so the toggle that would hide it is not offered: turning it off
     // would take away the screen the toggle lives on. The sidebar has
@@ -240,6 +241,5 @@ private fun sidebarRowState(item: RailItem): SidebarRowState = when (item) {
             null
         },
         fixedAlwaysOn = io.nisfeb.talon.ui.isDrawerNavigation,
-        gatedOff = false,
     )
 }

@@ -169,6 +169,8 @@ fun SettingsScreen(
     startOnLocalShip: Boolean = false,
     /** Open on the AI tab: the way in from a failure the balance caused. */
     startOnAi: Boolean = false,
+    /** Open on the Assistant (Orrery) tab: the way in from Orrery's setup prompt. */
+    startOnOrrery: Boolean = false,
     /** Where the picture behind the bubbles is kept. */
     chatBackgroundFiles: io.nisfeb.talon.ui.ChatBackgroundFiles = io.nisfeb.talon.ui.ChatBackgroundFiles.default,
     onAlwaysPatpChanged: (Boolean) -> Unit = {},
@@ -252,6 +254,7 @@ fun SettingsScreen(
                 when {
                     startOnLocalShip -> SettingsTab.Experimental
                     startOnAi -> SettingsTab.Ai
+                    startOnOrrery -> SettingsTab.Orrery
                     else -> SettingsTab.Appearance
                 },
             )
