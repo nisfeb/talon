@@ -120,6 +120,39 @@ class OrreryActionsTest {
             assertEquals(listOf("open f1"), did.filter { it != "shown" })
         }
 
+    @Test
+    fun `waiting chained action displays muted badge with depends_on and offers no approve or claim`() =
+        list(
+            listOf(
+                action("a2", status = "waiting", kind = "task", title = "Schedule follow-up").copy(
+                    payload = Json.parseToJsonElement("""{"depends_on":"a1"}""").jsonObject,
+                ),
+            ),
+        ) {
+            waitUntil(timeoutMillis = 5_000) { shows("Schedule follow-up") }
+            assertTrue(shows("Waiting on another step · 1"))
+            assertTrue(shows("Waiting on a1"), "muted badge carries payload.depends_on")
+            assertTrue(!shows("Approve"), "never offer Approve while waiting")
+            assertTrue(!shows("Approved, still to be done"), "waiting is not listed under approved")
+            onNodeWithText("Schedule follow-up").performClick()
+            assertEquals(listOf("open a2"), did.filter { it != "shown" })
+        }
+
+    @Test
+    fun `waiting action dialog explains prerequisite and only offers remove or close`() = opened(
+        action("a2", status = "waiting", kind = "task", title = "Schedule follow-up").copy(
+            payload = Json.parseToJsonElement("""{"depends_on":"a1"}""").jsonObject,
+        ),
+    ) {
+        assertTrue(shows("Waiting on a1"))
+        assertTrue(!shows("Approve"), "no Approve while waiting")
+        assertTrue(!shows("Mark done"), "no Mark done while waiting")
+        assertTrue(!shows("Change it"), "no Refine while waiting")
+        onNodeWithText("Remove").performClick()
+        onNodeWithText("Remove").performClick()
+        assertEquals("""{"status":"dismissed"}""", answered("a2"))
+    }
+
     // ─── one action ───────────────────────────────────────────────
 
     private val posts: MutableList<Pair<String, String>> = java.util.concurrent.CopyOnWriteArrayList()

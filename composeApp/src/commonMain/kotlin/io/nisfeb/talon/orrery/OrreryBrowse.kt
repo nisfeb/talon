@@ -30,19 +30,13 @@ data class OrreryItem(
     val where: String? get() = text("location") ?: text("address")
 }
 
-/**
- * Every thing in orrery's state, as it stands: the brief form (GET
- * /api/state?brief=1, orrery 67+), where an attribute is its value, or the
- * full one, where it is `{value, source, conf, at, ...}`. A copy kept from
- * before the switch to brief is the full form.
- */
-fun orreryItems(state: JsonObject): List<OrreryItem> = (state["bodies"] as? JsonArray).orEmpty().mapNotNull { b ->
-    val o = b as? JsonObject ?: return@mapNotNull null
+/** Parse one body object from `/api/state` (brief or full) or `/api/query`. */
+fun orreryItemOf(o: JsonObject): OrreryItem? {
     fun str(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
-    val id = str("id") ?: return@mapNotNull null
+    val id = str("id") ?: return null
     fun current(v: JsonElement): JsonElement? =
         (if (v is JsonObject && "value" in v) v["value"] else v)?.takeUnless { it is JsonNull }
-    OrreryItem(
+    return OrreryItem(
         id = id,
         kind = str("kind") ?: id.substringBefore('/'),
         name = str("name")?.takeIf { it.isNotBlank() } ?: id.substringAfter('/'),
@@ -52,6 +46,15 @@ fun orreryItems(state: JsonObject): List<OrreryItem> = (state["bodies"] as? Json
             .filterValues { it.isNotEmpty() },
     )
 }
+
+/**
+ * Every thing in orrery's state, as it stands: the brief form (GET
+ * /api/state?brief=1, orrery 67+), where an attribute is its value, or the
+ * full one, where it is `{value, source, conf, at, ...}`. A copy kept from
+ * before the switch to brief is the full form.
+ */
+fun orreryItems(state: JsonObject): List<OrreryItem> =
+    (state["bodies"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::orreryItemOf) }
 
 /** One entry of Coming up: [item] from [startMs], to [endMs] where it says. */
 data class Upcoming(val item: OrreryItem, val startMs: Long, val endMs: Long?)
@@ -89,15 +92,47 @@ val ORRERY_KINDS = listOf(
     "org" to "Organizations", "thing" to "Things", "note" to "Notes",
 )
 
+/** Whether [item] is an upcoming or active situation eligible for a pre-meeting prep dossier (orrery 157). */
+fun isUpcomingSituation(item: OrreryItem, nowMs: Long): Boolean {
+    if (item.kind != "situation") return false
+    if (item.text("status") in FINISHED) return false
+    val start = item.ms("starts") ?: return false
+    val end = item.ms("ends")
+    return (end ?: start) >= nowMs
+}
+
+/** Muted badge label for a chained action with `status == "waiting"` (orrery 157). */
+fun waitingBadgeText(dependsOn: String?): String =
+    dependsOn?.trim()?.takeIf { it.isNotEmpty() }?.let { "Waiting on $it" } ?: "Waiting"
+
+/** Human-readable pause status when [pause] is active at [nowMs], else null. */
+fun pauseStatusLine(
+    pause: PauseState?,
+    nowMs: Long,
+    zone: kotlinx.datetime.TimeZone = kotlinx.datetime.TimeZone.currentSystemDefault(),
+    twentyFourHour: Boolean = true,
+): String? {
+    if (pause == null || !pause.isActiveAt(nowMs)) return null
+    val untilMs = pause.pausedUntilMs?.takeIf { it > nowMs }
+    return if (untilMs != null) "Paused until ${OrreryText.whenText(untilMs, zone, twentyFourHour)}"
+    else "Paused"
+}
+
+/** Group [items] under their kind's heading in [ORRERY_KINDS] order, unknown kinds last. */
+fun groupByKind(items: List<OrreryItem>, sortByName: Boolean = true): List<Pair<String, List<OrreryItem>>> {
+    val known = ORRERY_KINDS.map { it.first }.toSet()
+    val headed = ORRERY_KINDS + items.map { it.kind }.filter { it !in known }.distinct().sorted().map { it to it.replaceFirstChar(Char::uppercase) }
+    return headed.mapNotNull { (kind, heading) ->
+        val inKind = items.filter { it.kind == kind }.let { if (sortByName) it.sortedBy { i -> i.name.lowercase() } else it }
+        inKind.takeIf { it.isNotEmpty() }?.let { heading to it }
+    }
+}
+
 /** Every thing whose name or an alias holds [query], under its kind's heading, each kind by name. */
 fun browse(items: List<OrreryItem>, query: String): List<Pair<String, List<OrreryItem>>> {
     val q = query.trim()
     val hits = items.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) || it.aliases.any { a -> a.contains(q, ignoreCase = true) } }
-    val known = ORRERY_KINDS.map { it.first }.toSet()
-    val headed = ORRERY_KINDS + hits.map { it.kind }.filter { it !in known }.distinct().sorted().map { it to it.replaceFirstChar(Char::uppercase) }
-    return headed.mapNotNull { (kind, heading) ->
-        hits.filter { it.kind == kind }.sortedBy { it.name.lowercase() }.takeIf { it.isNotEmpty() }?.let { heading to it }
-    }
+    return groupByKind(hits, sortByName = true)
 }
 
 /** The ship's "running late" push (orrery 73): [LATE_TAG_PREFIX] + the same key a leave push has. */

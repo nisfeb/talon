@@ -540,6 +540,37 @@ class OrreryRepo(
 
     suspend fun setReviewAt(at: String): Result<Unit> = scope.async { runCatching { attached().setReviewAt(at) } }.await()
 
+    // ─── Orrery v157: prep dossiers, radar, server-side search, proactive pause ───
+
+    private val _pause = MutableStateFlow<PauseState?>(null)
+    /** Proactive pause state from rhythm / pause (orrery 157), shared across Settings and Orrery. */
+    val pause: StateFlow<PauseState?> = _pause.asStateFlow()
+
+    /** Pre-meeting dossier for an upcoming situation (orrery 157). */
+    suspend fun prep(id: String): Result<PrepDossier?> = runCatching { attached().prep(keyToken(), id) }
+
+    /** Stale commitments, quiet situations, stale tasks, and upcoming renewals (orrery 157). */
+    suspend fun radar(): Result<OrreryRadar> = runCatching { attached().radar(keyToken()) }
+
+    /** Server-side full-text search across scoped bodies and actions (orrery 157). */
+    suspend fun query(q: String, kind: String? = null, sphere: String? = null, limit: Int = 50): Result<OrreryQueryResult> =
+        runCatching { attached().query(keyToken(), q, kind, sphere, limit) }
+
+    /** Read current proactive pause state from rhythm (orrery 157) and publish it to [pause]. */
+    suspend fun refreshPause(): Result<PauseState> = runCatching {
+        attached().pauseState().also { _pause.value = it }
+    }
+
+    /** Pause proactive work for [hours] hours (orrery 157). Runs on repo scope so leaving the screen finishes the write. */
+    suspend fun pauseFor(hours: Int): Result<PauseState> = scope.async {
+        runCatching { attached().pauseFor(hours).also { _pause.value = it } }
+    }.await()
+
+    /** Resume proactive work immediately (orrery 157). Runs on repo scope so leaving the screen finishes the write. */
+    suspend fun resumeProactive(): Result<PauseState> = scope.async {
+        runCatching { attached().resumeProactive().also { _pause.value = it } }
+    }.await()
+
     // ─── live location (orrery 88) ───
 
     private val _shares = MutableStateFlow<LocationShares?>(null)
@@ -907,6 +938,7 @@ class OrreryRepo(
         marking.value = emptyMap()
         _version.value = null
         _mapbox.value = false
+        _pause.value = null
         _actions.value = emptyList()
         if (shown.isNotEmpty()) onActions?.invoke(emptyList(), shown)
     }
@@ -2292,8 +2324,8 @@ class OrreryRepo(
 
         /** Held by a pass writing back and by turning the pipe on or off, so neither lands inside the other. */
         private val rowLock = kotlinx.coroutines.sync.Mutex()
-        /** What the ship calls open: the three statuses `?status=open` answers with. */
-        val OPEN_STATUSES = setOf("proposed", "approved", "claimed")
+        /** What the ship calls open: the four statuses `?status=open` answers with (orrery 157 added `waiting`). */
+        val OPEN_STATUSES = setOf("waiting", "proposed", "approved", "claimed")
 
         /** How long an answer is kept over a ship's list that does not show it. */
         const val ANSWER_GRACE_MS = 5 * 60_000L
@@ -2393,7 +2425,7 @@ internal fun answerShown(there: OrreryAction?, sent: String): Boolean {
     return at >= 0 && OPEN_ORDER.indexOf(there.status) >= at
 }
 
-private val OPEN_ORDER = listOf("proposed", "approved", "claimed")
+private val OPEN_ORDER = listOf("waiting", "proposed", "approved", "claimed")
 
 /** The open list after an answer: approved stays, to be done; anything else has left it. */
 internal fun settledActions(list: List<OrreryAction>, id: String, status: String): List<OrreryAction> =

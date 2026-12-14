@@ -442,6 +442,7 @@ fun App(
     var showStatusFeed by remember { sections.flag() }
     var showInvites by remember { sections.flag() }
     var showActions by remember { sections.flag() }
+    var orreryItem by remember { mutableStateOf<String?>(null) }
     var showEvening by remember { sections.flag() }
     var showBookmarks by remember { sections.flag() }
     var showLocations by remember { sections.flag() }
@@ -3164,6 +3165,9 @@ fun App(
                     showEvening -> io.nisfeb.talon.ui.screens.EveningReviewScreen(
                         calendar = calendarRepo,
                         onBack = { showEvening = false },
+                        orrery = orreryRepo,
+                        onOpenItem = { id -> showEvening = false; orreryItem = id; showActions = true },
+                        twentyFourHour = uiSettings.homeTwentyFourHour.collectAsState().value,
                     )
                     showActions -> io.nisfeb.talon.ui.screens.OrreryRepoScreen(
                         orreryRepo = orreryRepo,
@@ -3171,6 +3175,8 @@ fun App(
                         twentyFourHour = uiSettings.homeTwentyFourHour.collectAsState().value,
                         onBack = { showActions = false },
                         onOpenAction = { a -> openAction = a },
+                        openItem = orreryItem,
+                        onOpenedItem = { orreryItem = null },
                         calendar = calendarRepo,
                         onEveningReview = { showEvening = true },
                     )

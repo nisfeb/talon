@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
 import io.nisfeb.talon.ui.screens.OrreryScreen
 import io.nisfeb.talon.ui.theme.TalonTheme
@@ -58,6 +59,13 @@ class OrreryScreenTest {
         problem: Throwable? = null,
         turnOn: (suspend () -> Result<Unit>)? = null,
         setUpAgain: (suspend () -> Result<Unit>)? = null,
+        loadPrep: (suspend (String) -> Result<io.nisfeb.talon.orrery.PrepDossier?>)? = null,
+        onSearch: (suspend (String, String?, String?) -> Result<io.nisfeb.talon.orrery.OrreryQueryResult>)? = null,
+        openActions: List<io.nisfeb.talon.orrery.OrreryAction> = emptyList(),
+        onOpenAction: ((io.nisfeb.talon.orrery.OrreryAction) -> Unit)? = null,
+        pause: io.nisfeb.talon.orrery.PauseState? = null,
+        onPause: (suspend (Int) -> Result<io.nisfeb.talon.orrery.PauseState>)? = null,
+        onResume: (suspend () -> Result<io.nisfeb.talon.orrery.PauseState>)? = null,
         actionsTab: @androidx.compose.runtime.Composable () -> Unit = { Text("The actions list") },
         block: ComposeUiTest.() -> Unit,
     ) = runComposeUiTest {
@@ -78,6 +86,13 @@ class OrreryScreenTest {
                         onOpenedItem = { did += "opened"; item.value = null },
                         turnOn = turnOn,
                         setUpAgain = setUpAgain,
+                        loadPrep = loadPrep,
+                        onSearch = onSearch,
+                        openActions = openActions,
+                        onOpenAction = onOpenAction,
+                        pause = pause,
+                        onPause = onPause,
+                        onResume = onResume,
                         actionsTab = actionsTab,
                     )
                 }
@@ -245,6 +260,135 @@ class OrreryScreenTest {
             onNodeWithText("Coming up").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("Orrery could not be read: outside this key's scope.") }
             assertTrue(!shows("Set up this device again"), "a new key would not mend a scope")
+        }
+    }
+
+    @Test
+    fun `upcoming situation loads prep dossier with participants, owe_them, waiting_on_them, and waiting action badge`() {
+        val prepAsked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val chainedAction = io.nisfeb.talon.orrery.OrreryAction(
+            id = "a2", kind = "task", title = "Send thank-you note",
+            payload = Json.parseToJsonElement("""{"depends_on":"a1"}""").jsonObject,
+            about = listOf("situation/visit"), due = null, status = "waiting", by = "template",
+        )
+        val dossier = io.nisfeb.talon.orrery.PrepDossier(
+            id = "situation/visit",
+            name = "Grandparents visit",
+            participants = listOf(io.nisfeb.talon.orrery.PrepParticipant("person/kid", "Kid", "person", relationship = "son", status = "excited")),
+            oweThem = listOf(io.nisfeb.talon.orrery.CompactAction(null, "needs", "Pick up spare keys")),
+            waitingOnThem = listOf(io.nisfeb.talon.orrery.PrepWaiting("situation/visit", "flight number", null, "2026-12-10T12:00:00Z")),
+            openActions = listOf(io.nisfeb.talon.orrery.CompactAction("a2", "task", "Send thank-you note", "waiting", null)),
+        )
+        orrery(
+            loadPrep = { id -> prepAsked += id; Result.success(dossier) },
+            openActions = listOf(chainedAction),
+            onOpenAction = { did += "action:${it.id}" },
+        ) {
+            onNodeWithText("Coming up").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Grandparents visit") }
+            // Activity should not trigger prep.
+            onNodeWithText("Fencing lesson").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Directions") }
+            assertEquals(emptyList(), prepAsked.toList())
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Grandparents visit") }
+            // Upcoming situation triggers prep.
+            onNodeWithText("Grandparents visit").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Prep dossier") }
+            assertEquals(listOf("situation/visit"), prepAsked.toList())
+            assertTrue(shows("son · excited"))
+            assertTrue(shows("Pick up spare keys"))
+            assertTrue(shows("flight number"))
+            assertTrue(shows("Waiting on a1"))
+            assertTrue(!shows("Approve"), "never offer Approve on a waiting action")
+            onNodeWithText("Send thank-you note").performClick()
+            assertTrue("action:a2" in did)
+        }
+    }
+
+    @Test
+    fun `server-side browse search queries ship with kind filter and falls back on error`() {
+        val queries = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String?, String?>>()
+        val waitingAct = io.nisfeb.talon.orrery.OrreryAction(
+            id = "a9", kind = "task", title = "Order spare foil",
+            payload = Json.parseToJsonElement("""{"depends_on":"a8"}""").jsonObject,
+            about = listOf("activity/fencing-lesson"), due = null, status = "waiting", by = "template",
+        )
+        val serverHit = io.nisfeb.talon.orrery.OrreryQueryResult(
+            query = "foil",
+            totalBodies = 1,
+            totalActions = 1,
+            bodies = listOf(
+                io.nisfeb.talon.orrery.OrreryQueryBody(
+                    item = io.nisfeb.talon.orrery.OrreryItem("thing/foil", "thing", "Practice foil", emptyList(), emptyMap()),
+                    matchIn = listOf("name", "notes"),
+                ),
+            ),
+            actions = listOf(waitingAct),
+        )
+        orrery(
+            onSearch = { q, kind, sphere ->
+                queries += Triple(q, kind, sphere)
+                if (q == "boom") Result.failure(down) else Result.success(serverHit)
+            },
+            onOpenAction = { did += "action:${it.id}" },
+        ) {
+            onNodeWithText("Browse").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("People") }
+            onNode(hasSetTextAction()).performTextInput("foil")
+            waitUntil(timeoutMillis = 5_000) { shows("Practice foil") }
+            assertTrue(shows("matched in notes"))
+            assertTrue(shows("Order spare foil") && shows("Waiting on a8"))
+            onNodeWithText("Order spare foil").performClick()
+            assertTrue("action:a9" in did)
+            // Kind chip filters query.
+            onNodeWithText("Things").performClick()
+            waitUntil(timeoutMillis = 5_000) { queries.any { it.second == "thing" } }
+            // Failure shows notice and falls back gracefully.
+            onNodeWithText("All").performClick()
+            waitForIdle()
+            onNode(hasSetTextAction()).performTextReplacement("boom")
+            waitUntil(timeoutMillis = 5_000) { shows("showing saved items") }
+        }
+    }
+
+    @Test
+    fun `quick pause menu pauses for 2h and paused banner offers resume`() {
+        val pausedUntil = iso(System.currentTimeMillis() + 2 * hour)
+        val paused = mutableStateOf<io.nisfeb.talon.orrery.PauseState?>(io.nisfeb.talon.orrery.PauseState(false, null))
+        runComposeUiTest {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    OrreryScreen(
+                        onBack = {},
+                        view = io.nisfeb.talon.orrery.OrreryView(state, plan, System.currentTimeMillis()),
+                        refreshing = false,
+                        problem = null,
+                        onOpen = {},
+                        onRefreshActions = {},
+                        pause = paused.value,
+                        onPause = { h ->
+                            did += "pause:$h"
+                            val next = io.nisfeb.talon.orrery.PauseState(false, pausedUntil)
+                            paused.value = next
+                            Result.success(next)
+                        },
+                        onResume = {
+                            did += "resume"
+                            val next = io.nisfeb.talon.orrery.PauseState(false, null)
+                            paused.value = next
+                            Result.success(next)
+                        },
+                    ) { Text("The actions list") }
+                }
+            }
+            onNodeWithText("Pause").performClick()
+            onNodeWithText("Pause 2 hours").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Paused until") }
+            assertTrue("pause:2" in did)
+            onNodeWithText("Resume").performClick()
+            waitUntil(timeoutMillis = 5_000) { !shows("Paused until") && shows("Pause") }
+            assertTrue("resume" in did)
         }
     }
 }

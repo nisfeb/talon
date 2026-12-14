@@ -24,13 +24,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.orrery.OrreryAction
 import io.nisfeb.talon.orrery.OrreryRepo
+import io.nisfeb.talon.orrery.dependsOn
 import io.nisfeb.talon.orrery.eventToAdd
 import io.nisfeb.talon.orrery.high
+import io.nisfeb.talon.orrery.isWaiting
 import io.nisfeb.talon.orrery.marked
 import io.nisfeb.talon.orrery.shipCarriesOut
 import io.nisfeb.talon.orrery.messageToSend
 import io.nisfeb.talon.orrery.shipChange
+import io.nisfeb.talon.orrery.waitingBadgeText
 import io.nisfeb.talon.urbit.asText
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import kotlinx.datetime.toLocalDateTime
 
 /**
@@ -77,9 +83,11 @@ fun OrreryActionDialog(
     }
 
     // The ship allows a proposal to be approved or dismissed and nothing
-    // else, and an approved action to be done, failed or dismissed. The
-    // buttons follow that, instead of offering a Done the ship refuses.
+    // else, an approved action to be done, failed or dismissed, and a
+    // chained waiting action only to be dismissed until its prerequisite
+    // finishes (orrery 157). The buttons follow that.
     val proposed = action.status == "proposed"
+    val isWaiting = action.isWaiting
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -96,6 +104,10 @@ fun OrreryActionDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (isWaiting) {
+                    Spacer(Modifier.height(6.dp))
+                    WaitingBadge(action.dependsOn)
+                }
                 message?.let {
                     Spacer(Modifier.height(8.dp))
                     Text("To ${it.to}, by ${if (it.via == "chat") "DM" else it.via}:", style = MaterialTheme.typography.labelMedium)
@@ -127,6 +139,8 @@ fun OrreryActionDialog(
                         proposed && how != null -> "Approve sends this message $how."
                         proposed && change != null -> "Approve lets your Groundwire node make this change."
                         proposed -> "Approve accepts it. Groundwire cannot carry this kind out, so mark it done once you have."
+                        isWaiting -> action.dependsOn?.let { "Waiting on $it. This step opens automatically once it is done." }
+                            ?: "Waiting on another step. It opens automatically once its prerequisite is done."
                         action.status == "failed" -> "It did not go through. " + action.note.ifBlank { "Your Groundwire node gave no reason." }
                         // The ship carries it out on its own executor, the
                         // moment the owner approves.
@@ -310,6 +324,10 @@ fun OrreryActionDialog(
                                 io.nisfeb.talon.ui.Button(onClick = { move("done") }) { Text("Mark done") }
                             }
                         }
+                        // Chained waiting action (orrery 157): never offer approve or claim while waiting; only dismiss.
+                        isWaiting -> {
+                            io.nisfeb.talon.ui.DestructiveTextButton(onClick = { saying = Saying.REJECT }) { Text(noWord) }
+                        }
                         // Failed, done or dismissed: nothing leaves those.
                         else -> Unit
                     }
@@ -331,6 +349,23 @@ fun OrreryActionDialog(
  * payload shape a rewrite can be held to, so asking about one answers
  * 409; the input is not offered for them (rule 17).
  */
+/** Muted pill badge for a chained `waiting` action showing its prerequisite (`payload.depends_on`). */
+@Composable
+internal fun WaitingBadge(dependsOn: String?, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(6.dp),
+        modifier = modifier,
+    ) {
+        Text(
+            waitingBadgeText(dependsOn),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
 private val REFINABLE = setOf("task", "calendar", "message")
 
 /** Which of the things that are not approving the owner is doing. */

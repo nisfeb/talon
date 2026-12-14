@@ -2451,6 +2451,9 @@ fun TalonApp(
                 calendar = calendarRepo,
                 onBack = { eveningOpen = false },
                 modifier = mod,
+                orrery = orreryRepo,
+                onOpenItem = { id -> eveningOpen = false; orreryItem = id; actionsOpen = true },
+                twentyFourHour = app.uiSettings.homeTwentyFourHour.collectAsState().value,
             )
 
             actionsOpen -> io.nisfeb.talon.ui.screens.OrreryRepoScreen(

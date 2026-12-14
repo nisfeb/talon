@@ -2369,6 +2369,157 @@ class AppShellTest {
         assertTrue(!showing("Evening review"))
     }
 
+    // ---- Orrery v157 integrations (2026-12-14) ----
+
+    @Test
+    fun `orrery 157 prep dossier, chained waiting, server browse search, radar in evening review, and cross-screen pause work end to end`() {
+        val now = System.currentTimeMillis()
+        fun iso(ms: Long) = kotlin.time.Instant.fromEpochMilliseconds(ms).toString()
+        val soon = now + 2 * 3_600_000L
+        val pauseUntil = iso(now + 2 * 3_600_000L)
+        val currentPause = java.util.concurrent.atomic.AtomicReference("""{"review_at":"20:00","paused":false,"paused_until":null}""")
+        val stateJson = """{"brief":true,"me":"person/me","bodies":[
+            {"id":"situation/q4-review","kind":"situation","name":"Q4 review","attrs":{"starts":"${iso(soon)}","ends":"${iso(soon + 3_600_000L)}","location":"Room 3"}},
+            {"id":"thing/infinitum-systems","kind":"thing","name":"Infinitum Systems","attrs":{"renews-on":"2026-12-20","amount":"$49.74"}},
+            {"id":"person/alice","kind":"person","name":"Alice","attrs":{"employer":"Acme"}}
+        ]}"""
+        val prepJson = """{"id":"situation/q4-review","name":"Q4 review","starts":"${iso(soon)}","location":"Room 3",
+            "participants":[{"id":"person/alice","name":"Alice","kind":"person","relationship":"colleague","status":"in office","employer":"Acme"}],
+            "owe_them":[{"kind":"needs","title":"Bring Q4 slides"}],
+            "waiting_on_them":[{"subject":"situation/q4-review","value":{"ref":"person/alice"},"since":"2026-12-10T12:00:00Z"}],
+            "open_actions":[{"id":"a2","kind":"task","title":"Send recap","status":"waiting","due":null}]}"""
+        val radarJson = """{"stale_waiting":[{"id":"situation/q4-review","name":"Q4 review","waiting_on":"person/alice","since":"2026-12-01T12:00:00Z","days_threshold":7}],
+            "stale_situations":[],"stale_tasks":[{"id":"a1","title":"Call the dentist","last_change":"2026-12-01T12:00:00Z","due":null}],
+            "upcoming_renewals":[{"id":"thing/infinitum-systems","name":"Infinitum Systems","kind":"thing","renews_on":"2026-12-20","amount":"$49.74","cadence":"yearly"}]}"""
+        val queryJson = """{"query":"slides","total_bodies":1,"total_actions":1,
+            "bodies":[{"id":"situation/q4-review","kind":"situation","name":"Q4 review","aliases":[],"match_in":["needs"],"attrs":{"needs":"Bring Q4 slides"}}],
+            "actions":[{"id":"a2","kind":"task","title":"Send recap","payload":{"depends_on":"a1"},"about":["situation/q4-review"],"due":null,"status":"waiting","by":"template","note":""}]}"""
+        val actionsJson = """[
+            {"id":"a1","kind":"task","title":"Call the dentist","payload":{},"about":[],"due":"${dayIso(-1)}T00:00:00Z","status":"approved","by":"analyst"},
+            {"id":"a2","kind":"task","title":"Send recap","payload":{"depends_on":"a1"},"about":["situation/q4-review"],"due":null,"status":"waiting","by":"template"}
+        ]"""
+
+        app(
+            ai = orreryOn,
+            seed = { orreryCache().put(io.nisfeb.talon.data.OrreryCacheEntity("state", stateJson, now)) },
+            setup = {
+                evening(version = 157)()
+                answerApi = { method, path, body ->
+                    when {
+                        path == "/apps/orrery/api/version" -> """{"version":157}"""
+                        path == "/apps/orrery/api/state" -> stateJson
+                        path == "/apps/orrery/api/actions" -> actionsJson
+                        path == "/apps/orrery/api/body/situation/q4-review/prep" -> prepJson
+                        path == "/apps/orrery/api/radar" -> radarJson
+                        path == "/apps/orrery/api/query" -> queryJson
+                        path == "/apps/orrery/api/rhythm" && method == "GET" -> currentPause.get()
+                        path == "/apps/orrery/api/pause" && method == "POST" -> {
+                            val next = if ("\"hours\"" in body) {
+                                """{"paused":false,"paused_until":"$pauseUntil","ok":true}"""
+                            } else {
+                                """{"paused":false,"paused_until":null,"ok":true}"""
+                            }
+                            currentPause.set(next)
+                            next
+                        }
+                        path == "/apps/orrery/api/clients" && method == "POST" -> """{"id":"k1","token":"k1.secret"}"""
+                        else -> null
+                    }
+                }
+            },
+        ) { ship ->
+            // 1. Chained waiting action on Actions tab: muted badge, no Approve.
+            openOrrery()
+            waitUntil(timeoutMillis = 10_000) { showing("Send recap") }
+            assertTrue(showing("Waiting on a1"), "muted badge with depends_on")
+            assertTrue(onAllNodesWithText("Approve").fetchSemanticsNodes().isEmpty(), "no approve button offered while waiting")
+
+            // 2. Pre-meeting dossier on upcoming situation detail view.
+            onNodeWithText("Coming up").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Q4 review") }
+            onNodeWithText("Q4 review").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Prep dossier") }
+            assertTrue(showing("Bring Q4 slides"))
+            assertTrue(showing("colleague · Acme · in office"))
+            assertTrue(ship.api.any { it.startsWith("GET /apps/orrery/api/body/situation/q4-review/prep ") })
+            onNodeWithContentDescription("Back").performClick()
+
+            // 3. Server-side Browse search.
+            onNodeWithText("Browse").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Infinitum Systems") }
+            onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("slides")
+            waitUntil(timeoutMillis = 10_000) { showing("matched in needs") }
+            assertTrue(ship.api.any { it.startsWith("GET /apps/orrery/api/query ") }, "${ship.api}")
+            assertTrue(showing("Send recap") && showing("Waiting on a1"))
+
+            // 4. Radar in Evening Review alongside overdue tasks, and tapping a renewal opens it in Orrery.
+            onNodeWithText("Evening review").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Overdue") && showing("Radar") }
+            assertTrue(showing("Infinitum Systems") && showing("renews 2026-12-20"))
+            assertTrue(ship.api.any { it.startsWith("GET /apps/orrery/api/radar ") })
+            onNodeWithText("Infinitum Systems").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("$49.74") }
+            onNodeWithContentDescription("Back").performClick()
+
+            // 5. Quick pause in Orrery (2h) syncs to Settings, and Resume in Settings syncs back to Orrery.
+            waitUntil(timeoutMillis = 10_000) { showing("Pause") }
+            onNodeWithText("Pause").performClick()
+            onNodeWithText("Pause 2 hours").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Paused until") }
+            assertTrue(ship.api.any { it == """POST /apps/orrery/api/pause {"hours":2}""" }, "${ship.api}")
+
+            onNodeWithContentDescription("Back").performClick()
+            onNodeWithContentDescription("Settings").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
+            onAllNodesWithText("Assistant")[0].performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Pause Orrery") && showing("Paused until") }
+            onNodeWithText("Resume").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 10_000) { ship.api.any { it == """POST /apps/orrery/api/pause {"paused":false}""" } }
+            waitUntil(timeoutMillis = 10_000) { showing("Active. Pause for 2 or 8 hours") }
+
+            onNodeWithContentDescription("Back").performClick()
+            openOrrery()
+            waitUntil(timeoutMillis = 10_000) { showing("Pause") && !showing("Paused until") }
+        }
+    }
+
+    @Test
+    fun `orrery older than 157 does not call prep, radar, query, or pause`() {
+        val soon = System.currentTimeMillis() + 2 * 3_600_000L
+        val stateJson = """{"brief":true,"me":"person/me","bodies":[
+            {"id":"situation/q4-review","kind":"situation","name":"Q4 review","attrs":{"starts":"${kotlin.time.Instant.fromEpochMilliseconds(soon)}"}}
+        ]}"""
+        app(
+            ai = orreryOn,
+            seed = { orreryCache().put(io.nisfeb.talon.data.OrreryCacheEntity("state", stateJson, System.currentTimeMillis())) },
+            setup = {
+                evening(version = 156)()
+                val base = answerApi
+                answerApi = { m, p, b ->
+                    when {
+                        p == "/apps/orrery/api/state" -> stateJson
+                        p == "/apps/orrery/api/clients" && m == "POST" -> """{"id":"k1","token":"k1.secret"}"""
+                        else -> base(m, p, b)
+                    }
+                }
+            },
+        ) { ship ->
+            openOrrery()
+            waitUntil(timeoutMillis = 10_000) { ship.requests.any { "/apps/orrery/api/version" in it } }
+            onNodeWithText("Coming up").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Q4 review") }
+            onNodeWithText("Q4 review").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Situation") }
+            onNodeWithContentDescription("Back").performClick()
+            onNodeWithText("Evening review").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Overdue") }
+            Thread.sleep(500)
+            waitForIdle()
+            assertTrue(ship.api.none { "/prep" in it || "/radar" in it || "/query" in it || "/pause" in it }, "${ship.api}")
+            assertTrue(!showing("Pause"))
+        }
+    }
+
     // ---- The sync status (2026-10-29) ----
     // A Windows user's Talon stopped syncing for three days and said
     // nothing. The chat list's header says now whether the ship is heard

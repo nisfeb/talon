@@ -427,6 +427,7 @@ fun OrrerySettingsSection(
     if (orrery == null) Quiet("Sign in to a Groundwire node to set Orrery up.")
     if (orrery != null) ReadingRow(orrery, orreryHere, spend[AiFeature.OrreryTriage.name])
     if (orrery != null && orreryHere) EveningReminderRow(orrery)
+    if (orrery != null && orreryHere) PauseProactiveRow(orrery)
     Spacer(Modifier.height(12.dp))
     HorizontalDivider()
     // Until the owner flips it here, the decision model is what this device had.
@@ -484,6 +485,72 @@ private fun EveningReminderRow(orrery: OrreryRepo) {
 
 /** The times offered for the evening reminder; orrery's own default is 20:00. */
 private val REMINDER_TIMES = listOf("18:00", "19:00", "19:30", "20:00", "20:30", "21:00", "21:30", "22:00")
+
+/**
+ * Quick pause for proactive Orrery work (orrery 157, POST /api/pause):
+ * suppresses briefs, nudges, evening review, and generator passes for 2 h or 8 h
+ * (resuming automatically) while keeping passive readers active. Reads and writes
+ * through [OrreryRepo.pause] so Settings and the Orrery section stay in sync.
+ */
+@Composable
+private fun PauseProactiveRow(orrery: OrreryRepo) {
+    val version by orrery.version.collectAsState()
+    if ((version ?: 0) < io.nisfeb.talon.orrery.PROACTIVE_VERSION) return
+    val scope = rememberCoroutineScope()
+    val pause by orrery.pause.collectAsState()
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val clock by androidx.compose.runtime.produceState(io.nisfeb.talon.util.nowMs()) {
+        while (true) { kotlinx.coroutines.delay(60_000L); value = io.nisfeb.talon.util.nowMs() }
+    }
+    LaunchedEffect(Unit) {
+        orrery.refreshPause().onFailure { problem = "Your Groundwire node did not say whether Orrery is paused." }
+    }
+    val pauseLine = remember(pause, clock) {
+        io.nisfeb.talon.orrery.pauseStatusLine(pause, clock, kotlinx.datetime.TimeZone.currentSystemDefault(), twentyFourHour = true)
+    }
+    Spacer(Modifier.height(12.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Pause Orrery", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+        Quiet(
+            when {
+                pauseLine != null -> "$pauseLine. Briefs, nudges, evening review and generator passes are held; passive readers stay on."
+                pause != null -> "Active. Pause for 2 or 8 hours to hold briefs, nudges, evening review and generator passes; resumes automatically."
+                else -> "Asking your Groundwire node…"
+            },
+        )
+        problem?.let { Quiet(it, error = true) }
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (hours in listOf(2, 8)) {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        problem = null
+                        scope.launch {
+                            orrery.pauseFor(hours).onFailure { problem = io.nisfeb.talon.orrery.readProblemSentence(it) }
+                            busy = false
+                        }
+                    },
+                ) { Text("Pause $hours h") }
+            }
+            if (pauseLine != null) {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        problem = null
+                        scope.launch {
+                            orrery.resumeProactive().onFailure { problem = io.nisfeb.talon.orrery.readProblemSentence(it) }
+                            busy = false
+                        }
+                    },
+                ) { Text("Resume") }
+            }
+        }
+    }
+}
 
 /** What Orrery is and what turning it on allows: shown whole before it is on, folded until asked for after. */
 @Composable
