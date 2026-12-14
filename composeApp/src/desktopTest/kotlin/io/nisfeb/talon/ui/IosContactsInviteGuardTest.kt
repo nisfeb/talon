@@ -62,5 +62,7 @@ class IosContactsInviteGuardTest {
         assertTrue("popoverPresentationController" in sharer, "anchors UIActivityViewController on iPad")
         assertTrue("LocalFriendInviteService provides friendInviteService" in app)
         assertTrue("LocalFriendInviteService provides friendInviteService" in mainActivity)
+        assertTrue("SecureInfinitumPortalSessionStore()" in app, "App() wires secure Infinitum portal session storage")
+        assertTrue("SecureInfinitumPortalSessionStore()" in mainActivity, "MainActivity wires secure Infinitum portal session storage")
     }
 }

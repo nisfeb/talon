@@ -139,7 +139,10 @@ class MainActivity : ComponentActivity() {
                 app.uiSettings.micProcessing.collect { io.nisfeb.talon.call.MicProcessingSettings.current = it }
             }
             val friendInviteService = remember(app) {
-                io.nisfeb.talon.ui.InfinitumSmsInviteClient(http = app.ktorHttp)
+                io.nisfeb.talon.ui.InfinitumSmsInviteClient(
+                    http = app.ktorHttp,
+                    sessionStore = io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore(),
+                )
             }
             // The owner's theme: light or dark, accent, a theme of their own, font.
             io.nisfeb.talon.ui.theme.TalonAppTheme(app) {

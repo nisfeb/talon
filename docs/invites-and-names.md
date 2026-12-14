@@ -5,7 +5,7 @@
 The **Invites** screen opens with **Invite a friend to Groundwire**, which goes beyond sharing or copying a link and showing a QR code:
 
 - **Email address**: enter a friend's email to open a pre-filled `mailto:` invite carrying where to get Groundwire and your ship address (falling back to copying the invite if no mail app is configured).
-- **Phone number**: enter a friend's phone number to send a privacy-preserving *"There's a message waiting for you on Groundwire"* SMS through the Infinitum SMS invite service (`POST /api/portal/sms-invites`). No private message text or DM preview is ever submitted to the SMS service. If you are not signed in to the Infinitum portal yet, the card offers one-tap links to open the portal or send from your device instead.
+- **Phone number**: enter a friend's phone number to open a pre-filled `sms:` invite on your device (falling back to the share sheet or clipboard when no SMS app is available). Hosted Infinitum members can tap **Connect Infinitum SMS** to sign in with a magic email link inside the app (stored in the platform secure store) and send a privacy-preserving *"There's a message waiting for you on Groundwire"* SMS through `POST /api/portal/sms-invites` without ever submitting private message text or DM previews.
 - **iOS Contacts import**: on iOS (`CNContactStore`), tap **Import contacts** to search your local address book and invite friends in one tap (preferring SMS when a phone number is present, with chips to switch to email). Contacts stay on the device and are never uploaded in bulk.
 
 ## Invites by QR

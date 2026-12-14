@@ -2,6 +2,7 @@ package io.nisfeb.talon.ui
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.ktor.client.HttpClient
+import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -9,13 +10,24 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
+import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.nisfeb.talon.ai.McpSecretStore
+import io.nisfeb.talon.ai.McpSecretStores
+import io.nisfeb.talon.ai.McpServerSecrets
 import io.nisfeb.talon.util.backgroundExceptionHandler
 import io.nisfeb.talon.util.ioDispatcher
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -190,6 +202,146 @@ fun inviteMailtoUri(
     return "mailto:$email?subject=$subject&body=$body"
 }
 
+/** Builds an `sms:` URI pre-addressed to [phoneE164] with the full Groundwire invitation. */
+fun inviteSmsUri(
+    phoneE164: String,
+    ship: String,
+    name: String? = null,
+    installUrl: String = GROUNDWIRE_INSTALL_URL,
+): String {
+    val normalized = normalizePhoneToE164(phoneE164) ?: phoneE164.trim()
+    val body = encodeMailtoComponent(groundwireInviteMessage(ship, name, installUrl))
+    return "sms:$normalized?body=$body"
+}
+
+/**
+ * Extracts the one-time magic token from either a full Infinitum sign-in URL
+ * (`https://portal.infinitum.systems/auth/verify?token=...`), a `token=...`
+ * query snippet, or a raw pasted token. Returns null when invalid.
+ */
+fun extractInfinitumMagicToken(rawInput: String): String? {
+    val trimmed = rawInput.trim()
+    if (trimmed.isEmpty()) return null
+    if ("://" in trimmed) {
+        val token = runCatching { Url(trimmed).parameters["token"] }.getOrNull()?.trim()
+        return token?.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) }
+    }
+    if (trimmed.startsWith("token=", ignoreCase = true) || "&token=" in trimmed.lowercase() || "?token=" in trimmed.lowercase()) {
+        val synthetic = "https://portal.invalid/auth/verify?${trimmed.trimStart('?', '&')}"
+        val token = runCatching { Url(synthetic).parameters["token"] }.getOrNull()?.trim()
+        return token?.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) }
+    }
+    if (trimmed.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7F }) return null
+    return trimmed
+}
+
+/**
+ * Extracts the raw `infinitum_portal` (or `__Host-infinitum_portal` on HTTPS)
+ * cookie value from HTTP `Set-Cookie` response headers, ignoring cleared
+ * (`Max-Age=0` or blank) cookies.
+ */
+internal fun extractPortalCookieFromSetCookies(setCookieHeaders: List<String>, isHttps: Boolean): String? {
+    val expectedName = if (isHttps) {
+        "__Host-${InfinitumSmsInviteClient.PORTAL_COOKIE_NAME}"
+    } else {
+        InfinitumSmsInviteClient.PORTAL_COOKIE_NAME
+    }
+    for (header in setCookieHeaders) {
+        val segments = header.split(';')
+        val nameValue = segments.firstOrNull()?.trim().orEmpty()
+        val eq = nameValue.indexOf('=')
+        if (eq <= 0) continue
+        val name = nameValue.substring(0, eq).trim()
+        if (name != expectedName) continue
+        val value = nameValue.substring(eq + 1).trim()
+        if (value.isEmpty()) continue
+        val cleared = segments.drop(1).any { attr ->
+            val a = attr.trim()
+            a.startsWith("max-age=", ignoreCase = true) && a.substringAfter('=').trim() == "0"
+        }
+        if (!cleared) return value
+    }
+    return null
+}
+
+/** Extracts an `?error=...` message from a portal redirect `Location` header, if present. */
+internal fun extractPortalRedirectError(locationHeader: String?): String? {
+    val raw = locationHeader?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val normalized = if ("://" in raw) raw else "https://portal.invalid/${raw.trimStart('/')}"
+    return runCatching { Url(normalized).parameters["error"] }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+/** Result of requesting a magic sign-in email from the Infinitum portal. */
+sealed class PortalSignInLinkResult {
+    data object Sent : PortalSignInLinkResult()
+    data class Failed(val message: String) : PortalSignInLinkResult()
+}
+
+/** Result of verifying a magic sign-in link/token with the Infinitum portal. */
+sealed class PortalVerifyResult {
+    data object SignedIn : PortalVerifyResult()
+    data class Failed(val message: String) : PortalVerifyResult()
+}
+
+/**
+ * Persistent storage for the user's Infinitum Member Portal session cookie.
+ * Production builds back this with [SecureInfinitumPortalSessionStore]
+ * (Android Keystore EncryptedSharedPreferences, iOS Keychain, Desktop 0600 file).
+ */
+interface InfinitumPortalSessionStore {
+    fun loadCookie(): String?
+    fun saveCookie(cookie: String): Boolean
+    fun clearCookie()
+}
+
+/** Thread-safe in-memory [InfinitumPortalSessionStore] for tests. */
+class InMemoryInfinitumPortalSessionStore(initial: String? = null) : InfinitumPortalSessionStore {
+    private val lock = SynchronizedObject()
+    private var cookie: String? = initial?.trim()?.takeIf { it.isNotEmpty() }
+
+    override fun loadCookie(): String? = synchronized(lock) { cookie }
+
+    override fun saveCookie(cookie: String): Boolean {
+        val clean = cookie.trim().takeIf { it.isNotEmpty() }
+        synchronized(lock) { this.cookie = clean }
+        return true
+    }
+
+    override fun clearCookie() {
+        synchronized(lock) { cookie = null }
+    }
+}
+
+/**
+ * Platform-secure [InfinitumPortalSessionStore] backed by [McpSecretStores]:
+ *  - Android: Keystore-backed `EncryptedSharedPreferences`
+ *  - iOS: Apple Keychain (`Security.SecItem*`)
+ *  - Desktop: `0600` chmod-protected secrets file
+ */
+class SecureInfinitumPortalSessionStore(
+    private val secretStore: () -> McpSecretStore = { McpSecretStores.default },
+) : InfinitumPortalSessionStore {
+    override fun loadCookie(): String? =
+        secretStore().get(SECRET_KEY).bearerToken.trim().takeIf { it.isNotEmpty() }
+
+    override fun saveCookie(cookie: String): Boolean {
+        val clean = cookie.trim()
+        if (clean.isEmpty()) {
+            clearCookie()
+            return true
+        }
+        return secretStore().put(SECRET_KEY, McpServerSecrets(bearerToken = clean))
+    }
+
+    override fun clearCookie() {
+        secretStore().remove(SECRET_KEY)
+    }
+
+    companion object {
+        internal const val SECRET_KEY = "__infinitum_portal_session__"
+    }
+}
+
 /** Billing mode accepted by Infinitum's `/api/portal/sms-invites` API. */
 enum class SmsInviteBillingMode(val wireValue: String) {
     SelfPay("self_pay"),
@@ -231,6 +383,27 @@ interface FriendInviteService {
     val portalUrl: String
 
     /**
+     * Reactive sign-in state for Infinitum SMS invites. When false, the UI
+     * sends phone invites through `sms:` on the device and lets the user
+     * connect Infinitum in-app instead of firing unauthenticated requests.
+     */
+    val isSignedIn: StateFlow<Boolean>
+
+    /** True when this service supports in-app Infinitum portal magic-link sign-in. */
+    val supportsPortalSignIn: Boolean get() = false
+
+    /** Requests a magic sign-in link email from Infinitum (`POST /api/auth/request-link`). */
+    suspend fun requestPortalSignInLink(email: String): PortalSignInLinkResult =
+        PortalSignInLinkResult.Failed("Infinitum portal sign-in is not configured on this device.")
+
+    /** Exchanges a pasted magic sign-in link/token for a stored portal session (`POST /auth/verify`). */
+    suspend fun verifyPortalSignIn(linkOrToken: String): PortalVerifyResult =
+        PortalVerifyResult.Failed("Infinitum portal sign-in is not configured on this device.")
+
+    /** Clears any stored Infinitum portal session cookie. */
+    fun signOutPortal() {}
+
+    /**
      * Sends a privacy-preserving SMS invite ("There's a message waiting for
      * you on Groundwire: <claim-url>") to [phoneE164]. Never transmits private
      * message text, DM previews, or sender PII.
@@ -245,6 +418,8 @@ interface FriendInviteService {
 object NoopFriendInviteService : FriendInviteService {
     override val portalUrl: String =
         "${InfinitumSmsInviteClient.DEFAULT_PORTAL_BASE_URL}${InfinitumSmsInviteClient.PORTAL_SMS_FRAGMENT}"
+    override val isSignedIn: StateFlow<Boolean> = MutableStateFlow(false)
+    override val supportsPortalSignIn: Boolean = false
 
     override suspend fun sendSmsInvite(
         phoneE164: String,
@@ -261,8 +436,9 @@ object NoopFriendInviteService : FriendInviteService {
 val LocalFriendInviteService = staticCompositionLocalOf<FriendInviteService> { NoopFriendInviteService }
 
 /**
- * HTTP client for Infinitum's `/api/portal/sms-invites` endpoint
- * (matching `catholic-urbit-host/src/web/routes/sms-invites.ts`).
+ * HTTP client for Infinitum's `/api/portal/sms-invites` endpoint and in-app
+ * magic-link portal sign-in (`/api/auth/request-link`, `/auth/verify`),
+ * matching `catholic-urbit-host/src/web/routes/sms-invites.ts` and `portal.ts`.
  *
  * Dispatches requests on [scope] via `async { ... }.await()` so leaving the
  * Invites screen mid-request does not abort an in-flight SMS send.
@@ -270,13 +446,95 @@ val LocalFriendInviteService = staticCompositionLocalOf<FriendInviteService> { N
 class InfinitumSmsInviteClient(
     private val http: HttpClient,
     private val baseUrl: () -> String = { DEFAULT_PORTAL_BASE_URL },
-    /** Optional Infinitum portal session cookie value (`infinitum_portal`). */
-    private val sessionCookie: () -> String? = { null },
+    private val sessionStore: InfinitumPortalSessionStore = SecureInfinitumPortalSessionStore(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher + backgroundExceptionHandler),
 ) : FriendInviteService {
 
+    private val noRedirectHttp: HttpClient by lazy {
+        http.config { followRedirects = false }
+    }
+
+    private val _isSignedIn = MutableStateFlow(sessionStore.loadCookie() != null)
+    override val isSignedIn: StateFlow<Boolean> = _isSignedIn.asStateFlow()
+    override val supportsPortalSignIn: Boolean = true
+
     override val portalUrl: String
         get() = "${baseUrl().trimEnd('/')}$PORTAL_SMS_FRAGMENT"
+
+    override suspend fun requestPortalSignInLink(email: String): PortalSignInLinkResult {
+        val normalized = parseInviteEmail(email)?.lowercase()
+            ?: return PortalSignInLinkResult.Failed("Enter a valid email address.")
+        return scope.async {
+            val root = baseUrl().trimEnd('/')
+            val url = "$root$AUTH_REQUEST_LINK_PATH"
+            try {
+                val resp = noRedirectHttp.post(url) {
+                    setBody(FormDataContent(Parameters.build { append("email", normalized) }))
+                }
+                val redirectErr = extractPortalRedirectError(resp.headers[HttpHeaders.Location])
+                if (redirectErr != null) {
+                    return@async PortalSignInLinkResult.Failed(redirectErr)
+                }
+                if (resp.status.value in 200..399) {
+                    PortalSignInLinkResult.Sent
+                } else {
+                    PortalSignInLinkResult.Failed("Could not request a sign-in link (HTTP ${resp.status.value}).")
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                PortalSignInLinkResult.Failed(
+                    t.message?.takeIf { it.isNotBlank() } ?: "Could not reach the Infinitum portal.",
+                )
+            }
+        }.await()
+    }
+
+    override suspend fun verifyPortalSignIn(linkOrToken: String): PortalVerifyResult {
+        val token = extractInfinitumMagicToken(linkOrToken)
+            ?: return PortalVerifyResult.Failed("Paste the full sign-in link or token from your Infinitum email.")
+        return scope.async {
+            val root = baseUrl().trimEnd('/')
+            val url = "$root$AUTH_VERIFY_PATH"
+            val isHttps = root.startsWith("https://", ignoreCase = true)
+            try {
+                val resp = noRedirectHttp.post(url) {
+                    setBody(FormDataContent(Parameters.build { append("token", token) }))
+                }
+                val cookie = extractPortalCookieFromSetCookies(
+                    resp.headers.getAll(HttpHeaders.SetCookie).orEmpty(),
+                    isHttps = isHttps,
+                )
+                if (cookie != null) {
+                    val saved = sessionStore.saveCookie(cookie)
+                    if (saved || sessionStore.loadCookie() != null) {
+                        _isSignedIn.value = true
+                        PortalVerifyResult.SignedIn
+                    } else {
+                        PortalVerifyResult.Failed(
+                            "Signed in, but could not save the Infinitum session on this device.",
+                        )
+                    }
+                } else {
+                    val redirectErr = extractPortalRedirectError(resp.headers[HttpHeaders.Location])
+                    PortalVerifyResult.Failed(
+                        redirectErr ?: "That sign-in link has expired or was already used.",
+                    )
+                }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                PortalVerifyResult.Failed(
+                    t.message?.takeIf { it.isNotBlank() } ?: "Could not reach the Infinitum portal.",
+                )
+            }
+        }.await()
+    }
+
+    override fun signOutPortal() {
+        sessionStore.clearCookie()
+        _isSignedIn.value = false
+    }
 
     @Serializable
     internal data class RequestBody(
@@ -324,7 +582,11 @@ class InfinitumSmsInviteClient(
         return scope.async {
             val root = baseUrl().trimEnd('/')
             val url = "$root$SMS_INVITES_PATH"
-            val cookie = sessionCookie()?.trim()?.takeIf { it.isNotEmpty() }
+            val cookie = sessionStore.loadCookie()?.trim()?.takeIf { it.isNotEmpty() }
+            if (cookie == null) {
+                _isSignedIn.value = false
+                return@async SmsInviteResult.NeedsPortalSignIn("$root$PORTAL_SMS_FRAGMENT")
+            }
             val payload = JSON.encodeToString(
                 RequestBody(
                     phoneNumber = normalized,
@@ -336,18 +598,18 @@ class InfinitumSmsInviteClient(
                 val resp = http.post(url) {
                     contentType(ContentType.Application.Json)
                     header(HttpHeaders.Accept, "application/json")
-                    if (cookie != null) {
-                        val cookieName = if (root.startsWith("https://", ignoreCase = true)) {
-                            "__Host-$PORTAL_COOKIE_NAME"
-                        } else {
-                            PORTAL_COOKIE_NAME
-                        }
-                        header(HttpHeaders.Cookie, "$cookieName=$cookie")
+                    val cookieName = if (root.startsWith("https://", ignoreCase = true)) {
+                        "__Host-$PORTAL_COOKIE_NAME"
+                    } else {
+                        PORTAL_COOKIE_NAME
                     }
+                    header(HttpHeaders.Cookie, "$cookieName=$cookie")
                     setBody(payload)
                 }
                 val text = runCatching { resp.bodyAsText() }.getOrDefault("")
                 if (resp.status == HttpStatusCode.Unauthorized) {
+                    sessionStore.clearCookie()
+                    _isSignedIn.value = false
                     return@async SmsInviteResult.NeedsPortalSignIn("$root$PORTAL_SMS_FRAGMENT")
                 }
                 if (resp.status.isSuccess()) {
@@ -375,6 +637,8 @@ class InfinitumSmsInviteClient(
                     code = err?.code,
                     message = msg,
                 )
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 SmsInviteResult.NetworkError(
                     t.message?.takeIf { it.isNotBlank() } ?: "Could not reach the Infinitum SMS invite service.",
@@ -393,6 +657,8 @@ class InfinitumSmsInviteClient(
 
     companion object {
         const val DEFAULT_PORTAL_BASE_URL = "https://portal.infinitum.systems"
+        const val AUTH_REQUEST_LINK_PATH = "/api/auth/request-link"
+        const val AUTH_VERIFY_PATH = "/auth/verify"
         const val SMS_INVITES_PATH = "/api/portal/sms-invites"
         const val PORTAL_SMS_FRAGMENT = "/portal#sms-invites"
         const val PORTAL_COOKIE_NAME = "infinitum_portal"

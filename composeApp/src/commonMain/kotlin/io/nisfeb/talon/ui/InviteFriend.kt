@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -122,6 +123,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
     val inviteService = LocalFriendInviteService.current
+    val portalSignedIn by inviteService.isSignedIn.collectAsState()
     val contactsImporter = LocalDeviceContactsImporter.current
     val canImportContacts = isDeviceContactsImportSupported || contactsImporter !== NoopDeviceContactsImporter
     val scope = rememberCoroutineScope()
@@ -131,9 +133,16 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
     var sendingKey by remember(ship) { mutableStateOf<String?>(null) }
     var note by remember(ship) { mutableStateOf<String?>(null) }
     var errorNote by remember(ship) { mutableStateOf<String?>(null) }
-    var fallbackPortalUrl by remember(ship) { mutableStateOf<String?>(null) }
-    var offerDeviceFallback by remember(ship) { mutableStateOf(false) }
+    var fallbackPhone by remember(ship) { mutableStateOf<InviteRecipient.Phone?>(null) }
+    var fallbackClearInput by remember(ship) { mutableStateOf(false) }
     var showQr by remember(ship) { mutableStateOf(false) }
+
+    var portalSignInOpen by remember(ship) { mutableStateOf(false) }
+    var portalEmail by remember(ship) { mutableStateOf("") }
+    var portalTokenInput by remember(ship) { mutableStateOf("") }
+    var portalLinkSent by remember(ship) { mutableStateOf(false) }
+    var portalAuthBusy by remember(ship) { mutableStateOf<String?>(null) }
+    var portalAuthError by remember(ship) { mutableStateOf<String?>(null) }
 
     var contactsOpen by remember(ship) { mutableStateOf(false) }
     var contactsLoading by remember(ship) { mutableStateOf(false) }
@@ -146,11 +155,27 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
 
     val parsedInput = remember(recipientInput) { classifyInviteRecipient(recipientInput) }
 
+    fun sendPhoneViaDevice(phone: InviteRecipient.Phone, clearInputOnSuccess: Boolean) {
+        if (ship == null) {
+            note = "Sign in to a node first: the invite says who to add."
+            return
+        }
+        val uri = inviteSmsUri(phone.e164, ship, name)
+        val opened = runCatching { uriHandler.openUri(uri) }.isSuccess
+        if (opened) {
+            invitedRecipients = invitedRecipients + phone.dedupeKey
+            note = "SMS invite opened for ${phone.display}."
+            if (clearInputOnSuccess) recipientInput = ""
+        } else {
+            note = invite()
+        }
+    }
+
     fun sendToRecipient(recipient: InviteRecipient, key: String, clearInputOnSuccess: Boolean) {
         note = null
         errorNote = null
-        fallbackPortalUrl = null
-        offerDeviceFallback = false
+        fallbackPhone = null
+        fallbackClearInput = false
         inputError = null
 
         if (ship == null) {
@@ -170,17 +195,21 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
             is InviteRecipient.Email -> {
                 val uri = inviteMailtoUri(recipient.address, ship, name)
                 val opened = runCatching { uriHandler.openUri(uri) }.isSuccess
-                invitedRecipients = invitedRecipients + recipient.dedupeKey
                 if (opened) {
+                    invitedRecipients = invitedRecipients + recipient.dedupeKey
                     note = "Email invite opened for ${recipient.address}."
+                    if (clearInputOnSuccess) recipientInput = ""
                 } else {
                     clipboard.setText(AnnotatedString(groundwireInviteMessage(ship, name)))
                     note = "Couldn't open a mail app — invite copied for ${recipient.address}."
                 }
-                if (clearInputOnSuccess) recipientInput = ""
             }
 
             is InviteRecipient.Phone -> {
+                if (!portalSignedIn) {
+                    sendPhoneViaDevice(recipient, clearInputOnSuccess = clearInputOnSuccess)
+                    return
+                }
                 if (sendingKey != null) return
                 sendingKey = key
                 scope.launch {
@@ -195,18 +224,21 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
 
                         is SmsInviteResult.NeedsPortalSignIn -> {
                             errorNote = "Sign in to Infinitum to send the \"message waiting on Groundwire\" SMS, or send from this device."
-                            fallbackPortalUrl = result.portalUrl
-                            offerDeviceFallback = true
+                            fallbackPhone = recipient
+                            fallbackClearInput = clearInputOnSuccess
+                            if (inviteService.supportsPortalSignIn) portalSignInOpen = true
                         }
 
                         is SmsInviteResult.Refused -> {
                             errorNote = result.message
-                            offerDeviceFallback = true
+                            fallbackPhone = recipient
+                            fallbackClearInput = clearInputOnSuccess
                         }
 
                         is SmsInviteResult.NetworkError -> {
                             errorNote = "Couldn't reach Infinitum SMS invites: ${result.message}"
-                            offerDeviceFallback = true
+                            fallbackPhone = recipient
+                            fallbackClearInput = clearInputOnSuccess
                         }
                     }
                 }
@@ -277,8 +309,11 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                     supportingText = {
                         when {
                             inputError != null -> Text(inputError!!, color = MaterialTheme.colorScheme.error)
-                            parsedInput is InviteRecipient.Phone -> Text(
+                            parsedInput is InviteRecipient.Phone && portalSignedIn -> Text(
                                 "Sends \"${InfinitumSmsInviteClient.MESSAGE_WAITING_TEXT}\" via Infinitum SMS to ${parsedInput.e164}",
+                            )
+                            parsedInput is InviteRecipient.Phone -> Text(
+                                "Opens an SMS invite to ${parsedInput.e164}",
                             )
                             parsedInput is InviteRecipient.Email -> Text(
                                 "Opens an email invite to ${parsedInput.address}",
@@ -350,19 +385,49 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
             ) {
                 Button(enabled = ship != null, onClick = {
                     errorNote = null
-                    fallbackPortalUrl = null
-                    offerDeviceFallback = false
+                    fallbackPhone = null
+                    fallbackClearInput = false
                     note = invite()
                 }) { Text("Invite a friend") }
                 if (ship != null) {
                     OutlinedButton(onClick = {
                         errorNote = null
-                        fallbackPortalUrl = null
-                        offerDeviceFallback = false
+                        fallbackPhone = null
+                        fallbackClearInput = false
                         clipboard.setText(AnnotatedString(groundwireInviteMessage(ship, name)))
                         note = "Invite copied."
                     }) { Text("Copy invite") }
                     TextButton(onClick = { showQr = !showQr }) { Text(if (showQr) "Hide QR" else "Show QR") }
+                }
+            }
+
+            if (ship != null && inviteService.supportsPortalSignIn) {
+                if (portalSignedIn) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            "Infinitum SMS connected",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                        TextButton(onClick = {
+                            inviteService.signOutPortal()
+                            portalSignInOpen = false
+                            portalLinkSent = false
+                            portalAuthError = null
+                            note = "Signed out of Infinitum SMS."
+                        }) { Text("Sign out") }
+                    }
+                } else {
+                    TextButton(onClick = {
+                        portalSignInOpen = !portalSignInOpen
+                        portalAuthError = null
+                    }) {
+                        Text(if (portalSignInOpen) "Hide Infinitum sign-in" else "Connect Infinitum SMS")
+                    }
                 }
             }
 
@@ -373,25 +438,116 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
             errorNote?.let { err ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    if (fallbackPortalUrl != null || offerDeviceFallback) {
+                    fallbackPhone?.let { target ->
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            fallbackPortalUrl?.let { portal ->
-                                OutlinedButton(onClick = {
-                                    runCatching { uriHandler.openUri(portal) }
-                                }) { Text("Open Infinitum portal") }
-                            }
-                            if (offerDeviceFallback) {
-                                TextButton(onClick = {
-                                    errorNote = null
-                                    fallbackPortalUrl = null
-                                    offerDeviceFallback = false
-                                    note = invite()
-                                }) { Text("Send via device") }
-                            }
+                            TextButton(onClick = {
+                                val clearOnSuccess = fallbackClearInput
+                                errorNote = null
+                                fallbackPhone = null
+                                fallbackClearInput = false
+                                sendPhoneViaDevice(target, clearInputOnSuccess = clearOnSuccess)
+                            }) { Text("Send via device") }
                         }
+                    }
+                }
+            }
+
+            if (ship != null && inviteService.supportsPortalSignIn && portalSignInOpen && !portalSignedIn) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Sign in to Infinitum for private \"message waiting\" SMS invites.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = portalEmail,
+                        onValueChange = {
+                            portalEmail = it
+                            portalAuthError = null
+                        },
+                        label = { Text("Infinitum email") },
+                        placeholder = { Text("you@example.com") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        OutlinedButton(
+                            enabled = portalEmail.isNotBlank() && portalAuthBusy == null,
+                            onClick = {
+                                portalAuthError = null
+                                portalAuthBusy = "request"
+                                scope.launch {
+                                    val res = inviteService.requestPortalSignInLink(portalEmail)
+                                    portalAuthBusy = null
+                                    when (res) {
+                                        PortalSignInLinkResult.Sent -> {
+                                            portalLinkSent = true
+                                        }
+                                        is PortalSignInLinkResult.Failed -> {
+                                            portalAuthError = res.message
+                                        }
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(if (portalAuthBusy == "request") "Sending…" else "Send sign-in link")
+                        }
+                    }
+                    if (portalLinkSent) {
+                        Text(
+                            "Sign-in link sent. Paste the link or token from your email below.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = portalTokenInput,
+                        onValueChange = {
+                            portalTokenInput = it
+                            portalAuthError = null
+                        },
+                        label = { Text("Sign-in link or token") },
+                        placeholder = { Text("https://portal.infinitum.systems/auth/verify?token=…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        enabled = portalTokenInput.isNotBlank() && portalAuthBusy == null,
+                        onClick = {
+                            portalAuthError = null
+                            portalAuthBusy = "verify"
+                            scope.launch {
+                                val res = inviteService.verifyPortalSignIn(portalTokenInput)
+                                portalAuthBusy = null
+                                when (res) {
+                                    PortalVerifyResult.SignedIn -> {
+                                        portalSignInOpen = false
+                                        portalTokenInput = ""
+                                        portalLinkSent = false
+                                        portalAuthError = null
+                                        errorNote = null
+                                        fallbackPhone = null
+                                        fallbackClearInput = false
+                                        note = "Connected to Infinitum SMS."
+                                    }
+                                    is PortalVerifyResult.Failed -> {
+                                        portalAuthError = res.message
+                                    }
+                                }
+                            }
+                        },
+                    ) {
+                        Text(if (portalAuthBusy == "verify") "Signing in…" else "Sign in")
+                    }
+                    portalAuthError?.let { authErr ->
+                        Text(authErr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

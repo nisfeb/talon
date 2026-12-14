@@ -49,6 +49,7 @@ class GroupInvitesScreenTest {
     private var contactsImporter: DeviceContactsImporter = NoopDeviceContactsImporter
     private val friendInviteService = object : FriendInviteService {
         override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+        override val isSignedIn = kotlinx.coroutines.flow.MutableStateFlow(true)
         override suspend fun sendSmsInvite(
             phoneE164: String,
             billingMode: SmsInviteBillingMode,

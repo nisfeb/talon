@@ -17,6 +17,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.ui.theme.TalonTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -30,15 +31,28 @@ class InviteFriendCardTest {
     @Test
     fun `on a phone's width every button reads on one line`() = runComposeUiTest {
         val importer = DeviceContactsImporter { DeviceContactsResult.Loaded(emptyList()) }
+        val service = object : FriendInviteService {
+            override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = MutableStateFlow(false)
+            override val supportsPortalSignIn = true
+            override suspend fun sendSmsInvite(
+                phoneE164: String,
+                billingMode: SmsInviteBillingMode,
+                expiresDays: Int,
+            ): SmsInviteResult = SmsInviteResult.NeedsPortalSignIn(portalUrl)
+        }
         setContent {
-            CompositionLocalProvider(LocalDeviceContactsImporter provides importer) {
+            CompositionLocalProvider(
+                LocalDeviceContactsImporter provides importer,
+                LocalFriendInviteService provides service,
+            ) {
                 TalonTheme(darkTheme = false) {
                     Box(Modifier.width(320.dp)) { InviteFriendCard(ship = "~sampel-palnet") }
                 }
             }
         }
         waitForIdle()
-        for (label in listOf("Send invite", "Import contacts", "Invite a friend", "Copy invite", "Show QR")) {
+        for (label in listOf("Send invite", "Import contacts", "Invite a friend", "Copy invite", "Show QR", "Connect Infinitum SMS")) {
             val b = onNodeWithText(label).fetchSemanticsNode().boundsInRoot
             assertTrue(b.width > b.height * 2, "$label is ${b.width} wide and ${b.height} tall")
         }
@@ -123,10 +137,12 @@ class InviteFriendCardTest {
     }
 
     @Test
-    fun `entering a phone number sends Infinitum SMS message-waiting invite`() = runComposeUiTest {
+    fun `entering a phone number sends Infinitum SMS message-waiting invite when signed in`() = runComposeUiTest {
         val sentPhones = mutableListOf<String>()
         val service = object : FriendInviteService {
             override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = MutableStateFlow(true)
+            override val supportsPortalSignIn = true
             override suspend fun sendSmsInvite(
                 phoneE164: String,
                 billingMode: SmsInviteBillingMode,
@@ -150,6 +166,7 @@ class InviteFriendCardTest {
         }
         onNodeWithText("Email or phone number").performTextInput("(555) 234-5678")
         waitForIdle()
+        assertTrue(onAllNodesWithText("via Infinitum SMS", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(onAllNodesWithText("Send SMS invite").fetchSemanticsNodes().isNotEmpty())
         onNodeWithText("Send SMS invite").performClick()
         waitUntil(timeoutMillis = 5_000) {
@@ -161,16 +178,69 @@ class InviteFriendCardTest {
     }
 
     @Test
-    fun `401 from Infinitum offers Open Infinitum portal and Send via device fallback without clearing input`() = runComposeUiTest {
+    fun `when not signed in to Infinitum, phone invites use sms URI and do not claim via Infinitum SMS`() = runComposeUiTest {
+        var apiCalls = 0
         val opened = mutableListOf<String>()
-        val shared = mutableListOf<String>()
         val service = object : FriendInviteService {
             override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = MutableStateFlow(false)
+            override val supportsPortalSignIn = true
             override suspend fun sendSmsInvite(
                 phoneE164: String,
                 billingMode: SmsInviteBillingMode,
                 expiresDays: Int,
-            ): SmsInviteResult = SmsInviteResult.NeedsPortalSignIn(portalUrl)
+            ): SmsInviteResult {
+                apiCalls++
+                return SmsInviteResult.NeedsPortalSignIn(portalUrl)
+            }
+        }
+        setContent {
+            CompositionLocalProvider(
+                LocalFriendInviteService provides service,
+                LocalUriHandler provides object : UriHandler {
+                    override fun openUri(uri: String) {
+                        opened += uri
+                    }
+                },
+            ) {
+                TalonTheme(darkTheme = false) {
+                    InviteFriendCard(ship = "~sampel-palnet", name = "Jackson")
+                }
+            }
+        }
+        onNodeWithText("Email or phone number").performTextInput("(555) 234-5678")
+        waitForIdle()
+        assertTrue(
+            onAllNodesWithText("via Infinitum SMS", substring = true).fetchSemanticsNodes().isEmpty(),
+            "must not promise Infinitum SMS when not signed in",
+        )
+        assertTrue(onAllNodesWithText("Opens an SMS invite to +15552345678").fetchSemanticsNodes().isNotEmpty())
+        onNodeWithText("Send SMS invite").performClick()
+        waitForIdle()
+
+        assertEquals(0, apiCalls)
+        assertEquals(1, opened.size)
+        assertTrue(opened.single().startsWith("sms:+15552345678?body="), opened.single())
+        assertTrue("~sampel-palnet" in opened.single(), opened.single())
+    }
+
+    @Test
+    fun `401 from Infinitum opens in-app sign-in and Send via device opens sms URI with the picked phone`() = runComposeUiTest {
+        val opened = mutableListOf<String>()
+        val shared = mutableListOf<String>()
+        val signedIn = MutableStateFlow(true)
+        val service = object : FriendInviteService {
+            override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = signedIn
+            override val supportsPortalSignIn = true
+            override suspend fun sendSmsInvite(
+                phoneE164: String,
+                billingMode: SmsInviteBillingMode,
+                expiresDays: Int,
+            ): SmsInviteResult {
+                signedIn.value = false
+                return SmsInviteResult.NeedsPortalSignIn(portalUrl)
+            }
         }
         setContent {
             CompositionLocalProvider(
@@ -193,17 +263,105 @@ class InviteFriendCardTest {
         onNodeWithText("Email or phone number").performTextInput("+15552345678")
         onNodeWithText("Send SMS invite").performClick()
         waitUntil(timeoutMillis = 5_000) {
-            onAllNodesWithText("Open Infinitum portal").fetchSemanticsNodes().isNotEmpty()
+            onAllNodesWithText("Send via device").fetchSemanticsNodes().isNotEmpty()
         }
-        // Input stays so user can retry after signing in.
+        // In-app sign-in fields appear and input stays so user can retry after signing in.
+        assertTrue(onAllNodesWithText("Infinitum email").fetchSemanticsNodes().isNotEmpty())
         assertTrue(onAllNodesWithText("+15552345678").fetchSemanticsNodes().isNotEmpty())
 
-        onNodeWithText("Open Infinitum portal").performClick()
-        assertEquals(listOf("https://portal.infinitum.systems/portal#sms-invites"), opened)
-
         onNodeWithText("Send via device").performClick()
+        waitForIdle()
+        assertEquals(1, opened.size)
+        assertTrue(opened.single().startsWith("sms:+15552345678?body="), opened.single())
+        assertTrue("~sampel-palnet" in opened.single(), opened.single())
+        assertTrue(shared.isEmpty(), "share sheet should not be used when sms: URI opens")
+    }
+
+    @Test
+    fun `Send via device after SMS failure falls back to share sheet only when sms URI fails`() = runComposeUiTest {
+        val shared = mutableListOf<String>()
+        val service = object : FriendInviteService {
+            override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = MutableStateFlow(true)
+            override suspend fun sendSmsInvite(
+                phoneE164: String,
+                billingMode: SmsInviteBillingMode,
+                expiresDays: Int,
+            ): SmsInviteResult = SmsInviteResult.Refused(503, "not_configured", "SMS unavailable")
+        }
+        setContent {
+            CompositionLocalProvider(
+                LocalFriendInviteService provides service,
+                LocalUriHandler provides object : UriHandler {
+                    override fun openUri(uri: String) {
+                        error("no sms handler on desktop")
+                    }
+                },
+                LocalTextSharer provides TextSharer { text, _ ->
+                    shared += text
+                    true
+                },
+            ) {
+                TalonTheme(darkTheme = false) {
+                    InviteFriendCard(ship = "~sampel-palnet")
+                }
+            }
+        }
+        onNodeWithText("Email or phone number").performTextInput("+15552345678")
+        onNodeWithText("Send SMS invite").performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Send via device").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Send via device").performClick()
+        waitForIdle()
         assertEquals(1, shared.size)
         assertTrue("Add me: ~sampel-palnet" in shared.single())
+    }
+
+    @Test
+    fun `contact email row stays invitable when mailto openUri fails and only copies to clipboard`() = runComposeUiTest {
+        val copied = mutableListOf<String>()
+        val importer = DeviceContactsImporter {
+            DeviceContactsResult.Loaded(
+                listOf(DeviceContact("c1", "Grace Hopper", emails = listOf("grace@navy.mil"))),
+            )
+        }
+        setContent {
+            CompositionLocalProvider(
+                LocalDeviceContactsImporter provides importer,
+                LocalUriHandler provides object : UriHandler {
+                    override fun openUri(uri: String) {
+                        error("no mail client")
+                    }
+                },
+                LocalClipboardManager provides object : ClipboardManager {
+                    override fun getText(): AnnotatedString? = null
+                    override fun setText(annotatedString: AnnotatedString) {
+                        copied += annotatedString.text
+                    }
+                },
+            ) {
+                TalonTheme(darkTheme = false) {
+                    InviteFriendCard(ship = "~zod")
+                }
+            }
+        }
+        onNodeWithText("Import contacts").performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Grace Hopper").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Invite").performClick()
+        waitForIdle()
+
+        assertEquals(1, copied.size)
+        assertTrue(
+            onAllNodesWithText("Invited").fetchSemanticsNodes().isEmpty(),
+            "failed mailto must not mark the contact as Invited",
+        )
+        assertTrue(
+            onAllNodesWithText("Invite").fetchSemanticsNodes().isNotEmpty(),
+            "contact row must still offer Invite after clipboard fallback",
+        )
     }
 
     @Test
@@ -212,6 +370,7 @@ class InviteFriendCardTest {
         var uriCalls = 0
         val service = object : FriendInviteService {
             override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = MutableStateFlow(true)
             override suspend fun sendSmsInvite(
                 phoneE164: String,
                 billingMode: SmsInviteBillingMode,
@@ -268,6 +427,7 @@ class InviteFriendCardTest {
         val importer = DeviceContactsImporter { DeviceContactsResult.Loaded(contacts) }
         val service = object : FriendInviteService {
             override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = MutableStateFlow(true)
             override suspend fun sendSmsInvite(
                 phoneE164: String,
                 billingMode: SmsInviteBillingMode,
@@ -350,5 +510,54 @@ class InviteFriendCardTest {
             onAllNodesWithText("Jane Doe").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `contact SMS failure preserves contact phone in Send via device and marks Invited once sms opens`() = runComposeUiTest {
+        val opened = mutableListOf<String>()
+        val importer = DeviceContactsImporter {
+            DeviceContactsResult.Loaded(
+                listOf(DeviceContact("c1", "Jane Doe", phones = listOf("(555) 987-6543"))),
+            )
+        }
+        val service = object : FriendInviteService {
+            override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = MutableStateFlow(true)
+            override suspend fun sendSmsInvite(
+                phoneE164: String,
+                billingMode: SmsInviteBillingMode,
+                expiresDays: Int,
+            ): SmsInviteResult = SmsInviteResult.NetworkError("offline")
+        }
+        setContent {
+            CompositionLocalProvider(
+                LocalDeviceContactsImporter provides importer,
+                LocalFriendInviteService provides service,
+                LocalUriHandler provides object : UriHandler {
+                    override fun openUri(uri: String) {
+                        opened += uri
+                    }
+                },
+            ) {
+                TalonTheme(darkTheme = false) {
+                    InviteFriendCard(ship = "~zod")
+                }
+            }
+        }
+        onNodeWithText("Import contacts").performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Jane Doe").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Invite").performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Send via device").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(onAllNodesWithText("Invited").fetchSemanticsNodes().isEmpty())
+
+        onNodeWithText("Send via device").performClick()
+        waitForIdle()
+        assertEquals(1, opened.size)
+        assertTrue(opened.single().startsWith("sms:+15559876543?body="), opened.single())
+        assertTrue(onAllNodesWithText("Invited").fetchSemanticsNodes().isNotEmpty())
     }
 }

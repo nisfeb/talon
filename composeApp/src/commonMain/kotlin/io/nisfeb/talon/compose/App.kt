@@ -2120,7 +2120,10 @@ fun App(
               if (existingFriendInviteService !== io.nisfeb.talon.ui.NoopFriendInviteService) {
                   existingFriendInviteService
               } else {
-                  io.nisfeb.talon.ui.InfinitumSmsInviteClient(http = http)
+                  io.nisfeb.talon.ui.InfinitumSmsInviteClient(
+                      http = http,
+                      sessionStore = io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore(),
+                  )
               }
           }
           androidx.compose.runtime.CompositionLocalProvider(

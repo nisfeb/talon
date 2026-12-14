@@ -54,6 +54,7 @@ import kotlin.test.assertTrue
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performTextReplacement
+import io.ktor.client.engine.mock.respond
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -100,6 +101,8 @@ class AppShellTest {
         /** Optional fake dictation / speech engines injected into [rememberHostVoice] for end-to-end voice tests. */
         dictation: Dictation? = null,
         speech: Speech? = null,
+        /** Optional custom UriHandler for verifying external URIs (e.g. `sms:` / `mailto:`) through real App() wiring. */
+        uriHandler: androidx.compose.ui.platform.UriHandler? = null,
         block: ComposeUiTest.(FakeShip) -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-app-").toFile()
@@ -131,10 +134,12 @@ class AppShellTest {
             runComposeUiTest {
                 setContent {
                     Box(Modifier.size(width = width, height = 800.dp)) {
+                        val defaultUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                         androidx.compose.runtime.CompositionLocalProvider(
                             io.nisfeb.talon.ui.LocalSyncThresholds provides sync,
                             io.nisfeb.talon.ui.LocalDictation provides dictation,
                             io.nisfeb.talon.ui.LocalSpeech provides speech,
+                            androidx.compose.ui.platform.LocalUriHandler provides (uriHandler ?: defaultUriHandler),
                         ) {
                         App(
                             http = ship.http,
@@ -3733,6 +3738,108 @@ class AppShellTest {
                 assertTrue("TrustAll" !in wire, "trustPolicy must never sync: $wire")
                 assertTrue("approvedSurfaces" !in wire, "approvedSurfaces must never sync: $wire")
                 assertTrue("zapier-private" !in wire && "secret-token-xyz" !in wire, "localOnly server must never sync: $wire")
+            }
+        } finally {
+            io.nisfeb.talon.ai.McpSecretStores.reset()
+        }
+    }
+
+    @Test
+    fun `Invites real App provider wiring uses sms URI when signed out and persists Infinitum session cookie after in-app sign-in`() {
+        val secretStore = io.nisfeb.talon.ai.InMemoryMcpSecretStore()
+        io.nisfeb.talon.ai.McpSecretStores.install(secretStore)
+        val openedUris = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val portalRequests = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var capturedSmsCookie: String? = null
+        try {
+            app(
+                uriHandler = object : androidx.compose.ui.platform.UriHandler {
+                    override fun openUri(uri: String) {
+                        openedUris += uri
+                    }
+                },
+                setup = {
+                    externalHttp = { req ->
+                        if (req.url.host == "portal.infinitum.systems") {
+                            portalRequests += "${req.method.value} ${req.url.encodedPath}"
+                            when (req.url.encodedPath) {
+                                "/api/auth/request-link" -> respond(
+                                    content = "",
+                                    status = io.ktor.http.HttpStatusCode.SeeOther,
+                                    headers = io.ktor.http.headersOf(
+                                        io.ktor.http.HttpHeaders.Location,
+                                        "https://portal.infinitum.systems/portal/login?sent=1",
+                                    ),
+                                )
+
+                                "/auth/verify" -> respond(
+                                    content = "",
+                                    status = io.ktor.http.HttpStatusCode.SeeOther,
+                                    headers = io.ktor.http.headersOf(
+                                        io.ktor.http.HttpHeaders.Location to listOf("/portal"),
+                                        io.ktor.http.HttpHeaders.SetCookie to listOf(
+                                            "__Host-infinitum_portal=e2e-portal-cookie; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800; Secure",
+                                        ),
+                                    ),
+                                )
+
+                                "/api/portal/sms-invites" -> {
+                                    capturedSmsCookie = req.headers[io.ktor.http.HttpHeaders.Cookie]
+                                    respond(
+                                        content = """{"ok":true,"invite":{"id":"inv_e2e","phoneMasked":"+1••••••5678","billingMode":"self_pay","status":"SENT"}}""",
+                                        status = io.ktor.http.HttpStatusCode.Created,
+                                        headers = io.ktor.http.headersOf(
+                                            io.ktor.http.HttpHeaders.ContentType,
+                                            io.ktor.http.ContentType.Application.Json.toString(),
+                                        ),
+                                    )
+                                }
+
+                                else -> respond("", io.ktor.http.HttpStatusCode.NotFound)
+                            }
+                        } else {
+                            null
+                        }
+                    }
+                },
+            ) {
+                onNodeWithContentDescription("Invites").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Invite a friend to Groundwire") }
+
+                // 1. Signed out: phone invite opens sms: URI directly and does NOT hit portal.infinitum.systems.
+                onNodeWithText("Email or phone number").performTextInput("+1 555-111-2222")
+                waitForIdle()
+                assertTrue(!showing("via Infinitum SMS"), "must not claim Infinitum SMS before signing in")
+                onNodeWithText("Send SMS invite").performClick()
+                waitForIdle()
+                assertEquals(1, openedUris.size)
+                assertTrue(openedUris.single().startsWith("sms:+15551112222?body="), openedUris.single())
+                assertTrue(portalRequests.isEmpty(), "signed-out SMS invite must not hit Infinitum API: $portalRequests")
+
+                // 2. Sign in to Infinitum in-app via the real provider wiring.
+                onNodeWithText("Connect Infinitum SMS").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Infinitum email") }
+                onNodeWithText("Infinitum email").performTextInput("owner@example.com")
+                onNodeWithText("Send sign-in link").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Sign-in link sent") }
+
+                onNodeWithText("Sign-in link or token").performTextInput(
+                    "https://portal.infinitum.systems/auth/verify?token=magic-e2e-tok",
+                )
+                onNodeWithText("Sign in").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Infinitum SMS connected") }
+                assertEquals(
+                    "e2e-portal-cookie",
+                    secretStore.get(SecureInfinitumPortalSessionStore.SECRET_KEY).bearerToken,
+                )
+
+                // 3. Signed in: phone invite hits POST /api/portal/sms-invites with the stored cookie.
+                onNodeWithText("Email or phone number").performTextInput("+1 555-234-5678")
+                waitForIdle()
+                assertTrue(showing("via Infinitum SMS"))
+                onNodeWithText("Send SMS invite").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("SMS invite sent to +1••••••5678") }
+                assertEquals("__Host-infinitum_portal=e2e-portal-cookie", capturedSmsCookie)
             }
         } finally {
             io.nisfeb.talon.ai.McpSecretStores.reset()

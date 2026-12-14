@@ -9,6 +9,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.nisfeb.talon.ai.InMemoryMcpSecretStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,84 @@ class FriendInviteServiceTest {
         assertTrue("It%27s%20Jackson." in uri, uri)
         assertTrue("~sampel-palnet" in uri, uri)
         assertTrue("https%3A%2F%2Fexample.test%2Fget" in uri, uri)
+    }
+
+    @Test
+    fun `inviteSmsUri normalizes phone to E164 and percent-encodes body with %20`() {
+        val uri = inviteSmsUri(
+            phoneE164 = "(555) 234-5678",
+            ship = "~sampel-palnet",
+            name = "Jackson",
+            installUrl = "https://example.test/get",
+        )
+        assertTrue(uri.startsWith("sms:+15552345678?body="), uri)
+        assertFalse("+" in uri.substringAfter("body="), "spaces must be %20, not +: $uri")
+        assertTrue("It%27s%20Jackson." in uri, uri)
+        assertTrue("~sampel-palnet" in uri, uri)
+        assertTrue("https%3A%2F%2Fexample.test%2Fget" in uri, uri)
+    }
+
+    // --- Infinitum portal auth parsing & secure session store ---
+
+    @Test
+    fun `extractInfinitumMagicToken accepts verify URL, token query, or raw token and rejects junk`() {
+        assertEquals(
+            "tok_abc123",
+            extractInfinitumMagicToken("https://portal.infinitum.systems/auth/verify?token=tok_abc123"),
+        )
+        assertEquals(
+            "tok+with/chars=",
+            extractInfinitumMagicToken("https://portal.infinitum.systems/auth/verify?x=1&token=tok%2Bwith%2Fchars%3D#done"),
+        )
+        assertEquals("tok_query", extractInfinitumMagicToken("token=tok_query"))
+        assertEquals("raw-token_99", extractInfinitumMagicToken("  raw-token_99  "))
+
+        assertNull(extractInfinitumMagicToken(""))
+        assertNull(extractInfinitumMagicToken("   "))
+        assertNull(extractInfinitumMagicToken("https://portal.infinitum.systems/portal"))
+        assertNull(extractInfinitumMagicToken("https://portal.infinitum.systems/auth/verify?token="))
+        assertNull(extractInfinitumMagicToken("not a token with spaces"))
+    }
+
+    @Test
+    fun `extractPortalCookieFromSetCookies enforces __Host- on HTTPS and ignores cleared cookies`() {
+        val httpsHeaders = listOf(
+            "__Host-infinitum_masquerade=; Path=/; Max-Age=0; Secure",
+            "__Host-infinitum_portal=sess.val%3D1; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800; Secure",
+        )
+        assertEquals("sess.val%3D1", extractPortalCookieFromSetCookies(httpsHeaders, isHttps = true))
+        assertNull(extractPortalCookieFromSetCookies(httpsHeaders, isHttps = false))
+
+        val httpHeaders = listOf("infinitum_portal=dev.sess; Path=/; HttpOnly; Max-Age=604800")
+        assertEquals("dev.sess", extractPortalCookieFromSetCookies(httpHeaders, isHttps = false))
+        assertNull(extractPortalCookieFromSetCookies(httpHeaders, isHttps = true))
+
+        val cleared = listOf("__Host-infinitum_portal=gone; Path=/; Max-Age=0; Secure")
+        assertNull(extractPortalCookieFromSetCookies(cleared, isHttps = true))
+    }
+
+    @Test
+    fun `extractPortalRedirectError reads error query from absolute and relative locations`() {
+        assertEquals(
+            "That sign-in link has expired or was already used.",
+            extractPortalRedirectError(
+                "https://portal.infinitum.systems/portal/login?error=That%20sign-in%20link%20has%20expired%20or%20was%20already%20used.",
+            ),
+        )
+        assertEquals("Rate limited", extractPortalRedirectError("/portal/login?error=Rate%20limited"))
+        assertNull(extractPortalRedirectError("https://portal.infinitum.systems/portal/login?sent=1"))
+        assertNull(extractPortalRedirectError(null))
+    }
+
+    @Test
+    fun `SecureInfinitumPortalSessionStore round-trips and clears cookie in McpSecretStore`() {
+        val backing = InMemoryMcpSecretStore()
+        val store = SecureInfinitumPortalSessionStore { backing }
+        assertNull(store.loadCookie())
+        assertTrue(store.saveCookie("  portal-cookie-123  "))
+        assertEquals("portal-cookie-123", store.loadCookie())
+        store.clearCookie()
+        assertNull(store.loadCookie())
     }
 
     // --- Phone normalization & masking ---
@@ -208,7 +287,7 @@ class FriendInviteServiceTest {
         val client = InfinitumSmsInviteClient(
             http = http,
             baseUrl = { "https://portal.infinitum.systems/" },
-            sessionCookie = { "sess-token-xyz" },
+            sessionStore = InMemoryInfinitumPortalSessionStore("sess-token-xyz"),
             scope = backgroundScope,
         )
 
@@ -247,7 +326,7 @@ class FriendInviteServiceTest {
         val client = InfinitumSmsInviteClient(
             http = http,
             baseUrl = { "http://127.0.0.1:3000" },
-            sessionCookie = { "dev-cookie" },
+            sessionStore = InMemoryInfinitumPortalSessionStore("dev-cookie"),
             scope = backgroundScope,
         )
 
@@ -258,17 +337,26 @@ class FriendInviteServiceTest {
 
     @Test
     fun `InfinitumSmsInviteClient maps 401, 409, 429, 503, and network errors cleanly`() = runTest {
-        fun clientReturning(status: HttpStatusCode, body: String) = InfinitumSmsInviteClient(
+        fun clientReturning(
+            status: HttpStatusCode,
+            body: String,
+            store: InMemoryInfinitumPortalSessionStore = InMemoryInfinitumPortalSessionStore("active-sess"),
+        ) = InfinitumSmsInviteClient(
             http = HttpClient(MockEngine { respond(body, status, jsonHeaders) }),
             baseUrl = { "https://portal.infinitum.systems" },
+            sessionStore = store,
             scope = backgroundScope,
         )
 
+        val unauthStore = InMemoryInfinitumPortalSessionStore("expired-sess")
+        val unauthClient = clientReturning(HttpStatusCode.Unauthorized, """{"error":"Unauthorized"}""", unauthStore)
+        assertTrue(unauthClient.isSignedIn.value)
         val unauth = assertIs<SmsInviteResult.NeedsPortalSignIn>(
-            clientReturning(HttpStatusCode.Unauthorized, """{"error":"Unauthorized"}""")
-                .sendSmsInvite("+15552345678"),
+            unauthClient.sendSmsInvite("+15552345678"),
         )
         assertEquals("https://portal.infinitum.systems/portal#sms-invites", unauth.portalUrl)
+        assertNull(unauthStore.loadCookie(), "401 must clear expired session cookie")
+        assertFalse(unauthClient.isSignedIn.value, "401 must flip isSignedIn to false")
 
         val optedOut = assertIs<SmsInviteResult.Refused>(
             clientReturning(
@@ -297,10 +385,110 @@ class FriendInviteServiceTest {
 
         val offlineClient = InfinitumSmsInviteClient(
             http = HttpClient(MockEngine { throw IllegalStateException("network down") }),
+            sessionStore = InMemoryInfinitumPortalSessionStore("active-sess"),
             scope = backgroundScope,
         )
         val netErr = assertIs<SmsInviteResult.NetworkError>(offlineClient.sendSmsInvite("+15552345678"))
         assertTrue("network down" in netErr.message)
+    }
+
+    @Test
+    fun `InfinitumSmsInviteClient in-app magic-link sign-in stores cookie and authenticates SMS invites`() = runTest {
+        val requests = mutableListOf<String>()
+        var capturedVerifyBody = ""
+        var capturedSmsCookie: String? = null
+
+        val http = HttpClient(MockEngine { req ->
+            val path = req.url.encodedPath
+            requests += "${req.method.value} $path"
+            when (path) {
+                "/api/auth/request-link" -> {
+                    val body = req.body.toByteArray().decodeToString()
+                    assertTrue("email=member%40example.com" in body, body)
+                    respond(
+                        content = "",
+                        status = HttpStatusCode.SeeOther,
+                        headers = headersOf(HttpHeaders.Location, "https://portal.infinitum.systems/portal/login?sent=1"),
+                    )
+                }
+
+                "/auth/verify" -> {
+                    capturedVerifyBody = req.body.toByteArray().decodeToString()
+                    if ("token=valid-magic-tok" in capturedVerifyBody) {
+                        respond(
+                            content = "",
+                            status = HttpStatusCode.SeeOther,
+                            headers = headersOf(
+                                HttpHeaders.Location to listOf("/portal"),
+                                HttpHeaders.SetCookie to listOf(
+                                    "__Host-infinitum_portal=signed-cookie-42; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800; Secure",
+                                    "__Host-infinitum_masquerade=; Path=/; Max-Age=0; Secure",
+                                ),
+                            ),
+                        )
+                    } else {
+                        respond(
+                            content = "",
+                            status = HttpStatusCode.SeeOther,
+                            headers = headersOf(
+                                HttpHeaders.Location,
+                                "https://portal.infinitum.systems/portal/login?error=That%20sign-in%20link%20has%20expired.",
+                            ),
+                        )
+                    }
+                }
+
+                "/api/portal/sms-invites" -> {
+                    capturedSmsCookie = req.headers[HttpHeaders.Cookie]
+                    respond(
+                        content = """{"ok":true,"invite":{"id":"inv_auth","phoneMasked":"+1••••••5678","billingMode":"self_pay","status":"SENT"}}""",
+                        status = HttpStatusCode.Created,
+                        headers = jsonHeaders,
+                    )
+                }
+
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        })
+
+        val store = InMemoryInfinitumPortalSessionStore()
+        val client = InfinitumSmsInviteClient(
+            http = http,
+            baseUrl = { "https://portal.infinitum.systems" },
+            sessionStore = store,
+            scope = backgroundScope,
+        )
+
+        // Signed out initially: sendSmsInvite short-circuits without hitting network.
+        assertFalse(client.isSignedIn.value)
+        assertIs<SmsInviteResult.NeedsPortalSignIn>(client.sendSmsInvite("+15552345678"))
+        assertTrue(requests.isEmpty(), "must not send unauthenticated network request: $requests")
+
+        // Request magic link.
+        assertIs<PortalSignInLinkResult.Failed>(client.requestPortalSignInLink("not-an-email"))
+        assertEquals(PortalSignInLinkResult.Sent, client.requestPortalSignInLink("Member@Example.com"))
+
+        // Bad/expired token surfaces portal redirect error and stays signed out.
+        val failed = assertIs<PortalVerifyResult.Failed>(client.verifyPortalSignIn("expired-tok"))
+        assertEquals("That sign-in link has expired.", failed.message)
+        assertFalse(client.isSignedIn.value)
+
+        // Valid magic link extracts token, stores cookie, and authenticates SMS invites.
+        assertEquals(
+            PortalVerifyResult.SignedIn,
+            client.verifyPortalSignIn("https://portal.infinitum.systems/auth/verify?token=valid-magic-tok"),
+        )
+        assertTrue(client.isSignedIn.value)
+        assertEquals("signed-cookie-42", store.loadCookie())
+
+        val sent = assertIs<SmsInviteResult.Sent>(client.sendSmsInvite("+15552345678"))
+        assertEquals("inv_auth", sent.id)
+        assertEquals("__Host-infinitum_portal=signed-cookie-42", capturedSmsCookie)
+
+        // Sign out clears stored cookie and state.
+        client.signOutPortal()
+        assertFalse(client.isSignedIn.value)
+        assertNull(store.loadCookie())
     }
 
     @Test
@@ -310,7 +498,11 @@ class FriendInviteServiceTest {
             calls++
             respond("{}", HttpStatusCode.OK, jsonHeaders)
         })
-        val client = InfinitumSmsInviteClient(http = http, scope = backgroundScope)
+        val client = InfinitumSmsInviteClient(
+            http = http,
+            sessionStore = InMemoryInfinitumPortalSessionStore("sess"),
+            scope = backgroundScope,
+        )
         val res = assertIs<SmsInviteResult.Refused>(client.sendSmsInvite("not-a-phone"))
         assertEquals("invalid_phone", res.code)
         assertEquals(0, calls)
@@ -334,7 +526,11 @@ class FriendInviteServiceTest {
         })
         val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val client = InfinitumSmsInviteClient(http = http, scope = serviceScope)
+            val client = InfinitumSmsInviteClient(
+                http = http,
+                sessionStore = InMemoryInfinitumPortalSessionStore("sess"),
+                scope = serviceScope,
+            )
             val screenScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             screenScope.launch {
                 client.sendSmsInvite("+15552345678")
