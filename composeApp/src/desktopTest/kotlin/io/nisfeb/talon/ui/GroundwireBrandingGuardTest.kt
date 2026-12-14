@@ -1,6 +1,9 @@
 package io.nisfeb.talon.ui
 
 import io.nisfeb.talon.ai.AiSettings
+import io.nisfeb.talon.call.IOS_SAVE_LOCATION_LABEL
+import io.nisfeb.talon.call.IOS_SAVE_SUBFOLDER
+import io.nisfeb.talon.call.iosSaveTargetPath
 import io.nisfeb.talon.util.talonDownloadsDir
 import java.io.File
 import kotlin.test.Test
@@ -162,5 +165,41 @@ class GroundwireBrandingGuardTest {
         val privacyMd = File(root, "PRIVACY.md").readText()
         assertTrue("# Groundwire Privacy Policy" in privacyMd)
         assertFalse(standaloneTalon.containsMatchIn(privacyMd), "PRIVACY.md still mentions Talon")
+    }
+
+    @Test
+    fun `iOS saveFile writes into Documents Groundwire subfolder rather than top-level Documents`() {
+        assertEquals("Groundwire", IOS_SAVE_SUBFOLDER)
+        assertEquals("the Files app, Groundwire, Groundwire folder", IOS_SAVE_LOCATION_LABEL)
+
+        val docs = "/var/mobile/Containers/Data/Application/UUID/Documents"
+        assertEquals(
+            "$docs/Groundwire/ai_settings.json",
+            iosSaveTargetPath(docs, "ai_settings", "json"),
+            "mail attachment named ai_settings.json must stay out of top-level Documents",
+        )
+        assertEquals(
+            "$docs/Groundwire/talon-_zod.db",
+            iosSaveTargetPath("$docs/", "talon-_zod", "db"),
+            "mail attachment named talon-_zod.db must stay out of top-level Documents",
+        )
+        val traversal = iosSaveTargetPath(docs, "../ai_settings", "x/../../ai_settings.json")
+        assertTrue(traversal.startsWith("$docs/Groundwire/"), traversal)
+        val leaf = traversal.removePrefix("$docs/Groundwire/")
+        assertFalse('/' in leaf, "leaf must not contain path separators: $leaf")
+        assertFalse(".." in leaf, "leaf must not contain parent traversal: $leaf")
+        assertEquals("$docs/Groundwire/file.bin", iosSaveTargetPath(docs, "   ", ""))
+
+        val iosSave = File(root, "composeApp/src/iosMain/kotlin/io/nisfeb/talon/call/RecordingSave.ios.kt").readText()
+        assertTrue("iosSaveTargetPath(docs, name, extension)" in iosSave, "RecordingSave.ios.kt must resolve via iosSaveTargetPath")
+        assertTrue("IOS_SAVE_LOCATION_LABEL" in iosSave, "RecordingSave.ios.kt must return IOS_SAVE_LOCATION_LABEL")
+        assertFalse("docs.toPath()" in iosSave, "RecordingSave.ios.kt must not write directly to top-level Documents")
+    }
+
+    @Test
+    fun `settings font helper still documents grubbery fonts without talon path`() {
+        val settings = File(root, "composeApp/src/commonMain/kotlin/io/nisfeb/talon/ui/screens/SettingsScreen.kt").readText()
+        assertTrue("added through your node's grubbery page is offered too." in settings)
+        assertFalse("talon/fonts" in settings)
     }
 }

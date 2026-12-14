@@ -11,15 +11,19 @@ import platform.Foundation.NSUserDomainMask
 // iOS calls are held; no recording backend.
 actual suspend fun saveWavFile(bytes: ByteArray, name: String): String? = null
 
-/** Into Documents, which the Files app shows under Groundwire. */
+/**
+ * Into Documents/Groundwire, which the Files app shows under Groundwire.
+ * Kept in a subfolder rather than top-level Documents so saved mail
+ * attachments cannot collide with legacy Documents/<name> migrations in
+ * IosFiles, createAppDatabase, or IosShipDataEraser.
+ */
 actual suspend fun saveFile(bytes: ByteArray, name: String, extension: String, mime: String): String? =
     withContext(ioDispatcher) {
         runCatching {
             val docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true).first() as String
-            val dir = docs.toPath()
-            FileSystem.SYSTEM.createDirectories(dir)
-            val safe = name.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '-' }.joinToString("").ifBlank { "file" }
-            FileSystem.SYSTEM.write(dir / "$safe.$extension") { write(bytes) }
-            "the Files app, Groundwire folder"
+            val target = iosSaveTargetPath(docs, name, extension).toPath()
+            target.parent?.let { FileSystem.SYSTEM.createDirectories(it) }
+            FileSystem.SYSTEM.write(target) { write(bytes) }
+            IOS_SAVE_LOCATION_LABEL
         }.getOrNull()
     }

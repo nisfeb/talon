@@ -9,11 +9,11 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Desktop backend for [ImageDownloader]. Drops files into a Talon/
+ * Desktop backend for [ImageDownloader]. Drops files into a Groundwire/
  * subfolder of the user's downloads dir — same default Firefox /
  * Chrome use, no save dialog so the action stays one-click. Caller-facing location
  * string is the directory path so the snackbar can offer "Saved to
- * /home/.../Downloads/Talon".
+ * /home/.../Downloads/Groundwire".
  */
 class DesktopImageDownloader(
     private val http: OkHttpClient,
@@ -50,7 +50,7 @@ class DesktopImageDownloader(
     /**
      * The same place, name and pending-flag dance as a saved recording:
      * one saveFile, not a second weaker copy that dropped the
-     * Downloads/Talon folder and the IS_PENDING step and called
+     * Downloads/Groundwire folder and the IS_PENDING step and called
      * everything octet-stream.
      */
     override suspend fun saveBytes(fileName: String, bytes: ByteArray): SaveResult {

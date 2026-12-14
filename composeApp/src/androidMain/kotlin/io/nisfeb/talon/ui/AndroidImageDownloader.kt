@@ -16,7 +16,7 @@ import java.io.IOException
 /**
  * Android backend for [ImageDownloader]. Downloads via the shared
  * OkHttp client and writes through [MediaStore] so the file shows up
- * in Photos / Files under "Pictures/Talon/" without having to scan
+ * in Photos / Files under "Pictures/Groundwire/" without having to scan
  * external storage afterwards.
  *
  * On API 29+ this uses the scoped-storage flow (RELATIVE_PATH +
@@ -77,7 +77,7 @@ class AndroidImageDownloader(
     /**
      * The same place, name and pending-flag dance as a saved recording:
      * one saveFile, not a second weaker copy that dropped the
-     * Downloads/Talon folder and the IS_PENDING step and called
+     * Downloads/Groundwire folder and the IS_PENDING step and called
      * everything octet-stream.
      */
     override suspend fun saveBytes(fileName: String, bytes: ByteArray): SaveResult {
@@ -116,7 +116,7 @@ class AndroidImageDownloader(
 
     @Suppress("DEPRECATION")
     private fun writeViaLegacyExternal(fileName: String, bytes: ByteArray): String {
-        // Pre-Q path: write directly under /sdcard/Pictures/Talon/ and
+        // Pre-Q path: write directly under /sdcard/Pictures/Groundwire/ and
         // notify MediaScanner so it shows up in Photos. Needs the
         // maxSdkVersion=28 WRITE_EXTERNAL_STORAGE permission.
         val pictures = Environment.getExternalStoragePublicDirectory(

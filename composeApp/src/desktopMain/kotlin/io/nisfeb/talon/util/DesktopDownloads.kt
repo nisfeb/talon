@@ -4,10 +4,10 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * `<downloads>/Talon` — on Linux the real (possibly localized) XDG download
+ * `<downloads>/Groundwire` — on Linux the real (possibly localized) XDG download
  * dir via `xdg-user-dir` (~/Téléchargements etc.), else ~/Downloads (macOS)
  * / %USERPROFILE%\Downloads (Windows). Shared by the image downloader and the
- * recording/attachment save so they cannot drift (a hardcoded ~/Downloads/Talon
+ * recording/attachment save so they cannot drift (a hardcoded ~/Downloads/Groundwire
  * in the recording path landed saves in a nonexistent dir on a localized Linux
  * desktop).
  */
@@ -30,7 +30,7 @@ private fun xdgDownloadDir(home: String): File? = runCatching {
         return null
     }
     val out = p.inputStream.bufferedReader().readText().trim()
-    // xdg-user-dir echoes $HOME when DOWNLOAD is unset — don't create ~/Talon.
+    // xdg-user-dir echoes $HOME when DOWNLOAD is unset — don't create ~/Groundwire.
     File(out).takeIf { out.isNotBlank() && out != home && it.isDirectory }
 }.getOrNull()
 
