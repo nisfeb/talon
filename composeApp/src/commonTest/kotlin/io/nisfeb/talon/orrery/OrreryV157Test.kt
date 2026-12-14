@@ -190,4 +190,29 @@ class OrreryV157Test {
         assertFalse(active.isActiveAt(now))
         assertNull(pauseStatusLine(active, now, TimeZone.UTC, twentyFourHour = true))
     }
+
+    @Test
+    fun `waitingBadgeText resolves prerequisite title, displayRef formats refs, and matchesSphere defaults to home`() {
+        assertEquals("Waiting on Book plumber", waitingBadgeText("a1", "Book plumber"))
+        assertEquals("Waiting on a1", waitingBadgeText("a1", ""))
+        assertEquals("Waiting", waitingBadgeText(null, null))
+
+        val alice = OrreryItem("person/alice-baker", "person", "Alice Baker", emptyList(), emptyMap())
+        val byId = mapOf(alice.id to alice)
+        assertEquals("Alice Baker", displayRef("person/alice-baker", byId, "person/me"))
+        assertEquals("You", displayRef("person/me", byId, "person/me"))
+        assertEquals("Greg Smith", displayRef("person/greg-smith", byId, "person/me"))
+        assertEquals("budget sign-off", displayRef("budget sign-off", byId, "person/me"))
+
+        val untagged = OrreryItem("thing/mower", "thing", "Mower", emptyList(), emptyMap())
+        val workItem = OrreryItem(
+            "situation/q4", "situation", "Q4", emptyList(),
+            mapOf("sphere" to listOf(obj("""{"ref":"sphere/work"}"""))),
+        )
+        assertTrue(matchesSphere(untagged, "sphere/home"), "untagged items belong to sphere/home per lib/orrery.hoon")
+        assertFalse(matchesSphere(untagged, "sphere/work"))
+        assertTrue(matchesSphere(workItem, "sphere/work"))
+        assertFalse(matchesSphere(workItem, "sphere/home"))
+        assertTrue(matchesSphere(untagged, null))
+    }
 }

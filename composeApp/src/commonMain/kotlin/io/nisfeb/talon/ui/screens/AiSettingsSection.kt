@@ -344,6 +344,8 @@ fun OrrerySettingsSection(
     orrery: OrreryRepo?,
     /** Orrery's page opens in the app, signed in; a test's own. */
     inApp: Boolean = io.nisfeb.talon.ui.isUrbWebViewSupported,
+    /** The owner's clock, from the 12 or 24 hour setting. */
+    twentyFourHour: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val cfg by aiSettings.state.collectAsState()
@@ -427,7 +429,7 @@ fun OrrerySettingsSection(
     if (orrery == null) Quiet("Sign in to a Groundwire node to set Orrery up.")
     if (orrery != null) ReadingRow(orrery, orreryHere, spend[AiFeature.OrreryTriage.name])
     if (orrery != null && orreryHere) EveningReminderRow(orrery)
-    if (orrery != null && orreryHere) PauseProactiveRow(orrery)
+    if (orrery != null && orreryHere) PauseProactiveRow(orrery, twentyFourHour)
     Spacer(Modifier.height(12.dp))
     HorizontalDivider()
     // Until the owner flips it here, the decision model is what this device had.
@@ -455,6 +457,7 @@ private fun EveningReminderRow(orrery: OrreryRepo) {
             Text("Evening review reminder", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
             Quiet(
                 when {
+                    at == null && problem != null -> ""
                     at == null -> "Asking your Groundwire node…"
                     at == "" -> "Off. You can still open the review from Home or Orrery."
                     io.nisfeb.talon.ui.isShipNoticeSupported -> "Each evening at $at, when there is something to organize."
@@ -493,7 +496,7 @@ private val REMINDER_TIMES = listOf("18:00", "19:00", "19:30", "20:00", "20:30",
  * through [OrreryRepo.pause] so Settings and the Orrery section stay in sync.
  */
 @Composable
-private fun PauseProactiveRow(orrery: OrreryRepo) {
+private fun PauseProactiveRow(orrery: OrreryRepo, twentyFourHour: Boolean) {
     val version by orrery.version.collectAsState()
     if ((version ?: 0) < io.nisfeb.talon.orrery.PROACTIVE_VERSION) return
     val scope = rememberCoroutineScope()
@@ -506,19 +509,19 @@ private fun PauseProactiveRow(orrery: OrreryRepo) {
     LaunchedEffect(Unit) {
         orrery.refreshPause().onFailure { problem = "Your Groundwire node did not say whether Orrery is paused." }
     }
-    val pauseLine = remember(pause, clock) {
-        io.nisfeb.talon.orrery.pauseStatusLine(pause, clock, kotlinx.datetime.TimeZone.currentSystemDefault(), twentyFourHour = true)
+    val pauseLine = remember(pause, clock, twentyFourHour) {
+        io.nisfeb.talon.orrery.pauseStatusLine(pause, clock, kotlinx.datetime.TimeZone.currentSystemDefault(), twentyFourHour = twentyFourHour)
     }
     Spacer(Modifier.height(12.dp))
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Pause Orrery", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-        Quiet(
-            when {
-                pauseLine != null -> "$pauseLine. Briefs, nudges, evening review and generator passes are held; passive readers stay on."
-                pause != null -> "Active. Pause for 2 or 8 hours to hold briefs, nudges, evening review and generator passes; resumes automatically."
-                else -> "Asking your Groundwire node…"
-            },
-        )
+        val statusText = when {
+            pauseLine != null -> "$pauseLine. Briefs, nudges, evening review and generator passes are held; passive readers stay on."
+            pause != null -> "Active. Pause for 2 or 8 hours to hold briefs, nudges, evening review and generator passes; resumes automatically."
+            problem != null -> ""
+            else -> "Asking your Groundwire node…"
+        }
+        if (statusText.isNotEmpty()) Quiet(statusText)
         problem?.let { Quiet(it, error = true) }
         @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

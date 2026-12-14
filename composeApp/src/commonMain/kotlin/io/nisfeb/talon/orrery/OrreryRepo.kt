@@ -547,28 +547,35 @@ class OrreryRepo(
     val pause: StateFlow<PauseState?> = _pause.asStateFlow()
 
     /** Pre-meeting dossier for an upcoming situation (orrery 157). */
-    suspend fun prep(id: String): Result<PrepDossier?> = runCatching { attached().prep(keyToken(), id) }
+    suspend fun prep(id: String): Result<PrepDossier?> = io.nisfeb.talon.util.runSuspendCatching { attached().prep(keyToken(), id) }
 
     /** Stale commitments, quiet situations, stale tasks, and upcoming renewals (orrery 157). */
-    suspend fun radar(): Result<OrreryRadar> = runCatching { attached().radar(keyToken()) }
+    suspend fun radar(): Result<OrreryRadar> = io.nisfeb.talon.util.runSuspendCatching { attached().radar(keyToken()) }
 
     /** Server-side full-text search across scoped bodies and actions (orrery 157). */
     suspend fun query(q: String, kind: String? = null, sphere: String? = null, limit: Int = 50): Result<OrreryQueryResult> =
-        runCatching { attached().query(keyToken(), q, kind, sphere, limit) }
+        io.nisfeb.talon.util.runSuspendCatching { attached().query(keyToken(), q, kind, sphere, limit) }
 
     /** Read current proactive pause state from rhythm (orrery 157) and publish it to [pause]. */
-    suspend fun refreshPause(): Result<PauseState> = runCatching {
-        attached().pauseState().also { _pause.value = it }
+    suspend fun refreshPause(): Result<PauseState> = io.nisfeb.talon.util.runSuspendCatching {
+        val a = attached()
+        a.pauseState().also { if (api === a) _pause.value = it }
     }
 
     /** Pause proactive work for [hours] hours (orrery 157). Runs on repo scope so leaving the screen finishes the write. */
     suspend fun pauseFor(hours: Int): Result<PauseState> = scope.async {
-        runCatching { attached().pauseFor(hours).also { _pause.value = it } }
+        io.nisfeb.talon.util.runSuspendCatching {
+            val a = attached()
+            a.pauseFor(hours).also { if (api === a) _pause.value = it }
+        }
     }.await()
 
     /** Resume proactive work immediately (orrery 157). Runs on repo scope so leaving the screen finishes the write. */
     suspend fun resumeProactive(): Result<PauseState> = scope.async {
-        runCatching { attached().resumeProactive().also { _pause.value = it } }
+        io.nisfeb.talon.util.runSuspendCatching {
+            val a = attached()
+            a.resumeProactive().also { if (api === a) _pause.value = it }
+        }
     }.await()
 
     // ─── live location (orrery 88) ───

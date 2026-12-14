@@ -102,8 +102,45 @@ fun isUpcomingSituation(item: OrreryItem, nowMs: Long): Boolean {
 }
 
 /** Muted badge label for a chained action with `status == "waiting"` (orrery 157). */
-fun waitingBadgeText(dependsOn: String?): String =
-    dependsOn?.trim()?.takeIf { it.isNotEmpty() }?.let { "Waiting on $it" } ?: "Waiting"
+fun waitingBadgeText(dependsOn: String?, dependsOnTitle: String? = null): String {
+    val title = dependsOnTitle?.trim()?.takeIf { it.isNotEmpty() }
+    val id = dependsOn?.trim()?.takeIf { it.isNotEmpty() }
+    return when {
+        title != null -> "Waiting on $title"
+        id != null -> "Waiting on $id"
+        else -> "Waiting"
+    }
+}
+
+/**
+ * Display a body ref (`person/alice-baker`) as the owner's name for it (`Alice Baker`,
+ * or `You` for [me]); plain text without `/` is returned unchanged.
+ */
+fun displayRef(raw: String, byId: Map<String, OrreryItem>, me: String? = null): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    if (me != null && trimmed == me) return "You"
+    byId[trimmed]?.let { return it.name }
+    if ('/' in trimmed && ' ' !in trimmed) {
+        val slug = trimmed.substringAfter('/')
+        if (slug.isNotEmpty()) {
+            return slug.split('-').filter { it.isNotEmpty() }
+                .joinToString(" ") { w -> w.replaceFirstChar(Char::uppercase) }
+        }
+    }
+    return trimmed
+}
+
+/**
+ * Whether [item] belongs to [sphere], matching `lib/orrery.hoon` `+in-sphere`:
+ * an item with no `sphere` attribute belongs to `sphere/home`.
+ */
+fun matchesSphere(item: OrreryItem, sphere: String?): Boolean {
+    if (sphere == null) return true
+    if (item.id == sphere) return true
+    val spheres = item.refs("sphere") + listOfNotNull(item.text("sphere"))
+    return if (spheres.isEmpty()) sphere == "sphere/home" else sphere in spheres
+}
 
 /** Human-readable pause status when [pause] is active at [nowMs], else null. */
 fun pauseStatusLine(

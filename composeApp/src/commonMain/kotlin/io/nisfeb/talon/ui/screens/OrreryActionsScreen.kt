@@ -167,6 +167,9 @@ private fun Body(
     val waiting = actions.filter { it.status == "proposed" && it !in late }
     val chained = actions.filter { it.status == "waiting" && it !in late }
     val settled = actions.filter { it.status != "proposed" && it.status != "waiting" && it !in late }
+    val titleById = androidx.compose.runtime.remember(actions) {
+        actions.associate { it.id to it.title.takeIf { t -> t.isNotBlank() } }
+    }
     if (actions.isEmpty() && failed.isEmpty()) {
         Column(
             Modifier.fillMaxSize().padding(24.dp),
@@ -271,7 +274,7 @@ private fun Body(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    io.nisfeb.talon.ui.WaitingBadge(a.dependsOn)
+                    io.nisfeb.talon.ui.WaitingBadge(a.dependsOn, a.dependsOn?.let(titleById::get))
                     Text(
                         a.title.ifBlank { a.kind },
                         style = MaterialTheme.typography.bodyMedium,

@@ -2428,10 +2428,10 @@ class AppShellTest {
                 }
             },
         ) { ship ->
-            // 1. Chained waiting action on Actions tab: muted badge, no Approve.
+            // 1. Chained waiting action on Actions tab: muted badge with resolved title, no Approve.
             openOrrery()
             waitUntil(timeoutMillis = 10_000) { showing("Send recap") }
-            assertTrue(showing("Waiting on a1"), "muted badge with depends_on")
+            assertTrue(showing("Waiting on Call the dentist"), "muted badge resolves prerequisite title")
             assertTrue(onAllNodesWithText("Approve").fetchSemanticsNodes().isEmpty(), "no approve button offered while waiting")
 
             // 2. Pre-meeting dossier on upcoming situation detail view.
@@ -2450,15 +2450,24 @@ class AppShellTest {
             onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("slides")
             waitUntil(timeoutMillis = 10_000) { showing("matched in needs") }
             assertTrue(ship.api.any { it.startsWith("GET /apps/orrery/api/query ") }, "${ship.api}")
-            assertTrue(showing("Send recap") && showing("Waiting on a1"))
+            assertTrue(showing("Send recap") && showing("Waiting on Call the dentist"))
 
-            // 4. Radar in Evening Review alongside overdue tasks, and tapping a renewal opens it in Orrery.
+            // 4. Radar in Evening Review alongside overdue tasks: human-readable waiting_on,
+            // tapping a renewal opens it in Orrery and Back returns to Evening Review,
+            // and tapping a stale task opens its dialog.
             onNodeWithText("Evening review").performClick()
             waitUntil(timeoutMillis = 10_000) { showing("Overdue") && showing("Radar") }
+            assertTrue(showing("Alice") && !showing("person/alice"), "radar waiting_on shows name, not raw id")
             assertTrue(showing("Infinitum Systems") && showing("renews 2026-12-20"))
             assertTrue(ship.api.any { it.startsWith("GET /apps/orrery/api/radar ") })
             onNodeWithText("Infinitum Systems").performClick()
             waitUntil(timeoutMillis = 10_000) { showing("$49.74") }
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Radar") && showing("Upcoming renewals") }
+            onAllNodesWithText("Call the dentist").onLast().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Mark done") }
+            onNodeWithText("Close").performClick()
+            waitForIdle()
             onNodeWithContentDescription("Back").performClick()
 
             // 5. Quick pause in Orrery (2h) syncs to Settings, and Resume in Settings syncs back to Orrery.
@@ -2480,6 +2489,70 @@ class AppShellTest {
             onNodeWithContentDescription("Back").performClick()
             openOrrery()
             waitUntil(timeoutMillis = 10_000) { showing("Pause") && !showing("Paused until") }
+        }
+    }
+
+    @Test
+    fun `orrery 157 prep, radar, and pause failures report clearly and allow retry`() {
+        val now = System.currentTimeMillis()
+        val soon = now + 2 * 3_600_000L
+        val stateJson = """{"brief":true,"me":"person/me","bodies":[
+            {"id":"situation/q4-review","kind":"situation","name":"Q4 review","attrs":{"starts":"${kotlin.time.Instant.fromEpochMilliseconds(soon)}"}}
+        ]}"""
+        val radarCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        app(
+            ai = orreryOn,
+            seed = { orreryCache().put(io.nisfeb.talon.data.OrreryCacheEntity("state", stateJson, now)) },
+            setup = {
+                evening(version = 157)()
+                answerApiStatus = { method, path, _ ->
+                    when {
+                        path == "/apps/orrery/api/body/situation/q4-review/prep" -> io.ktor.http.HttpStatusCode.InternalServerError to """{"error":"prep down"}"""
+                        path == "/apps/orrery/api/radar" && radarCalls.incrementAndGet() == 1 -> io.ktor.http.HttpStatusCode.InternalServerError to """{"error":"radar down"}"""
+                        path == "/apps/orrery/api/rhythm" && method == "GET" -> io.ktor.http.HttpStatusCode.InternalServerError to """{"error":"rhythm down"}"""
+                        path == "/apps/orrery/api/pause" && method == "POST" -> io.ktor.http.HttpStatusCode.InternalServerError to """{"error":"pause refused"}"""
+                        else -> null
+                    }
+                }
+                val base = answerApi
+                answerApi = { m, p, b ->
+                    when (p) {
+                        "/apps/orrery/api/state" -> stateJson
+                        "/apps/orrery/api/radar" -> """{"stale_waiting":[],"stale_situations":[],"stale_tasks":[],"upcoming_renewals":[{"id":"org/acme","name":"Acme","kind":"org","renews_on":"2026-12-20","amount":"$10","cadence":"yearly"}]}"""
+                        else -> base(m, p, b)
+                    }
+                }
+            },
+        ) {
+            openOrrery()
+            // Prep failure shows error cleanly without hiding detail page.
+            onNodeWithText("Coming up").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Q4 review") }
+            onNodeWithText("Q4 review").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Prep dossier unavailable") }
+            onNodeWithContentDescription("Back").performClick()
+
+            // Pause refusal in Orrery shows error sentence and does not fake paused state.
+            waitUntil(timeoutMillis = 10_000) { showing("Pause") }
+            onNodeWithText("Pause").performClick()
+            onNodeWithText("Pause 2 hours").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("pause refused") }
+            assertTrue(!showing("Paused until"))
+
+            // Radar failure in Evening Review says so and Retry succeeds.
+            onNodeWithText("Evening review").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Radar could not be read") }
+            onNodeWithText("Retry").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Acme") && !showing("Radar could not be read") }
+            onNodeWithContentDescription("Back").performClick()
+
+            // Settings Pause row shows error without keeping "Asking your Groundwire node…".
+            onNodeWithContentDescription("Back").performClick()
+            onNodeWithContentDescription("Settings").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
+            onAllNodesWithText("Assistant")[0].performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("did not say whether Orrery is paused") }
+            assertTrue(!showing("Asking your Groundwire node…"))
         }
     }
 

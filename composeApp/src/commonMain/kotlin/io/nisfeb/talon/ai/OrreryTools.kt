@@ -8,7 +8,9 @@ import io.nisfeb.talon.orrery.OrreryPreferences
 import io.nisfeb.talon.orrery.OrreryRepo
 import io.nisfeb.talon.orrery.MARKS_VERSION
 import io.nisfeb.talon.orrery.answerShown
+import io.nisfeb.talon.orrery.dependsOn
 import io.nisfeb.talon.orrery.high
+import io.nisfeb.talon.orrery.isWaiting
 import io.nisfeb.talon.orrery.markable
 import io.nisfeb.talon.urbit.asText
 import kotlinx.datetime.toInstant
@@ -727,7 +729,7 @@ fun orreryTools(orrery: OrreryTap): List<Tool> = buildList {
     add(Tool(
         spec = ToolSpec(
             "orrery_actions",
-            "What orrery has waiting for the owner: each open action (proposed, approved or claimed) with its id, kind, status, due, the bodies it is about and its title. Read it before orrery_answer.",
+            "What orrery has waiting for the owner: each open action (proposed, approved, claimed or waiting on a prerequisite) with its id, kind, status, depends_on, due, the bodies it is about and its title. Read it before orrery_answer.",
             toolSchema(required = emptyList()),
         ),
         write = false,
@@ -736,7 +738,9 @@ fun orreryTools(orrery: OrreryTap): List<Tool> = buildList {
             onSuccess = { open ->
                 if (open.isEmpty()) "Nothing is waiting in orrery."
                 else clip(open.joinToString("\n") { a ->
-                    "id=${a.id} kind=${a.kind} status=${a.status}" + (a.due?.let { " due=$it" } ?: "") +
+                    "id=${a.id} kind=${a.kind} status=${a.status}" +
+                        (a.dependsOn?.let { " depends_on=$it" } ?: "") +
+                        (a.due?.let { " due=$it" } ?: "") +
                         (if (a.high) " priority=high" else "") + (a.payload["snooze_until"].asText()?.takeIf { it.isNotBlank() }?.let { " snooze_until=$it" } ?: "") +
                         (a.about.takeIf { it.isNotEmpty() }?.let { " about=" + it.joinToString(",") } ?: "") + " title=${a.title}"
                 })
@@ -748,7 +752,7 @@ fun orreryTools(orrery: OrreryTap): List<Tool> = buildList {
     add(Tool(
         spec = ToolSpec(
             "orrery_answer",
-            "Answer one action orrery has waiting, by its id from orrery_actions: approved to have it done, or dismissed to reject it (one that is old, wrong, or not wanted). It reads orrery's list back and answers what it shows.",
+            "Answer one action orrery has waiting, by its id from orrery_actions: approved to have it done (never for a waiting action chained on a prerequisite), or dismissed to reject it (one that is old, wrong, or not wanted). It reads orrery's list back and answers what it shows.",
             toolSchema(
                 "id" to ("string" to "The action's id."),
                 "status" to ("string" to "approved or dismissed."),
@@ -765,6 +769,10 @@ fun orreryTools(orrery: OrreryTap): List<Tool> = buildList {
         val was = orrery.actions().getOrElse { return@Tool "Could not read orrery's actions: ${it.message}. Nothing was changed." }
             .firstOrNull { it.id == id } ?: return@Tool "Orrery has no open action $id; orrery_actions lists what waits. Nothing was changed."
         val title = was.title.ifBlank { id }
+        if (was.isWaiting && status == "approved") {
+            val dep = was.dependsOn?.let { " on $it" } ?: " on another step"
+            return@Tool "Cannot approve $title while it is waiting$dep: it opens automatically once its prerequisite is done (you may dismiss it with status dismissed). Nothing was changed."
+        }
         orrery.transition(id, status, args.str("note").orEmpty()).onFailure { e ->
             return@Tool if (e is OrreryError.Unreachable) "The ship did not answer, so it may or may not have taken it. orrery_actions shows what it holds now."
             else "Orrery did not take it: ${(e as? OrreryError.Refused)?.reason ?: e.message}. Nothing was changed."

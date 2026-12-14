@@ -487,4 +487,31 @@ class OrreryToolsTest {
         assertTrue(out.length <= 2000 + 60, "${out.length}")
         assertTrue(out.endsWith("… cut here; ask for one body instead."), out.takeLast(80))
     }
+
+    @Test
+    fun `orrery_actions shows depends_on and orrery_answer refuses approving a waiting action`() = runTest {
+        val waiting = io.nisfeb.talon.orrery.OrreryAction(
+            id = "a2",
+            kind = "message",
+            title = "Text Alice after booking",
+            payload = buildJsonObject { put("depends_on", "a1") },
+            about = listOf("situation/trip"),
+            due = null,
+            status = "waiting",
+            by = "template",
+        )
+        val tap = Tap().apply { open[0] = listOf(waiting) }
+        val listed = run(tap, "orrery_actions")
+        assertTrue("status=waiting" in listed && "depends_on=a1" in listed, listed)
+
+        val refused = run(tap, "orrery_answer", buildJsonObject { put("id", "a2"); put("status", "approved") })
+        assertTrue("Cannot approve" in refused && "a1" in refused, refused)
+        assertEquals(emptyList(), tap.answered, "approving a waiting action must send no transition")
+
+        // Dismissing a waiting action is still permitted.
+        tap.open.add(emptyList())
+        val dismissed = run(tap, "orrery_answer", buildJsonObject { put("id", "a2"); put("status", "dismissed"); put("note", "not needed") })
+        assertEquals(listOf("a2 dismissed not needed"), tap.answered)
+        assertTrue("Confirmed" in dismissed, dismissed)
+    }
 }

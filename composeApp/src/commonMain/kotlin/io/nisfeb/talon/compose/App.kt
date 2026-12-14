@@ -443,6 +443,9 @@ fun App(
     var showInvites by remember { sections.flag() }
     var showActions by remember { sections.flag() }
     var orreryItem by remember { mutableStateOf<String?>(null) }
+    var returnToEvening by remember { mutableStateOf(false) }
+    var openedOrreryFromEvening by remember { mutableStateOf(false) }
+    LaunchedEffect(showActions) { if (!showActions) { returnToEvening = false; openedOrreryFromEvening = false } }
     var showEvening by remember { sections.flag() }
     var showBookmarks by remember { sections.flag() }
     var showLocations by remember { sections.flag() }
@@ -3166,19 +3169,42 @@ fun App(
                         calendar = calendarRepo,
                         onBack = { showEvening = false },
                         orrery = orreryRepo,
-                        onOpenItem = { id -> showEvening = false; orreryItem = id; showActions = true },
+                        onOpenItem = { id ->
+                            openedOrreryFromEvening = !showActions
+                            returnToEvening = true
+                            showEvening = false
+                            orreryItem = id
+                            showActions = true
+                        },
+                        onOpenAction = { id ->
+                            orreryActions.firstOrNull { it.id == id }?.let { openAction = it }
+                                ?: run { returnToEvening = false; openedOrreryFromEvening = false; showEvening = false; showActions = true }
+                        },
                         twentyFourHour = uiSettings.homeTwentyFourHour.collectAsState().value,
                     )
                     showActions -> io.nisfeb.talon.ui.screens.OrreryRepoScreen(
                         orreryRepo = orreryRepo,
                         actions = orreryActions,
                         twentyFourHour = uiSettings.homeTwentyFourHour.collectAsState().value,
-                        onBack = { showActions = false },
+                        onBack = {
+                            if (returnToEvening) {
+                                if (openedOrreryFromEvening) { showActions = false; openedOrreryFromEvening = false }
+                                returnToEvening = false
+                                showEvening = true
+                            } else {
+                                showActions = false
+                            }
+                        },
                         onOpenAction = { a -> openAction = a },
                         openItem = orreryItem,
                         onOpenedItem = { orreryItem = null },
+                        onBackFromOpenItem = if (returnToEvening) ({
+                            if (openedOrreryFromEvening) { showActions = false; openedOrreryFromEvening = false }
+                            returnToEvening = false
+                            showEvening = true
+                        }) else null,
                         calendar = calendarRepo,
-                        onEveningReview = { showEvening = true },
+                        onEveningReview = { returnToEvening = false; openedOrreryFromEvening = false; showEvening = true },
                     )
                     openGroupAdminFlag != null -> GroupAdminScreen(
                         db = db,

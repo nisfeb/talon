@@ -391,4 +391,75 @@ class OrreryScreenTest {
             assertTrue("resume" in did)
         }
     }
+
+    @Test
+    fun `blank browse kind chip filters locally, truncation counts show, and cancelled mid-flight search shows no error`() {
+        val queries = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String?, String?>>()
+        val holdFirst = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val truncatedHit = io.nisfeb.talon.orrery.OrreryQueryResult(
+            query = "fast",
+            totalBodies = 75,
+            totalActions = 60,
+            bodies = listOf(
+                io.nisfeb.talon.orrery.OrreryQueryBody(
+                    item = io.nisfeb.talon.orrery.OrreryItem("thing/fast", "thing", "Fast item", emptyList(), emptyMap()),
+                    matchIn = listOf("name"),
+                ),
+            ),
+            actions = listOf(
+                io.nisfeb.talon.orrery.OrreryAction("a1", "task", "Fast task", JsonObject(emptyMap()), emptyList(), null, "proposed", "analyst"),
+            ),
+        )
+        orrery(
+            onSearch = { q, kind, sphere ->
+                queries += Triple(q, kind, sphere)
+                if (q == "slow") {
+                    firstStarted.complete(Unit)
+                    holdFirst.await()
+                }
+                Result.success(truncatedHit)
+            },
+        ) {
+            onNodeWithText("Browse").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("People") }
+            // Tapping a kind chip with blank query filters locally without hitting /api/query.
+            onNodeWithText("People").performClick()
+            waitForIdle()
+            assertTrue(shows("Kid") && !shows("Fencing lesson"))
+            assertEquals(emptyList(), queries.toList(), "blank query + chip stays local")
+            onNodeWithText("All").performClick()
+            // Typing a second query while the first hangs cancels the first without showing an error.
+            onNode(hasSetTextAction()).performTextInput("slow")
+            waitUntil(timeoutMillis = 5_000) { firstStarted.isCompleted }
+            onNode(hasSetTextAction()).performTextReplacement("fast")
+            waitUntil(timeoutMillis = 5_000) { shows("Fast item") }
+            assertTrue(!shows("showing saved items"), "cancelled search must not flash error")
+            assertTrue(shows("Showing 1 of 75 items"), "truncated body count shown")
+            assertTrue(shows("Actions (1 of 60)"), "truncated action count shown")
+        }
+    }
+
+    @Test
+    fun `refresh reloads a failed prep dossier`() {
+        val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val dossier = io.nisfeb.talon.orrery.PrepDossier(
+            id = "situation/visit",
+            name = "Grandparents visit",
+            oweThem = listOf(io.nisfeb.talon.orrery.CompactAction(null, "needs", "Pick up keys")),
+        )
+        orrery(
+            loadPrep = {
+                if (attempts.incrementAndGet() == 1) Result.failure(down) else Result.success(dossier)
+            },
+        ) {
+            onNodeWithText("Coming up").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Grandparents visit") }
+            onNodeWithText("Grandparents visit").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Prep dossier unavailable") }
+            onNodeWithContentDescription("Refresh").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Pick up keys") }
+            assertTrue(!shows("Prep dossier unavailable"))
+        }
+    }
 }

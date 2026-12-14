@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -52,7 +53,11 @@ import io.nisfeb.talon.orrery.OrreryRadar
 import io.nisfeb.talon.orrery.OrreryRepo
 import io.nisfeb.talon.orrery.OrreryText
 import io.nisfeb.talon.orrery.PROACTIVE_VERSION
+import io.nisfeb.talon.orrery.displayRef
+import io.nisfeb.talon.orrery.orreryItems
 import io.nisfeb.talon.ui.TextButton
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import io.nisfeb.talon.util.nowMs
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
@@ -86,6 +91,8 @@ fun EveningReviewScreen(
     loadRadar: (suspend () -> Result<OrreryRadar>)? = null,
     /** Open a radar body in Orrery when tapped. */
     onOpenItem: ((String) -> Unit)? = null,
+    /** Open a stale approved task from radar (by action id) when tapped. */
+    onOpenAction: ((String) -> Unit)? = null,
     /** The owner's clock, from the 12 or 24 hour setting. */
     twentyFourHour: Boolean = false,
 ) {
@@ -94,6 +101,9 @@ fun EveningReviewScreen(
     val calendars by calendar.calendars.collectAsState()
     val ticking by calendar.ticking.collectAsState()
     val orreryVersion = orrery?.version?.collectAsState()?.value
+    val orreryState = orrery?.view?.view?.collectAsState()?.value?.state
+    val byId = remember(orreryState) { orreryState?.let(::orreryItems).orEmpty().associateBy { it.id } }
+    val me = (orreryState?.get("me") as? JsonPrimitive)?.contentOrNull
     val radarLoader: (suspend () -> Result<OrreryRadar>)? = loadRadar
         ?: if (orrery != null && (orreryVersion ?: 0) >= PROACTIVE_VERSION) orrery::radar else null
     val clock by produceState(initialValue = nowMs()) {
@@ -101,17 +111,22 @@ fun EveningReviewScreen(
     }
     LaunchedEffect(Unit) { calendar.refreshTasks() }
     var radar by remember { mutableStateOf<OrreryRadar?>(null) }
+    var radarLoading by remember { mutableStateOf(false) }
     var radarProblem by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(radarLoader) {
+    var radarRetry by remember { mutableStateOf(0) }
+    LaunchedEffect(radarLoader, radarRetry) {
         if (radarLoader == null) {
             radar = null
+            radarLoading = false
             radarProblem = null
             return@LaunchedEffect
         }
+        radarLoading = true
         radarProblem = null
         radarLoader()
-            .onSuccess { radar = it }
+            .onSuccess { radar = it; radarProblem = null }
             .onFailure { radarProblem = io.nisfeb.talon.orrery.readProblemLine(it) }
+        radarLoading = false
     }
     var dropped by remember { mutableStateOf<Map<String, Pair<CalendarTask, Deferred<Unit>>>>(emptyMap()) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -157,6 +172,8 @@ fun EveningReviewScreen(
                 Text(
                     when {
                         tasks == null -> "Reading your tasks…"
+                        shown.isEmpty && radarLoading -> "Checking radar…"
+                        shown.isEmpty && radarProblem != null -> "Radar could not be read."
                         shown.isEmpty && (radar == null || radar!!.isEmpty) -> "Nothing to organize."
                         shown.isEmpty -> "${radar!!.totalCount} on radar"
                         radar != null && !radar!!.isEmpty -> "${shown.line} · ${radar!!.totalCount} on radar"
@@ -195,12 +212,18 @@ fun EveningReviewScreen(
             if (radarProblem != null) {
                 item(key = "radar-err") {
                     if (!shown.isEmpty) HorizontalDivider(Modifier.padding(top = 8.dp))
-                    Text(
-                        "Radar could not be read: $radarProblem.",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(16.dp, 8.dp),
-                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Radar could not be read: $radarProblem.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { radarRetry++ }) { Text("Retry") }
+                    }
                 }
             }
             radar?.takeIf { !it.isEmpty }?.let { r ->
@@ -217,11 +240,12 @@ fun EveningReviewScreen(
                     item(key = "radar-wait-h") {
                         RadarSubheading("Overdue waiting-on · ${r.staleWaiting.size}")
                     }
-                    items(r.staleWaiting, key = { "rw:${it.id}:${it.waitingOn}" }) { w ->
+                    itemsIndexed(r.staleWaiting, key = { idx, w -> "rw:$idx:${w.id}:${w.waitingOn}" }) { _, w ->
                         val since = w.since?.let { OrreryText.dueText(it, zone, twentyFourHour) }
+                        val who = w.waitingOn.takeIf { it.isNotBlank() }?.let { displayRef(it, byId, me) }
                         RadarRow(
                             title = w.name,
-                            detail = listOfNotNull(w.waitingOn.takeIf { it.isNotBlank() }, since?.let { "since $it" }).joinToString(" · "),
+                            detail = listOfNotNull(who, since?.let { "since $it" }).joinToString(" · "),
                             onClick = onOpenItem?.let { open -> { open(w.id) } },
                         )
                     }
@@ -249,7 +273,7 @@ fun EveningReviewScreen(
                         RadarRow(
                             title = t.title,
                             detail = listOfNotNull(since?.let { "since $it" }, due?.let { "due $it" }).joinToString(" · "),
-                            onClick = null,
+                            onClick = onOpenAction?.let { open -> { open(t.id) } },
                         )
                     }
                 }

@@ -885,7 +885,7 @@ fun SettingsScreen(
 
             }
             if (safeTab == SettingsTab.Orrery) {
-                OrrerySettingsSection(aiSettings, orrery)
+                OrrerySettingsSection(aiSettings, orrery, twentyFourHour = uiSettings.homeTwentyFourHour.collectAsState().value)
             }
             if (safeTab == SettingsTab.Ai) {
             // Armillary (and Reins when %reins is present) and a row per feature.

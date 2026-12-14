@@ -160,4 +160,70 @@ class OrreryV157WireTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `switching ships during pauseFor does not publish old ship pause onto new ship`() = runBlocking {
+        val dir = createTempDirectory(prefix = "talon-v157-switch-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        val repoScope = CoroutineScope(SupervisorJob())
+        val hold = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val http = HttpClient(MockEngine { req ->
+            if (req.url.encodedPath.endsWith("/api/pause")) {
+                started.complete(Unit)
+                hold.await()
+                respond("""{"paused":false,"paused_until":"2026-12-14T22:00:00Z","ok":true}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            } else {
+                respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        })
+        val repo = OrreryRepo(http, repoScope, db, "test", bareClient = http).apply { attach("https://ship-a.test", "~zod") }
+        try {
+            val job = repoScope.launch { repo.pauseFor(8) }
+            withTimeout(5_000) { started.await() }
+            // Switch to another ship while the old ship's pause is still in flight.
+            repo.attach("https://ship-b.test", "~bus")
+            hold.complete(Unit)
+            job.join()
+            assertNull(repo.pause.value, "old ship's pause response must not land on the new ship")
+        } finally {
+            repoScope.coroutineContext[Job]!!.let { it.cancel(); it.join() }
+            io.nisfeb.talon.urbit.closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `cancelling repo query mid-flight propagates CancellationException instead of returning failure`() = runBlocking {
+        val dir = createTempDirectory(prefix = "talon-v157-cancel-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        val repoScope = CoroutineScope(SupervisorJob())
+        val started = CompletableDeferred<Unit>()
+        val never = CompletableDeferred<Unit>()
+        val http = HttpClient(MockEngine { req ->
+            if (req.url.encodedPath.endsWith("/api/query")) {
+                started.complete(Unit)
+                never.await()
+            }
+            respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        })
+        val repo = OrreryRepo(http, repoScope, db, "test", bareClient = http).apply { attach("https://ship.test", "~zod") }
+        try {
+            var returnedFailure = false
+            val job = repoScope.launch {
+                val res = repo.query("roof")
+                returnedFailure = res.isFailure
+            }
+            withTimeout(5_000) { started.await() }
+            job.cancel()
+            job.join()
+            assertFalse(returnedFailure, "query cancellation must rethrow CancellationException, not return Result.failure")
+        } finally {
+            repoScope.coroutineContext[Job]!!.let { it.cancel(); it.join() }
+            io.nisfeb.talon.urbit.closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
 }

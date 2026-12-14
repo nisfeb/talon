@@ -75,6 +75,10 @@ fun OrreryActionDialog(
     val change = remember(action) { action.shipChange() }
     // Orrery 110 keeps a priority and nags about a late high one.
     val marks = (orrery.version.collectAsState().value ?: 0) >= io.nisfeb.talon.orrery.MARKS_VERSION
+    val openActions by orrery.actions.collectAsState()
+    val dependsOnTitle = remember(action.dependsOn, openActions) {
+        action.dependsOn?.let { dep -> openActions.firstOrNull { it.id == dep }?.title?.takeIf { it.isNotBlank() } }
+    }
 
     // Taken at once: the dialog closes and the ship is told behind it.
     fun move(status: String, why: String = "") {
@@ -106,7 +110,7 @@ fun OrreryActionDialog(
                 )
                 if (isWaiting) {
                     Spacer(Modifier.height(6.dp))
-                    WaitingBadge(action.dependsOn)
+                    WaitingBadge(action.dependsOn, dependsOnTitle)
                 }
                 message?.let {
                     Spacer(Modifier.height(8.dp))
@@ -139,8 +143,14 @@ fun OrreryActionDialog(
                         proposed && how != null -> "Approve sends this message $how."
                         proposed && change != null -> "Approve lets your Groundwire node make this change."
                         proposed -> "Approve accepts it. Groundwire cannot carry this kind out, so mark it done once you have."
-                        isWaiting -> action.dependsOn?.let { "Waiting on $it. This step opens automatically once it is done." }
-                            ?: "Waiting on another step. It opens automatically once its prerequisite is done."
+                        isWaiting -> {
+                            val dep = dependsOnTitle ?: action.dependsOn
+                            if (dep != null) "Waiting on $dep. This step opens automatically once it is done."
+                            else "Waiting on another step. It opens automatically once its prerequisite is done."
+                        }
+                        action.status == "done" -> "Done."
+                        action.status == "dismissed" -> if (action.note.isNotBlank()) "Dismissed: ${action.note}" else "Dismissed."
+                        action.status == "claimed" -> "In progress."
                         action.status == "failed" -> "It did not go through. " + action.note.ifBlank { "Your Groundwire node gave no reason." }
                         // The ship carries it out on its own executor, the
                         // moment the owner approves.
@@ -344,21 +354,16 @@ fun OrreryActionDialog(
     )
 }
 
-/**
- * The kinds the ship will rewrite. A merge or a home action has no
- * payload shape a rewrite can be held to, so asking about one answers
- * 409; the input is not offered for them (rule 17).
- */
-/** Muted pill badge for a chained `waiting` action showing its prerequisite (`payload.depends_on`). */
+/** Muted pill badge for a chained `waiting` action showing its prerequisite (`payload.depends_on` or resolved title). */
 @Composable
-internal fun WaitingBadge(dependsOn: String?, modifier: Modifier = Modifier) {
+internal fun WaitingBadge(dependsOn: String?, dependsOnTitle: String? = null, modifier: Modifier = Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(6.dp),
         modifier = modifier,
     ) {
         Text(
-            waitingBadgeText(dependsOn),
+            waitingBadgeText(dependsOn, dependsOnTitle),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -366,6 +371,11 @@ internal fun WaitingBadge(dependsOn: String?, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * The kinds the ship will rewrite. A merge or a home action has no
+ * payload shape a rewrite can be held to, so asking about one answers
+ * 409; the input is not offered for them (rule 17).
+ */
 private val REFINABLE = setOf("task", "calendar", "message")
 
 /** Which of the things that are not approving the owner is doing. */

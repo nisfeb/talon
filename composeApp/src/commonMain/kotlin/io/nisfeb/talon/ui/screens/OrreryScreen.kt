@@ -66,10 +66,12 @@ import io.nisfeb.talon.orrery.Upcoming
 import io.nisfeb.talon.orrery.browse
 import io.nisfeb.talon.orrery.comingUp
 import io.nisfeb.talon.orrery.dependsOn
+import io.nisfeb.talon.orrery.displayRef
 import io.nisfeb.talon.orrery.groupByKind
 import io.nisfeb.talon.orrery.isUpcomingSituation
 import io.nisfeb.talon.orrery.isWaiting
 import io.nisfeb.talon.orrery.leaveByOf
+import io.nisfeb.talon.orrery.matchesSphere
 import io.nisfeb.talon.orrery.orreryItems
 import io.nisfeb.talon.orrery.pauseStatusLine
 import io.nisfeb.talon.ui.PlatformBackHandler
@@ -100,6 +102,8 @@ fun OrreryRepoScreen(
     modifier: Modifier = Modifier,
     openItem: String? = null,
     onOpenedItem: () -> Unit = {},
+    /** If set, tapping Back from the root [openItem] returns to the caller (e.g. Evening Review) instead of Orrery's tabs. */
+    onBackFromOpenItem: (() -> Unit)? = null,
     /** The calendar the evening review organizes, and the way to it; the entry shows on orrery 130 or later. */
     calendar: io.nisfeb.talon.calendar.CalendarRepo? = null,
     onEveningReview: (() -> Unit)? = null,
@@ -125,6 +129,7 @@ fun OrreryRepoScreen(
         modifier = modifier,
         openItem = openItem,
         onOpenedItem = onOpenedItem,
+        onBackFromOpenItem = onBackFromOpenItem,
         turnOn = if (on) null else orreryRepo::ensureEnabled,
         setUpAgain = orreryRepo::setUpAgain,
         eveningReview = if (calendar != null && onEveningReview != null && (version ?: 0) >= io.nisfeb.talon.orrery.EVENING_VERSION) {
@@ -184,6 +189,8 @@ fun OrreryScreen(
     modifier: Modifier = Modifier,
     openItem: String? = null,
     onOpenedItem: () -> Unit = {},
+    /** If non-null, Back from the top-level opened item returns directly to its caller (e.g. Evening Review). */
+    onBackFromOpenItem: (() -> Unit)? = null,
     /** Non-null where Orrery is not on for this install (no key of its own):
      *  the screen offers to turn it on, as Settings does, rather than
      *  failing to read with "This install has no orrery key yet." */
@@ -218,6 +225,7 @@ fun OrreryScreen(
     val plan = remember(view?.plan) { leaveByOf(view?.plan) }
     // Things opened one from another; back goes to the one before.
     var stack by remember { mutableStateOf(listOf<String>()) }
+    var refreshSeq by remember { mutableStateOf(0) }
     // Bodies returned by server-side Browse search that may not be in the cached brief state.
     var searchedById by remember { mutableStateOf<Map<String, OrreryItem>>(emptyMap()) }
     var pauseMenu by remember { mutableStateOf(false) }
@@ -250,8 +258,15 @@ fun OrreryScreen(
     val pauseLine = remember(pause, clock, twentyFourHour) {
         pauseStatusLine(pause, clock, TimeZone.currentSystemDefault(), twentyFourHour)
     }
-    fun back() { stack = stack.dropLast(1) }
-    PlatformBackHandler(enabled = stack.isNotEmpty()) { stack = stack.dropLast(1) }
+    fun back() {
+        if (stack.size == 1 && onBackFromOpenItem != null) {
+            stack = emptyList()
+            onBackFromOpenItem()
+        } else {
+            stack = stack.dropLast(1)
+        }
+    }
+    PlatformBackHandler(enabled = stack.isNotEmpty()) { back() }
 
     Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -298,6 +313,7 @@ fun OrreryScreen(
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(12.dp).size(20.dp))
             } else {
                 io.nisfeb.talon.ui.IconButton(tip = "Refresh", onClick = {
+                    refreshSeq++
                     scope.launch {
                         runCatching { onRefreshActions() }
                         onRefreshPause?.let { runCatching { it() } }
@@ -380,6 +396,7 @@ fun OrreryScreen(
                 openActions = openActions,
                 onOpenAction = onOpenAction,
                 twentyFourHour = twentyFourHour,
+                refreshSeq = refreshSeq,
                 onOpen = { stack = stack + it },
             )
             tab == OrreryTab.ACTIONS -> actionsTab()
@@ -393,6 +410,7 @@ fun OrreryScreen(
             tab == OrreryTab.COMING_UP -> ComingUpList(comingUp(items, clock), plan) { stack = listOf(it) }
             else -> BrowseList(
                 items = items,
+                openActions = openActions,
                 onSearch = onSearch,
                 onSearchItems = { hits -> if (hits.isNotEmpty()) searchedById = searchedById + hits.associateBy { it.id } },
                 onOpenAction = onOpenAction,
@@ -433,6 +451,7 @@ private fun ComingUpList(upcoming: List<Upcoming>, plan: LeaveBy?, onOpen: (Stri
 @Composable
 private fun BrowseList(
     items: List<OrreryItem>,
+    openActions: List<OrreryAction>,
     onSearch: (suspend (q: String, kind: String?, sphere: String?) -> Result<OrreryQueryResult>)?,
     onSearchItems: (List<OrreryItem>) -> Unit,
     onOpenAction: ((OrreryAction) -> Unit)?,
@@ -446,7 +465,11 @@ private fun BrowseList(
     var searching by remember { mutableStateOf(false) }
     var searchProblem by remember { mutableStateOf<String?>(null) }
     val spheres = remember(items) { items.filter { it.kind == "sphere" }.sortedBy { it.name.lowercase() } }
-    val wantsServer = onSearch != null && (query.isNotBlank() || selectedKind != null || selectedSphere != null)
+    // Keep kind/sphere chips local when the query is blank so full lists are not silently cut at 50;
+    // hit server-side /api/query once there is search text.
+    val wantsServer = onSearch != null && query.isNotBlank()
+    val openById = remember(openActions) { openActions.associateBy { it.id } }
+    val openActionsKey = remember(openActions) { openActions.map { it.id to it.status } }
 
     LaunchedEffect(query, selectedKind, selectedSphere, onSearch) {
         val search = onSearch?.takeIf { wantsServer }
@@ -456,11 +479,12 @@ private fun BrowseList(
             searching = false
             return@LaunchedEffect
         }
-        if (query.isNotBlank()) delay(200L)
+        delay(200L)
         searching = true
         searchProblem = null
         search(query, selectedKind, selectedSphere)
             .onSuccess { res ->
+                searchProblem = null
                 serverResult = res
                 onSearchItems(res.bodies.map { it.item })
             }
@@ -469,6 +493,18 @@ private fun BrowseList(
                 searchProblem = io.nisfeb.talon.orrery.readProblemLine(err)
             }
         searching = false
+    }
+
+    // Re-fetch active search results when open actions change (e.g. after answering an action from search).
+    LaunchedEffect(openActionsKey) {
+        val search = onSearch?.takeIf { wantsServer } ?: return@LaunchedEffect
+        val cur = serverResult ?: return@LaunchedEffect
+        if (cur.actions.isEmpty()) return@LaunchedEffect
+        search(query, selectedKind, selectedSphere).onSuccess { res ->
+            searchProblem = null
+            serverResult = res
+            onSearchItems(res.bodies.map { it.item })
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -534,10 +570,23 @@ private fun BrowseList(
         if (activeServer != null) {
             val matchById = remember(activeServer) { activeServer.bodies.associate { it.item.id to it.matchIn } }
             val groups = remember(activeServer) { groupByKind(activeServer.bodies.map { it.item }, sortByName = false) }
+            val actionTitleById = remember(activeServer.actions, openById) {
+                activeServer.actions.associate { it.id to it.title } + openById.mapValues { it.value.title }
+            }
             if (activeServer.isEmpty) {
                 Text("Nothing matched.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
             }
             LazyColumn(Modifier.fillMaxSize()) {
+                if (activeServer.totalBodies > activeServer.bodies.size) {
+                    item(key = "sbody-cap") {
+                        Text(
+                            "Showing ${activeServer.bodies.size} of ${activeServer.totalBodies} items",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
                 groups.forEach { (heading, inKind) ->
                     item(key = "skind:$heading") {
                         Text("$heading (${inKind.size})", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
@@ -558,9 +607,15 @@ private fun BrowseList(
                 }
                 if (activeServer.actions.isNotEmpty()) {
                     item(key = "sactions-head") {
-                        Text("Actions (${activeServer.actions.size})", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
+                        val countText = if (activeServer.totalActions > activeServer.actions.size) {
+                            "${activeServer.actions.size} of ${activeServer.totalActions}"
+                        } else {
+                            "${activeServer.actions.size}"
+                        }
+                        Text("Actions ($countText)", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
                     }
-                    items(activeServer.actions, key = { "sact:${it.id}" }) { a ->
+                    items(activeServer.actions, key = { "sact:${it.id}" }) { raw ->
+                        val a = openById[raw.id] ?: raw
                         val due = a.due?.let { OrreryText.dueText(it, TimeZone.currentSystemDefault(), twentyFourHour) }
                         Column(
                             Modifier.fillMaxWidth()
@@ -568,7 +623,7 @@ private fun BrowseList(
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            if (a.isWaiting) io.nisfeb.talon.ui.WaitingBadge(a.dependsOn)
+                            if (a.isWaiting) io.nisfeb.talon.ui.WaitingBadge(a.dependsOn, a.dependsOn?.let(actionTitleById::get))
                             Text(
                                 a.title.ifBlank { a.kind },
                                 style = MaterialTheme.typography.bodyMedium,
@@ -586,8 +641,7 @@ private fun BrowseList(
         } else {
             val localFiltered = remember(items, selectedKind, selectedSphere) {
                 items.filter { i ->
-                    (selectedKind == null || i.kind == selectedKind) &&
-                        (selectedSphere == null || i.id == selectedSphere || selectedSphere in i.refs("sphere") || i.text("sphere") == selectedSphere)
+                    (selectedKind == null || i.kind == selectedKind) && matchesSphere(i, selectedSphere)
                 }
             }
             val groups = browse(localFiltered, query)
@@ -629,6 +683,7 @@ private fun ItemPage(
     openActions: List<OrreryAction>,
     onOpenAction: ((OrreryAction) -> Unit)?,
     twentyFourHour: Boolean,
+    refreshSeq: Int,
     onOpen: (String) -> Unit,
 ) {
     if (item == null) {
@@ -644,23 +699,30 @@ private fun ItemPage(
     var prep by remember(item.id) { mutableStateOf<PrepDossier?>(null) }
     var prepLoading by remember(item.id) { mutableStateOf(false) }
     var prepProblem by remember(item.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(item.id, upcomingSituation, loadPrep) {
+    val openActionsKey = remember(openActions) { openActions.map { it.id to it.status } }
+    LaunchedEffect(item.id, upcomingSituation, loadPrep, refreshSeq, openActionsKey) {
         if (!upcomingSituation || loadPrep == null) {
             prep = null
             prepLoading = false
             prepProblem = null
             return@LaunchedEffect
         }
-        prepLoading = true
+        if (prep == null) prepLoading = true
         prepProblem = null
         loadPrep(item.id)
-            .onSuccess { prep = it }
+            .onSuccess { prep = it; prepProblem = null }
             .onFailure { prepProblem = io.nisfeb.talon.orrery.readProblemLine(it) }
         prepLoading = false
     }
     val uri = LocalUriHandler.current
+    val locRef = item.refs("location").firstOrNull()
+    val whereText = item.where
+        ?: locRef?.let { displayRef(it, byId, me) }
+        ?: prep?.location?.let { displayRef(it, byId, me) }
+    val whereQuery = item.where ?: locRef?.let { byId[it]?.where ?: byId[it]?.name }
+    val showingPrep = upcomingSituation && loadPrep != null && prep != null && !prep!!.isEmpty
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item.where?.let { where ->
+        whereQuery?.let { where ->
             Button(onClick = { runCatching { uri.openUri(mapsSearchUri(where)) } }, modifier = Modifier.fillMaxWidth()) { Text("Directions") }
         }
         Text(item.name, style = MaterialTheme.typography.titleLarge)
@@ -670,7 +732,21 @@ private fun ItemPage(
         start?.let { s ->
             Field(if (item.kind == "activity") "Next" else "When", formatWeekdayMonthDay(s) + ", " + timeSpan(s, item.ms("ends")))
         }
-        item.where?.let { Field("Where", it) }
+        whereText?.let { where ->
+            if (locRef != null && locRef in byId) {
+                Column {
+                    Text("Where", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        where,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { onOpen(locRef) }.padding(vertical = 2.dp),
+                    )
+                }
+            } else {
+                Field("Where", where)
+            }
+        }
         if (upcomingSituation && loadPrep != null) {
             when {
                 prepLoading && prep == null -> Text(
@@ -683,7 +759,7 @@ private fun ItemPage(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
-                prep != null && !prep!!.isEmpty -> PrepDossierCard(
+                showingPrep -> PrepDossierCard(
                     prep = prep!!,
                     byId = byId,
                     me = me,
@@ -695,6 +771,7 @@ private fun ItemPage(
             }
         }
         listOf("participants" to "Who", "organizer" to "Organizer", "drop-off" to "Drop-off", "pick-up" to "Pick-up").forEach { (attr, label) ->
+            if (attr == "participants" && showingPrep && prep!!.participants.isNotEmpty()) return@forEach
             val refs = item.refs(attr)
             if (refs.isNotEmpty()) {
                 Text(label, style = MaterialTheme.typography.labelMedium)
@@ -707,7 +784,11 @@ private fun ItemPage(
                 }
             }
         }
-        val rest = item.values.filterKeys { it !in SHOWN }
+        val hiddenByPrep = buildSet {
+            if (showingPrep && prep!!.oweThem.any { it.kind == "needs" }) add("needs")
+            if (showingPrep && prep!!.waitingOnThem.isNotEmpty()) add("waiting-on")
+        }
+        val rest = item.values.filterKeys { it !in SHOWN && it !in hiddenByPrep }
         if (rest.isNotEmpty()) {
             HorizontalDivider()
             rest.entries.sortedBy { it.key }.forEach { (attr, values) ->
@@ -733,6 +814,10 @@ private fun PrepDossierCard(
 ) {
     val zone = TimeZone.currentSystemDefault()
     val fullById = remember(openActions) { openActions.associateBy { it.id } }
+    val titleById = remember(openActions, prep.openActions) {
+        prep.openActions.mapNotNull { a -> a.id?.let { it to a.title } }.toMap() +
+            openActions.associate { it.id to it.title }
+    }
     val openIds = remember(prep.openActions) { prep.openActions.mapNotNull { it.id }.toSet() }
     val oweDistinct = remember(prep.oweThem, openIds) {
         prep.oweThem.filter { it.id == null || it.id !in openIds }
@@ -764,7 +849,7 @@ private fun PrepDossierCard(
             if (oweDistinct.isNotEmpty()) {
                 Text("You owe", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 oweDistinct.forEach { a ->
-                    CompactActionRow(a, fullById[a.id], onOpenAction, zone, twentyFourHour)
+                    CompactActionRow(a, fullById[a.id], titleById, onOpenAction, zone, twentyFourHour)
                 }
             }
             if (prep.waitingOnThem.isNotEmpty()) {
@@ -772,7 +857,7 @@ private fun PrepDossierCard(
                 prep.waitingOnThem.forEach { w ->
                     val display = when {
                         w.ref == me -> "You"
-                        w.ref != null -> byId[w.ref]?.name ?: w.ref.substringAfter('/')
+                        w.ref != null -> displayRef(w.ref, byId, me)
                         else -> w.value
                     }
                     val since = w.since?.let { OrreryText.dueText(it, zone, twentyFourHour) }
@@ -793,7 +878,7 @@ private fun PrepDossierCard(
             if (prep.openActions.isNotEmpty()) {
                 Text("Open actions", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 prep.openActions.forEach { a ->
-                    CompactActionRow(a, fullById[a.id], onOpenAction, zone, twentyFourHour)
+                    CompactActionRow(a, fullById[a.id], titleById, onOpenAction, zone, twentyFourHour)
                 }
             }
         }
@@ -804,15 +889,17 @@ private fun PrepDossierCard(
 private fun CompactActionRow(
     a: CompactAction,
     full: OrreryAction?,
+    titleById: Map<String, String>,
     onOpenAction: ((OrreryAction) -> Unit)?,
     zone: TimeZone,
     twentyFourHour: Boolean,
 ) {
-    val waiting = a.status == "waiting"
-    val due = a.due?.let { OrreryText.dueText(it, zone, twentyFourHour) }
+    val effectiveStatus = full?.status ?: a.status
+    val waiting = effectiveStatus == "waiting"
+    val due = (full?.due ?: a.due)?.let { OrreryText.dueText(it, zone, twentyFourHour) }
     val meta = listOfNotNull(
         a.kind.takeIf { it.isNotBlank() && it != "needs" },
-        a.status?.takeIf { !waiting },
+        effectiveStatus?.takeIf { !waiting },
         due?.let { "due $it" },
     ).joinToString(" · ")
     Column(
@@ -821,9 +908,9 @@ private fun CompactActionRow(
             .padding(vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (waiting) io.nisfeb.talon.ui.WaitingBadge(full?.dependsOn)
+        if (waiting) io.nisfeb.talon.ui.WaitingBadge(full?.dependsOn, full?.dependsOn?.let(titleById::get))
         Text(
-            a.title,
+            full?.title?.takeIf { it.isNotBlank() } ?: a.title,
             style = MaterialTheme.typography.bodyMedium,
             color = if (waiting) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
         )
