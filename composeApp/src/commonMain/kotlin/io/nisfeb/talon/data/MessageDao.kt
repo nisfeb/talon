@@ -265,6 +265,13 @@ abstract class MessageDao {
     abstract suspend fun requeueStalePending(): Int
 
     /**
+     * Repair any optimistic local row written before `ourPatp` was known
+     * (`author = ''`) so it attributes to the signed-in ship and reaps cleanly.
+     */
+    @Query("UPDATE messages SET author = :author WHERE id LIKE 'local_%' AND author = ''")
+    abstract suspend fun repairBlankLocalAuthors(author: String): Int
+
+    /**
      * Our messages waiting for the ship (status "queued"), oldest first, the
      * order they go out in. Not one deleted here: the drain sent those too.
      */
@@ -326,7 +333,7 @@ abstract class MessageDao {
     @Query("""
         DELETE FROM messages
         WHERE whom = :whom
-          AND author = :author
+          AND (author = :author OR author = '')
           AND sentMs = :sentMs
           AND id LIKE 'local_%'
     """)
@@ -351,7 +358,7 @@ abstract class MessageDao {
         DELETE FROM messages
         WHERE whom = :whom AND id = (
             SELECT id FROM messages
-            WHERE whom = :whom AND author = :author AND id LIKE 'local_%'
+            WHERE whom = :whom AND (author = :author OR author = '') AND id LIKE 'local_%'
               AND status = 'pending' AND parentId IS NULL AND sentMs <= :sentMs + 1000
             ORDER BY sentMs ASC LIMIT 1
         )

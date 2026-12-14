@@ -45,7 +45,7 @@ interface MessageMediaDao {
     @Query("""
         DELETE FROM message_media
         WHERE whom = :whom
-          AND author = :author
+          AND (author = :author OR author = '')
           AND sentMs = :sentMs
           AND messageId LIKE 'local_%'
     """)

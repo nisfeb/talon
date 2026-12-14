@@ -1658,6 +1658,15 @@ fun TalonApp(
     LaunchedEffect(app) {
         io.nisfeb.talon.ui.BuiltInSpeech.forContext(app).warm()
     }
+    val cometDomes = remember(app.session, app.db) {
+        io.nisfeb.talon.ui.Mnemonym.resetGroundwire()
+        app.session.baseUrl?.takeIf { it.isNotBlank() }?.let {
+            CometDomes(app.session.http, it, app.db, selfShip = app.session.shipName)
+        }
+    }
+    DisposableEffect(cometDomes) {
+        onDispose { cometDomes?.close() }
+    }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalDictation provides hostVoice.dictation,
         LocalSpeech provides hostVoice.speech,
@@ -1681,9 +1690,7 @@ fun TalonApp(
                 { app.sessionStore.active()?.shipUrl },
                 cookie = { app.sessionStore.active()?.let { "${it.cookieName}=${it.cookieValue}" } },
             ) { a, mark, body -> runCatching { app.repo.pokeRaw(a, mark, body) }.isSuccess },
-        LocalCometDomes provides remember(app.session, app.db) {
-            app.session.baseUrl?.takeIf { it.isNotBlank() }?.let { CometDomes(app.session.http, it, app.db) }
-        },
+        LocalCometDomes provides cometDomes,
         LocalOpenProfile provides { ship: String -> profileSheetShip = ship },
         // Live location rides orrery: none where the ship has none, or Orrery is off.
         io.nisfeb.talon.orrery.LocalLiveLocation provides orreryRepo.live.takeIf { orreryRepo.availability.collectAsState().value == io.nisfeb.talon.orrery.OrreryAvailability.PRESENT },

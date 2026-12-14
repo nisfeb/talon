@@ -37,6 +37,12 @@ actual fun httpEngineFactory(): HttpClientEngineFactory<*> =
                 configureSession {
                     setTimeoutIntervalForRequest(WEEK_SECS)
                     setTimeoutIntervalForResource(WEEK_SECS)
+                    // OkHttp on Android/Desktop defaults to CookieJar.NO_COOKIES so
+                    // UrbitSession's per-session SessionCookieStorage is the sole cookie
+                    // store. NSURLSession defaults to sharedHTTPCookieStorage, which
+                    // leaks urbauth-~ cookies across sessions, logins, and logouts.
+                    setHTTPShouldSetCookies(false)
+                    setHTTPCookieStorage(null)
                 }
                 block()
             }

@@ -8,6 +8,7 @@ import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.CometDomeEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.runtime.getValue
@@ -35,8 +36,11 @@ class CometDomes(
     private val db: AppDatabase,
     private val scope: kotlinx.coroutines.CoroutineScope =
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + io.nisfeb.talon.util.ioDispatcher),
+    private val selfShip: String? = null,
 ) {
     @kotlin.concurrent.Volatile private var noDome = false
+    @kotlin.concurrent.Volatile private var closed = false
+    private val checkHook: (String) -> Unit = ::check
 
     /** Comets asked about, or being asked about, this session. */
     private val asked = HashSet<String>()
@@ -48,10 +52,21 @@ class CometDomes(
     init {
         // Names ask this, the first time they draw a comet; the answers
         // already kept name theirs from the start.
-        Mnemonym.onComet = ::check
+        Mnemonym.onComet = checkHook
         scope.launch {
-            runCatching { db.cometDomes().attested() }.getOrNull()?.forEach { Mnemonym.markGroundwire(it) }
+            val attested = runCatching { db.cometDomes().attested() }.getOrNull().orEmpty()
+            if (!closed) attested.forEach { Mnemonym.markGroundwire(it) }
+            // Check our own comet right away on login so it wears the single dot
+            // without waiting for its profile to be opened.
+            if (!closed && selfShip != null && isComet(selfShip)) check(selfShip)
         }
+    }
+
+    /** Stop background checks and detach from [Mnemonym] when this ship closes. */
+    fun close() {
+        closed = true
+        Mnemonym.clearOnComet(checkHook)
+        scope.cancel()
     }
 
     /**
@@ -60,7 +75,7 @@ class CometDomes(
      * the single dot without its profile being opened first.
      */
     fun check(comet: String) {
-        if (noDome || !isComet(comet)) return
+        if (closed || noDome || !isComet(comet)) return
         val fresh = kotlinx.atomicfu.locks.synchronized(askedLock) { asked.add(comet) }
         if (fresh) scope.launch { oneAtATime.withLock { registry(comet) } }
     }
@@ -68,9 +83,11 @@ class CometDomes(
     /** The registry attesting [comet] (`gw-btc` for Groundwire), "" when
      *  none, or null when it is not a comet or the ship can't tell. */
     suspend fun registry(comet: String): String? {
-        if (!isComet(comet)) return null
+        if (closed || !isComet(comet)) return null
         return io.nisfeb.talon.util.runSuspendCatching {
-            db.cometDomes().get(comet)?.let { return it.registry.also { r -> if (r.isNotEmpty()) Mnemonym.markGroundwire(comet) } }
+            db.cometDomes().get(comet)?.let {
+                return it.registry.also { r -> if (!closed && r.isNotEmpty()) Mnemonym.markGroundwire(comet) }
+            }
             if (noDome) return null
             ask(comet)
         }.getOrNull()
@@ -87,7 +104,7 @@ class CometDomes(
      * profile does not stop it. Null when the ship can't tell.
      */
     suspend fun recheck(comet: String): String? {
-        if (!isComet(comet)) return null
+        if (closed || !isComet(comet)) return null
         return scope.async {
             io.nisfeb.talon.util.runSuspendCatching { oneAtATime.withLock { ask(comet) } }.getOrNull()
         }.await()
@@ -95,6 +112,7 @@ class CometDomes(
 
     /** One question to the ship's Jael, its answer kept and worn by the name. */
     private suspend fun ask(comet: String): String? {
+        if (closed) return null
         // Eyre's scry of Jael: care `j`, path `/dome/<ship>`.
         val resp = http.get("${baseUrl.trimEnd('/')}/_~_/=/dome/=/j/$comet")
         // Eyre answers a scry the ship does not have with a 500
@@ -104,8 +122,11 @@ class CometDomes(
         if (resp.status.value == 404 || resp.status.value == 500) { noDome = true; return null }
         if (resp.status.value != 200) return null
         val answer = registryOf(resp.readRawBytes()) ?: run { noDome = true; return null }
+        if (closed) return answer
         db.cometDomes().put(CometDomeEntity(comet, answer))
-        if (answer.isNotEmpty()) Mnemonym.markGroundwire(comet) else Mnemonym.unmarkGroundwire(comet)
+        if (!closed) {
+            if (answer.isNotEmpty()) Mnemonym.markGroundwire(comet) else Mnemonym.unmarkGroundwire(comet)
+        }
         return answer
     }
 
