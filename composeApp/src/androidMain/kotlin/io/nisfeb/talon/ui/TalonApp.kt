@@ -3274,7 +3274,11 @@ fun TalonApp(
                             openWhom = whom
                             callController?.let { cc ->
                                 appScope.launch {
-                                    io.nisfeb.talon.call.PartyLineHost.joinLine(cc, app.db, whom)
+                                    val target = io.nisfeb.talon.call.PartyLineHost.roomFor(app.db, whom)
+                                    val state = partyLine?.state?.value ?: io.nisfeb.talon.call.PartyState.Idle
+                                    if (!io.nisfeb.talon.ui.isOnOrJoiningLine(state, target, cc.lineKey, cc.pendingJoin.value)) {
+                                        io.nisfeb.talon.call.PartyLineHost.joinLine(cc, app.db, whom)
+                                    }
                                 }
                             }
                         },
