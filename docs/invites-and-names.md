@@ -1,5 +1,13 @@
 # Invites, QR codes and names
 
+## Inviting a friend by email, phone, or contacts
+
+The **Invites** screen opens with **Invite a friend to Groundwire**, which goes beyond sharing or copying a link and showing a QR code:
+
+- **Email address**: enter a friend's email to open a pre-filled `mailto:` invite carrying where to get Groundwire and your ship address (falling back to copying the invite if no mail app is configured).
+- **Phone number**: enter a friend's phone number to send a privacy-preserving *"There's a message waiting for you on Groundwire"* SMS through the Infinitum SMS invite service (`POST /api/portal/sms-invites`). No private message text or DM preview is ever submitted to the SMS service. If you are not signed in to the Infinitum portal yet, the card offers one-tap links to open the portal or send from your device instead.
+- **iOS Contacts import**: on iOS (`CNContactStore`), tap **Import contacts** to search your local address book and invite friends in one tap (preferring SMS when a phone number is present, with chips to switch to email). Contacts stay on the device and are never uploaded in bulk.
+
 ## Invites by QR
 
 A public group shows a QR code in its information pane. Anyone who scans it joins. Your own profile carries an invite-me code. Someone who scans it can open a DM with you, or invite you to one of their groups, and they choose which when the code is read.

@@ -35,6 +35,8 @@
 	<string>With Send where I am on, Groundwire tells Orrery on your own ship where you are when you move, for leave alerts, even with the app closed. While you share your location with someone, your ship passes each position to them until the share ends.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Groundwire uses your camera for video calls — only while a call is on screen and you have turned your camera on — and to scan the QR code when you log in with one.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Groundwire reads your contacts on this device so you can invite friends in one tap. Your address book is never uploaded.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>

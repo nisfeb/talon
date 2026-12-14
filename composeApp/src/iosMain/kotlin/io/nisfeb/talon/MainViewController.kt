@@ -1,5 +1,6 @@
 package io.nisfeb.talon
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.window.ComposeUIViewController
 import androidx.compose.ui.uikit.OnFocusBehavior
 import io.nisfeb.talon.ai.IosEmbedder
@@ -205,7 +206,13 @@ fun MainViewController(rtc: NativeRtcFactory?, models: io.nisfeb.talon.orrery.Na
     // screen pads for safe drawing, which on iOS counts the keyboard, so
     // a controller that ALSO lifted the view made room twice: the space
     // it left behind is the white band under a dismissed keyboard.
+    val contactsImporter = io.nisfeb.talon.ui.IosDeviceContactsImporter()
+    val textSharer = io.nisfeb.talon.ui.IosTextSharer()
     return ComposeUIViewController(configure = { onFocusBehavior = OnFocusBehavior.DoNothing }) {
+        CompositionLocalProvider(
+            io.nisfeb.talon.ui.LocalDeviceContactsImporter provides contactsImporter,
+            io.nisfeb.talon.ui.LocalTextSharer provides textSharer,
+        ) {
         io.nisfeb.talon.ui.IosBackSwipeHost(themePreference) {
         App(
             http = http,
@@ -260,6 +267,7 @@ fun MainViewController(rtc: NativeRtcFactory?, models: io.nisfeb.talon.orrery.Na
             createMenuSeen = { s -> io.nisfeb.talon.ui.StoredMenuSeenStore(io.nisfeb.talon.ui.IosTextStore(io.nisfeb.talon.ui.menuSeenFileName(s))) },
             locationControl = io.nisfeb.talon.orrery.IosLocationWatch.control,
         )
+        }
         }
     }
 }

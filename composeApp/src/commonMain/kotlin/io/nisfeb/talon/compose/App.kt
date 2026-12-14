@@ -2115,7 +2115,16 @@ fun App(
           )
           val voiceController = hostVoice.controller
           val voiceRunning = hostVoice.running
+          val existingFriendInviteService = io.nisfeb.talon.ui.LocalFriendInviteService.current
+          val friendInviteService = remember(existingFriendInviteService, http) {
+              if (existingFriendInviteService !== io.nisfeb.talon.ui.NoopFriendInviteService) {
+                  existingFriendInviteService
+              } else {
+                  io.nisfeb.talon.ui.InfinitumSmsInviteClient(http = http)
+              }
+          }
           androidx.compose.runtime.CompositionLocalProvider(
+              io.nisfeb.talon.ui.LocalFriendInviteService provides friendInviteService,
               io.nisfeb.talon.ui.LocalDictation provides hostVoice.dictation,
               io.nisfeb.talon.ui.LocalDesktopMicPicker provides desktopMicPicker,
               io.nisfeb.talon.ui.LocalSpeech provides hostVoice.speech,
@@ -3049,6 +3058,7 @@ fun App(
                         repo = repo,
                         onBack = { showInvites = false },
                         ourShip = loggedInShip,
+                        ourName = activeShip?.let { s -> ownContactsList.firstOrNull { it.ship == s }?.nickname },
                     )
                     showCalendar -> io.nisfeb.talon.ui.screens.CalendarScreen(
                         openPushTag = noticeCalendarTag,

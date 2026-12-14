@@ -112,3 +112,6 @@ actual val isBraveLeoSupported: Boolean = true
 
 /** A computer has no phone to dial. */
 actual val isPhoneDialSupported: Boolean = false
+
+/** No unified OS contacts book across desktop JVMs. */
+actual val isDeviceContactsImportSupported: Boolean = false

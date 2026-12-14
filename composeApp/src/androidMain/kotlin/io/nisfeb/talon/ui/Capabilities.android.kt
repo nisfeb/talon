@@ -74,3 +74,6 @@ actual val isBraveLeoSupported: Boolean = false
 
 /** A tel: link opens the dialer. */
 actual val isPhoneDialSupported: Boolean = true
+
+// Port pending: READ_CONTACTS + ContactsContract query.
+actual val isDeviceContactsImportSupported: Boolean = false

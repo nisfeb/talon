@@ -104,3 +104,6 @@ actual val isBraveLeoSupported: Boolean = true
  */
 actual val isPhoneDialSupported: Boolean =
     UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone
+
+/** iOS address book via CNContactStore (IosDeviceContactsImporter). */
+actual val isDeviceContactsImportSupported: Boolean = true

@@ -47,6 +47,7 @@ package io.nisfeb.talon.ui
  *  - isBraveLeoSupported: D, i, where Brave takes a model of your own (Settings > Leo > Bring your own model; iOS since Brave 1.88). A: Brave for Android has no such form yet (brave-browser#59722).
  *  - isLocalMcpSupported — D: child-process stdio MCP servers. A, i: sandboxed mobile OSes cannot spawn CLI servers.
  *  - isMcpOAuthSupported — A (deep-link), D (loopback); i: port pending (needs ASWebAuthenticationSession + Mac/device QA).
+ *  - isDeviceContactsImportSupported — i (CNContactStore via platform.Contacts for 1-tap friend invites). A: port pending (READ_CONTACTS + ContactsContract). D: no unified OS contacts book.
  *
  * [platformLabel] and [isOnDeviceAiFeatureSupported] are declared
  * below too — a display name and a per-feature predicate, not flags.
@@ -484,3 +485,11 @@ expect val isDesktopMicPickerSupported: Boolean
  * `ASWebAuthenticationSession` wiring and Mac/device QA land.
  */
 expect val isMcpOAuthSupported: Boolean
+
+/**
+ * Whether the platform can import contacts from the device's address book for
+ * 1-tap friend invites. iOS: true (`CNContactStore` via `platform.Contacts`).
+ * Android: false (port pending — needs `READ_CONTACTS` + `ContactsContract`).
+ * Desktop: false (no unified OS contacts book across Linux/macOS/Windows JVM).
+ */
+expect val isDeviceContactsImportSupported: Boolean
