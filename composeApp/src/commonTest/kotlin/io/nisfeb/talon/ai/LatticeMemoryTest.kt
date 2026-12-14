@@ -52,7 +52,7 @@ class LatticeMemoryTest {
     private class Ship {
         val owned = mutableListOf<HttpRequestData>()
         val keyed = mutableListOf<HttpRequestData>()
-        var mint: Pair<HttpStatusCode, String> = HttpStatusCode.OK to """{"key":{"id":"k7","name":"Talon on Android","by":"talon-android"},"token":"k7.s3cret"}"""
+        var mint: Pair<HttpStatusCode, String> = HttpStatusCode.OK to """{"key":{"id":"k7","name":"Groundwire on Android","by":"talon-android"},"token":"k7.s3cret"}"""
         var answers: (String) -> Pair<HttpStatusCode, String> = { route ->
             when (route) {
                 "know-index" -> HttpStatusCode.OK to "# Lattice memory\n\n## /feedback/core-rule\nAlways say which ship."
@@ -84,13 +84,13 @@ class LatticeMemoryTest {
     // sensitive a bool. Over the owner's login: key-mint is the owner's.
     @Test fun `the key is minted over the owner's login, with memory, private pages and the web, and no clearance`() = runTest {
         val ship = Ship()
-        val minted = ship.api().mint("Talon on Android", LatticeKeys.by("Android"))
+        val minted = ship.api().mint("Groundwire on Android", LatticeKeys.by("Android"))
         assertEquals(LatticeApi.Minted("k7", "k7.s3cret"), minted)
         val req = ship.owned.single()
         assertEquals(HttpMethod.Post, req.method)
         assertEquals("https://ship.example/apps/lattice/key-mint", req.url.toString())
         assertEquals(
-            """{"name":"Talon on Android","by":"talon-android","scope":{"memory":"write","pages":"write","web":true,"sensitive":false}}""",
+            """{"name":"Groundwire on Android","by":"talon-android","scope":{"memory":"write","pages":"write","web":true,"sensitive":false}}""",
             (req.body as TextContent).text,
         )
         assertEquals("application/json", (req.body as TextContent).contentType.withoutParameters().toString())
@@ -149,7 +149,7 @@ class LatticeMemoryTest {
         val a = keys(dao, ship)
         listOf(async { a.mind() }, async { keys(dao, ship).mind() }).awaitAll()
         assertEquals(1, ship.owned.size, "two at once make one key")
-        assertTrue(""""name":"Talon on Android","by":"talon-android"""" in (ship.owned.single().body as TextContent).text)
+        assertTrue(""""name":"Groundwire on Android","by":"talon-android"""" in (ship.owned.single().body as TextContent).text)
         assertEquals(LatticeKeyEntity("~zod", "k7", "k7.s3cret"), dao.get("~zod"))
         a.mind()
         assertEquals(1, ship.owned.size)

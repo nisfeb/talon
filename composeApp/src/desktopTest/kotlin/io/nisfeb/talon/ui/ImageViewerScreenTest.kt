@@ -90,10 +90,10 @@ class ImageViewerScreenTest {
 
     @Test
     fun `saving saves the picture shown and says where`() = viewer(start = 2, downloader = object : ImageDownloader {
-        override suspend fun saveImage(url: String): SaveResult { did += "save $url"; return SaveResult.Saved("Pictures/Talon") }
+        override suspend fun saveImage(url: String): SaveResult { did += "save $url"; return SaveResult.Saved("Pictures/Groundwire") }
     }) {
         onNodeWithContentDescription("Download").performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Pictures/Talon", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Pictures/Groundwire", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf("save https://x.test/3.png"), did)
     }
 

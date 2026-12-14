@@ -86,7 +86,7 @@ object PartyManager {
         val hostMic = remember { HostMic() }
         Window(
             onCloseRequest = { runner.stop(); hostMic.disarm(); exitApplication() },
-            title = "Talon Party Manager",
+            title = "Groundwire Party Manager",
             icon = androidx.compose.ui.res.painterResource("party-manager.png"),
             state = rememberWindowState(width = 1240.dp, height = 900.dp),
             onKeyEvent = { e ->
@@ -552,7 +552,7 @@ private fun BridgeCard(
                 is BridgeRunner.Status.Connected -> {
                     Text("Connected as ${status.ship}", style = MaterialTheme.typography.bodyMedium)
                     if (lines.isEmpty()) {
-                        Text("No party lines yet. Host one in Talon or get invited to one, and it shows up here.", style = MaterialTheme.typography.bodySmall)
+                        Text("No party lines yet. Host one in Groundwire or get invited to one, and it shows up here.", style = MaterialTheme.typography.bodySmall)
                     } else {
                         Picker("Party line", lines.map { "${it.label}  (${it.key})" }, pick?.label ?: "", onPick = { onPick(lines[it]) })
                     }
@@ -858,7 +858,7 @@ private fun HostMicCard(hostMic: HostMic, board: Board, tick: Int, onPulse: (() 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Host mic", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Your real microphone straight into the Space, the party, or both, without going through Talon. Hold F8 in this window to talk, or switch Talk on.",
+                "Your real microphone straight into the Space, the party, or both, without going through Groundwire. Hold F8 in this window to talk, or switch Talk on.",
                 style = MaterialTheme.typography.bodySmall,
             )
             Picker("Microphone", board.mics.map { it.description.ifBlank { it.name } }, mic?.description ?: "", onPick = { mic = board.mics[it] }, enabled = !armed)

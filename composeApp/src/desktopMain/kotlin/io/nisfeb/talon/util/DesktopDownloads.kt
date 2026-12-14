@@ -18,7 +18,7 @@ internal fun talonDownloadsDir(): File {
     } else {
         File(home, "Downloads")
     }
-    return File(base, "Talon")
+    return File(base, "Groundwire")
 }
 
 private fun xdgDownloadDir(home: String): File? = runCatching {

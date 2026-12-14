@@ -11,15 +11,15 @@ import platform.Foundation.NSUserDomainMask
 // iOS calls are held; no recording backend.
 actual suspend fun saveWavFile(bytes: ByteArray, name: String): String? = null
 
-/** Into Documents/Talon, which the Files app shows under Talon. */
+/** Into Documents, which the Files app shows under Groundwire. */
 actual suspend fun saveFile(bytes: ByteArray, name: String, extension: String, mime: String): String? =
     withContext(ioDispatcher) {
         runCatching {
             val docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true).first() as String
-            val dir = "$docs/Talon".toPath()
+            val dir = docs.toPath()
             FileSystem.SYSTEM.createDirectories(dir)
             val safe = name.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '-' }.joinToString("").ifBlank { "file" }
             FileSystem.SYSTEM.write(dir / "$safe.$extension") { write(bytes) }
-            "the Files app, Groundwire, Talon folder"
+            "the Files app, Groundwire folder"
         }.getOrNull()
     }

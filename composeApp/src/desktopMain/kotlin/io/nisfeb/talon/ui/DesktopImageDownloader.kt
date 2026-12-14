@@ -85,8 +85,8 @@ class DesktopImageDownloader(
         return when {
             raw.isNotBlank() && baseHasExt -> raw
             raw.isNotBlank() && ext != null -> "$raw.$ext"
-            ext != null -> "talon-${System.currentTimeMillis()}.$ext"
-            else -> "talon-${System.currentTimeMillis()}.jpg"
+            ext != null -> "groundwire-${System.currentTimeMillis()}.$ext"
+            else -> "groundwire-${System.currentTimeMillis()}.jpg"
         }
     }
 

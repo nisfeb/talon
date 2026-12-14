@@ -42,8 +42,8 @@ done
 if [[ -n "$PROFILE" && ! "$PROFILE" =~ ^[A-Za-z0-9_-]+$ ]]; then
     echo "--profile must be letters, digits, - or _" >&2; exit 2
 fi
-APP_TITLE="Talon"
-if [[ -n "$PROFILE" ]]; then APP_TITLE="Talon ($PROFILE)"; fi
+APP_TITLE="Groundwire"
+if [[ -n "$PROFILE" ]]; then APP_TITLE="Groundwire ($PROFILE)"; fi
 
 DIST_SRC="composeApp/build/compose/binaries/main-release/app/Talon"
 ICON_SRC="composeApp/src/desktopMain/resources/icon.png"

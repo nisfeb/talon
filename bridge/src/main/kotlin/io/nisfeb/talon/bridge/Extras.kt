@@ -222,5 +222,5 @@ class HostMic {
 
 /** A desktop notification, best effort. */
 fun notify(title: String, body: String) {
-    runCatching { ProcessBuilder("notify-send", "-a", "Talon Party Manager", title, body).start() }
+    runCatching { ProcessBuilder("notify-send", "-a", "Groundwire Party Manager", title, body).start() }
 }

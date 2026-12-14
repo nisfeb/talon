@@ -27,7 +27,7 @@ actual suspend fun saveFile(bytes: ByteArray, name: String, extension: String, m
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, "$safe.$extension")
                     put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Talon")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Groundwire")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val resolver = ctx.contentResolver
@@ -47,7 +47,7 @@ actual suspend fun saveFile(bytes: ByteArray, name: String, extension: String, m
                     runCatching { resolver.delete(uri, null, null) }
                     throw t
                 }
-                "Downloads/Talon/$safe.$extension"
+                "Downloads/Groundwire/$safe.$extension"
             } else {
                 val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
                     ?: error("no external files dir")

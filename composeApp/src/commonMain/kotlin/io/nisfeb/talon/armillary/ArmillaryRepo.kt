@@ -366,7 +366,7 @@ class ArmillaryRepo(
         }
         ensureVendor(a)
         runSuspendCatching { a.lease() }.onFailure { Log.i(TAG, "lease skipped: ${it.message}") }
-        a.mintKey("Talon on $deviceName")
+        a.mintKey("Groundwire on $deviceName")
         var waited = 0L
         while (true) {
             val next = a.inference()

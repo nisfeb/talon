@@ -232,7 +232,6 @@ class McpOAuthAndSyncTest {
             http = http,
             registrationEndpoint = "https://auth.example.com/register",
             redirectUri = "http://127.0.0.1:51234/callback",
-            clientName = "Groundwire",
         )
         assertEquals("dyn-client-42", reg.clientId)
         assertEquals("dyn-secret-99", reg.clientSecret)

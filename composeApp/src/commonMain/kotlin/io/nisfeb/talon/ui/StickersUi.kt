@@ -1014,7 +1014,7 @@ internal fun StickerManagerDialog(
                                 talonLink != null -> onOpenTarget(StickerSheetTarget.FromManifestUrl(talonLink.manifestUrl))
                                 tgName != null -> onOpenTarget(StickerSheetTarget.FromTelegramInput(tgName))
                                 isSafeRemoteHttpsUrl(raw) -> onOpenTarget(StickerSheetTarget.FromManifestUrl(raw))
-                                else -> linkError = "Enter a talon://sticker, https://…/pack.json, or t.me/addstickers/… link."
+                                else -> linkError = "Enter a sticker pack link (https://…/pack.json or t.me/addstickers/…)."
                             }
                         },
                     ) { Text("Open") }

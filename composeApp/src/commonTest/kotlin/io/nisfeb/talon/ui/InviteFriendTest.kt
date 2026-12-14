@@ -14,6 +14,7 @@ class InviteFriendTest {
         assertTrue("App Store" in m, "an iPhone gets it from the store, not the downloads page: $m")
         assertFalse("talon://" in m, "a link no messages app can open is not sent: $m")
         assertTrue("Groundwire" in m, m)
+        assertFalse("Talon" in m, "invite copy must use Groundwire consistently: $m")
     }
 
     @Test

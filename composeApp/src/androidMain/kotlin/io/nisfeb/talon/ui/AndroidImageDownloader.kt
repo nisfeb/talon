@@ -94,7 +94,7 @@ class AndroidImageDownloader(
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, mime)
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Talon")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Groundwire")
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(collection, values)
@@ -111,7 +111,7 @@ class AndroidImageDownloader(
             runCatching { resolver.delete(uri, null, null) }
             throw t
         }
-        return "Pictures/Talon"
+        return "Pictures/Groundwire"
     }
 
     @Suppress("DEPRECATION")
@@ -122,7 +122,7 @@ class AndroidImageDownloader(
         val pictures = Environment.getExternalStoragePublicDirectory(
             Environment.DIRECTORY_PICTURES,
         )
-        val dir = File(pictures, "Talon").apply { mkdirs() }
+        val dir = File(pictures, "Groundwire").apply { mkdirs() }
         val out = File(dir, fileName)
         out.writeBytes(bytes)
         // Trigger a media-scan so the file is indexed in Photos
@@ -132,7 +132,7 @@ class AndroidImageDownloader(
                 context, arrayOf(out.absolutePath), null, null,
             )
         }
-        return "Pictures/Talon"
+        return "Pictures/Groundwire"
     }
 
     private fun deriveFileName(url: String, contentType: String?): String {
@@ -152,8 +152,8 @@ class AndroidImageDownloader(
         return when {
             raw.isNotBlank() && baseHasExt -> raw
             raw.isNotBlank() && ext != null -> "$raw.$ext"
-            ext != null -> "talon-${System.currentTimeMillis()}.$ext"
-            else -> "talon-${System.currentTimeMillis()}.jpg"
+            ext != null -> "groundwire-${System.currentTimeMillis()}.$ext"
+            else -> "groundwire-${System.currentTimeMillis()}.jpg"
         }
     }
 
