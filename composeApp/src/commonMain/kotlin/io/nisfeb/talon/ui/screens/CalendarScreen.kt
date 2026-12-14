@@ -119,6 +119,7 @@ import io.nisfeb.talon.ui.urlsIn
 import io.nisfeb.talon.ui.phoneNumbersIn
 import io.nisfeb.talon.ui.telUri
 import io.nisfeb.talon.calendar.dueDate
+import io.nisfeb.talon.calendar.emptyTasksMessage
 import io.nisfeb.talon.calendar.groupTasks
 import io.nisfeb.talon.calendar.taskDraft
 import io.nisfeb.talon.calendar.dueDay
@@ -564,6 +565,27 @@ fun CalendarScreen(
         // kept for its next opening if it has gone.
         repo.addTask(EventDraft(name = name, note = note, cat = EventCat.TODO, date = due ?: today, due = due, cal = cal, tags = tagFilter.toList())) { status = it }
     }
+    fun openNewTask(
+        name: String = "",
+        due: LocalDate? = null,
+        cal: String? = newEventCalendar(),
+        note: String = "",
+    ) {
+        opens++
+        editing = null to EventDraft(
+            name = name,
+            note = note,
+            cat = EventCat.TODO,
+            date = due ?: today,
+            due = due,
+            cal = cal,
+            tags = tagFilter.toList(),
+            priority = if (priorityKnown) 0 else null,
+        )
+        editingIdx = null
+        editingAt = null
+        editingSeries = null
+    }
 
     // A title and nine controls do not fit a phone. The title was left a
     // few dip of a shared row and wrapped ONE LETTER TO A LINE, which made
@@ -723,17 +745,8 @@ fun CalendarScreen(
                 },
                 pending = pendingTasks,
                 onAdd = ::addTask,
-                onMore = { n, due, c, note ->
-                    opens++
-                    editing = null to EventDraft(
-                        name = n, note = note, cat = EventCat.TODO, date = due ?: today, due = due,
-                        cal = c, tags = tagFilter.toList(),
-                        priority = if (priorityKnown) 0 else null,
-                    )
-                    editingIdx = null
-                    editingAt = null
-                    editingSeries = null
-                },
+                onNewTask = { openNewTask() },
+                onMore = ::openNewTask,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             return@Column
@@ -1150,6 +1163,7 @@ fun CalendarScreen(
         EventEditor(
             initial = draft,
             existing = id != null,
+            taskOnly = showTasks && id == null && draft.cat == EventCat.TODO,
             recurringOccurrence = id != null && draft.repeats && editingIdx != null,
             calendars = calendars.filter { it.id !in readOnly },
             zones = zones,
@@ -1401,6 +1415,8 @@ private val ENTRY_COLOURS = listOf(
 private fun EventEditor(
     initial: EventDraft,
     existing: Boolean,
+    /** Opened from the Tasks screen to create a task: keeps the form on tasks rather than offering event kinds. */
+    taskOnly: Boolean = false,
     recurringOccurrence: Boolean,
     calendars: List<CalendarInfo>,
     zones: List<String>,
@@ -1465,9 +1481,11 @@ private fun EventEditor(
                         }
                     }
                 }
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EventCat.entries.forEach { c ->
-                        FilterChip(selected = d.cat == c, onClick = { d = d.copy(cat = c) }, label = { Text(c.label) })
+                if (!taskOnly) {
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        EventCat.entries.forEach { c ->
+                            FilterChip(selected = d.cat == c, onClick = { d = d.copy(cat = c) }, label = { Text(c.label) })
+                        }
                     }
                 }
                 if (d.cat == EventCat.TODO) {
@@ -1476,7 +1494,9 @@ private fun EventEditor(
                         TextButton(onClick = { pickingDate = true }) { Text(d.due?.let { io.nisfeb.talon.util.formatDate(it) } ?: "No date") }
                         if (d.due != null) TextButton(onClick = { d = d.copy(due = null) }) { Text("Clear") }
                     }
-                    FilterChip(selected = d.done, onClick = { d = d.copy(done = !d.done) }, label = { Text(if (d.done) "Done" else "To do") })
+                    if (existing || !taskOnly) {
+                        FilterChip(selected = d.done, onClick = { d = d.copy(done = !d.done) }, label = { Text(if (d.done) "Done" else "To do") })
+                    }
                     // Where the calendar keeps it. A number it holds that is not
                     // one of these shows as its band and goes back unchanged
                     // unless one is picked.
@@ -2102,6 +2122,8 @@ private fun TasksView(
     onTick: (id: String, done: Boolean) -> Unit,
     onOpen: (CalendarTask) -> Unit,
     onAdd: (name: String, due: LocalDate?, cal: String?, note: String) -> Unit,
+    /** Opens the full task creation dialog directly. */
+    onNewTask: () -> Unit,
     /** The full editor, for everything a task can carry, starting from what is typed. */
     onMore: (name: String, due: LocalDate?, cal: String?, note: String) -> Unit,
     modifier: Modifier = Modifier,
@@ -2237,32 +2259,83 @@ private fun TasksView(
         val shown = remember(all, filter, query, nowMs) {
             groupTasks(all.filter { it.inFilter(filter, nowMs, zone) && it.matches(query) }, nowMs, zone)
         }
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(pending, key = { it.id }) { t -> TaskLine(t, today, t.overdue(nowMs, zone), colourOf(t), false, onTick, {}, pending = true) }
-            if (shown.isEmpty() && pending.isEmpty()) {
-                item {
-                    Text(
-                        // The way to add one is an icon now, so an empty
-                        // list says where it is rather than leaving the
-                        // screen blank.
-                        if (query.isNotBlank()) "Nothing matches \"${query.trim()}\"." else "Nothing to do. ${io.nisfeb.talon.ui.tapWord} + to add a task.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
+        val empty = shown.isEmpty() && pending.isEmpty()
+        val emptyAddAction = empty && query.isBlank() && !adding && (all.isEmpty() || filter != io.nisfeb.talon.calendar.TaskFilter.DONE)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (empty) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (query.isNotBlank()) {
+                        Text(
+                            "Nothing matches \"${query.trim()}\".",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    } else {
+                        Icon(
+                            TalonIcons.Checklist,
+                            contentDescription = null,
+                            modifier = Modifier.size(36.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        )
+                        Text(
+                            emptyTasksMessage(all.isEmpty(), filter),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (emptyAddAction) {
+                            Button(onClick = onNewTask) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add task")
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Room under the last row for the button below so it does not cover the last task's due date.
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 88.dp),
+                ) {
+                    items(pending, key = { it.id }) { t -> TaskLine(t, today, t.overdue(nowMs, zone), colourOf(t), false, onTick, {}, pending = true) }
+                    shown.forEach { group ->
+                        item(key = "head:" + group.label) {
+                            Text(
+                                group.label + " · " + group.tasks.size,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (group.label == "Overdue") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(group.tasks, key = { it.id }) { t ->
+                            TaskLine(t, today, t.overdue(nowMs, zone), colourOf(t), t.cal !in readOnly, onTick, onOpen)
+                        }
+                    }
                 }
             }
-            shown.forEach { group ->
-                item(key = "head:" + group.label) {
-                    Text(
-                        group.label + " · " + group.tasks.size,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (group.label == "Overdue") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
-                    )
-                }
-                items(group.tasks, key = { it.id }) { t ->
-                    TaskLine(t, today, t.overdue(nowMs, zone), colourOf(t), t.cal !in readOnly, onTick, onOpen)
+            if (!adding && !emptyAddAction) {
+                FloatingActionButton(
+                    onClick = onNewTask,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text("Add task")
+                    }
                 }
             }
         }

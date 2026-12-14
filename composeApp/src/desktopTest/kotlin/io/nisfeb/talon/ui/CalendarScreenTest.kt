@@ -806,6 +806,80 @@ class CalendarScreenTest {
     }
 
     @Test
+    fun `an empty Tasks screen offers an Add task button that opens the task creation flow and saves`() {
+        tasksJson = "[]"
+        val scope = CoroutineScope(SupervisorJob())
+        val repo = CalendarRepo(http, scope, pollIntervalMs = 60 * 60_000L).apply { attach("https://ship.test") }
+        runBlocking { repo.refresh(); repo.refreshAll() }
+        try {
+            runComposeUiTest {
+                setContent { TalonTheme(darkTheme = false) { CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, tasksOnly = true) } }
+                waitUntil(timeoutMillis = 5_000) { shows("No tasks yet.") && shows("Add task") }
+                // Single unambiguous Add task button in the empty state.
+                assertEquals(1, onAllNodesWithText("Add task").fetchSemanticsNodes().size)
+                onNodeWithText("Add task").performClick()
+                waitUntil(timeoutMillis = 5_000) { shows("New task") }
+                // Focused on tasks: no event-kind chips shown.
+                assertTrue(!shows("At a time") && !shows("All day"), "task creation flow does not offer event kinds")
+                // Validation still guards against blank names.
+                save()
+                waitUntil(timeoutMillis = 5_000) { shows("A name is needed.") }
+                assertTrue(writes.isEmpty())
+                field("Name").performTextInput("Pack lunch")
+                field("Note").performScrollTo().performTextInput("Sandwich and apple")
+                save()
+                val body = wrote("Pack lunch")
+                assertTrue("\"cat\":\"todo\"" in body && "\"note\":\"Sandwich and apple\"" in body, body)
+                waitUntil(timeoutMillis = 5_000) { !shows("New task") }
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a non-empty Tasks screen keeps an Add task button that creates another task`() {
+        tasksJson = """[{"id":"t1","cal":"default","cat":"todo","meta":{"name":"Buy milk"}}]"""
+        val scope = CoroutineScope(SupervisorJob())
+        val repo = CalendarRepo(http, scope, pollIntervalMs = 60 * 60_000L).apply { attach("https://ship.test") }
+        runBlocking { repo.refresh(); repo.refreshAll() }
+        try {
+            runComposeUiTest {
+                setContent { TalonTheme(darkTheme = false) { CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, tasksOnly = true) } }
+                waitUntil(timeoutMillis = 5_000) { shows("Buy milk") && shows("Add task") }
+                assertEquals(1, onAllNodesWithText("Add task").fetchSemanticsNodes().size)
+                onNodeWithText("Add task").performClick()
+                waitUntil(timeoutMillis = 5_000) { shows("New task") }
+                field("Name").performTextInput("Walk the dog")
+                save()
+                val body = wrote("Walk the dog")
+                assertTrue("\"cat\":\"todo\"" in body, body)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `when all tasks are done, the Open filter shows Nothing to do and an Add task button`() {
+        tasksJson = """[{"id":"t2","cal":"default","cat":"todo","meta":{"name":"Old errand"},"done":true}]"""
+        val scope = CoroutineScope(SupervisorJob())
+        val repo = CalendarRepo(http, scope, pollIntervalMs = 60 * 60_000L).apply { attach("https://ship.test") }
+        runBlocking { repo.refresh(); repo.refreshAll() }
+        try {
+            runComposeUiTest {
+                setContent { TalonTheme(darkTheme = false) { CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, tasksOnly = true) } }
+                waitUntil(timeoutMillis = 5_000) { shows("Nothing to do.") && shows("Add task") }
+                assertTrue(!shows("No tasks yet."))
+                onNodeWithText("Add task").performClick()
+                waitUntil(timeoutMillis = 5_000) { shows("New task") }
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `searching narrows the tasks, and a search that finds nothing says so`() {
         tasksJson = """[{"id":"t1","cal":"default","cat":"todo","meta":{"name":"Buy milk"}},{"id":"t2","cal":"default","cat":"todo","meta":{"name":"Call mum"}}]"""
         calendar {

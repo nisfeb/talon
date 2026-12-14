@@ -99,3 +99,17 @@ fun groupTasks(tasks: List<CalendarTask>, nowMs: Long, zone: TimeZone): List<Tas
 internal fun endOfWeek(today: LocalDate): LocalDate =
     today.plus(7 - today.dayOfWeek.isoDayNumber, DateTimeUnit.DAY)
         .let { if (today.dayOfWeek == DayOfWeek.SUNDAY) today else it }
+
+/**
+ * What an empty task list says, according to whether the ship holds no
+ * tasks at all or whether [filter] is simply empty right now.
+ */
+fun emptyTasksMessage(noTasks: Boolean, filter: TaskFilter): String = when {
+    noTasks -> "No tasks yet."
+    filter == TaskFilter.DONE -> "No completed tasks yet."
+    filter == TaskFilter.OVERDUE -> "Nothing overdue."
+    filter == TaskFilter.TODAY -> "Nothing due today."
+    filter == TaskFilter.WEEK -> "Nothing due this week."
+    filter == TaskFilter.UNDATED -> "No undated tasks."
+    else -> "Nothing to do."
+}
