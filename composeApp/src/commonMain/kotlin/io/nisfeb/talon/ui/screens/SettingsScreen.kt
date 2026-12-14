@@ -421,22 +421,21 @@ fun SettingsScreen(
                     },
                 )
             }
-            Text("Density", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Tightens or loosens chat-list rows, message spacing, and " +
-                    "bubble padding. Per-device.",
+                "Density",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            )
+            Text(
+                "Adjusts chat-list rows, message spacing, bubble padding, avatars, " +
+                    "and text scale. Per-device.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                io.nisfeb.talon.ui.Density.entries.forEach { mode ->
-                    FilterChip(
-                        selected = density == mode,
-                        onClick = { uiSettings.setDensity(mode) },
-                        label = { Text(mode.name) },
-                    )
-                }
-            }
+            io.nisfeb.talon.ui.DensityPresetPicker(
+                selected = density,
+                bubbles = chatBubbles,
+                onSelect = { uiSettings.setDensity(it) },
+            )
             Spacer(Modifier.height(8.dp))
             FontSection(uiSettings)
             Spacer(Modifier.height(8.dp))
@@ -805,18 +804,11 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = chatBubbles,
-                    onClick = { uiSettings.setChatBubbles(true) },
-                    label = { Text("Bubbles") },
-                )
-                FilterChip(
-                    selected = !chatBubbles,
-                    onClick = { uiSettings.setChatBubbles(false) },
-                    label = { Text("Rows") },
-                )
-            }
+            io.nisfeb.talon.ui.ChatLayoutPresetPicker(
+                bubbles = chatBubbles,
+                density = density,
+                onSelect = { uiSettings.setChatBubbles(it) },
+            )
             // A picture of the owner's, behind Home and behind bubbles;
             // rows draw on the page. Offered either way, since Home has no
             // bubbles. Colours, the page's and the bubbles', are a theme's.

@@ -2879,11 +2879,11 @@ private fun ConversationRow(
             .then(rowClickModifier)
             .padding(horizontal = 16.dp, vertical = density.listRowVertical),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(density.listRowSpacing),
     ) {
         // The shared messenger row: a round avatar, the name in bold with
-        // the time at the far right, and under it a two-line preview with
-        // the red unread count beside it.
+        // the time at the far right, and under it a preview (1 line in
+        // Compact, 2 in Comfortable/Cozy) with the unread count beside it.
         Avatar(
             label = title,
             url = contactMap.conversationAvatar(m.whom),
@@ -2929,7 +2929,7 @@ private fun ConversationRow(
                             "Draft: $draftPreview",
                             style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                             color = MaterialTheme.colorScheme.primary,
-                            maxLines = 2,
+                            maxLines = density.listPreviewMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     } else if (authorBlocked) {
@@ -2937,7 +2937,7 @@ private fun ConversationRow(
                             io.nisfeb.talon.ui.BLOCKED_PREVIEW,
                             style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = density.listPreviewMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     } else if (preview.isNotEmpty()) {
@@ -2947,7 +2947,7 @@ private fun ConversationRow(
                             (who + preview).applyEmojiSpans(),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = density.listPreviewMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -3161,6 +3161,7 @@ private fun GroupCard(
         onLongClick = onLongClick?.let { { it(row.flag) } },
         onClickLabel = if (children.size > 1) (if (row.expanded) "Hide channels" else "Show channels") else null,
     )
+    val density = io.nisfeb.talon.ui.LocalChatDensity.current
     val cardBg = MaterialTheme.colorScheme.surfaceContainer
     // Edge to edge, each against the next with a fine rule between
     // (sneagan, 2026-11-06), rather than rounded cards apart.
@@ -3176,17 +3177,21 @@ private fun GroupCard(
             onMarkRead = { onMarkGroupRead?.invoke(row.flag, children) },
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().background(glow).then(clicks).padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().background(glow).then(clicks)
+                    .padding(horizontal = 16.dp, vertical = density.listRowVertical),
+                horizontalArrangement = Arrangement.spacedBy(density.listRowSpacing),
             ) {
                 val isHexTint = row.image?.startsWith("#") == true
                 Avatar(
                     label = row.title,
                     url = if (isHexTint) null else row.image,
                     colorHex = if (isHexTint) row.image else null,
-                    size = 52.dp,
+                    size = density.groupCardAvatarSize,
                 )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(if (density.mode == io.nisfeb.talon.ui.Density.Compact) 2.dp else 4.dp),
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             row.title,
@@ -3198,7 +3203,7 @@ private fun GroupCard(
                         if (row.totalUnread > 0) io.nisfeb.talon.ui.NotificationBadge(row.totalUnread)
                         if (children.size > 1) ChannelsToggle(children.size, row.expanded)
                     }
-                    CardLatest(children, contactMap, ourShip, draftOf, headsKnown)
+                    CardLatest(children, contactMap, ourShip, draftOf, headsKnown, density.listPreviewMaxLines)
                     if (news != null) {
                         Text(
                             news,
@@ -3275,6 +3280,7 @@ private fun CardLatest(
     ourShip: String?,
     draftOf: (String) -> String?,
     headsKnown: Boolean,
+    maxLines: Int = 2,
 ) {
     val drafted = children.firstNotNullOfOrNull { c -> draftOf(c.whom)?.trim()?.takeIf { it.isNotEmpty() }?.let { c.whom to it } }
     val newest = children.mapNotNull { it.m }.maxByOrNull { it.sentMs }
@@ -3293,7 +3299,7 @@ private fun CardLatest(
                     listOf(io.nisfeb.talon.ui.BLOCKED_PREVIEW, formatRelative(newest.sentMs)).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = maxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             } else {
@@ -3306,7 +3312,7 @@ private fun CardLatest(
                         .joinToString(" · ").applyEmojiSpans(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = maxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -3365,6 +3371,7 @@ private fun GroupChannelRow(
     val draftPreview = remember(draft) {
         draft?.trim()?.replace('\n', ' ')?.take(160)
     }
+    val density = io.nisfeb.talon.ui.LocalChatDensity.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -3373,10 +3380,15 @@ private fun GroupChannelRow(
                 onClick = { onClick(whom) },
                 onLongClick = { onLongClick(whom) },
             )
-            // Set in under the card's text.
-            .padding(start = 80.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+            // Set in under the card's text, tracking its avatar + gap.
+            .padding(
+                start = 16.dp + density.groupCardAvatarSize + density.listRowSpacing,
+                end = 16.dp,
+                top = density.groupChannelRowVertical,
+                bottom = density.groupChannelRowVertical,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(density.listRowSpacing),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
