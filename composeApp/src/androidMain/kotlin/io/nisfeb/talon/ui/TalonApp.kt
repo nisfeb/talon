@@ -787,6 +787,9 @@ fun TalonApp(
     var eveningOpen by remember { sections.flag() }
     /** The thing Orrery opens on, from a leave alert; taken when shown. */
     var orreryItem by remember { mutableStateOf<String?>(null) }
+    var returnToEvening by remember { mutableStateOf(false) }
+    var openedOrreryFromEvening by remember { mutableStateOf(false) }
+    LaunchedEffect(actionsOpen) { if (!actionsOpen) { returnToEvening = false; openedOrreryFromEvening = false } }
     var profileSheetShip by remember { mutableStateOf<String?>(null) }
     /** Login-handoff QR generator. Reachable from the LoginScreen
      *  "Make a Login QR" link (pre-login) and from settings
@@ -2451,19 +2454,45 @@ fun TalonApp(
                 calendar = calendarRepo,
                 onBack = { eveningOpen = false },
                 modifier = mod,
+                orrery = orreryRepo,
+                onOpenItem = { id ->
+                    openedOrreryFromEvening = !actionsOpen
+                    returnToEvening = true
+                    eveningOpen = false
+                    orreryItem = id
+                    actionsOpen = true
+                },
+                onOpenAction = { id ->
+                    orreryActions.firstOrNull { it.id == id }?.let { openAction = it }
+                        ?: run { returnToEvening = false; openedOrreryFromEvening = false; eveningOpen = false; actionsOpen = true }
+                },
+                twentyFourHour = app.uiSettings.homeTwentyFourHour.collectAsState().value,
             )
 
             actionsOpen -> io.nisfeb.talon.ui.screens.OrreryRepoScreen(
                 orreryRepo = orreryRepo,
                 actions = orreryActions,
                 twentyFourHour = app.uiSettings.homeTwentyFourHour.collectAsState().value,
-                onBack = { actionsOpen = false },
+                onBack = {
+                    if (returnToEvening) {
+                        if (openedOrreryFromEvening) { actionsOpen = false; openedOrreryFromEvening = false }
+                        returnToEvening = false
+                        eveningOpen = true
+                    } else {
+                        actionsOpen = false
+                    }
+                },
                 onOpenAction = { a -> openAction = a },
                 modifier = mod,
                 openItem = orreryItem,
                 onOpenedItem = { orreryItem = null },
+                onBackFromOpenItem = if (returnToEvening) ({
+                    if (openedOrreryFromEvening) { actionsOpen = false; openedOrreryFromEvening = false }
+                    returnToEvening = false
+                    eveningOpen = true
+                }) else null,
                 calendar = calendarRepo,
-                onEveningReview = { eveningOpen = true },
+                onEveningReview = { returnToEvening = false; openedOrreryFromEvening = false; eveningOpen = true },
             )
 
             openGroupFlag != null -> GroupHomeScreen(

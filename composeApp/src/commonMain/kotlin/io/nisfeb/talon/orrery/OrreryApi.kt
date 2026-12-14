@@ -172,6 +172,86 @@ class OrreryApi(
         request(owner, HttpMethod.Put, "/api/rhythm", buildJsonObject { put("review_at", at) }.toString())
     }
 
+    /** Current proactive pause state from rhythm (orrery 157, GET /api/rhythm): owner's route. */
+    suspend fun pauseState(): PauseState =
+        reading { pauseStateOf(Json.parseToJsonElement(request(owner, HttpMethod.Get, "/api/rhythm")).jsonObject) }
+
+    /**
+     * Pause proactive work for [hours] hours (orrery 157, POST /api/pause with `{"hours": N}`):
+     * suppresses nudges, overdue nags, evening review, briefs, and generator passes while keeping
+     * passive readers active. Resumes automatically once `paused_until` passes. Owner's route.
+     */
+    suspend fun pauseFor(hours: Int): PauseState {
+        require(hours > 0) { "hours must be positive" }
+        val body = buildJsonObject { put("hours", hours) }.toString()
+        val text = request(owner, HttpMethod.Post, "/api/pause", body)
+        return reading { pauseStateOf(Json.parseToJsonElement(text).jsonObject) }
+    }
+
+    /** Resume proactive work immediately (orrery 157, POST /api/pause with `{"paused": false}`). Owner's route. */
+    suspend fun resumeProactive(): PauseState {
+        val body = buildJsonObject { put("paused", false) }.toString()
+        val text = request(owner, HttpMethod.Post, "/api/pause", body)
+        return reading { pauseStateOf(Json.parseToJsonElement(text).jsonObject) }
+    }
+
+    /**
+     * Pre-meeting dossier for a situation or body (orrery 157, GET /api/body/<kind>/<slug>/prep).
+     * Returns null when the ship answers 404 (no such body or older orrery).
+     */
+    suspend fun prep(token: String?, id: String): PrepDossier? {
+        val path = "/api/body/$id/prep"
+        val text = try {
+            if (token != null) {
+                request(bare, HttpMethod.Get, path) { header(HttpHeaders.Authorization, "Bearer $token") }
+            } else {
+                request(owner, HttpMethod.Get, path)
+            }
+        } catch (e: OrreryError.Refused) {
+            if (e.status == NOT_FOUND) return null else throw e
+        }
+        return reading { prepDossierOf(Json.parseToJsonElement(text).jsonObject) }
+    }
+
+    /**
+     * Stale waiting-on rows, quiet situations, stale approved tasks, and upcoming renewals
+     * (orrery 157, GET /api/radar).
+     */
+    suspend fun radar(token: String?): OrreryRadar {
+        val text = if (token != null) {
+            request(bare, HttpMethod.Get, "/api/radar") { header(HttpHeaders.Authorization, "Bearer $token") }
+        } else {
+            request(owner, HttpMethod.Get, "/api/radar")
+        }
+        return reading { radarOf(Json.parseToJsonElement(text).jsonObject) }
+    }
+
+    /**
+     * Server-side full-text token search across scoped bodies and actions
+     * (orrery 157, GET /api/query?q=&kind=&sphere=&limit=).
+     */
+    suspend fun query(
+        token: String?,
+        q: String,
+        kind: String? = null,
+        sphere: String? = null,
+        limit: Int = 50,
+    ): OrreryQueryResult {
+        val params = buildList {
+            add("q=${q.trim().encodeURLParameter()}")
+            kind?.trim()?.takeIf { it.isNotEmpty() }?.let { add("kind=${it.encodeURLParameter()}") }
+            sphere?.trim()?.takeIf { it.isNotEmpty() }?.let { add("sphere=${it.encodeURLParameter()}") }
+            add("limit=${limit.coerceIn(1, 200)}")
+        }
+        val path = "/api/query?${params.joinToString("&")}"
+        val text = if (token != null) {
+            request(bare, HttpMethod.Get, path) { header(HttpHeaders.Authorization, "Bearer $token") }
+        } else {
+            request(owner, HttpMethod.Get, path)
+        }
+        return reading { queryResultOf(Json.parseToJsonElement(text).jsonObject) }
+    }
+
     /** The generator's settings, the owner's route; its key is only ever said to be set. */
     suspend fun generatorSettings(): GeneratorSettings? {
         val text = runCatching { request(owner, HttpMethod.Get, "/api/generator") }.getOrNull() ?: return null
@@ -431,20 +511,7 @@ class OrreryApi(
     }
 
     /** One action as the ship gives it, or null where it gives no id or kind. */
-    private fun actionOf(a: JsonObject): OrreryAction? = OrreryAction(
-        id = a["id"]?.jsonPrimitive?.contentOrNull ?: return null,
-        kind = a["kind"]?.jsonPrimitive?.contentOrNull ?: return null,
-        title = a["title"]?.jsonPrimitive?.contentOrNull ?: "",
-        payload = a["payload"] as? JsonObject ?: JsonObject(emptyMap()),
-        about = a["about"]?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull },
-        due = a["due"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
-        status = a["status"]?.jsonPrimitive?.contentOrNull ?: "proposed",
-        by = a["by"]?.jsonPrimitive?.contentOrNull ?: "",
-        note = a["note"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-        movedMs = ((a["history"] as? kotlinx.serialization.json.JsonArray)?.lastOrNull() as? JsonObject)
-            ?.get("at")?.jsonPrimitive?.contentOrNull
-            ?.let { runCatching { kotlin.time.Instant.parse(it).toEpochMilliseconds() }.getOrNull() },
-    )
+    private fun actionOf(a: JsonObject): OrreryAction? = orreryActionOf(a)
 
     /**
      * What the owner typed under a proposal, sent to the ship to refine
@@ -1246,3 +1313,250 @@ fun generatorLine(r: GeneratorRun, nowMs: Long, zone: kotlinx.datetime.TimeZone)
     r.callsToday?.let { parts += if (it == 1) "1 call today" else "$it calls today" }
     return "Generator: " + parts.joinToString(", ").ifEmpty { "no run yet" }
 }
+
+/** One action as the ship gives it, or null where it gives no id or kind. */
+internal fun orreryActionOf(a: JsonObject): OrreryAction? = OrreryAction(
+    id = a["id"]?.jsonPrimitive?.contentOrNull ?: return null,
+    kind = a["kind"]?.jsonPrimitive?.contentOrNull ?: return null,
+    title = a["title"]?.jsonPrimitive?.contentOrNull ?: "",
+    payload = a["payload"] as? JsonObject ?: JsonObject(emptyMap()),
+    about = a["about"]?.jsonArray.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+    due = (a["due"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
+    status = (a["status"] as? JsonPrimitive)?.contentOrNull ?: "proposed",
+    by = (a["by"] as? JsonPrimitive)?.contentOrNull ?: "",
+    note = (a["note"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+    movedMs = ((a["history"] as? kotlinx.serialization.json.JsonArray)?.lastOrNull() as? JsonObject)
+        ?.get("at")?.let { (it as? JsonPrimitive)?.contentOrNull }
+        ?.let { runCatching { kotlin.time.Instant.parse(it).toEpochMilliseconds() }.getOrNull() },
+)
+
+// ── Orrery v157: prep dossiers, radar, server-side search, proactive pause ──
+
+/** One participant in a pre-meeting prep dossier (orrery 157). */
+data class PrepParticipant(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val relationship: String = "",
+    val status: String = "",
+    val employer: String = "",
+)
+
+/** One `waiting_on_them` entry in a prep dossier: value may be text or a body ref. */
+data class PrepWaiting(
+    val subject: String,
+    val value: String,
+    val ref: String? = null,
+    val since: String? = null,
+)
+
+/** Compact action or `needs` entry in a prep dossier (`owe_them[]` or `open_actions[]`). */
+data class CompactAction(
+    val id: String?,
+    val kind: String,
+    val title: String,
+    val status: String? = null,
+    val due: String? = null,
+)
+
+/** Pre-meeting dossier from `GET /api/body/<kind>/<slug>/prep` (orrery 157). */
+data class PrepDossier(
+    val id: String,
+    val name: String,
+    val starts: String? = null,
+    val ends: String? = null,
+    val location: String? = null,
+    val participants: List<PrepParticipant> = emptyList(),
+    val oweThem: List<CompactAction> = emptyList(),
+    val waitingOnThem: List<PrepWaiting> = emptyList(),
+    val openActions: List<CompactAction> = emptyList(),
+) {
+    val isEmpty: Boolean get() = participants.isEmpty() && oweThem.isEmpty() && waitingOnThem.isEmpty() && openActions.isEmpty()
+}
+
+private fun refOrText(el: kotlinx.serialization.json.JsonElement?): Pair<String, String?> = when (el) {
+    is JsonPrimitive -> (el.contentOrNull?.takeUnless { it == "null" }.orEmpty()) to null
+    is JsonObject -> {
+        val ref = (el["ref"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        if (ref != null) ref to ref else el.toString() to null
+    }
+    else -> "" to null
+}
+
+fun prepDossierOf(o: JsonObject): PrepDossier? {
+    fun str(obj: JsonObject, k: String) = (obj[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+    val id = str(o, "id") ?: return null
+    val name = str(o, "name") ?: id.substringAfter('/')
+    val participants = (o["participants"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { el ->
+        val p = el as? JsonObject ?: return@mapNotNull null
+        val pid = str(p, "id") ?: return@mapNotNull null
+        PrepParticipant(
+            id = pid,
+            name = str(p, "name") ?: pid.substringAfter('/'),
+            kind = str(p, "kind") ?: pid.substringBefore('/'),
+            relationship = str(p, "relationship").orEmpty(),
+            status = str(p, "status").orEmpty(),
+            employer = str(p, "employer").orEmpty(),
+        )
+    }
+    fun compactList(key: String) = (o[key] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { el ->
+        val a = el as? JsonObject ?: return@mapNotNull null
+        val title = str(a, "title") ?: return@mapNotNull null
+        CompactAction(
+            id = str(a, "id"),
+            kind = str(a, "kind").orEmpty(),
+            title = title,
+            status = str(a, "status"),
+            due = str(a, "due"),
+        )
+    }
+    val waiting = (o["waiting_on_them"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { el ->
+        val w = el as? JsonObject ?: return@mapNotNull null
+        val (text, ref) = refOrText(w["value"])
+        if (text.isBlank()) return@mapNotNull null
+        PrepWaiting(
+            subject = str(w, "subject") ?: id,
+            value = text,
+            ref = ref,
+            since = str(w, "since"),
+        )
+    }
+    val (locText, _) = refOrText(o["location"])
+    return PrepDossier(
+        id = id,
+        name = name,
+        starts = str(o, "starts"),
+        ends = str(o, "ends"),
+        location = locText.takeIf { it.isNotBlank() },
+        participants = participants,
+        oweThem = compactList("owe_them"),
+        waitingOnThem = waiting,
+        openActions = compactList("open_actions"),
+    )
+}
+
+/** Stale waiting-on commitment from `GET /api/radar` (orrery 157). */
+data class RadarWaiting(val id: String, val name: String, val waitingOn: String, val since: String?, val daysThreshold: Int = 7)
+
+/** Quiet open situation with no activity for 14+ days from `GET /api/radar` (orrery 157). */
+data class RadarSituation(val id: String, val name: String, val lastActivity: String?)
+
+/** Approved task untouched for 7+ days from `GET /api/radar` (orrery 157). */
+data class RadarTask(val id: String, val title: String, val lastChange: String?, val due: String?)
+
+/** Upcoming org/thing renewal within 14 days from `GET /api/radar` (orrery 157). */
+data class RadarRenewal(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val renewsOn: String,
+    val amount: String = "",
+    val cadence: String = "",
+)
+
+/** Radar payload from `GET /api/radar` (orrery 157). */
+data class OrreryRadar(
+    val staleWaiting: List<RadarWaiting> = emptyList(),
+    val staleSituations: List<RadarSituation> = emptyList(),
+    val staleTasks: List<RadarTask> = emptyList(),
+    val upcomingRenewals: List<RadarRenewal> = emptyList(),
+) {
+    val totalCount: Int get() = staleWaiting.size + staleSituations.size + staleTasks.size + upcomingRenewals.size
+    val isEmpty: Boolean get() = totalCount == 0
+}
+
+fun radarOf(o: JsonObject): OrreryRadar {
+    fun str(obj: JsonObject, k: String) = (obj[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+    fun arr(k: String) = (o[k] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+    return OrreryRadar(
+        staleWaiting = arr("stale_waiting").mapNotNull { w ->
+            val id = str(w, "id") ?: return@mapNotNull null
+            RadarWaiting(
+                id = id,
+                name = str(w, "name") ?: id.substringAfter('/'),
+                waitingOn = str(w, "waiting_on").orEmpty(),
+                since = str(w, "since"),
+                daysThreshold = str(w, "days_threshold")?.toIntOrNull() ?: 7,
+            )
+        },
+        staleSituations = arr("stale_situations").mapNotNull { s ->
+            val id = str(s, "id") ?: return@mapNotNull null
+            RadarSituation(
+                id = id,
+                name = str(s, "name") ?: id.substringAfter('/'),
+                lastActivity = str(s, "last_activity"),
+            )
+        },
+        staleTasks = arr("stale_tasks").mapNotNull { t ->
+            val id = str(t, "id") ?: return@mapNotNull null
+            RadarTask(
+                id = id,
+                title = str(t, "title") ?: id,
+                lastChange = str(t, "last_change"),
+                due = str(t, "due"),
+            )
+        },
+        upcomingRenewals = arr("upcoming_renewals").mapNotNull { r ->
+            val id = str(r, "id") ?: return@mapNotNull null
+            RadarRenewal(
+                id = id,
+                name = str(r, "name") ?: id.substringAfter('/'),
+                kind = str(r, "kind") ?: id.substringBefore('/'),
+                renewsOn = str(r, "renews_on").orEmpty(),
+                amount = str(r, "amount").orEmpty(),
+                cadence = str(r, "cadence").orEmpty(),
+            )
+        },
+    )
+}
+
+/** One body hit from `GET /api/query` with the fields where tokens matched (orrery 157). */
+data class OrreryQueryBody(val item: OrreryItem, val matchIn: List<String> = emptyList())
+
+/** Full-text search response from `GET /api/query` (orrery 157). */
+data class OrreryQueryResult(
+    val query: String,
+    val totalBodies: Int,
+    val totalActions: Int,
+    val bodies: List<OrreryQueryBody>,
+    val actions: List<OrreryAction>,
+) {
+    val isEmpty: Boolean get() = bodies.isEmpty() && actions.isEmpty()
+}
+
+fun queryResultOf(o: JsonObject): OrreryQueryResult {
+    val bodies = (o["bodies"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { el ->
+        val b = el as? JsonObject ?: return@mapNotNull null
+        val item = orreryItemOf(b) ?: return@mapNotNull null
+        OrreryQueryBody(item = item, matchIn = names(b["match_in"]))
+    }
+    val actions = (o["actions"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { el ->
+        (el as? JsonObject)?.let(::orreryActionOf)
+    }
+    return OrreryQueryResult(
+        query = (o["query"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+        totalBodies = (o["total_bodies"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: bodies.size,
+        totalActions = (o["total_actions"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: actions.size,
+        bodies = bodies,
+        actions = actions,
+    )
+}
+
+/**
+ * Proactive pause state from `GET /api/rhythm` or `POST /api/pause` (orrery 157).
+ * Mirrors orrery.hoon `+is-paused`: paused indefinitely (`paused == true`), or paused until
+ * `paused_until > now`. Passive readers remain active while paused.
+ */
+data class PauseState(val paused: Boolean, val pausedUntil: String? = null) {
+    val pausedUntilMs: Long? get() = pausedUntil?.let { io.nisfeb.talon.ui.parseIsoUtc(it) }
+    fun isActiveAt(nowMs: Long): Boolean {
+        if (paused) return true
+        val until = pausedUntilMs ?: return false
+        return until > nowMs
+    }
+}
+
+fun pauseStateOf(o: JsonObject): PauseState = PauseState(
+    paused = (o["paused"] as? JsonPrimitive)?.booleanOrNull == true,
+    pausedUntil = (o["paused_until"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" },
+)

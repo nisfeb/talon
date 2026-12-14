@@ -60,11 +60,20 @@ const val MARKS_VERSION = 110
 /** Orrery's evening review, its due route and review_at (orrery 130): gates every way into the review. */
 const val EVENING_VERSION = 130
 
+/** Orrery 157's proactive features: prep dossiers, radar, server-side search query, proactive pause, and chained waiting actions. */
+const val PROACTIVE_VERSION = 157
+
 /** How long Snooze 1 h holds the nags, as orrery's own page does. */
 const val SNOOZE_MINUTES = 60
 
 /** Marked high (orrery 110): nagged about once its due has passed. */
 val OrreryAction.high: Boolean get() = str("priority") == "high"
+
+/** Chained behind another action (orrery 157): stays waiting until its prerequisite is done; never approved or claimed while waiting. */
+val OrreryAction.isWaiting: Boolean get() = status == "waiting"
+
+/** The prerequisite action id a chained `waiting` action depends on (`payload.depends_on`, orrery 157). */
+val OrreryAction.dependsOn: String? get() = str("depends_on")
 
 /** Open as the mark routes take it: the ship refuses one claimed. */
 val OrreryAction.markable: Boolean get() = status == "proposed" || status == "approved"
