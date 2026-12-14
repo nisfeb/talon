@@ -52,7 +52,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import io.nisfeb.talon.data.DmInviteEntity
 import io.nisfeb.talon.data.FolderEntity
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -92,6 +96,8 @@ class HomeListTest {
         allShips: List<String> = listOf("~zod"),
         shipNicknames: Map<String, String> = emptyMap(),
         drawerOpener: (() -> Unit)? = null,
+        paneWidth: Dp? = null,
+        railShown: Boolean = false,
         block: ComposeUiTest.(FakeShip) -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-home-").toFile()
@@ -114,6 +120,7 @@ class HomeListTest {
                     androidx.compose.runtime.CompositionLocalProvider(
                         io.nisfeb.talon.ui.LocalUiSettings provides ui,
                         io.nisfeb.talon.ui.LocalDrawerOpener provides drawerOpener,
+                        io.nisfeb.talon.ui.LocalRailShown provides railShown,
                     ) {
                     TalonTheme(darkTheme = false) {
                         if (shown.value) DmListScreen(
@@ -131,6 +138,7 @@ class HomeListTest {
                             folderItemOrder = if (recent) io.nisfeb.talon.ui.FolderItemOrder.Recent else io.nisfeb.talon.ui.FolderItemOrder.Manual,
                             threadsTab = threadsTab,
                             partyLinesTab = partyLinesTab,
+                            modifier = if (paneWidth != null) Modifier.width(paneWidth).fillMaxHeight() else Modifier,
                         )
                     }
                     }
@@ -965,6 +973,116 @@ class HomeListTest {
         waitForIdle()
         val plus = onNodeWithText("+").getUnclippedBoundsInRoot()
         assertTrue(plus.right <= search.left, "plus chip scrolls clear of the right controls: plus=$plus search=$search")
+    }
+
+    @Test
+    fun `creating folders in a narrow 240dp split pane stacks the strip cleanly below top bar controls`() = home(
+        seed = {},
+        synced = true,
+        paneWidth = 240.dp,
+        railShown = true,
+    ) {
+        onNodeWithContentDescription("Edit folders").performClick()
+        waitForIdle()
+
+        for (name in listOf("Alpha", "Beta", "Gamma")) {
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("+").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("+").performClick()
+            shows("New folder")
+            onNode(hasSetTextAction() and hasText("Name")).performTextInput(name)
+            onNodeWithText("Create").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
+            waitForIdle()
+            val search = onNodeWithContentDescription("Search messages").getUnclippedBoundsInRoot()
+            val more = onNodeWithContentDescription("More").getUnclippedBoundsInRoot()
+            val chip = onNodeWithText(name).getUnclippedBoundsInRoot()
+            assertTrue(search.right <= more.left, "trailing buttons stay disjoint: search=$search more=$more")
+            assertTrue(chip.top >= search.bottom, "stacked folder chip '$name' sits below top controls: chip=$chip search=$search")
+            assertTrue(chip.top >= more.bottom, "stacked folder chip '$name' sits below More: chip=$chip more=$more")
+        }
+
+        // Newly created folder and trailing controls stay independently clickable.
+        onNodeWithText("Gamma").performClick()
+        shows("This folder is empty", substring = true)
+        onNodeWithContentDescription("Search messages").performClick()
+        waitForIdle()
+        assertTrue("Search" in did)
+    }
+
+    @Test
+    fun `creating folders in an inline narrow 280dp pane clips the strip clear of trailing controls`() = home(
+        seed = {},
+        synced = true,
+        paneWidth = 280.dp,
+        railShown = true,
+    ) {
+        onNodeWithContentDescription("Edit folders").performClick()
+        waitForIdle()
+
+        for (name in listOf("Alpha", "Beta", "Gamma", "Delta")) {
+            // Scroll to the right end of the strip if + scrolled off after an earlier creation.
+            if (onAllNodesWithText("+").fetchSemanticsNodes().isEmpty()) {
+                val search = onNodeWithContentDescription("Search messages").getUnclippedBoundsInRoot()
+                onRoot().performTouchInput {
+                    val y = (search.top.toPx() + search.bottom.toPx()) / 2f
+                    swipe(
+                        start = Offset(search.left.toPx() - 16f, y),
+                        end = Offset(16f, y),
+                    )
+                }
+                waitForIdle()
+            }
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("+").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("+").performClick()
+            shows("New folder")
+            onNode(hasSetTextAction() and hasText("Name")).performTextInput(name)
+            onNodeWithText("Create").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
+            waitForIdle()
+        }
+
+        val searchRect = onNodeWithContentDescription("Search messages").fetchSemanticsNode().boundsInRoot
+        val deltaRect = onNodeWithText("Delta").fetchSemanticsNode().boundsInRoot
+        // Inline: shares the top row with Search, yet clipped strictly to the left of Search.
+        assertTrue(deltaRect.top < searchRect.bottom && deltaRect.bottom > searchRect.top,
+            "inline strip shares top row: delta=$deltaRect search=$searchRect")
+        assertTrue(deltaRect.right <= searchRect.left + 1f,
+            "folder chip clipped clear of Search button: delta=$deltaRect search=$searchRect")
+        // Any visible All / Done chips must also stay clipped clear of Search.
+        for (label in listOf("All")) {
+            onAllNodesWithText(label).fetchSemanticsNodes().forEach { node ->
+                assertTrue(node.boundsInRoot.right <= searchRect.left + 1f,
+                    "chip '$label' clipped clear of Search button: chip=${node.boundsInRoot} search=$searchRect")
+            }
+        }
+        onNodeWithContentDescription("Search messages").performClick()
+        waitForIdle()
+        assertTrue("Search" in did)
+    }
+
+    @Test
+    fun `very narrow 240dp pane with drawer and trailing buttons avoids collisions between chrome and folders`() = home(
+        seed = {
+            folders().upsert(FolderEntity(id = 1, name = "Alpha", sortOrder = 0))
+            folders().upsert(FolderEntity(id = 2, name = "Beta", sortOrder = 1))
+            folders().upsert(FolderEntity(id = 3, name = "Gamma", sortOrder = 2))
+        },
+        drawerOpener = { did += "Drawer" },
+        paneWidth = 240.dp,
+        railShown = false,
+    ) {
+        shows("Alpha")
+        val menu = onNodeWithContentDescription("Open the menu").getUnclippedBoundsInRoot()
+        val search = onNodeWithContentDescription("Search messages").getUnclippedBoundsInRoot()
+        val alpha = onNodeWithText("Alpha").getUnclippedBoundsInRoot()
+        assertTrue(menu.right <= search.left, "drawer button clears trailing search: menu=$menu search=$search")
+        assertTrue(alpha.top >= menu.bottom, "folder row sits cleanly below drawer row: alpha=$alpha menu=$menu")
+        assertTrue(alpha.top >= search.bottom, "folder row sits cleanly below trailing row: alpha=$alpha search=$search")
+        onNodeWithContentDescription("Open the menu").performClick()
+        onNodeWithContentDescription("Search messages").performClick()
+        waitForIdle()
+        assertTrue("Drawer" in did)
+        assertTrue("Search" in did)
     }
 
     @Test
