@@ -2904,6 +2904,9 @@ fun App(
                         groupsInstalled = sessionStore.active()?.shipUrl?.let { url ->
                             { io.nisfeb.talon.urbit.GroupsInstall.installedOrUnknown(session.http, url) ?: error("Your Groundwire node could not be asked.") }
                         },
+                        pendingPermits = sessionStore.active()?.shipUrl?.let { url ->
+                            { io.nisfeb.talon.ui.fetchPendingPermits(session.http, url) }
+                        },
                         onInstallGroups = io.nisfeb.talon.urbit.GroupsInstall.installer(
                             session.http,
                             { sessionStore.active()?.shipUrl },
@@ -3725,8 +3728,8 @@ fun App(
                         ) {
                             railItemOrder.filter { item ->
                                 // Map.isVisible enforces the Chats always-on invariant
-                                // (regardless of map state) and falls back to true
-                                // for absent entries.
+                                // (regardless of map state) and falls back to
+                                // RailItem.defaultVisible for absent entries.
                                 val visible = railVisibility.isVisible(item)
                                 val gateOk = when (item) {
                                     RailItem.Assistant -> assistantEnabled
@@ -3987,6 +3990,7 @@ fun App(
                                         onOpenLocations = { showLocations = true },
                                         onOpenActivity = onOpenActivity,
                                         onOpenCalendar = onOpenCalendar,
+                                        onOpenTasks = { onRailItemClicked(RailItem.Tasks) },
                                         onOpenContacts = { showContacts = true },
                                         // Below 840dp this menu is the only
                                         // navigation, so Home and Orrery are here.
@@ -4132,6 +4136,23 @@ fun App(
                             activeModalItem = if (showAssistant) RailItem.Assistant else null,
                             enabledItems = enabledItems,
                             onItemClicked = onRailItemClicked,
+                            onHideItem = { item ->
+                                if (item != RailItem.Chats) {
+                                    if (item.isPaneTab && item.toRailTab() == activeRailTab) {
+                                        uiSettings.setActiveRailTab(RailTab.Chats)
+                                    }
+                                    repo.pushScope.launch {
+                                        runCatching { repo.settingsSync?.setRailItemVisibility(item, false) }
+                                    }
+                                }
+                            },
+                            onOpenSidebarSettings = {
+                                sections.leave {
+                                    sections.closeAll()
+                                    showSettings = true
+                                    showSidebarSettings = true
+                                }
+                            },
                             list = railListSlot,
                             // The meeting's chat pane holds the chat meanwhile.
                             detail = detailSlot.takeUnless { meetingChatShown },

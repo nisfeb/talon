@@ -163,6 +163,7 @@ fun DmListScreen(
     onOpenLocations: () -> Unit = {},
     onOpenActivity: () -> Unit,
     onOpenCalendar: () -> Unit = {},
+    onOpenTasks: (() -> Unit)? = null,
     /** Open the curated Contacts (book) screen. Always shown in the
      *  overflow menu (not a rail item). */
     onOpenContacts: () -> Unit = {},
@@ -1073,6 +1074,15 @@ fun DmListScreen(
                                     onClick = {
                                         menuOpen = false
                                         onOpenCalendar()
+                                    },
+                                )
+                            }
+                            if (RailItem.Tasks in kebabItems) onOpenTasks?.let { open ->
+                                DropdownMenuItem(
+                                    text = { Text("Tasks") },
+                                    onClick = {
+                                        menuOpen = false
+                                        open()
                                     },
                                 )
                             }

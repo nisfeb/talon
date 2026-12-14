@@ -27,7 +27,7 @@ class SectionsDrawerTest {
             TalonTheme(darkTheme = false) {
                 SectionsDrawer(
                     order = listOf(RailItem.Mail, RailItem.Chats, RailItem.Invites, RailItem.Calendar, RailItem.Settings),
-                    visibility = mapOf(RailItem.Invites to false),
+                    visibility = mapOf(RailItem.Mail to true, RailItem.Invites to false),
                     active = RailItem.Chats,
                     onSection = { went += railLabel(it) },
                     canOpen = { it != RailItem.Calendar },

@@ -1492,17 +1492,18 @@ class SettingsSyncImpl(
     }
 
     override suspend fun setRailItemVisibility(item: RailItem, visible: Boolean) {
-        if (visible) {
-            // Default-visible items are absent from the table + bucket;
+        if (item == RailItem.Chats && !visible) return
+        if (visible == item.defaultVisible) {
+            // Items at their default visibility are absent from the table + bucket;
             // deleting restores the default.
             db.railItemPrefs().delete(item.name)
             pokeDelEntry(BUCKET_RAIL_ITEMS, item.name)
             markIfEmptied(BUCKET_RAIL_ITEMS)
         } else {
-            db.railItemPrefs().upsert(RailItemPrefEntity(item.name, visible = false))
+            db.railItemPrefs().upsert(RailItemPrefEntity(item.name, visible = visible))
             pokePutEntry(
                 BUCKET_RAIL_ITEMS, item.name,
-                buildJsonObject { put("visible", false) },
+                buildJsonObject { put("visible", visible) },
             )
         }
     }
@@ -1529,14 +1530,14 @@ class SettingsSyncImpl(
         val upsert: suspend (T) -> Unit,
         val remove: suspend (key: String) -> Unit,
         /** True when an entry means there should be no local row at all. */
-        val drop: (JsonObject) -> Boolean = { false },
+        val drop: (key: String, obj: JsonObject) -> Boolean = { _, _ -> false },
     ) {
         /** The whole bucket, which is the ship's word: anything not in it goes. */
         suspend fun applyAll(entries: Map<String, JsonObject>) =
-            replaceAll(entries.mapNotNull { (key, obj) -> if (drop(obj)) null else decode(key, obj) })
+            replaceAll(entries.mapNotNull { (key, obj) -> if (drop(key, obj)) null else decode(key, obj) })
 
         suspend fun applyOne(key: String, obj: JsonObject) {
-            if (drop(obj)) remove(key) else decode(key, obj)?.let { upsert(it) }
+            if (drop(key, obj)) remove(key) else decode(key, obj)?.let { upsert(it) }
         }
 
         suspend fun clear() = replaceAll(emptyList())
@@ -1591,16 +1592,21 @@ class SettingsSyncImpl(
                 remove = { db.notifyPrefs().clear(it) },
             ),
             BUCKET_RAIL_ITEMS to Rows(
-                // Absence is the default, so a visible item is no row at
-                // all: an explicit `true` would drift the read site.
+                // Absence means the item's [RailItem.defaultVisible]; only
+                // overrides (explicit `false` for default-on items or
+                // explicit `true` for default-off items) stay as rows.
                 decode = { key, obj ->
-                    if (obj["visible"].asBool() == null) null
-                    else railItemOrNull(key)?.let { RailItemPrefEntity(it.name, visible = false) }
+                    val vis = obj["visible"].asBool() ?: return@Rows null
+                    railItemOrNull(key)?.let { RailItemPrefEntity(it.name, visible = vis) }
                 },
                 replaceAll = { db.railItemPrefs().replaceAll(it) },
                 upsert = { db.railItemPrefs().upsert(it) },
                 remove = { db.railItemPrefs().delete(it) },
-                drop = { it["visible"].asBool() == true },
+                drop = { key, obj ->
+                    val vis = obj["visible"].asBool()
+                    val item = railItemOrNull(key)
+                    vis != null && item != null && vis == item.defaultVisible
+                },
             ),
             BUCKET_BOOKMARKS to Rows(
                 decode = { key, obj ->

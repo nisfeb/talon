@@ -12,23 +12,27 @@ package io.nisfeb.talon.ui
  * Sign out is intentionally not a RailItem — it's destructive and
  * stays exclusively in the kebab dropdown.
  */
-enum class RailItem(val isPaneTab: Boolean) {
-    Home(true),
-    Chats(true),
-    Mail(true),
-    Calendar(true),
+enum class RailItem(
+    val isPaneTab: Boolean,
+    /** Whether a new user with no saved override sees this item on the sidebar. */
+    val defaultVisible: Boolean,
+) {
+    Home(true, defaultVisible = false),
+    Chats(true, defaultVisible = true),
+    Mail(true, defaultVisible = false),
+    Calendar(true, defaultVisible = true),
     /** The calendar's task list, by itself: add one, tick one, with no month to pass through. */
-    Tasks(true),
-    Statuses(true),
-    Bookmarks(true),
-    Activity(true),
-    Assistant(false),
-    Profile(false),
-    Administration(false),
-    Invites(false),
+    Tasks(true, defaultVisible = false),
+    Statuses(true, defaultVisible = false),
+    Bookmarks(true, defaultVisible = false),
+    Activity(true, defaultVisible = false),
+    Assistant(false, defaultVisible = true),
+    Profile(false, defaultVisible = true),
+    Administration(false, defaultVisible = false),
+    Invites(false, defaultVisible = true),
     /** Orrery's proposals, waiting for a yes or a no. */
-    Actions(false),
-    Settings(false),
+    Actions(false, defaultVisible = false),
+    Settings(false, defaultVisible = true),
     ;
 
     /**
@@ -50,9 +54,10 @@ fun railItemOrNull(name: String?): RailItem? {
 }
 
 /**
- * Read-site helper: default-visible if not in the map. The Map is
- * sparse — only contains rows for items the user has explicitly
- * hidden.
+ * Read-site helper: falls back to [RailItem.defaultVisible] if not in
+ * the map. The Map is sparse — only contains rows for items whose
+ * visibility differs from their default (explicit hides for default-on
+ * items, explicit shows for default-off items).
  *
  * [RailItem.Chats] is enforced always-visible regardless of the
  * map's state. The Settings sub-page already gates the toggle for
@@ -67,7 +72,7 @@ fun railItemOrNull(name: String?): RailItem? {
  */
 fun Map<RailItem, Boolean>.isVisible(item: RailItem): Boolean {
     if (item == RailItem.Chats) return true
-    return this[item] ?: true
+    return this[item] ?: item.defaultVisible
 }
 
 /**

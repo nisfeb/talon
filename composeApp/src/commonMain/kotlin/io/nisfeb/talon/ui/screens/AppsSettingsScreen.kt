@@ -66,6 +66,8 @@ fun AppsSettingsScreen(
     latticeInstalled: (suspend () -> Boolean)?,
     /** Probes whether %groups is on the ship, which chat itself runs on. */
     groupsInstalled: (suspend () -> Boolean)? = null,
+    /** Apps on this ship's Grubbery waiting for permissions approval (`/apps/grubbery/asks.json`). */
+    pendingPermits: (suspend () -> List<String>?)? = null,
     /** Installs %groups from its own publisher. Null hides the offer. */
     onInstallGroups: (suspend () -> Result<Unit>)? = null,
     /** Adds orrery to the ship's Grubbery shell. Null hides the offer. */
@@ -100,36 +102,116 @@ fun AppsSettingsScreen(
     val armillaryError by (armillary?.error ?: noError).collectAsState()
 
     var lattice by remember { mutableStateOf<Boolean?>(null) }
+    var latticeError by remember { mutableStateOf<String?>(null) }
     val memoryKey = latticeKey?.collectAsState(initial = null)?.value
     val skillsRefused by io.nisfeb.talon.ai.LatticeKeys.SKILLS_REFUSED.collectAsState()
     LaunchedEffect(memoryKey?.token, memoryKey?.revoked, latticeSkillsReadable) {
         if (memoryKey != null && !memoryKey.revoked) latticeSkillsReadable?.let { runSuspendCatching { it() } }
     }
     var groups by remember { mutableStateOf<Boolean?>(null) }
+    var groupsError by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<List<String>?>(null) }
+    var initialChecking by remember { mutableStateOf(latticeInstalled != null || groupsInstalled != null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
 
     suspend fun probeLattice() {
-        lattice = latticeInstalled?.let { runSuspendCatching { it() }.getOrNull() }
+        val fn = latticeInstalled ?: return
+        runSuspendCatching { fn() }.fold(
+            onSuccess = { lattice = it; latticeError = null },
+            onFailure = {
+                lattice = null
+                latticeError = io.nisfeb.talon.util.failureLine("Could not check Lattice", it)
+            },
+        )
     }
     suspend fun probeGroups() {
-        groups = groupsInstalled?.let { runSuspendCatching { it() }.getOrNull() }
+        val fn = groupsInstalled ?: return
+        runSuspendCatching { fn() }.fold(
+            onSuccess = { groups = it; groupsError = null },
+            onFailure = {
+                groups = null
+                groupsError = io.nisfeb.talon.util.failureLine("Could not check Groups", it)
+            },
+        )
     }
-    LaunchedEffect(latticeInstalled, groupsInstalled) {
-        probeLattice()
-        probeGroups()
+    suspend fun probePermits() {
+        pending = pendingPermits?.let { runSuspendCatching { it() }.getOrNull() }
+    }
+    LaunchedEffect(latticeInstalled, groupsInstalled, pendingPermits) {
+        initialChecking = latticeInstalled != null || groupsInstalled != null
+        try {
+            probeLattice()
+            probeGroups()
+            probePermits()
+        } finally {
+            initialChecking = false
+        }
+    }
+    // Re-check any attached repo that is not currently working so apps installed
+    // or approved since login don't linger as stale "not installed" / "unknown".
+    LaunchedEffect(mail, calendar, orrery, armillary) {
+        if (mail != null && mail.availability.value != io.nisfeb.talon.mail.MailAvailability.PRESENT) {
+            launch { runSuspendCatching { mail.refresh() } }
+        }
+        if (calendar != null && calendar.availability.value != io.nisfeb.talon.calendar.CalendarAvailability.PRESENT) {
+            launch { runSuspendCatching { calendar.refreshAll() } }
+        }
+        if (orrery != null && orrery.availability.value != io.nisfeb.talon.orrery.OrreryAvailability.PRESENT) {
+            launch { runSuspendCatching { orrery.probe() } }
+        }
+        if (armillary != null && armillary.availability.value != io.nisfeb.talon.armillary.ArmillaryAvailability.PRESENT) {
+            launch { runSuspendCatching { armillary.refresh() } }
+        }
     }
 
     val rows = buildList {
-        if (mailAvailability != null) add(mailRow(mailAvailability, mailError))
-        if (calendarAvailability != null) add(calendarRow(calendarAvailability, calendarError))
-        add(latticeRow(lattice))
-        add(groupsRow(groups))
-        if (orreryAvailability != null) add(io.nisfeb.talon.ui.orreryRow(orreryAvailability, orreryError))
+        if (mailAvailability != null) add(
+            mailRow(
+                mailAvailability,
+                mailError,
+                pendingApproval = io.nisfeb.talon.ui.isAppPendingApproval("auspex", pending),
+            ),
+        )
+        if (calendarAvailability != null) add(
+            calendarRow(
+                calendarAvailability,
+                calendarError,
+                pendingApproval = io.nisfeb.talon.ui.isAppPendingApproval("calendar", pending),
+            ),
+        )
+        add(
+            latticeRow(
+                lattice,
+                error = latticeError,
+                pendingApproval = io.nisfeb.talon.ui.isAppPendingApproval("lattice", pending),
+                checking = initialChecking && lattice == null,
+            ),
+        )
+        add(
+            groupsRow(
+                groups,
+                error = groupsError,
+                checking = initialChecking && groups == null,
+            ),
+        )
+        if (orreryAvailability != null) add(
+            io.nisfeb.talon.ui.orreryRow(
+                orreryAvailability,
+                orreryError,
+                pendingApproval = io.nisfeb.talon.ui.isAppPendingApproval("orrery", pending),
+            ),
+        )
         // Off, nothing asks the ship, and the row was left out: the one
         // place people looked for it said nothing (2026-11-10).
         else if (assistantOff) add(io.nisfeb.talon.ui.orreryOffRow())
-        if (armillaryAvailability != null) add(io.nisfeb.talon.ui.armillaryRow(armillaryAvailability, armillaryError))
+        if (armillaryAvailability != null) add(
+            io.nisfeb.talon.ui.armillaryRow(
+                armillaryAvailability,
+                armillaryError,
+                pendingApproval = io.nisfeb.talon.ui.isAppPendingApproval("armillary", pending),
+            ),
+        )
     }
 
     /**
@@ -163,6 +245,7 @@ fun AppsSettingsScreen(
             )
             probeLattice()
             probeGroups()
+            probePermits()
             runSuspendCatching { mail?.refresh() }
             runSuspendCatching { calendar?.refreshAll() }
             runSuspendCatching { orrery?.probe() }
@@ -190,6 +273,7 @@ fun AppsSettingsScreen(
                         busy = "all"
                         probeLattice()
                         probeGroups()
+                        probePermits()
                         runSuspendCatching { mail?.refresh() }
                         runSuspendCatching { calendar?.refreshAll() }
                         runSuspendCatching { orrery?.probe() }
@@ -221,7 +305,7 @@ fun AppsSettingsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(row.name, style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                stateWord(row.state),
+                                stateWord(row),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (row.state == AppState.WORKING) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -348,10 +432,15 @@ fun AppsSettingsScreen(
     }
 }
 
-private fun stateWord(state: AppState): String = when (state) {
+private fun stateWord(row: AppRow): String = when (row.state) {
     AppState.WORKING -> "working"
     AppState.MISSING -> "not installed"
+    AppState.NEEDS_APPROVAL -> "needs approval"
     AppState.SIGNED_OUT -> "signed out"
-    AppState.UNKNOWN -> "unknown"
+    AppState.UNKNOWN -> when {
+        row.detail.startsWith("Checking") -> "checking"
+        row.error != null -> "unavailable"
+        else -> "unknown"
+    }
     AppState.OFF -> "off"
 }

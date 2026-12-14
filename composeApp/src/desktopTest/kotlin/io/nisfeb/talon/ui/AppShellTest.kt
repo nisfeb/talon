@@ -29,6 +29,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -68,7 +70,7 @@ class AppShellTest {
     private fun app(
         seed: suspend AppDatabase.() -> Unit = {},
         ai: FakeAiSettings = FakeAiSettings(),
-        ui: UiSettings = InMemoryUiSettings(),
+        ui: UiSettings = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true }),
         // The test window is 1024dp wide: Modifier.size clamps anything
         // wider to that, so 1200 here is really 1024.
         width: androidx.compose.ui.unit.Dp = 1200.dp,
@@ -3318,7 +3320,8 @@ class AppShellTest {
         withMockModelServer { baseUrl, _ ->
             val dictation = ShellFakeDictation()
             val speech = ShellFakeSpeech()
-            val ui = InMemoryUiSettings().apply { setRailVisibility(RailItem.Assistant, true) }
+            val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+                .apply { setRailVisibility(RailItem.Assistant, true) }
             app(ai = assistantAi(baseUrl), ui = ui, dictation = dictation, speech = speech) {
                 waitUntil(timeoutMillis = 10_000) { present("Assistant") }
                 onNodeWithContentDescription("Assistant").performClick()
@@ -3736,6 +3739,60 @@ class AppShellTest {
             }
         } finally {
             io.nisfeb.talon.ai.McpSecretStores.reset()
+        }
+    }
+
+    @Test
+    fun `new user default sidebar shows only Chat, Calendar, Profile, Invites, and Settings while hidden items stay in More`() {
+        app(ui = InMemoryUiSettings()) {
+            // Exactly the five minimal default sidebar items are on the rail.
+            for (label in listOf("Chats", "Calendar", "My profile", "Invites", "Settings")) {
+                assertTrue(present(label), "$label should be on the default sidebar")
+            }
+            for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Group Moderation", "Orrery", "Assistant")) {
+                assertTrue(!present(label), "$label should be off the default sidebar")
+            }
+            // Hidden items remain reachable from the More overflow menu (including Tasks).
+            onNodeWithContentDescription("More").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Mail") && showing("Tasks") && showing("Home") }
+        }
+    }
+
+    @Test
+    fun `right-clicking a sidebar item hides it, persists to SettingsSync, and switches active tab back to Chats`() {
+        lateinit var shipDb: AppDatabase
+        app(
+            ui = InMemoryUiSettings(),
+            onDb = { db -> shipDb = db },
+            createSettingsSync = { db -> io.nisfeb.talon.urbit.SettingsSyncImpl(db = db, aiSettings = FakeAiSettings()) },
+            setup = withCalendar(),
+        ) { ship ->
+            // Open Calendar, then right-click its rail icon and hide it.
+            onNodeWithContentDescription("Calendar").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Today") }
+            onNodeWithContentDescription("Calendar").performMouseInput {
+                rightClick(center)
+            }
+            waitUntil(timeoutMillis = 5_000) { showing("Hide from sidebar") }
+            onNodeWithText("Hide from sidebar").performClick()
+
+            // Persists Calendar=false in Room and pokes %settings.
+            waitUntil(timeoutMillis = 5_000) {
+                runBlocking { shipDb.railItemPrefs().streamAll().first() }
+                    .any { it.itemName == "Calendar" && !it.visible }
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                ship.pokesTo("settings").any { "rail-items" in it.json.toString() && "Calendar" in it.json.toString() }
+            }
+            // Active pane tab switched back to Chats so the user isn't stranded.
+            home()
+
+            // Chats cannot be hidden via right-click.
+            onNodeWithContentDescription("Chats").performMouseInput {
+                rightClick(center)
+            }
+            waitUntil(timeoutMillis = 5_000) { showing("Edit sidebar") }
+            assertTrue(!showing("Hide from sidebar"), "Chats must never offer Hide from sidebar")
         }
     }
 }

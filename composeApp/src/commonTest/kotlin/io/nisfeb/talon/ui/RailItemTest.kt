@@ -2,11 +2,60 @@ package io.nisfeb.talon.ui
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RailItemTest {
+
+    @Test
+    fun `default visibility enables Chat, Calendar, Profile, Invites, Settings and hides secondary items`() {
+        val defaults = emptyMap<RailItem, Boolean>()
+        val expectedOn = setOf(
+            RailItem.Chats,
+            RailItem.Calendar,
+            RailItem.Assistant,
+            RailItem.Profile,
+            RailItem.Invites,
+            RailItem.Settings,
+        )
+        val expectedOff = setOf(
+            RailItem.Home,
+            RailItem.Mail,
+            RailItem.Tasks,
+            RailItem.Statuses,
+            RailItem.Bookmarks,
+            RailItem.Activity,
+            RailItem.Administration,
+            RailItem.Actions,
+        )
+        assertEquals(RailItem.entries.toSet(), expectedOn + expectedOff)
+        for (item in expectedOn) {
+            assertTrue(item.defaultVisible, "$item should default ON")
+            assertTrue(defaults.isVisible(item), "$item should be visible by default")
+        }
+        for (item in expectedOff) {
+            assertFalse(item.defaultVisible, "$item should default OFF")
+            assertFalse(defaults.isVisible(item), "$item should be hidden by default")
+        }
+    }
+
+    @Test
+    fun `isVisible respects explicit overrides and keeps Chats always visible`() {
+        val overrides = mapOf(
+            RailItem.Chats to false,
+            RailItem.Calendar to false,
+            RailItem.Mail to true,
+            RailItem.Home to true,
+        )
+        assertTrue(overrides.isVisible(RailItem.Chats), "Chats is always visible")
+        assertFalse(overrides.isVisible(RailItem.Calendar), "default-on item explicitly hidden")
+        assertTrue(overrides.isVisible(RailItem.Mail), "default-off item explicitly shown")
+        assertTrue(overrides.isVisible(RailItem.Home), "default-off item explicitly shown")
+        assertFalse(overrides.isVisible(RailItem.Tasks), "untouched default-off item stays off")
+        assertTrue(overrides.isVisible(RailItem.Invites), "untouched default-on item stays on")
+    }
 
     @Test
     fun `every RailTab has a RailItem of the same name`() {

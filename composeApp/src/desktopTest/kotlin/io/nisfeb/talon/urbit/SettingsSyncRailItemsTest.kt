@@ -108,4 +108,69 @@ class SettingsSyncRailItemsTest {
         val rows = db.railItemPrefs().streamAll().first()
         assertEquals(emptyList(), rows)
     }
+
+    @Test
+    fun `applyBucket keeps visible=true override for default-off items and drops matching defaults`() = runBlocking {
+        val incoming: JsonObject = buildJsonObject {
+            put("Mail", buildJsonObject { put("visible", true) })
+            put("Home", buildJsonObject { put("visible", false) })
+            put("Calendar", buildJsonObject { put("visible", false) })
+            put("Invites", buildJsonObject { put("visible", true) })
+        }
+        sync.applyBucket(SettingsSyncImpl.BUCKET_RAIL_ITEMS, incoming)
+        val rows = db.railItemPrefs().streamAll().first().sortedBy { it.itemName }
+        assertEquals(
+            listOf(
+                RailItemPrefEntity("Calendar", false),
+                RailItemPrefEntity("Mail", true),
+            ),
+            rows,
+        )
+    }
+
+    @Test
+    fun `applyEntry toggles default-off item on and back off`() = runBlocking {
+        sync.applyEntry(
+            SettingsSyncImpl.BUCKET_RAIL_ITEMS,
+            "Mail",
+            buildJsonObject { put("visible", true) },
+        )
+        assertEquals(listOf(RailItemPrefEntity("Mail", true)), db.railItemPrefs().streamAll().first())
+
+        sync.applyEntry(
+            SettingsSyncImpl.BUCKET_RAIL_ITEMS,
+            "Mail",
+            buildJsonObject { put("visible", false) },
+        )
+        assertEquals(emptyList(), db.railItemPrefs().streamAll().first())
+    }
+
+    @Test
+    fun `setRailItemVisibility writes explicit overrides for both default-off and default-on items and protects Chats`() = runBlocking {
+        val ship = FakeShip("~zod")
+        sync.attach(ship.channel)
+
+        // Default-off item turned ON -> writes visible=true override.
+        sync.setRailItemVisibility(io.nisfeb.talon.ui.RailItem.Mail, true)
+        assertEquals(listOf(RailItemPrefEntity("Mail", true)), db.railItemPrefs().streamAll().first())
+
+        // Default-on item turned OFF -> writes visible=false override.
+        sync.setRailItemVisibility(io.nisfeb.talon.ui.RailItem.Calendar, false)
+        assertEquals(
+            listOf(RailItemPrefEntity("Calendar", false), RailItemPrefEntity("Mail", true)),
+            db.railItemPrefs().streamAll().first().sortedBy { it.itemName },
+        )
+
+        // Chats cannot be hidden.
+        sync.setRailItemVisibility(io.nisfeb.talon.ui.RailItem.Chats, false)
+        assertEquals(
+            listOf(RailItemPrefEntity("Calendar", false), RailItemPrefEntity("Mail", true)),
+            db.railItemPrefs().streamAll().first().sortedBy { it.itemName },
+        )
+
+        // Restoring both to defaults empties the table.
+        sync.setRailItemVisibility(io.nisfeb.talon.ui.RailItem.Mail, false)
+        sync.setRailItemVisibility(io.nisfeb.talon.ui.RailItem.Calendar, true)
+        assertEquals(emptyList(), db.railItemPrefs().streamAll().first())
+    }
 }

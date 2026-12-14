@@ -214,14 +214,18 @@ class CalendarRepo(
         val a = api ?: return
         runSuspendCatching { a.window(fromMs, toMs) }
             .onSuccess { w ->
-                _rangeRows.value = w.rows.sortedWith(compareBy({ it.l }, { it.r }))
-                noteReminders(w.rows)
+                still(a) {
+                    _rangeRows.value = w.rows.sortedWith(compareBy({ it.l }, { it.r }))
+                    _availability.value = CalendarAvailability.PRESENT
+                    _error.value = null
+                    noteReminders(w.rows)
+                }
                 // Kept as it lands, not at the next refresh: a phone closed
                 // on a month it has just read opens on that month again.
                 // Only the month: nothing else changed by turning a page.
-                keepRange()
+                if (api === a) keepRange()
             }
-            .onFailure { if (it !is AuspexError) throw it; _error.value = it.said() }
+            .onFailure { if (it !is AuspexError) throw it; still(a) { readFailed(it) } }
     }
 
     private var zoneNames: List<String>? = null
@@ -1355,8 +1359,11 @@ class CalendarRepo(
             _availability.value = CalendarAvailability.PRESENT
             _error.value = null
         }.onFailure { e ->
-            if (e is AuspexError && e.isSignedOut) _availability.value = CalendarAvailability.SIGNED_OUT
-            _error.value = (e as? AuspexError)?.said() ?: "The calendar could not be read."
+            if (e is AuspexError) {
+                still(a) { readFailed(e) }
+            } else {
+                still(a) { _error.value = "The calendar could not be read." }
+            }
         }
     }
 
@@ -1445,10 +1452,13 @@ class CalendarRepo(
         when {
             e.isSignedOut -> {
                 _availability.value = CalendarAvailability.SIGNED_OUT
+                _error.value = null
                 poller?.let { it.cancel(); poller = null; pollStopped = true }
             }
-            e is AuspexError.Refused && e.status == AuspexApi.NOT_FOUND ->
+            e is AuspexError.Refused && e.status == AuspexApi.NOT_FOUND -> {
                 _availability.value = CalendarAvailability.ABSENT
+                _error.value = null
+            }
             else -> {
                 _error.value = e.said()
                 Log.w(TAG, "calendar refresh failed", e)

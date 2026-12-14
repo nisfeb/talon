@@ -90,4 +90,44 @@ class GrubberyAppsTest {
         assertEquals("https://ship.example/~/login?redirect=/apps/orrery", shipLoginUrl("https://ship.example", "https://ship.example/apps/orrery#settings"))
         assertEquals("https://ship.example/~/login?redirect=/", shipLoginUrl("https://ship.example", "https://ship.example"))
     }
+
+    @Test
+    fun `missing and signed-out rows never surface bare no reason given or duplicate signed-out text`() {
+        val calMissing = calendarRow(CalendarAvailability.ABSENT, "no reason given")
+        assertEquals(AppState.MISSING, calMissing.state)
+        assertEquals(null, calMissing.error)
+
+        val mailMissing = mailRow(MailAvailability.NOT_FETCHED, "no reason given")
+        assertEquals(AppState.MISSING, mailMissing.state)
+        assertEquals(null, mailMissing.error)
+
+        val mailSignedOut = mailRow(MailAvailability.SIGNED_OUT, "Signed out of your Groundwire node.")
+        assertEquals(AppState.SIGNED_OUT, mailSignedOut.state)
+        assertEquals(null, mailSignedOut.error)
+
+        val calUnknown = calendarRow(CalendarAvailability.UNKNOWN, "no reason given")
+        assertEquals(AppState.UNKNOWN, calUnknown.state)
+        assertEquals("Could not check this app on your Groundwire node.", calUnknown.detail)
+        assertEquals("Your Groundwire node returned an error without details.", calUnknown.error)
+    }
+
+    @Test
+    fun `installed apps waiting for Grubbery permissions show needs approval instead of not installed`() {
+        assertTrue(isAppPendingApproval("auspex", listOf("/apps/auspex", "/apps/calendar.calendar")))
+        assertTrue(isAppPendingApproval("calendar", listOf("/apps/calendar.calendar")))
+        assertFalse(isAppPendingApproval("lattice", listOf("/apps/auspex")))
+
+        val mail = mailRow(MailAvailability.NOT_FETCHED, "no reason given", pendingApproval = true)
+        assertEquals(AppState.NEEDS_APPROVAL, mail.state)
+        assertFalse(mail.canInstall)
+        assertEquals(null, mail.error)
+
+        val cal = calendarRow(CalendarAvailability.ABSENT, null, pendingApproval = true)
+        assertEquals(AppState.NEEDS_APPROVAL, cal.state)
+        assertFalse(cal.canInstall)
+
+        val lattice = latticeRow(installed = false, pendingApproval = true)
+        assertEquals(AppState.NEEDS_APPROVAL, lattice.state)
+        assertFalse(lattice.canInstall)
+    }
 }
