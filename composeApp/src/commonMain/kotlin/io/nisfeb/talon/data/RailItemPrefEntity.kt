@@ -5,11 +5,12 @@ import androidx.compose.runtime.Immutable
 import androidx.room.PrimaryKey
 
 /**
- * Sparse rail-visibility override. Only contains rows for items the
- * user has explicitly hidden. Absence of a row means the item is
- * visible (the default). [SettingsSyncImpl] keeps the wire form
- * sparse the same way — a "show on rail" toggle deletes the row
- * + the `%settings` entry; "hide" upserts both.
+ * Sparse rail-visibility override. Contains rows only for items whose
+ * visibility differs from [io.nisfeb.talon.ui.RailItem.defaultVisible]
+ * (explicit `visible = false` for default-on items, explicit `visible = true`
+ * for default-off items). Absence of a row means `defaultVisible`.
+ * [io.nisfeb.talon.urbit.SettingsSyncImpl] keeps the v2 wire bucket
+ * (`rail-items-v2`) sparse the same way.
  */
 @Immutable
 @Entity(tableName = "rail_item_prefs")

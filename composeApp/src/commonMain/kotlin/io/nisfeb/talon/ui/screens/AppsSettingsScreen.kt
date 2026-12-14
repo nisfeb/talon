@@ -82,6 +82,8 @@ fun AppsSettingsScreen(
     onNewLatticeKey: (suspend () -> Result<Unit>)? = null,
     /** Asks lattice whether the key reads skills ([io.nisfeb.talon.ai.LatticeKeys.skillsReadable]); a refusal is shown beside the key. */
     latticeSkillsReadable: (suspend () -> Boolean?)? = null,
+    /** Whether the permits page opens in an in-app webview rather than the system browser. */
+    inApp: Boolean = io.nisfeb.talon.ui.isUrbWebViewSupported,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -137,6 +139,20 @@ fun AppsSettingsScreen(
     }
     suspend fun probePermits() {
         pending = pendingPermits?.let { runSuspendCatching { it() }.getOrNull() }
+    }
+    suspend fun recheckAll() {
+        probeLattice()
+        probeGroups()
+        probePermits()
+        runSuspendCatching { mail?.refresh() }
+        runSuspendCatching { calendar?.refreshAll() }
+        runSuspendCatching { orrery?.probe() }
+        runSuspendCatching { armillary?.refresh() }
+    }
+    val openPermits: (() -> Unit)? = shipUrl?.let { url ->
+        io.nisfeb.talon.ui.rememberPermitsPage(url, inApp) {
+            scope.launch { recheckAll() }
+        }
     }
     LaunchedEffect(latticeInstalled, groupsInstalled, pendingPermits) {
         initialChecking = latticeInstalled != null || groupsInstalled != null
@@ -243,13 +259,7 @@ fun AppsSettingsScreen(
                 },
                 onFailure = { note = io.nisfeb.talon.util.failureLine("The install did not finish", it) },
             )
-            probeLattice()
-            probeGroups()
-            probePermits()
-            runSuspendCatching { mail?.refresh() }
-            runSuspendCatching { calendar?.refreshAll() }
-            runSuspendCatching { orrery?.probe() }
-            runSuspendCatching { armillary?.refresh() }
+            recheckAll()
             busy = null
         }
     }
@@ -271,13 +281,7 @@ fun AppsSettingsScreen(
                     note = null
                     scope.launch {
                         busy = "all"
-                        probeLattice()
-                        probeGroups()
-                        probePermits()
-                        runSuspendCatching { mail?.refresh() }
-                        runSuspendCatching { calendar?.refreshAll() }
-                        runSuspendCatching { orrery?.probe() }
-                        runSuspendCatching { armillary?.refresh() }
+                        recheckAll()
                         busy = null
                     }
                 },
@@ -324,6 +328,8 @@ fun AppsSettingsScreen(
                     }
                     if (busy == row.name) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else if (row.state == AppState.NEEDS_APPROVAL && openPermits != null) {
+                        TextButton(enabled = busy == null, onClick = openPermits) { Text("Review permissions") }
                     } else if (installFor(row) != null) {
                         // Offered only where the tap has something to run.
                         TextButton(enabled = busy == null, onClick = { install(row) }) { Text("Install") }
@@ -412,8 +418,7 @@ fun AppsSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (shipUrl != null) {
-                val openPermits = io.nisfeb.talon.ui.rememberPermitsPage(shipUrl)
+            if (openPermits != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { openPermits() }.padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,

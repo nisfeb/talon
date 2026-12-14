@@ -7,6 +7,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -50,6 +52,8 @@ class AppsSettingsScreenTest {
         withCalendar: Boolean = false,
         assistantOff: Boolean = false,
         shipUrl: String? = "https://zod.test",
+        inApp: Boolean = false,
+        cookie: String? = null,
         pendingPermits: (suspend () -> List<String>?)? = null,
         latticeProbe: (suspend () -> Boolean)? = null,
         memoryKey: kotlinx.coroutines.flow.Flow<io.nisfeb.talon.data.LatticeKeyEntity?>? = null,
@@ -87,6 +91,7 @@ class AppsSettingsScreenTest {
                 setContent {
                     CompositionLocalProvider(
                         LocalGrubberyInstall provides grubbery,
+                        LocalShipCookie provides cookie,
                         LocalUriHandler provides object : UriHandler {
                             override fun openUri(uri: String) { did += "open $uri" }
                         },
@@ -99,7 +104,7 @@ class AppsSettingsScreenTest {
                                 pendingPermits = pendingPermits,
                                 onInstallGroups = installGroups,
                                 onAddOrrery = { did += "add orrery"; orreryHere = true; Result.success(Unit) },
-                                shipUrl = shipUrl, onBack = {},
+                                shipUrl = shipUrl, inApp = inApp, onBack = {},
                                 latticeKey = memoryKey, onNewLatticeKey = renewKey,
                             )
                         }
@@ -273,7 +278,7 @@ class AppsSettingsScreenTest {
     }
 
     @Test
-    fun `installed apps waiting for Grubbery permissions show needs approval without an Install button`() {
+    fun `installed apps waiting for Grubbery permissions show needs approval with Review permissions and no Install`() {
         groupsHere = true
         latticeHere = false
         calendarHere = false
@@ -287,6 +292,32 @@ class AppsSettingsScreenTest {
             assertTrue(shows("Installed on your Groundwire node, waiting for permissions approval."))
             assertTrue(onAllNodesWithText("Install").fetchSemanticsNodes().isEmpty(), "already installed, needs approval only")
             assertTrue(!shows("not installed"))
+            assertEquals(2, onAllNodesWithText("Review permissions").fetchSemanticsNodes().size)
+            onAllNodesWithText("Review permissions").onFirst().performClick()
+            assertTrue("open https://zod.test/~/login?redirect=/apps/grubbery/permits" in did, did.toString())
+        }
+    }
+
+    @Test
+    fun `Review permissions opens the in-app permits sheet when supported and re-checks on close`() {
+        groupsHere = true
+        latticeHere = false
+        var stillPending = true
+        apps(
+            inApp = true,
+            cookie = "session=x",
+            pendingPermits = { if (stillPending) listOf("/apps/lattice") else emptyList() },
+        ) {
+            row("Lattice", "needs approval")
+            onNodeWithText("Review permissions").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Permissions") && onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
+            assertTrue(did.none { it.startsWith("open ") }, "in-app sheet, not external browser: $did")
+            // Approve while sheet is open, then close it -> screen re-probes automatically.
+            stillPending = false
+            latticeHere = true
+            onNodeWithContentDescription("Close").performClick()
+            row("Lattice", "working")
+            assertTrue(onAllNodesWithText("Review permissions").fetchSemanticsNodes().isEmpty())
         }
     }
 

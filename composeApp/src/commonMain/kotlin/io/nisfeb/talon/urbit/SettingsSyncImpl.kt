@@ -22,6 +22,8 @@ import io.nisfeb.talon.data.BookmarkFolderMemberEntity
 import io.nisfeb.talon.data.FolderEntity
 import io.nisfeb.talon.data.FolderMemberEntity
 import io.nisfeb.talon.data.GroupOrderEntity
+import io.nisfeb.talon.data.MarkDao
+import io.nisfeb.talon.data.MarkEntity
 import io.nisfeb.talon.data.NotifyPreferenceEntity
 import io.nisfeb.talon.data.RailItemPrefEntity
 import io.nisfeb.talon.data.SettingsOutboxEntity
@@ -138,7 +140,65 @@ class SettingsSyncImpl(
         const val BUCKET_FOLDERS = "folders"
         const val BUCKET_FOLDER_MEMBERS = "folder-members"
         const val BUCKET_NOTIFY_PREFS = "notify-prefs"
-        const val BUCKET_RAIL_ITEMS = "rail-items"
+        /**
+         * Legacy v1 rail-items bucket where absence meant `visible = true` and
+         * showing an item sent `del-entry`. Read once during bootstrap migration
+         * when [BUCKET_RAIL_ITEMS] is absent; live legacy events on this bucket
+         * never modify v2 state.
+         */
+        const val BUCKET_RAIL_ITEMS_LEGACY = "rail-items"
+        /**
+         * Versioned v2 rail-items bucket where absence means [RailItem.defaultVisible]
+         * and entries carry `schemaVersion = 2`. Separate from [BUCKET_RAIL_ITEMS_LEGACY]
+         * so a legacy client's `del-entry` ("show this") on `rail-items` can never
+         * hide items on v2 clients.
+         */
+        const val BUCKET_RAIL_ITEMS = "rail-items-v2"
+        internal const val RAIL_ITEMS_SCHEMA_ENTRY = "_schema"
+        internal const val RAIL_ITEMS_SCHEMA = 2
+
+        /**
+         * Convert a legacy v1 `rail-items` bucket (where absence meant visible = true)
+         * into sparse v2 [RailItemPrefEntity] rows (where absence means [RailItem.defaultVisible]).
+         */
+        internal fun migratedRailRowsFromLegacyBucket(legacy: Map<String, JsonObject>): List<RailItemPrefEntity> {
+            val hidden = legacy.mapNotNull { (key, obj) ->
+                val item = railItemOrNull(key) ?: return@mapNotNull null
+                if (obj["visible"].asBool() == false) item else null
+            }.toSet()
+            return RailItem.entries.mapNotNull { item ->
+                if (item == RailItem.Chats) return@mapNotNull null
+                val wasVisible = item !in hidden
+                if (wasVisible == item.defaultVisible) null
+                else RailItemPrefEntity(item.name, visible = wasVisible)
+            }
+        }
+
+        /**
+         * Convert pre-migration local [RailItemPrefEntity] rows (where absence meant
+         * visible = true) into sparse v2 rows (where absence means [RailItem.defaultVisible]).
+         */
+        internal fun migratedRailRowsFromLocal(local: List<RailItemPrefEntity>): List<RailItemPrefEntity> {
+            val byItem = local.mapNotNull { row ->
+                val item = railItemOrNull(row.itemName) ?: return@mapNotNull null
+                item to row.visible
+            }.toMap()
+            return RailItem.entries.mapNotNull { item ->
+                if (item == RailItem.Chats) return@mapNotNull null
+                val wasVisible = byItem[item] ?: true
+                if (wasVisible == item.defaultVisible) null
+                else RailItemPrefEntity(item.name, visible = wasVisible)
+            }
+        }
+
+        private fun railItemEntry(visible: Boolean): JsonObject = buildJsonObject {
+            put("schemaVersion", RAIL_ITEMS_SCHEMA)
+            put("visible", visible)
+        }
+
+        private fun railItemsSchemaMarker(): JsonObject = buildJsonObject {
+            put("schemaVersion", RAIL_ITEMS_SCHEMA)
+        }
         const val BUCKET_BOOKMARKS = "bookmarks"
         const val BUCKET_BOOKMARK_FOLDERS = "bookmark-folders"
         const val BUCKET_BOOKMARK_FOLDER_MEMBERS = "bookmark-folder-members"
@@ -604,7 +664,10 @@ class SettingsSyncImpl(
             // become the starting point for cross-device sync.
             Log.i(TAG, "seeding %settings from local state")
             seedFromLocal()
+            db.marks().put(MarkEntity(MarkDao.RAIL_DEFAULTS_MIGRATED, nowMs()))
         } else {
+            val v2Rail = deskMap[BUCKET_RAIL_ITEMS] as? JsonObject
+            val migratingRailFromLegacy = bucketIsMissingOrEmpty(v2Rail)
             // Ship has state: treat it as authoritative, replace local.
             // Only what the ship has. A missing or empty bucket means this
             // device's copy stands (see bucketIsMissingOrEmpty) and is
@@ -631,12 +694,20 @@ class SettingsSyncImpl(
                 // kept per row.
                 BUCKET_LOOPS,
             )) {
-                val entries = deskMap!![bucket] as? JsonObject
+                val entries = deskMap[bucket] as? JsonObject
                 if (!bucketIsMissingOrEmpty(entries)) applyBucket(bucket, entries)
             }
+            if (migratingRailFromLegacy) {
+                migrateRailItemsFromLegacy(deskMap[BUCKET_RAIL_ITEMS_LEGACY] as? JsonObject)
+            } else {
+                db.marks().put(MarkEntity(MarkDao.RAIL_DEFAULTS_MIGRATED, nowMs()))
+            }
             // Before the orphan check, so a folder made here and not yet
-            // sent still has its members.
-            runCatching { reapplyPending(deskMap) }.onFailure { Log.w(TAG, "unsent settings not applied again", it) }
+            // sent still has its members. Mark BUCKET_RAIL_ITEMS reshaped
+            // when we just migrated it locally so pending deletes aren't
+            // dropped against the absent v2 bucket on the ship.
+            val initialReshaped = if (migratingRailFromLegacy) setOf(BUCKET_RAIL_ITEMS) else emptySet()
+            runCatching { reapplyPending(deskMap, initialReshaped) }.onFailure { Log.w(TAG, "unsent settings not applied again", it) }
             runCatching { dropOrphanedMembers() }.onFailure { Log.w(TAG, "orphaned folder members", it) }
 
             // Per-bucket recovery for the Room-backed buckets: any the
@@ -849,19 +920,44 @@ class SettingsSyncImpl(
             }
     }
 
+    private suspend fun migrateRailItemsFromLegacy(legacyEntries: JsonObject?) {
+        val rows = if (!bucketIsMissingOrEmpty(legacyEntries)) {
+            migratedRailRowsFromLegacyBucket(objects(legacyEntries))
+        } else {
+            migratedRailRowsFromLocal(db.railItemPrefs().streamAll().first())
+        }
+        db.railItemPrefs().replaceAll(rows)
+        db.marks().put(MarkEntity(MarkDao.RAIL_DEFAULTS_MIGRATED, nowMs()))
+    }
+
+    private suspend fun normalizedLocalRailRows(): List<RailItemPrefEntity> {
+        val all = db.railItemPrefs().streamAll().first()
+        val normalized = all.filter { row ->
+            val item = railItemOrNull(row.itemName)
+            item != null && item != RailItem.Chats && row.visible != item.defaultVisible
+        }
+        if (normalized.size != all.size) {
+            db.railItemPrefs().replaceAll(normalized)
+        }
+        return normalized
+    }
+
     private suspend fun seedRailItems() {
-        db.railItemPrefs().streamAll().first()
-            .takeIf { it.isNotEmpty() }?.let { rows ->
-                pokePutBucket(
-                    BUCKET_RAIL_ITEMS,
-                    buildJsonObject {
-                        rows.forEach { r ->
-                            put(r.itemName, buildJsonObject { put("visible", r.visible) })
-                        }
-                    },
-                    keep = false,
-                )
-            }
+        val rows = normalizedLocalRailRows()
+        // One atomic put-bucket carrying the v2 schema marker plus all overrides:
+        // a dropped network midway can never leave a half-migrated bucket on the
+        // ship, and a fresh ship gets `_schema: 2` so a second device keeps minimal
+        // defaults rather than running the legacy migration.
+        pokePutBucket(
+            BUCKET_RAIL_ITEMS,
+            buildJsonObject {
+                put(RAIL_ITEMS_SCHEMA_ENTRY, railItemsSchemaMarker())
+                rows.forEach { r ->
+                    put(r.itemName, railItemEntry(r.visible))
+                }
+            },
+            keep = false,
+        )
     }
 
     private suspend fun seedBookmarks() {
@@ -1503,7 +1599,7 @@ class SettingsSyncImpl(
             db.railItemPrefs().upsert(RailItemPrefEntity(item.name, visible = visible))
             pokePutEntry(
                 BUCKET_RAIL_ITEMS, item.name,
-                buildJsonObject { put("visible", visible) },
+                railItemEntry(visible),
             )
         }
     }
@@ -2146,10 +2242,10 @@ class SettingsSyncImpl(
      * applied again over the ship's word, which is from before it. Applied
      * as the fact its poke will bring back, so it lands the same way.
      */
-    private suspend fun reapplyPending(desk: JsonObject) {
+    private suspend fun reapplyPending(desk: JsonObject, initialReshaped: Set<String> = emptySet()) {
         // Buckets a kept whole-bucket write still goes to: it will undo
         // what the ship holds of them, so nothing after it there is held.
-        val reshaped = mutableSetOf<String>()
+        val reshaped = initialReshaped.toMutableSet()
         for (row in db.settingsOutbox().all()) {
             val payload = runCatching { Json.parseToJsonElement(row.payload) as JsonObject }.getOrNull() ?: continue
             val (bucket, entry) = payload.target() ?: continue
