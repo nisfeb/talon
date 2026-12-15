@@ -61,6 +61,7 @@ class GroupInfoPaneTest {
 
     private fun pane(
         whom: String = nest,
+        groupFlag: String = flag,
         privacy: String = "private",
         media: List<String> = emptyList(),
         // Closes the pane when set false: a write must outlive it.
@@ -70,12 +71,12 @@ class GroupInfoPaneTest {
         val tmp = createTempDirectory(prefix = "talon-info-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
-        val ship = FakeShip("~zod").apply { scries["groups/v2/groups/$flag"] = record(privacy) }
+        val ship = FakeShip("~zod").apply { scries["groups/v2/groups/$groupFlag"] = record(privacy) }
         val sync = SettingsSyncImpl(db = db, aiSettings = FakeAiSettings()).apply { attach(ship.channel) }
         val repo = TlonChatRepo(db, settingsSync = sync).apply { attachForTest(ship.channel, "~zod") }
         runBlocking {
-            db.groups().upsertGroups(listOf(GroupEntity(flag, "The Crew", null)))
-            db.groups().upsertChannelGroups(listOf(ChannelGroupEntity(nest, flag)))
+            db.groups().upsertGroups(listOf(GroupEntity(groupFlag, "The Crew", null)))
+            if (whom.contains('/')) db.groups().upsertChannelGroups(listOf(ChannelGroupEntity(whom, groupFlag)))
             db.messageMedia().insertAll(media.mapIndexed { i, cat -> MessageMediaEntity(whom, "$i", "https://x.test/$i", cat, null, i.toLong(), "~bus") })
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -194,6 +195,12 @@ class GroupInfoPaneTest {
         showing("Notifications")
         assertTrue(!shows("Group members") && !shows("Invite someone") && !shows("Leave group") && !shows("Same as the group"))
         assertTrue(shows("No shared media yet"))
+    }
+
+    @Test
+    fun `a group host is not offered Leave group`() = pane(whom = "chat/~zod/general", groupFlag = "~zod/own") { _, _ ->
+        showing("3 members")
+        assertTrue(!shows("Leave group"))
     }
 
     // sneagan, 2026-10-07: the pane headed the channel's settings with the

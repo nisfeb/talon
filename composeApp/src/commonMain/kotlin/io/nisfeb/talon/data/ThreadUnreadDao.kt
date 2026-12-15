@@ -31,6 +31,14 @@ interface ThreadUnreadDao {
     @Query("DELETE FROM thread_unreads WHERE whom = :whom AND parentPostId = :parentPostId")
     suspend fun deleteOne(whom: String, parentPostId: String)
 
+    /** Drop every per-thread unread row for a removed/left conversation. */
+    @Query("DELETE FROM thread_unreads WHERE whom = :whom")
+    suspend fun deleteForWhom(whom: String)
+
+    /** Snapshot of every thread unread row, used to prune vanished sources on full activity bootstrap. */
+    @Query("SELECT * FROM thread_unreads")
+    suspend fun getAll(): List<ThreadUnreadEntity>
+
     /** Threads with something that notified: the app-icon count. */
     @Query("SELECT * FROM thread_unreads WHERE notifyCount > 0")
     fun streamNotified(): Flow<List<ThreadUnreadEntity>>

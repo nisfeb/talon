@@ -38,17 +38,22 @@ class GroupHomeScreenTest {
     private val flag = "~bus/crew"
     private val did: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
 
-    private fun home(member: Boolean = true, channels: Boolean = true, block: ComposeUiTest.(FakeShip, AppDatabase) -> Unit) {
+    private fun home(
+        member: Boolean = true,
+        channels: Boolean = true,
+        groupFlag: String = flag,
+        block: ComposeUiTest.(FakeShip, AppDatabase) -> Unit,
+    ) {
         val tmp = createTempDirectory(prefix = "talon-ghome-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
         val ship = FakeShip("~zod")
         val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod") }
         runBlocking {
-            if (member) db.groups().upsertGroups(listOf(GroupEntity(flag, "The Crew", null)))
+            if (member) db.groups().upsertGroups(listOf(GroupEntity(groupFlag, "The Crew", null)))
             if (member && channels) db.groups().upsertChannelGroups(listOf(
-                ChannelGroupEntity("chat/~bus/general", flag, title = "General"),
-                ChannelGroupEntity("diary/~bus/notes", flag),
+                ChannelGroupEntity("chat/~bus/general", groupFlag, title = "General"),
+                ChannelGroupEntity("diary/~bus/notes", groupFlag),
             ))
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -57,7 +62,7 @@ class GroupHomeScreenTest {
             runComposeUiTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
-                        GroupHomeScreen(db = db, repo = repo, flag = flag, onBack = { did += "back" }, onOpenChannel = { did += "open $it" })
+                        GroupHomeScreen(db = db, repo = repo, flag = groupFlag, onBack = { did += "back" }, onOpenChannel = { did += "open $it" })
                     }
                 }
                 block(ship, db)
@@ -125,5 +130,11 @@ class GroupHomeScreenTest {
         onNodeWithText("Join group").performClick()
         showing("banned")
         assertTrue(!shows("Requested to join."))
+    }
+
+    @Test
+    fun `a host is not offered Leave group`() = home(groupFlag = "~zod/own") { _, _ ->
+        showing("The Crew")
+        assertTrue(onAllNodesWithText("Leave group").fetchSemanticsNodes().isEmpty())
     }
 }

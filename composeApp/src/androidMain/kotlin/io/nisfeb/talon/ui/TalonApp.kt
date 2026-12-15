@@ -2410,6 +2410,7 @@ fun TalonApp(
                     } else null,
                     contacts = contactMap,
                     ourShip = loggedInShip.orEmpty(),
+                    groupsKnown = app.repo.groupsKnown.collectAsState().value,
                     place = homePlace,
                     weather = homeWeather,
                     onUseDeviceLocation = deviceLocation,

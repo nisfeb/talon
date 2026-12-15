@@ -425,6 +425,19 @@ class TlonChatRepo(
     /** The ship's word on what is unread, read as a connect reads it. */
     internal suspend fun bootstrapActivityForTest() = bootstrapActivity(channel!!)
 
+    /** The ship's word on joined groups, read as a connect reads it. */
+    internal suspend fun bootstrapGroupsForTest() = bootstrapGroups(channel!!)
+
+    /** Whether `%groups` has been read at least once this session: distinguishes
+     *  orphaned channels/groups from a cold start whose group map hasn't landed yet. */
+    private val _groupsKnown = MutableStateFlow(false)
+    val groupsKnown: StateFlow<Boolean> = _groupsKnown.asStateFlow()
+
+    /** Fallback `nest -> groupFlag` resolved from `%activity /v4/activity/unreads`
+     *  for channels absent from `channel_groups` (orphaned on `%groups` while still
+     *  unread on `%activity`). Cleared on stop and on each full activity bootstrap. */
+    private val activityChannelGroups = ConcurrentMap<String, String>()
+
     /** The ship's follows, read as a connect reads them. */
     internal suspend fun bootstrapFollowedThreadsForTest() = bootstrapFollowedThreads(channel!!)
 
@@ -1227,6 +1240,8 @@ class TlonChatRepo(
         // from the ship — without this, loadOlder would silently
         // refuse forever.)
         paginationExhausted.clear()
+        activityChannelGroups.clear()
+        _groupsKnown.value = false
     }
 
     // ───────── sends ─────────
@@ -2769,9 +2784,30 @@ class TlonChatRepo(
      */
     suspend fun leaveGroup(flag: String): Unit = carry {
         val ch = liveChannel()
-        ch.poke(app = "groups", mark = "group-leave", payload = JsonPrimitive(flag), confirm = true)
+        val nests = db.groups().channelsForGroup(flag).map { it.nest }
+        try {
+            ch.poke(app = "groups", mark = "group-leave", payload = JsonPrimitive(flag), confirm = true)
+        } catch (n: PokeNacked) {
+            // `%groups` crashes with `go-abed-group-not-found` when the group
+            // is already gone on the ship (e.g. a stale local row or folder
+            // entry). Treat it as already left and drop the stale local state;
+            // every other refusal still throws so the dialog shows why.
+            if (!n.reason.contains("go-abed-group-not-found", ignoreCase = true)) throw n
+            Log.i(TAG, "leaveGroup($flag): group already absent on ship; cleaning local state")
+        }
         db.groups().deleteChannelsForGroup(flag)
         db.groups().deleteGroup(flag)
+        clearRemovedChannelUnreads(nests)
+    }
+
+    /** Drop local unread rows for channels whose group or channel was removed. */
+    private suspend fun clearRemovedChannelUnreads(nests: Collection<String>) {
+        for (nest in nests) {
+            io.nisfeb.talon.ui.screens.noteConversationRead(nest)
+            activityChannelGroups.remove(nest)
+            db.unreads().delete(nest)
+            db.threadUnreads().deleteForWhom(nest)
+        }
     }
 
     /**
@@ -4689,7 +4725,7 @@ class TlonChatRepo(
         }
     }
 
-    private suspend fun applyGroupEvent(payload: JsonObject) {
+    internal suspend fun applyGroupEvent(payload: JsonObject) {
         when (val intent = classifyGroupEvent(payload) ?: return) {
             is GroupEventIntent.CreateGroup -> {
                 db.groups().upsertGroups(listOf(
@@ -4710,8 +4746,10 @@ class TlonChatRepo(
                 }
             }
             is GroupEventIntent.DeleteGroup -> {
+                val nests = db.groups().channelsForGroup(intent.flag).map { it.nest }
                 db.groups().deleteChannelsForGroup(intent.flag)
                 db.groups().deleteGroup(intent.flag)
+                clearRemovedChannelUnreads(nests)
             }
             is GroupEventIntent.EditGroupMeta -> {
                 db.groups().upsertGroups(listOf(
@@ -4726,6 +4764,7 @@ class TlonChatRepo(
             is GroupEventIntent.EditChannel -> db.groups().upsertLiveChannel(intent.nest, intent.flag, intent.title)
             is GroupEventIntent.DeleteChannel -> {
                 db.groups().deleteChannelGroup(intent.nest)
+                clearRemovedChannelUnreads(listOf(intent.nest))
             }
             is GroupEventIntent.Unknown -> Unit
         }
@@ -5006,6 +5045,21 @@ class TlonChatRepo(
             "activity scry: total-keys=${obj.size} unread-rows=${rows.size} " +
                 "thread-rows=${threadRows.size}",
         )
+        activityChannelGroups.clear()
+        val liveWhoms = rows.mapTo(HashSet(rows.size)) { it.whom }
+        val owed = owedReads.value.keys
+        for (existing in db.unreads().getAll()) {
+            if (existing.whom !in liveWhoms && existing.whom != focused && existing.whom !in owed) {
+                db.unreads().delete(existing.whom)
+            }
+        }
+        val liveThreads = threadRows.mapTo(HashSet(threadRows.size)) { it.whom to it.parentPostId }
+        for (existing in db.threadUnreads().getAll()) {
+            val key = "${existing.whom}#${existing.parentPostId}"
+            if ((existing.whom to existing.parentPostId) !in liveThreads && key !in owed) {
+                db.threadUnreads().deleteOne(existing.whom, existing.parentPostId)
+            }
+        }
         if (rows.isNotEmpty()) db.unreads().upsertAll(rows)
         if (threadRows.isNotEmpty()) db.threadUnreads().upsertAll(threadRows)
         activityKnown = true
@@ -5299,24 +5353,42 @@ class TlonChatRepo(
         // /v4/activity/full scry returns that source with count=0 and
         // the upsert overwrites the stale row.
 
+        if (!unread) return
         val groupFlag = if (
             whom.startsWith("chat/") ||
             whom.startsWith("diary/") ||
             whom.startsWith("heap/")
         ) {
-            db.groups().channelGroupFor(whom)?.groupFlag ?: run {
-                Log.w(TAG, "markRead: no group flag for $whom; skipping poke")
-                return
-            }
+            db.groups().channelGroupFor(whom)?.groupFlag
+                ?: fallbackGroupFlag(ch, whom)
+                ?: run {
+                    Log.w(TAG, "markRead: no group flag for $whom; skipping poke")
+                    return
+                }
         } else if (whom.startsWith("notes/")) {
             // A notebook may be in no group: its source says so with null.
             db.groups().channelGroupFor(whom)?.groupFlag
         } else null
-        if (!unread) return
         val source = activityReadSource(whom, groupFlag) ?: return
         // Told: not told again on the next open before the ship's answer.
         shipNotify.update { it - whom }
         pokeActivityRead(ch, whom, source)
+    }
+
+    /**
+     * Resolve a channel's enclosing group flag from `%activity /v4/activity/unreads`
+     * when local `channel_groups` has no mapping (e.g. a channel orphaned from
+     * `%groups` that still carries unreads in `%activity`).
+     */
+    private suspend fun fallbackGroupFlag(ch: UrbitChannel, whom: String): String? {
+        activityChannelGroups[whom]?.let { return it }
+        val arr = runCatching { ch.scry("activity", "/v4/activity/unreads") }
+            .onFailure { Log.w(TAG, "activity/unreads fallback scry failed", it) }
+            .getOrNull() as? JsonArray
+            ?: return null
+        val parsed = channelGroupFlagsFromUnreads(arr)
+        for ((nest, flag) in parsed) activityChannelGroups[nest] = flag
+        return parsed[whom]
     }
 
     /**
@@ -5354,10 +5426,12 @@ class TlonChatRepo(
     private suspend fun threadSource(whom: String, parentPostId: String): JsonObject? {
         val isChannel = whom.startsWith("chat/") || whom.startsWith("diary/") || whom.startsWith("heap/")
         val groupFlag = if (isChannel) {
-            db.groups().channelGroupFor(whom)?.groupFlag ?: run {
-                Log.w(TAG, "no group flag for $whom; no thread source")
-                return null
-            }
+            db.groups().channelGroupFor(whom)?.groupFlag
+                ?: channel?.let { fallbackGroupFlag(it, whom) }
+                ?: run {
+                    Log.w(TAG, "no group flag for $whom; no thread source")
+                    return null
+                }
         } else null
         val author = if (isChannel) {
             db.messages().getOne(whom, parentPostId)?.author ?: return null
@@ -6238,11 +6312,15 @@ class TlonChatRepo(
         for (nest in plan.deletedChannelNests) {
             db.groups().deleteChannelGroup(nest)
         }
+        if (plan.deletedChannelNests.isNotEmpty()) {
+            clearRemovedChannelUnreads(plan.deletedChannelNests)
+        }
 
         if (parsed.groups.isNotEmpty()) db.groups().upsertGroups(parsed.groups)
         if (parsed.channelGroups.isNotEmpty()) {
             db.groups().upsertChannelGroupsKeepingPin(parsed.channelGroups)
         }
+        _groupsKnown.value = true
     }
 
     // ───────── clubs ─────────

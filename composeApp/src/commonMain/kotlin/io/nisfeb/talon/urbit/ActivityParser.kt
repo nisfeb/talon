@@ -540,6 +540,47 @@ internal fun dmStatusOf(p: JsonObject): Pair<String, String?>? {
 }
 
 /**
+ * Extract `nest -> groupFlag` pairs from `%activity /v4/activity/unreads`
+ * (`activity-summary-pairs-4`: `[{"source": ..., "activity": ...}, ...]`).
+ *
+ * `%activity`'s `/v6/activity/full` and `/v4/activity/full` key channels by
+ * `"channel/<nest>"` without the enclosing group flag, while `read` pokes
+ * require both `nest` and `group`. When a channel has been orphaned from
+ * `%groups` (no row in local `channel_groups`), `/v4/activity/unreads` still
+ * carries the structured `source` with the exact `group` flag `%activity`
+ * indexed that channel under, allowing [TlonChatRepo.markRead] and
+ * [TlonChatRepo.markThreadRead] to clear it on the ship instead of silently
+ * skipping the poke.
+ */
+internal fun channelGroupFlagsFromUnreads(arr: kotlinx.serialization.json.JsonArray): Map<String, String> =
+    buildMap {
+        for (el in arr) {
+            val source = (el as? JsonObject)?.get("source") as? JsonObject ?: continue
+            (source["channel"] as? JsonObject)?.let { ch ->
+                val nest = ch["nest"].asStr()
+                val group = ch["group"].asStr()
+                if (!nest.isNullOrBlank() && !group.isNullOrBlank()) put(nest, group)
+            }
+            (source["thread"] as? JsonObject)?.let { th ->
+                val nest = th["channel"].asStr()
+                val group = th["group"].asStr()
+                if (!nest.isNullOrBlank() && !group.isNullOrBlank() && nest !in this) put(nest, group)
+            }
+        }
+    }
+
+/**
+ * Whether [flag] (`~host/slug`) is hosted by [ownShip]. `%groups` rejects
+ * `group-leave` for groups our own ship hosts (`?< =(our.bowl p.flag)`).
+ */
+internal fun isGroupHost(flag: String, ownShip: String?): Boolean {
+    val me = ownShip?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { if (it.startsWith("~")) it else "~$it" }
+        ?: return false
+    return flag.substringBefore('/') == me
+}
+
+/**
  * %activity's "base" summary: everything that notified, on the whole
  * ship. The ship's own %trunk sends this as an iPhone's app-icon badge
  * (wire 12), so the app shows the same number while it is open. Null in

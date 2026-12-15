@@ -67,13 +67,25 @@ object Briefing {
     /** One unread message for the decision model: who, where, and what they said. */
     data class Said(val from: String, val where: String, val text: String)
 
+    /** Active channel nests when `%groups` has synced; null before any groups are stored. */
+    private suspend fun activeChannelNests(db: AppDatabase): Set<String>? {
+        if (db.groups().allGroups().isEmpty()) return null
+        return db.groups().allChannelGroups().mapTo(HashSet()) { it.nest }
+    }
+
+    private fun isOrphaned(whom: String, activeChannels: Set<String>?): Boolean =
+        activeChannels != null &&
+            (whom.startsWith("chat/") || whom.startsWith("diary/") || whom.startsWith("heap/")) &&
+            whom !in activeChannels
+
     /**
      * Unread messages as the chat list counts them: each conversation the
      * list shows, by its unread count.
      */
     suspend fun chatUnread(db: AppDatabase): Int {
+        val active = activeChannelNests(db)
         val shown = db.latestPerConversation().first().mapTo(HashSet()) { it.whom }
-        return db.unreads().getAll().filter { it.whom in shown }.sumOf { it.count }
+        return db.unreads().getAll().filter { it.whom in shown && !isOrphaned(it.whom, active) }.sumOf { it.count }
     }
 
     /**
@@ -85,9 +97,10 @@ object Briefing {
      * fallback only, and read it would have said seen messages as new.
      */
     suspend fun unread(db: AppDatabase, me: String, per: Int, from: String? = null): List<Pair<String, List<MessageEntity>>> {
+        val active = activeChannelNests(db)
         val shown = db.latestPerConversation().first().mapTo(HashSet()) { it.whom }
         val owner = "~" + me.removePrefix("~")
-        return db.unreads().getAll().filter { it.count > 0 && it.whom in shown }.sortedByDescending { it.recencyMs }.map { u ->
+        return db.unreads().getAll().filter { it.count > 0 && it.whom in shown && !isOrphaned(it.whom, active) }.sortedByDescending { it.recencyMs }.map { u ->
             val recent = db.messages().latestAnyFor(u.whom, UNREAD_SCAN)
             val first = recent.firstOrNull { it.id == u.firstUnreadId }
             val new = if (first != null) recent.filter { it.sentMs >= first.sentMs } else recent.take(u.count)
@@ -107,9 +120,10 @@ object Briefing {
      * and in a channel only those that name the owner.
      */
     suspend fun unreadSaid(db: AppDatabase, owner: String, text: (id: String, contentJson: String) -> String): List<Said> {
+        val active = activeChannelNests(db)
         val me = "~" + owner.removePrefix("~")
         val out = mutableListOf<Pair<Long, Said>>()
-        for (u in db.unreads().getAll().filter { it.count > 0 }) {
+        for (u in db.unreads().getAll().filter { it.count > 0 && !isOrphaned(it.whom, active) }) {
             val channel = '/' in u.whom
             db.messages().latestAnyFor(u.whom, u.count.coerceAtMost(10))
                 .filter { it.author != me && !it.isDeleted }

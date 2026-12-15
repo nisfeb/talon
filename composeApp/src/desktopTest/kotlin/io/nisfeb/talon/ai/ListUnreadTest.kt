@@ -112,4 +112,16 @@ class ListUnreadTest {
         assertTrue(DictationAgent.toolsFor(tools, locked = true).any { it.spec.name == "list_unread" })
         assertTrue(DictationAgent.readsFor(tools).any { it.spec.name == "list_unread" })
     }
+
+    @Test
+    fun `orphaned channels are excluded from briefing unreads once groups are stored`() = runBlocking {
+        db.groups().upsertGroups(listOf(io.nisfeb.talon.data.GroupEntity("~nec/family", "Family", null)))
+        db.groups().upsertChannelGroups(listOf(io.nisfeb.talon.data.ChannelGroupEntity("chat/~nec/general", "~nec/family")))
+        db.messages().upsert(msg("chat/~old/ui-chat", "~old", "hey ~zod stale", 5_000))
+        db.unreads().upsert(UnreadEntity("chat/~old/ui-chat", count = 99, notifyCount = 1, recencyMs = 5_000))
+
+        assertEquals(7, Briefing.chatUnread(db), "counts ~bus (5) + chat/~nec/general (2), excludes orphan (99)")
+        assertEquals(listOf("chat/~nec/general", "~bus"), Briefing.unread(db, "~zod", per = 10).map { it.first })
+        assertTrue(Briefing.unreadSaid(db, "~zod") { _, c -> c }.none { it.where == "chat/~old/ui-chat" })
+    }
 }

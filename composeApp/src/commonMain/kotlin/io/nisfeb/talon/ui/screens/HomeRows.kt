@@ -162,6 +162,18 @@ private fun isChannelNest(whom: String): Boolean =
         whom.startsWith("diary/") ||
         whom.startsWith("heap/")
 
+/**
+ * Whether [whom] is a group channel (`chat/`, `diary/`, `heap/`) whose
+ * enclosing group is absent from [contactMap] once `%groups` has synced.
+ * Orphaned channels are already excluded from Groups/DMs and should not
+ * surface as phantom unreads in Unread, Mentions, or Home either.
+ */
+internal fun isOrphanedChannel(
+    whom: String,
+    contactMap: ContactMap,
+    groupsKnown: Boolean,
+): Boolean = groupsKnown && isChannelNest(whom) && contactMap.groupOfChannel(whom) == null
+
 fun buildFolderRows(
     members: List<FolderMemberEntity>,
     allConvs: List<Pair<MessageEntity, Int>>,
@@ -176,11 +188,19 @@ fun buildFolderRows(
      *  member's saved [FolderMemberEntity.ordinal]. */
     folderItemOrder: io.nisfeb.talon.ui.FolderItemOrder =
         io.nisfeb.talon.ui.FolderItemOrder.Manual,
+    /** True once `%groups` has synced this session: hides stale `KIND_GROUP`
+     *  entries for groups we are no longer in so they don't linger as empty
+     *  zombie heads whose "Leave group" errors with `go-abed-group-not-found`. */
+    groupsKnown: Boolean = false,
 ): List<HomeRow> {
-    if (members.isEmpty()) return emptyList()
+    val activeMembers = if (!groupsKnown) members else members.filterNot { m ->
+        (m.kind == FolderMemberEntity.KIND_GROUP && contactMap.group(m.whom) == null) ||
+            (m.kind != FolderMemberEntity.KIND_GROUP && isOrphanedChannel(m.whom, contactMap, groupsKnown = true))
+    }
+    if (activeMembers.isEmpty()) return emptyList()
     val byWhom = allConvs.associateBy { it.first.whom }
     val sorted = when (folderItemOrder) {
-        io.nisfeb.talon.ui.FolderItemOrder.Manual -> members.sortedBy { it.ordinal }
+        io.nisfeb.talon.ui.FolderItemOrder.Manual -> activeMembers.sortedBy { it.ordinal }
         io.nisfeb.talon.ui.FolderItemOrder.Recent -> {
             // For a group member: aggregate unread / max sentMs across
             // the group's channels. For a loose conv (DM): its own
@@ -200,7 +220,7 @@ fun buildFolderRows(
                     val g = contactMap.allGroups().firstOrNull { it.flag == m.whom }
                     (g?.title ?: m.whom).lowercase()
                 } else m.whom.lowercase()
-            members.sortedWith(
+            activeMembers.sortedWith(
                 compareByDescending<FolderMemberEntity> { unreadOf(it) }
                     .thenByDescending { sentOf(it) }
                     .thenBy { labelOf(it) }

@@ -141,9 +141,10 @@ fun GroupHomeScreen(
                     }
                 }
             }
-            // Overflow menu only makes sense for members — for
-            // non-members the screen's whole purpose is the join CTA.
-            if (isMember) {
+            // Overflow menu only makes sense for non-host members — for
+            // non-members the screen's whole purpose is the join CTA, and
+            // `%groups` refuses `group-leave` for groups our own ship hosts.
+            if (isMember && !io.nisfeb.talon.urbit.isGroupHost(flag, repo.ownShip)) {
                 Box {
                     io.nisfeb.talon.ui.IconButton(tip = "More", onClick = { menuOpen = true }) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "More")

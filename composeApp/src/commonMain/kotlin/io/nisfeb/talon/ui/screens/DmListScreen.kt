@@ -376,13 +376,16 @@ fun DmListScreen(
             filtered
         }
     }
-    val mentionCounts = remember(mentionUnreads) {
-        val out = HashMap<String, Int>(mentionUnreads.size)
-        for (u in mentionUnreads) out[u.whom] = u.notifyCount
+    val contactMap by io.nisfeb.talon.ui.rememberContactMap(db)
+    val groupsKnown by repo.groupsKnown.collectAsState()
+    val visibleMentionUnreads = remember(mentionUnreads, contactMap, groupsKnown) {
+        mentionUnreads.filterNot { isOrphanedChannel(it.whom, contactMap, groupsKnown) }
+    }
+    val mentionCounts = remember(visibleMentionUnreads) {
+        val out = HashMap<String, Int>(visibleMentionUnreads.size)
+        for (u in visibleMentionUnreads) out[u.whom] = u.notifyCount
         out
     }
-
-    val contactMap by io.nisfeb.talon.ui.rememberContactMap(db)
 
     val drafts by drafts.state.collectAsState()
     val headsKnown by repo.headsKnown.collectAsState(initial = false)
@@ -600,8 +603,10 @@ fun DmListScreen(
 
     // Unread view rows — flat list of whoms with unread > 0, most recent
     // first. Derived from the same `rows` snapshot; empty when caught up.
-    val unreadRows = remember(rows) {
-        rows.filter { (_, unread) -> unread > 0 }
+    // Orphaned channels (no longer in any joined group once `%groups` has
+    // synced) are hidden here just as in the Groups/DMs tabs.
+    val unreadRows = remember(rows, contactMap, groupsKnown) {
+        rows.filter { (m, unread) -> unread > 0 && !isOrphanedChannel(m.whom, contactMap, groupsKnown) }
             .sortedByDescending { (m, _) -> m.sentMs }
     }
 
@@ -609,7 +614,7 @@ fun DmListScreen(
     // conversation rows, in the user's per-folder ordinal order.
     val folderRows = remember(
         selectedFolderId, rows, members, contactMap, expandedGroups, allUnreads,
-        groupChannelOrder, folderItemOrder,
+        groupChannelOrder, folderItemOrder, groupsKnown,
     ) {
         val fid = selectedFolderId ?: return@remember emptyList<HomeRow>()
         val folderMembers = members.filter { it.folderId == fid }
@@ -621,6 +626,7 @@ fun DmListScreen(
             allUnreads = allUnreads,
             groupChannelOrder = groupChannelOrder,
             folderItemOrder = folderItemOrder,
+            groupsKnown = groupsKnown,
         )
     }
 
@@ -856,8 +862,8 @@ fun DmListScreen(
             )
         }
         val totalUnread = remember(unreadRows) { unreadRows.sumOf { it.second } }
-        val totalMentions = remember(mentionUnreads) {
-            mentionUnreads.sumOf { it.notifyCount }
+        val totalMentions = remember(visibleMentionUnreads) {
+            visibleMentionUnreads.sumOf { it.notifyCount }
         }
         val hasDrawer = io.nisfeb.talon.ui.LocalDrawerOpener.current != null
         val folderRowState = rememberLazyListState()
@@ -1272,8 +1278,8 @@ fun DmListScreen(
         val rowsByWhom = remember(rows) {
             rows.associate { it.first.whom to it.first }
         }
-        val mentionRows = remember(mentionUnreads, rowsByWhom) {
-            mentionUnreads
+        val mentionRows = remember(visibleMentionUnreads, rowsByWhom) {
+            visibleMentionUnreads
                 .sortedByDescending { it.recencyMs }
                 .map { u -> u to rowsByWhom[u.whom] }
         }
@@ -1982,7 +1988,9 @@ fun DmListScreen(
                 // need an extra DAO round-trip.
                 repo.markAllRead(groupChannelWhoms(flag, contactMap.channelGroups, emptyList()))
             },
-            onLeaveGroup = { repo.leaveGroup(flag) },
+            onLeaveGroup = if (group != null && !io.nisfeb.talon.urbit.isGroupHost(flag, activeShip)) {
+                { repo.leaveGroup(flag) }
+            } else null,
         )
     }
 

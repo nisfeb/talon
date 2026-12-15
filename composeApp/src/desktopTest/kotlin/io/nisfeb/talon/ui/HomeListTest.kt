@@ -809,6 +809,33 @@ class HomeListTest {
         assertEquals(listOf("chat/~nec/general"), opened)
     }
 
+    @Test
+    fun `orphaned channels hide from Unread and Mentions once groups sync, while Mark all read still clears them on the ship`() = home(seed = {
+        groups().upsertGroups(listOf(GroupEntity("~bus/live", "Live", null)))
+        groups().upsertChannelGroups(listOf(ChannelGroupEntity("chat/~bus/general", "~bus/live", title = "General")))
+        messages().upsert(msg("chat/~bus/general", "170141184501", "~bus", "active message", 1_000))
+        messages().upsert(msg("chat/~old/ui-chat", "170141184502", "~old", "hey ~zod stale orphan", 2_000))
+        unreads().upsert(UnreadEntity("chat/~bus/general", count = 1, notifyCount = 0, recencyMs = 1_000))
+        unreads().upsert(UnreadEntity("chat/~old/ui-chat", count = 99, notifyCount = 1, recencyMs = 2_000))
+    }) { ship ->
+        ship.scries["groups/v3/groups"] = """{"~bus/live":{"meta":{"title":"Live"},"channels":{"chat/~bus/general":{"meta":{"title":"General"}}}}}"""
+        ship.scries["activity/v4/activity/unreads"] = """[{"source":{"channel":{"nest":"chat/~old/ui-chat","group":"~old/gone"}},"activity":{"count":99,"notify-count":1,"recency":2000}}]"""
+        runBlocking { repo.bootstrapGroupsForTest() }
+        waitForIdle()
+        tap("Unread", substring = true)
+        shows("active message", substring = true)
+        onAllNodesWithText("stale orphan", substring = true).assertCountEquals(0)
+        // Mentions tab hides too (only the orphaned channel had a mention).
+        onAllNodesWithText("Mentions", substring = true).assertCountEquals(0)
+        // Mark all read still reaches %activity for the orphaned channel via /v4/activity/unreads.
+        onNodeWithText("Unread", substring = true).performTouchInput { longClick() }
+        shows("Mark all chats as read?")
+        tap("Mark read")
+        waitUntil(timeoutMillis = 5_000) {
+            ship.pokesTo("activity").any { "chat/~old/ui-chat" in it.json.toString() && "~old/gone" in it.json.toString() }
+        }
+    }
+
     // ─── the More menu and folders ─────────────────────────────────
 
     @Test

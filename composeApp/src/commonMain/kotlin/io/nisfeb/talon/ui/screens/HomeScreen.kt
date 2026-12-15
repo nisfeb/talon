@@ -163,6 +163,8 @@ fun HomeScreen(
     onEveningReview: (() -> Unit)? = null,
     contacts: ContactMap,
     ourShip: String,
+    /** Whether `%groups` has synced this session; excludes orphaned channels from Recent/New. */
+    groupsKnown: Boolean = false,
     /** Where the dial thinks you are, or null before anyone has said. */
     place: HomePlace? = null,
     /**
@@ -212,8 +214,14 @@ fun HomeScreen(
     val unreads by remember(db) { db.unreads().stream() }
         .collectAsState(initial = emptyList())
 
-    val recent = remember(latest) { latest.take(HOME_COUNTS.last()) }
-    val unreadBy = remember(unreads) { unreads.associateBy { it.whom } }
+    val recent = remember(latest, contacts, groupsKnown) {
+        latest.filterNot { isOrphanedChannel(it.whom, contacts, groupsKnown) }
+            .take(HOME_COUNTS.last())
+    }
+    val unreadBy = remember(unreads, contacts, groupsKnown) {
+        unreads.filterNot { isOrphanedChannel(it.whom, contacts, groupsKnown) }
+            .associateBy { it.whom }
+    }
 
     var editing by remember { mutableStateOf(false) }
 

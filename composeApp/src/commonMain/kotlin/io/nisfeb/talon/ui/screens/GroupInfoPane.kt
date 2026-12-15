@@ -433,7 +433,7 @@ fun GroupInfoPane(
                 )
                 HorizontalDivider()
             }
-            item {
+            if (!io.nisfeb.talon.urbit.isGroupHost(flag, repo.ownShip)) item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -64,6 +64,8 @@ class HomeScreenTest {
         onInstallCalendar: (suspend () -> Result<Unit>)? = null,
         onTalk: (() -> Unit)? = null,
         backgroundImage: String = "",
+        contacts: ContactMap = ContactMap.EMPTY,
+        groupsKnown: Boolean = false,
         /** Handed the theme's colours, for a test that reads pixels. */
         scheme: (androidx.compose.material3.ColorScheme) -> Unit = {},
         block: ComposeUiTest.(AppDatabase) -> Unit,
@@ -78,7 +80,8 @@ class HomeScreenTest {
                     TalonTheme(darkTheme = false) {
                         scheme(androidx.compose.material3.MaterialTheme.colorScheme)
                         HomeScreen(
-                            db = db, mail = null, contacts = ContactMap.EMPTY, ourShip = "~zod",
+                            db = db, mail = null, contacts = contacts, ourShip = "~zod",
+                            groupsKnown = groupsKnown,
                             calendar = calendar, onOpenCalendar = { calendarOpened++ }, onInstallCalendar = onInstallCalendar,
                             statuses = statuses, invites = invites,
                             onLayoutChanged = { layouts += it },
@@ -210,6 +213,24 @@ class HomeScreenTest {
         onAllNodes(hasText("Group invitation", substring = true))[0].performClick()
         waitForIdle()
         assertEquals(1, invitesOpened)
+    }
+
+    @Test
+    fun `orphaned channels stay off Home chats and New once groups are known`() = home(
+        seed = {
+            messages().upsert(msg("~bus", "~bus", "real dm", 1_000))
+            messages().upsert(msg("chat/~old/ui-chat", "~old", "ghost channel msg", 2_000))
+            unreads().upsert(UnreadEntity("~bus", count = 1, notifyCount = 0, recencyMs = 1_000))
+            unreads().upsert(UnreadEntity("chat/~old/ui-chat", count = 99, notifyCount = 1, recencyMs = 2_000))
+        },
+        contacts = ContactMap(
+            groups = listOf(io.nisfeb.talon.data.GroupEntity("~bus/live", "Live", null)),
+            channelGroups = listOf(io.nisfeb.talon.data.ChannelGroupEntity("chat/~bus/general", "~bus/live")),
+        ),
+        groupsKnown = true,
+    ) {
+        waitUntil(timeoutMillis = 5_000) { shows("real dm") }
+        assertTrue(!shows("ghost channel msg"), "orphaned channel must not appear on Home")
     }
 
     @Test

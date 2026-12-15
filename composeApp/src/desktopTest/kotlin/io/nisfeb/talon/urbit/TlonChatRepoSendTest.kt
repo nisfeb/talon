@@ -136,12 +136,64 @@ class TlonChatRepoSendTest {
     // ─── groups ───────────────────────────────────────────────────
 
     @Test
-    fun `leaving a group the ship confirms drops it from the list at once`() = live {
+    fun `leaving a group the ship confirms drops it and its channel unreads at once`() = live {
         seedChannel()
+        db.unreads().upsert(UnreadEntity(nest, count = 4, notifyCount = 1, recencyMs = 100))
+        db.threadUnreads().upsert(ThreadUnreadEntity(nest, "170141184506", count = 2, notifyCount = 1, recencyMs = 100))
         repo.leaveGroup(flag)
         assertEquals("group-leave", ship.pokesTo("groups").single().mark)
         assertNull(db.groups().getGroup(flag), "the leaver gets no delete fact, so it goes here")
         assertNull(db.groups().channelGroupFor(nest))
+        assertNull(db.unreads().getOne(nest), "channel unread clears with the group")
+        assertNull(db.threadUnreads().getOne(nest, "170141184506"), "thread unreads clear with the group")
+    }
+
+    @Test
+    fun `leaving a group already absent on the ship cleans stale local rows`() = live {
+        seedChannel()
+        db.unreads().upsert(UnreadEntity(nest, count = 3, notifyCount = 0, recencyMs = 100))
+        ship.refuse = { if (it.mark == "group-leave") "%go-abed-group-not-found" else null }
+        repo.leaveGroup(flag)
+        assertNull(db.groups().getGroup(flag))
+        assertNull(db.groups().channelGroupFor(nest))
+        assertNull(db.unreads().getOne(nest))
+    }
+
+    @Test
+    fun `live group and channel delete events clear local channel unreads`() = live {
+        seedChannel()
+        db.groups().upsertChannelGroups(listOf(ChannelGroupEntity("diary/~bus/screeds", flag)))
+        db.unreads().upsert(UnreadEntity(nest, count = 5, notifyCount = 1, recencyMs = 100))
+        db.unreads().upsert(UnreadEntity("diary/~bus/screeds", count = 1, notifyCount = 0, recencyMs = 100))
+        db.threadUnreads().upsert(ThreadUnreadEntity(nest, "170141184506", count = 1, notifyCount = 0, recencyMs = 100))
+
+        repo.applyGroupEvent(Json.parseToJsonElement(
+            """{"flag":"$flag","r-group":{"channel":{"nest":"diary/~bus/screeds","r-channel":{"del":null}}}}""",
+        ).jsonObject)
+        assertNull(db.groups().channelGroupFor("diary/~bus/screeds"))
+        assertNull(db.unreads().getOne("diary/~bus/screeds"))
+        assertNotNull(db.unreads().getOne(nest))
+
+        repo.applyGroupEvent(Json.parseToJsonElement(
+            """{"flag":"$flag","r-group":{"delete":null}}""",
+        ).jsonObject)
+        assertNull(db.groups().getGroup(flag))
+        assertNull(db.unreads().getOne(nest))
+        assertNull(db.threadUnreads().getOne(nest, "170141184506"))
+    }
+
+    @Test
+    fun `groups bootstrap reconcile clears unreads of vanished channels and marks groups known`() = live {
+        seedChannel()
+        db.unreads().upsert(UnreadEntity(nest, count = 9, notifyCount = 1, recencyMs = 100))
+        db.threadUnreads().upsert(ThreadUnreadEntity(nest, "170141184506", count = 1, notifyCount = 0, recencyMs = 100))
+        assertEquals(false, repo.groupsKnown.value)
+        ship.scries["groups/v3/groups"] = "{}"
+        repo.bootstrapGroupsForTest()
+        assertEquals(true, repo.groupsKnown.value)
+        assertNull(db.groups().getGroup(flag))
+        assertNull(db.unreads().getOne(nest))
+        assertNull(db.threadUnreads().getOne(nest, "170141184506"))
     }
 
     @Test
@@ -527,6 +579,70 @@ class TlonChatRepoSendTest {
         repo.markRead(nest)
         assertEquals(0, db.unreads().getOne(nest)!!.count)
         assertTrue(ship.pokesTo("activity").isEmpty(), "a read with no group would be refused")
+    }
+
+    // User report (2026-12-15): orphaned channels absent from %groups cleared
+    // locally on tap but popped back up on the next activity scry because
+    // markRead skipped the poke. %activity /v4/activity/unreads still carries
+    // the structured source with the enclosing group flag.
+    @Test
+    fun `an orphaned channel resolves its group from activity unreads and clears on the ship`() = live {
+        val orphanChat = "chat/~hastuc-dibtux/ui-chat"
+        val orphanDiary = "diary/~hastuc-dibtux/screeds"
+        val orphanGroup = "~hastuc-dibtux/shrubbery"
+        ship.scries["activity/v4/activity/unreads"] = """[
+            {"source":{"channel":{"nest":"$orphanChat","group":"$orphanGroup"}},"activity":{"count":99,"notify-count":0,"recency":100}},
+            {"source":{"channel":{"nest":"$orphanDiary","group":"$orphanGroup"}},"activity":{"count":1,"notify-count":0,"recency":200}}
+        ]"""
+        db.unreads().upsert(UnreadEntity(orphanChat, count = 99, notifyCount = 0, recencyMs = 100))
+        db.unreads().upsert(UnreadEntity(orphanDiary, count = 1, notifyCount = 0, recencyMs = 200))
+
+        repo.markRead(orphanChat)
+        repo.markRead(orphanDiary)
+
+        val pokes = ship.pokesTo("activity")
+        assertEquals(2, pokes.size)
+        assertEquals(
+            """{"read":{"source":{"channel":{"nest":"$orphanChat","group":"$orphanGroup"}},"action":{"all":{"time":null,"deep":false}}}}""",
+            pokes[0].json.toString(),
+        )
+        assertEquals(
+            """{"read":{"source":{"channel":{"nest":"$orphanDiary","group":"$orphanGroup"}},"action":{"all":{"time":null,"deep":false}}}}""",
+            pokes[1].json.toString(),
+        )
+    }
+
+    @Test
+    fun `an orphaned channel thread resolves its group from activity unreads`() = live {
+        val orphanChat = "chat/~hastuc-dibtux/ui-chat"
+        val orphanGroup = "~hastuc-dibtux/shrubbery"
+        val parentDa = "170141184506"
+        ship.scries["activity/v4/activity/unreads"] = """[
+            {"source":{"thread":{"channel":"$orphanChat","group":"$orphanGroup","key":{"id":"~bus/170.141.184.506","time":"170.141.184.506"}}},"activity":{"count":2,"notify-count":1,"recency":100}}
+        ]"""
+        db.messages().upsert(MessageEntity(orphanChat, parentDa, "~bus", 100L, """[{"inline":["hi"]}]""", "/chat"))
+        db.threadUnreads().upsert(ThreadUnreadEntity(orphanChat, parentDa, count = 2, notifyCount = 1, recencyMs = 100))
+
+        repo.markThreadRead(orphanChat, parentDa)
+
+        val poke = ship.pokesTo("activity").single()
+        assertEquals(
+            """{"read":{"source":{"thread":{"key":{"id":"~bus/170.141.184.506","time":"170.141.184.506"},"channel":"$orphanChat","group":"$orphanGroup"}},"action":{"all":{"time":null,"deep":false}}}}""",
+            poke.json.toString(),
+        )
+    }
+
+    @Test
+    fun `activity bootstrap prunes unread rows that vanished from the ship`() = live {
+        db.unreads().upsert(UnreadEntity("chat/~old/gone", count = 5, notifyCount = 1, recencyMs = 100))
+        db.threadUnreads().upsert(ThreadUnreadEntity("chat/~old/gone", "170141184506", count = 1, notifyCount = 0, recencyMs = 100))
+        ship.scries["activity/v6/activity/full"] = """{"ship/~bus":{"count":1,"notify-count":0,"recency":200,"notify":false,"unread":{"id":"~bus/1","time":"1","count":1,"notify":false}}}"""
+
+        repo.bootstrapActivityForTest()
+
+        assertNull(db.unreads().getOne("chat/~old/gone"))
+        assertNull(db.threadUnreads().getOne("chat/~old/gone", "170141184506"))
+        assertEquals(1, db.unreads().getOne("~bus")?.count)
     }
 
     @Test

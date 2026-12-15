@@ -117,6 +117,10 @@ interface GroupDao {
     @Query("SELECT * FROM channel_groups WHERE groupFlag = :flag")
     fun streamChannelsForGroup(flag: String): Flow<List<ChannelGroupEntity>>
 
+    /** One-shot snapshot of channels belonging to [flag], used to clear their unreads before removing the group. */
+    @Query("SELECT * FROM channel_groups WHERE groupFlag = :flag")
+    suspend fun channelsForGroup(flag: String): List<ChannelGroupEntity>
+
     @Query("DELETE FROM groups WHERE flag = :flag")
     suspend fun deleteGroup(flag: String)
 

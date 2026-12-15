@@ -4232,6 +4232,7 @@ fun App(
                                         talkActive = voiceRunning,
                                         contacts = callContacts,
                                         ourShip = ship,
+                                        groupsKnown = repo.groupsKnown.collectAsState().value,
                                         place = homePlace,
                                         // Null on desktop, which is the
                                         // manual-fallback case by default.
