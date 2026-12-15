@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -14,6 +15,8 @@ import io.ktor.client.engine.mock.MockEngine
 import io.nisfeb.talon.call.CallController
 import io.nisfeb.talon.call.CallEngineProvider
 import io.nisfeb.talon.call.PartyLine
+import io.nisfeb.talon.call.PartyState
+import io.nisfeb.talon.call.TrunkTicket
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.ChannelGroupEntity
 import io.nisfeb.talon.data.FollowedThreadEntity
@@ -31,6 +34,7 @@ import io.nisfeb.talon.util.createAppHttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.runBlocking
@@ -192,5 +196,145 @@ class ChatHeaderRoomTest {
         Thread.sleep(500)
         waitForIdle()
         assertTrue(!shows("Party line") && !shows("Threads you follow"))
+    }
+
+    // ─── Already on or joining the party line ──────────────────
+
+    private fun wideChatWithParty(
+        failSfu: Boolean = false,
+        block: ComposeUiTest.(FakeShip, CallController, PartyLine) -> Unit,
+    ) {
+        var calls: CallController? = null
+        var line: PartyLine? = null
+        harness(
+            followed(nest),
+            setup = {
+                scries["trunk/version"] = """{"wire":9}"""
+                scries["trunk/policy"] = "{}"
+                scries["trunk/rooms"] = "[]"
+                scries["trunk/lines"] = """[{"host":"~bus","name":"crew","title":"The Crew","listen":false,"sfu-base":""}]"""
+            },
+            content = { db, repo, ship ->
+                val c = androidx.compose.runtime.remember {
+                    CallController(UrbitSession(ship.http, ship.session).apply { tryRestore("~zod") }, CallEngineProvider { error("no media") })
+                        .apply { start() }.also { calls = it }
+                }
+                val l = androidx.compose.runtime.remember {
+                    PartyLine(
+                        HttpClient(MockEngine { if (failSfu) throw IllegalStateException("sfu unreachable") else awaitCancellation() }),
+                        links = { _, _ -> error("no media") },
+                    ).also { line = it }
+                }
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                val partyHere = rememberPartyLineHere(nest, c, l, db, repo, "~zod", { "General" }, scope)
+                DmChatScreen(
+                    db = db, repo = repo, drafts = InMemoryDraftStore(), http = createAppHttpClient(),
+                    aiSettings = FakeAiSettings(), uiSettings = InMemoryUiSettings(),
+                    ourPatp = "~zod", whom = nest,
+                    onBack = {}, onOpenThread = {}, onOpenConversation = {},
+                    onOpenImage = {}, onOpenSelfProfile = {},
+                    onOpenGroupInfo = {}, onPartyLine = partyHere.join, partyPresent = partyHere.present,
+                    compact = false,
+                )
+            },
+        ) { ship ->
+            try {
+                block(ship, calls!!, line!!)
+            } finally {
+                line?.leave()
+                calls?.stop()
+            }
+        }
+    }
+
+    @Test
+    fun `chat header hides Party line button while joining or on this line, and keeps it for other lines`() = wideChatWithParty { _, calls, line ->
+        until("the header button") { button("Party line") }
+
+        // Clicking asks the host -> button disappears while the ask is in flight.
+        onNodeWithContentDescription("Party line").performClick()
+        until("button hidden while asking") { !button("Party line") }
+
+        // Cancelling the ask brings the button back.
+        calls.cancelJoin()
+        until("button restored after cancel") { button("Party line") }
+
+        // Granted for this room -> button disappears while on the line.
+        calls.joinGranted(line, "~bus", TrunkTicket("crew", "http://sfu.test/a/", "tok"), "~zod")
+        until("button hidden on this line") { !button("Party line") }
+
+        // Switching to a same-slug line on another host -> button reappears here so the user can switch back.
+        calls.joinGranted(line, "~zod", TrunkTicket("crew", "http://sfu.test/b/", "tok"), "~zod")
+        until("button shown while on another host's line") { button("Party line") }
+
+        // Back on this line, then leaving -> button hides, then returns.
+        calls.joinGranted(line, "~bus", TrunkTicket("crew", "http://sfu.test/a/", "tok"), "~zod")
+        until("button hidden again on this line") { !button("Party line") }
+        line.leave()
+        until("button restored after leave") { button("Party line") }
+    }
+
+    @Test
+    fun `chat header restores Party line button after a failed join so the user can retry`() = wideChatWithParty(failSfu = true) { _, calls, line ->
+        until("the header button") { button("Party line") }
+        calls.joinGranted(line, "~bus", TrunkTicket("crew", "http://sfu.test/a/", "tok"), "~zod")
+        until("the join fails") { line.state.value is PartyState.Failed }
+        until("button available to retry") { button("Party line") }
+    }
+
+    @Test
+    fun `Info hides the Party line row while joining or on this line, and restores it after leaving`() {
+        var calls: CallController? = null
+        var line: PartyLine? = null
+        harness(
+            followed(nest),
+            setup = {
+                scries["trunk/version"] = """{"wire":9}"""
+                scries["trunk/policy"] = "{}"
+                scries["trunk/rooms"] = "[]"
+                scries["trunk/lines"] = """[{"host":"~bus","name":"crew","title":"The Crew","listen":false,"sfu-base":""}]"""
+            },
+            content = { db, repo, ship ->
+                val c = androidx.compose.runtime.remember {
+                    CallController(UrbitSession(ship.http, ship.session).apply { tryRestore("~zod") }, CallEngineProvider { error("no media") })
+                        .apply { start() }.also { calls = it }
+                }
+                val l = androidx.compose.runtime.remember {
+                    PartyLine(HttpClient(MockEngine { awaitCancellation() }), links = { _, _ -> error("no media") })
+                        .also { line = it }
+                }
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                GroupInfoPane(
+                    db = db, repo = repo, whom = nest,
+                    onOpenCategory = {}, onOpenMembers = {},
+                    party = rememberPartyLineHere(nest, c, l, db, repo, "~zod", { "General" }, scope),
+                )
+            },
+        ) {
+            try {
+                until("the line's row") { shows("Party line") }
+                onNodeWithText("Party line").performClick()
+                until("row hidden while asking") { !shows("Party line") }
+
+                calls!!.cancelJoin()
+                until("row restored after cancel") { shows("Party line") }
+
+                calls!!.joinGranted(line!!, "~bus", TrunkTicket("crew", "http://sfu.test/a/", "tok"), "~zod")
+                until("row hidden on this line") { !shows("Party line") }
+
+                // On another group's line: Info keeps this group's Party line row so the user can switch.
+                calls!!.joinGranted(line!!, "~zod", TrunkTicket("other", "http://sfu.test/b/", "tok"), "~zod")
+                until("row shown while on another line") { shows("Party line") }
+
+                calls!!.joinGranted(line!!, "~bus", TrunkTicket("crew", "http://sfu.test/a/", "tok"), "~zod")
+                until("row hidden again") { !shows("Party line") }
+
+                line!!.leave()
+                until("row restored after leave") { shows("Party line") }
+            } finally {
+                line?.leave()
+                calls?.stop()
+            }
+        }
     }
 }

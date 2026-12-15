@@ -2754,11 +2754,17 @@ fun App(
                     }
                     // Land in the group's most recent channel and join its
                     // line — the same path as the channel header's button.
+                    // Already on or joining that line: still jump to its chat,
+                    // without sending a redundant join poke.
                     val openLineFromList: (String) -> Unit = { whom ->
                         jumpToChat(whom)
                         callController?.let { cc ->
                             loopScope.launch {
-                                io.nisfeb.talon.call.PartyLineHost.joinLine(cc, db, whom)
+                                val target = io.nisfeb.talon.call.PartyLineHost.roomFor(db, whom)
+                                val state = partyLine?.state?.value ?: io.nisfeb.talon.call.PartyState.Idle
+                                if (!io.nisfeb.talon.ui.isOnOrJoiningLine(state, target, cc.lineKey, cc.pendingJoin.value)) {
+                                    io.nisfeb.talon.call.PartyLineHost.joinLine(cc, db, whom)
+                                }
                             }
                         }
                     }

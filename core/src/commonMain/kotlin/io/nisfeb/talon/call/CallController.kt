@@ -1282,11 +1282,14 @@ class CallController(
     var onTicket: ((String, TrunkTicket) -> Unit)? = null
 
     /** The line [joinGranted] last stepped onto, "host/name": a room is a slug, the same on two hosts. */
-    @Volatile private var grantedKey: String? = null
+    private val _lineKey = MutableStateFlow<String?>(null)
+
+    /** Observable form of [lineKey] so UI recomposes even when switching between two hosts with the same room slug. */
+    val lineKeyFlow: StateFlow<String?> = _lineKey.asStateFlow()
 
     /** The line we were last granted, "host/name", or null. A chat is on
      *  the line only when its own host and room are this. */
-    val lineKey: String? get() = grantedKey
+    val lineKey: String? get() = _lineKey.value
 
     /**
      * Step [line] onto the line [ticket] from [host] grants: the
@@ -1300,9 +1303,9 @@ class CallController(
         val key = "$host/${ticket.name}"
         val st = line.state.value
         val busy = st is PartyState.Connecting || st is PartyState.Live
-        if (busy && grantedKey == key) return
+        if (busy && _lineKey.value == key) return
         if (busy) line.leave()
-        grantedKey = key
+        _lineKey.value = key
         line.join(ticket, ourShip)
         // The topic lives on the host's room, not in Galene.
         line.setTopic(lineFor(host, ticket.name)?.title.orEmpty())
