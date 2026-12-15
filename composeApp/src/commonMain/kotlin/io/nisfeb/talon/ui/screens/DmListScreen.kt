@@ -966,8 +966,8 @@ fun DmListScreen(
                                     inviteNote = inviteFriend()
                                 },
                             )
-                            // Assistant — opt-in, so gated on onOpenAssistant being
-                            // wired (null when unsupported / off / no key).
+                            // Assistant — offered whenever supported; when off or
+                            // unconfigured, opening it prompts the user to set up AI.
                             if (RailItem.Assistant in kebabItems) {
                                 onOpenAssistant?.let { open ->
                                     DropdownMenuItem(

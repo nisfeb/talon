@@ -536,8 +536,6 @@ fun TalonApp(
         app.aiSettings.state.collect { io.nisfeb.talon.orrery.LocalModels.usePrivate(it.triagePrivateSlot()) }
     }
     var openAction by remember { mutableStateOf<io.nisfeb.talon.orrery.OrreryAction?>(null) }
-    // Whether the menu offers Orrery: on, and not known to be missing.
-    val orreryOn = io.nisfeb.talon.orrery.orreryOffered(orreryGate == true, orreryRepo.availability.collectAsState().value)
     openAction?.takeIf { orreryGate == true }?.let { action ->
         io.nisfeb.talon.ui.OrreryActionDialog(
             action = action,
@@ -769,6 +767,7 @@ fun TalonApp(
     var homeOpen by remember { sections.flag() }
     var settingsOpen by remember { sections.flag() }
     var settingsStartOnAi by remember { mutableStateOf(false) }
+    var settingsStartOnOrrery by remember { mutableStateOf(false) }
     // The way back to the card from a request the empty balance failed:
     // Settings on the AI tab, with the top-up sheet already open.
     val openTopUp: () -> Unit = {
@@ -876,7 +875,12 @@ fun TalonApp(
             mailTo = null
         }
     }
-    LaunchedEffect(settingsOpen) { if (!settingsOpen) settingsStartOnAi = false }
+    LaunchedEffect(settingsOpen) {
+        if (!settingsOpen) {
+            settingsStartOnAi = false
+            settingsStartOnOrrery = false
+        }
+    }
 
     // Read once above for a cold start; this is the warm one. A mail
     // notification tapped while the app was already running set the
@@ -1990,12 +1994,7 @@ fun TalonApp(
                     active = null,
                     badges = drawerBadges,
                     canOpen = { item ->
-                        when (item) {
-                            io.nisfeb.talon.ui.RailItem.Assistant ->
-                                isAssistantSupported && aiState.assistantOn() && aiState.hasModelFor(io.nisfeb.talon.ai.AiFeature.Assistant)
-                            io.nisfeb.talon.ui.RailItem.Actions -> orreryOn
-                            else -> true
-                        }
+                        item != io.nisfeb.talon.ui.RailItem.Assistant || isAssistantSupported
                     },
                     onSection = { item ->
                         close()
@@ -2480,6 +2479,16 @@ fun TalonApp(
                 orreryRepo = orreryRepo,
                 actions = orreryActions,
                 twentyFourHour = app.uiSettings.homeTwentyFourHour.collectAsState().value,
+                orreryEnabled = orreryGate == true,
+                onOpenSettings = {
+                    actionsOpen = false
+                    settingsStartOnOrrery = true
+                    settingsOpen = true
+                },
+                onOpenApps = {
+                    actionsOpen = false
+                    appsOpen = true
+                },
                 onBack = {
                     if (returnToEvening) {
                         if (openedOrreryFromEvening) { actionsOpen = false; openedOrreryFromEvening = false }
@@ -2602,6 +2611,11 @@ fun TalonApp(
                 // the Assistant is drawn over Settings here, so Top up
                 // opened it out of sight and the next back shut it.
                 onTopUp = { assistantOpen = false; openTopUp() },
+                onOpenSettings = {
+                    assistantOpen = false
+                    settingsStartOnAi = true
+                    settingsOpen = true
+                },
                 session = assistantSession,
                 scheduler = app.loops,
                 onRunLoop = { app.loops.runOneNow(it) },
@@ -2708,6 +2722,7 @@ fun TalonApp(
                     ),
                     onBack = { settingsOpen = false },
                     startOnAi = settingsStartOnAi,
+                    startOnOrrery = settingsStartOnOrrery,
                     onOpenSidebarSettings = { sidebarSettingsOpen = true },
                     onOpenApps = { appsOpen = true },
                     onOpenShareLoginQr = { shareLoginQrOpen = true },
@@ -3258,13 +3273,7 @@ fun TalonApp(
                     openWhom = it
                 },
                 onOpenSearch = { searchOpen = true },
-                // Opt-in + key-gated assistant entry point. Mirrors
-                // App.kt's gate. isAssistantSupported is true on both
-                // platforms — the embedder only enhances retrieval.
-                onOpenAssistant = if (isAssistantSupported &&
-                    aiState.assistantOn() &&
-                    aiState.hasModelFor(io.nisfeb.talon.ai.AiFeature.Assistant)
-                ) {
+                onOpenAssistant = if (isAssistantSupported) {
                     { assistantOpen = true }
                 } else null,
                 onNewMessage = { newDmOpen = true },
@@ -3330,6 +3339,7 @@ fun TalonApp(
                 onOpenTasks = { tasksOpen = true },
                 onOpenContacts = { contactsOpen = true },
                 onOpenHome = { homeOpen = true },
+                onOpenActions = { actionsOpen = true },
                 onOpenAdministration = { adminListOpen = true },
                 onOpenInvites = { invitesOpen = true },
                 onOpenSettings = { settingsOpen = true },

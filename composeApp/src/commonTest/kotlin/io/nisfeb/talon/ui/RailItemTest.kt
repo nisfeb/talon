@@ -15,7 +15,6 @@ class RailItemTest {
         val expectedOn = setOf(
             RailItem.Chats,
             RailItem.Calendar,
-            RailItem.Assistant,
             RailItem.Profile,
             RailItem.Invites,
             RailItem.Settings,
@@ -27,6 +26,7 @@ class RailItemTest {
             RailItem.Statuses,
             RailItem.Bookmarks,
             RailItem.Activity,
+            RailItem.Assistant,
             RailItem.Administration,
             RailItem.Actions,
         )
@@ -110,5 +110,34 @@ class RailItemTest {
         // Fill order matches enum declaration for the items not in `partial`
         val remaining = RailItem.entries.filter { it !in partial }
         assertEquals(remaining, out.drop(2))
+    }
+
+    // ---- enabledRailItems --------------------------------------------
+
+    @Test
+    fun `enabledRailItems applies order, visibility, and Chats always-on without feature gating`() {
+        val order = listOf(RailItem.Assistant, RailItem.Actions, RailItem.Chats, RailItem.Mail, RailItem.Tasks)
+        val visibility = mapOf(
+            RailItem.Chats to false,
+            RailItem.Assistant to true,
+            RailItem.Actions to true,
+            RailItem.Mail to false,
+            RailItem.Tasks to true,
+        )
+
+        assertEquals(
+            listOf(RailItem.Assistant, RailItem.Actions, RailItem.Chats, RailItem.Tasks),
+            enabledRailItems(order, visibility),
+        )
+    }
+
+    @Test
+    fun `enabledRailItems drops items excluded by canOpen capability filter`() {
+        val order = listOf(RailItem.Chats, RailItem.Assistant, RailItem.Actions)
+        val visibility = mapOf(RailItem.Assistant to true, RailItem.Actions to true)
+        assertEquals(
+            listOf(RailItem.Chats, RailItem.Actions),
+            enabledRailItems(order, visibility) { it != RailItem.Assistant },
+        )
     }
 }

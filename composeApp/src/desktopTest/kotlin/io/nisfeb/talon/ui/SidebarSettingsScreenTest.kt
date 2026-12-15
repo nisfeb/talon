@@ -1,5 +1,8 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ComposeUiTest
@@ -31,16 +34,20 @@ import kotlin.test.assertTrue
 
 /**
  * What the sidebar holds: default-on items start on, default-off items start
- * off, toggling persists locally and mirrors to the ship, and Chats never hides.
- * Reordering is not covered: the reorder library's handle does not answer the
- * harness's injected drags.
+ * off, toggling persists locally and mirrors to the ship, Chats never hides,
+ * and Assistant/Orrery stay toggleable (opening them when unconfigured prompts
+ * the user to set them up). Reordering is not covered: the reorder library's
+ * handle does not answer the harness's injected drags.
  */
 @OptIn(ExperimentalTestApi::class)
 class SidebarSettingsScreenTest {
     private val ui = InMemoryUiSettings()
     private val ship = FakeShip("~zod")
 
-    private fun sidebar(synced: Boolean = true, block: ComposeUiTest.(AppDatabase) -> Unit) {
+    private fun sidebar(
+        synced: Boolean = true,
+        block: ComposeUiTest.(AppDatabase) -> Unit,
+    ) {
         val tmp = createTempDirectory(prefix = "talon-sidebar-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
@@ -49,7 +56,15 @@ class SidebarSettingsScreenTest {
         val events = ship.channel.events().launchIn(repo.pushScope)
         try {
             runComposeUiTest {
-                setContent { TalonTheme(darkTheme = false) { SidebarSettingsScreen(repo = repo, uiSettings = ui, onBack = {}) } }
+                setContent {
+                    TalonTheme(darkTheme = false) {
+                        SidebarSettingsScreen(
+                            repo = repo,
+                            uiSettings = ui,
+                            onBack = {},
+                        )
+                    }
+                }
                 waitUntil(timeoutMillis = 5_000) { shows("Chats") }
                 block(db)
             }
@@ -91,7 +106,7 @@ class SidebarSettingsScreenTest {
                 "$label should start On",
             )
         }
-        for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Group Moderation", "Orrery")) {
+        for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Assistant", "Group Moderation", "Orrery")) {
             assertEquals(
                 ToggleableState.Off,
                 switchNodeOf(label).fetchSemanticsNode().config[SemanticsProperties.ToggleableState],
@@ -121,5 +136,68 @@ class SidebarSettingsScreenTest {
     fun `with no settings sync, a change says it was not saved`() = sidebar(synced = false) {
         switchOf("Mail")
         waitUntil(timeoutMillis = 5_000) { shows("Couldn't save — settings sync unavailable.") }
+    }
+
+    @Test
+    fun `Assistant and Orrery have interactive switches and can be toggled on`() = sidebar { db ->
+        val assistantSwitch = switchNodeOf("Assistant").fetchSemanticsNode()
+        assertEquals(ToggleableState.Off, assistantSwitch.config[SemanticsProperties.ToggleableState])
+        assertTrue(SemanticsProperties.Disabled !in assistantSwitch.config)
+
+        val orrerySwitch = switchNodeOf("Orrery").fetchSemanticsNode()
+        assertEquals(ToggleableState.Off, orrerySwitch.config[SemanticsProperties.ToggleableState])
+        assertTrue(SemanticsProperties.Disabled !in orrerySwitch.config)
+
+        switchOf("Assistant")
+        waitUntil(timeoutMillis = 5_000) {
+            runBlocking { db.railItemPrefs().streamAll().first() }.any { it.itemName == "Assistant" && it.visible }
+        }
+    }
+
+    @Test
+    fun `leaving the screen right after toggling still persists and pokes the ship`() {
+        val tmp = createTempDirectory(prefix = "talon-sidebar-leave-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        val sync = SettingsSyncImpl(db = db, aiSettings = FakeAiSettings()).apply { attach(ship.channel) }
+        val repo = TlonChatRepo(db, settingsSync = sync).apply { attachForTest(ship.channel, "~zod") }
+        val events = ship.channel.events().launchIn(repo.pushScope)
+        var open by mutableStateOf(true)
+        try {
+            runComposeUiTest {
+                setContent {
+                    TalonTheme(darkTheme = false) {
+                        if (open) {
+                            SidebarSettingsScreen(repo = repo, uiSettings = ui, onBack = { open = false })
+                        }
+                    }
+                }
+                waitUntil(timeoutMillis = 5_000) { shows("Chats") }
+                // Toggle several rows rapidly and immediately unmount the screen.
+                switchOf("Mail")
+                switchOf("Calendar")
+                open = false
+                waitForIdle()
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < deadline) {
+                    val hidden = runBlocking { db.railItemPrefs().streamAll().first() }.map { it.itemName }.toSet()
+                    val pokes = ship.pokesTo("settings").map { it.json.toString() }
+                    if ("Mail" in hidden && "Calendar" in hidden &&
+                        pokes.any { "rail-items" in it && "Mail" in it } &&
+                        pokes.any { "rail-items" in it && "Calendar" in it }
+                    ) break
+                    Thread.sleep(25)
+                }
+                val hidden = runBlocking { db.railItemPrefs().streamAll().first() }.map { it.itemName }.toSet()
+                val pokes = ship.pokesTo("settings").map { it.json.toString() }
+                assertTrue("Mail" in hidden && "Calendar" in hidden, "expected both hidden in DB: $hidden")
+                assertTrue(pokes.any { "rail-items" in it && "Mail" in it }, "expected Mail poke: $pokes")
+                assertTrue(pokes.any { "rail-items" in it && "Calendar" in it }, "expected Calendar poke: $pokes")
+            }
+        } finally {
+            events.cancel()
+            io.nisfeb.talon.urbit.closeAfter(db, repo)
+            tmp.deleteRecursively()
+        }
     }
 }

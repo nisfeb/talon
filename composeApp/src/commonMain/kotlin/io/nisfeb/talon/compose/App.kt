@@ -344,6 +344,7 @@ fun App(
     var landingHidden by remember { mutableStateOf(false) }
     var settingsStartOnLocalShip by remember { mutableStateOf(false) }
     var settingsStartOnAi by remember { mutableStateOf(false) }
+    var settingsStartOnOrrery by remember { mutableStateOf(false) }
     // Every full-screen section is a flag made here, so the resets and
     // the back gesture cannot miss one. See Sections for the bug this ends.
     val sections = remember { io.nisfeb.talon.ui.Sections() }
@@ -766,6 +767,7 @@ fun App(
         if (!showSettings) {
             settingsStartOnLocalShip = false
             settingsStartOnAi = false
+            settingsStartOnOrrery = false
         }
     }
 
@@ -1343,8 +1345,6 @@ fun App(
             }
         }
         val orreryActions by orreryRepo.actions.collectAsState()
-        // Whether the menu offers Orrery: on, and not known to be missing.
-        val orreryOn = io.nisfeb.talon.orrery.orreryOffered(orreryGate == true, orreryRepo.availability.collectAsState().value)
         // The private model, from Settings, into the ladder.
         LaunchedEffect(aiSettings, uiSettings) {
             io.nisfeb.talon.orrery.movePrivateModelIn(aiSettings, uiSettings)
@@ -3017,6 +3017,7 @@ fun App(
                                 showSettings = false
                                 settingsStartOnLocalShip = false
                                 settingsStartOnAi = false
+                                settingsStartOnOrrery = false
                             },
                             // wires it to dailyDigest.generateAndNotifyAsync
                             // when the production MainActivity migrates here.
@@ -3027,6 +3028,7 @@ fun App(
                             localShip = localShip,
                             startOnLocalShip = settingsStartOnLocalShip,
                             startOnAi = settingsStartOnAi,
+                            startOnOrrery = settingsStartOnOrrery,
                             onAlwaysPatpChanged = { on ->
                                 repo.pushScope.launch {
                                     runCatching { settingsSync?.pushAlwaysPatp(on) }
@@ -3203,6 +3205,12 @@ fun App(
                         orreryRepo = orreryRepo,
                         actions = orreryActions,
                         twentyFourHour = uiSettings.homeTwentyFourHour.collectAsState().value,
+                        orreryEnabled = orreryGate == true,
+                        onOpenSettings = {
+                            settingsStartOnOrrery = true
+                            showSettings = true
+                        },
+                        onOpenApps = { showApps = true },
                         onBack = {
                             if (returnToEvening) {
                                 if (openedOrreryFromEvening) { showActions = false; openedOrreryFromEvening = false }
@@ -3731,28 +3739,14 @@ fun App(
                         val activeRailTab by uiSettings.activeRailTab.collectAsState()
                         val railVisibility by uiSettings.railVisibility.collectAsState()
                         val railItemOrder by uiSettings.railItemOrder.collectAsState()
-                        // Opt-in assistant: only surface its rail / kebab entry
-                        // once it's supported, turned on, and has a key — the
-                        // same gate the old star icon used.
-                        val assistantEnabled = isAssistantSupported &&
-                            aiState.assistantOn() &&
-                            aiState.hasModelFor(io.nisfeb.talon.ai.AiFeature.Assistant)
                         val enabledItems: List<RailItem> = remember(
-                            railVisibility, railItemOrder, assistantEnabled, orreryOn,
+                            railVisibility, railItemOrder,
                         ) {
-                            railItemOrder.filter { item ->
-                                // Map.isVisible enforces the Chats always-on invariant
-                                // (regardless of map state) and falls back to
-                                // RailItem.defaultVisible for absent entries.
-                                val visible = railVisibility.isVisible(item)
-                                val gateOk = when (item) {
-                                    RailItem.Assistant -> assistantEnabled
-                                    // A section nobody can fill is noise.
-                                    RailItem.Actions -> orreryOn
-                                    else -> true
-                                }
-                                visible && gateOk
-                            }
+                            io.nisfeb.talon.ui.enabledRailItems(
+                                order = railItemOrder,
+                                visibility = railVisibility,
+                                canOpen = { item -> item != RailItem.Assistant || isAssistantSupported },
+                            )
                         }
                         val kebabItems: Set<RailItem> = remember(expanded, enabledItems) {
                             if (expanded) {
@@ -3898,14 +3892,12 @@ fun App(
                             }
                         } }
                         // An area a shortcut asked for, opened as its rail item
-                        // is; one that is gated off (no assistant model, no
-                        // Orrery) is not. A hidden one still opens, as the
-                        // overflow menu opens it.
+                        // is. Unconfigured destinations (Assistant, Orrery) open
+                        // to their setup prompt rather than silently doing nothing.
                         LaunchedEffect(railRequest) {
                             val item = railRequest ?: return@LaunchedEffect
                             railRequest = null
-                            val gated = (item == RailItem.Assistant && !assistantEnabled) || (item == RailItem.Actions && !orreryOn)
-                            if (!gated) onRailItemClicked(item)
+                            onRailItemClicked(item)
                         }
                         val railListSlot: @Composable () -> Unit = {
                             when (activeRailTab) {
@@ -3936,13 +3928,9 @@ fun App(
                                             openChat = whom
                                         },
                                         onOpenSearch = { showSearch = true },
-                                        // Opt-in + key-gated, so the entry
-                                        // point stays hidden by default during
-                                        // rc rollout. Gated on isAssistant-
-                                        // Supported (true on both platforms) —
-                                        // the embedder only enhances retrieval,
-                                        // it isn't required to run.
-                                        onOpenAssistant = if (assistantEnabled) {
+                                        // Always offered when supported; if not yet configured
+                                        // or turned off, AssistantScreen prompts the user to set it up.
+                                        onOpenAssistant = if (isAssistantSupported) {
                                             openAssistantAction
                                         } else null,
                                         onNewMessage = { showNewDm = true },
@@ -4009,7 +3997,7 @@ fun App(
                                         // Below 840dp this menu is the only
                                         // navigation, so Home and Orrery are here.
                                         onOpenHome = { onRailItemClicked(RailItem.Home) },
-                                        onOpenActions = { onRailItemClicked(RailItem.Actions) }.takeIf { orreryOn },
+                                        onOpenActions = { onRailItemClicked(RailItem.Actions) },
                                         onOpenAdministration = { showGroupAdminList = true },
                                         onOpenSettings = { showSettings = true },
                                         onOpenSidebarSettings = {
@@ -4123,7 +4111,7 @@ fun App(
                                     active = activeRailTab?.let {
                                         runCatching { io.nisfeb.talon.ui.RailItem.valueOf(it.name) }.getOrNull()
                                     },
-                                    canOpen = { item -> item in enabledItems },
+                                    canOpen = { item -> item != RailItem.Assistant || isAssistantSupported },
                                     badges = menuBadges.byItem(),
                                     onSection = { item ->
                                         closeDrawer()
@@ -4193,6 +4181,9 @@ fun App(
                             // whole area; opened over either, it used to show nothing.
                             content = if (activeRailTab == RailTab.Home && !showAssistant && !showEvening) {
                                 {
+                                    val assistantEnabled = isAssistantSupported &&
+                                        aiState.assistantOn() &&
+                                        aiState.hasModelFor(io.nisfeb.talon.ai.AiFeature.Assistant)
                                     io.nisfeb.talon.ui.screens.HomeScreen(
                                         db = db,
                                         mail = mailRepo,
@@ -4330,6 +4321,10 @@ fun App(
                                         orrery = orreryRepo.takeIf { orreryGate == true },
                                         listenOnOpen = assistantListen,
                                         onTopUp = openTopUp,
+                                        onOpenSettings = {
+                                            settingsStartOnAi = true
+                                            showSettings = true
+                                        },
                                         session = assistantSession,
                                         scheduler = loopScheduler,
                                         onRunLoop = runLoopNow,

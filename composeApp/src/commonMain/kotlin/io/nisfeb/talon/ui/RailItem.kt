@@ -26,7 +26,7 @@ enum class RailItem(
     Statuses(true, defaultVisible = false),
     Bookmarks(true, defaultVisible = false),
     Activity(true, defaultVisible = false),
-    Assistant(false, defaultVisible = true),
+    Assistant(false, defaultVisible = false),
     Profile(false, defaultVisible = true),
     Administration(false, defaultVisible = false),
     Invites(false, defaultVisible = true),
@@ -73,6 +73,20 @@ fun railItemOrNull(name: String?): RailItem? {
 fun Map<RailItem, Boolean>.isVisible(item: RailItem): Boolean {
     if (item == RailItem.Chats) return true
     return this[item] ?: item.defaultVisible
+}
+
+/**
+ * Rail items currently shown on the desktop sidebar: user-ordered,
+ * respecting visibility (with Chats always on). Unconfigured features
+ * (Assistant, Orrery) remain visible when toggled on and prompt the user
+ * to configure them when opened.
+ */
+fun enabledRailItems(
+    order: List<RailItem>,
+    visibility: Map<RailItem, Boolean>,
+    canOpen: (RailItem) -> Boolean = { true },
+): List<RailItem> = order.filter { item ->
+    visibility.isVisible(item) && canOpen(item)
 }
 
 /**

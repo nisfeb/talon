@@ -54,7 +54,7 @@ class SectionsDrawerTest {
             TalonTheme(darkTheme = false) {
                 SectionsDrawer(
                     order = listOf(RailItem.Chats, RailItem.Assistant, RailItem.Settings),
-                    visibility = emptyMap(),
+                    visibility = mapOf(RailItem.Assistant to true),
                     active = RailItem.Chats,
                     onSection = {},
                     canOpen = { true },
