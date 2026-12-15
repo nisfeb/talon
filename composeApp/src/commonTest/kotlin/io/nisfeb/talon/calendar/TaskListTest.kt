@@ -146,4 +146,18 @@ class TaskListTest {
         val sunday = LocalDate(2026, 9, 27)
         assertEquals(sunday, endOfWeek(sunday), "on Sunday the week is out")
     }
+
+    @Test
+    fun `empty state copy distinguishes no tasks at all from an empty filter`() {
+        TaskFilter.entries.forEach { f ->
+            assertEquals("No tasks yet.", emptyTasksMessage(noTasks = true, filter = f), "empty ship on $f")
+        }
+        assertEquals("Nothing to do.", emptyTasksMessage(noTasks = false, filter = TaskFilter.OPEN))
+        assertEquals("Nothing overdue.", emptyTasksMessage(noTasks = false, filter = TaskFilter.OVERDUE))
+        assertEquals("Nothing due today.", emptyTasksMessage(noTasks = false, filter = TaskFilter.TODAY))
+        assertEquals("Nothing due this week.", emptyTasksMessage(noTasks = false, filter = TaskFilter.WEEK))
+        assertEquals("No undated tasks.", emptyTasksMessage(noTasks = false, filter = TaskFilter.UNDATED))
+        assertEquals("No completed tasks yet.", emptyTasksMessage(noTasks = false, filter = TaskFilter.DONE))
+        assertEquals("Nothing to do.", emptyTasksMessage(noTasks = false, filter = TaskFilter.ALL))
+    }
 }
