@@ -1463,7 +1463,7 @@ class AppShellTest {
     // on Home: the chat was set behind a tab that takes the whole area.
     @Test
     fun `a chat asked for from Home or Mail is shown, on the Chats tab`() {
-        val ui = InMemoryUiSettings()
+        val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
         app(ui = ui, seed = busSaid) {
             onNodeWithContentDescription("Home").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Set a location") }
@@ -1488,7 +1488,8 @@ class AppShellTest {
         val img = java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_RGB)
         img.createGraphics().apply { color = java.awt.Color.RED; fillRect(0, 0, 64, 64); dispose() }
         javax.imageio.ImageIO.write(img, "png", f)
-        val ui = InMemoryUiSettings().apply { setChatBubbles(false); setChatBackgroundImage(f.absolutePath) }
+        val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+            .apply { setChatBubbles(false); setChatBackgroundImage(f.absolutePath) }
         app(ui = ui, seed = busSaid) {
             onNodeWithContentDescription("Home").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Set a location") }
@@ -1813,7 +1814,7 @@ class AppShellTest {
     // A chat opened from a tab that shows one beside it stays on that tab.
     @Test
     fun `a chat asked for from Bookmarks opens beside the bookmarks`() {
-        val ui = InMemoryUiSettings()
+        val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
         app(ui = ui, seed = busSaid) {
             onNodeWithContentDescription("Bookmarks").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("No bookmarks yet") }
@@ -3386,7 +3387,8 @@ class AppShellTest {
     @Test
     fun `voiceConfirmBeforeSend setting flows from UiSettings into host VoiceController`() {
         withMockModelServer(answer = "Draft sent.") { baseUrl, asked ->
-            val ui = InMemoryUiSettings().apply { setVoiceConfirmBeforeSend(true) }
+            val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+                .apply { setVoiceConfirmBeforeSend(true) }
             val dictation = ShellFakeDictation(ArrayDeque(listOf("schedule lunch with Alice", "send", "stop")))
             val speech = ShellFakeSpeech()
             app(ai = assistantAi(baseUrl), ui = ui, dictation = dictation, speech = speech) {

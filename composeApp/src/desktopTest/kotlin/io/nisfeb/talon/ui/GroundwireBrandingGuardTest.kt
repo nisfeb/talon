@@ -61,21 +61,86 @@ class GroundwireBrandingGuardTest {
         "composeApp/src/commonMain/kotlin/io/nisfeb/talon/urbit/Disappearing.kt" to "Talon disappearing messages",
     )
 
-    private val kotlinTokenRegex = Regex(
-        """(?://[^\n]*|/\*.*?\*/|\"\"\"(?:.*?\"\"\"|$)|\"(?:[^\"\\]|\\.)*\")""",
-        setOf(RegexOption.DOT_MATCHES_ALL),
-    )
-
     private val standaloneTalon = Regex("""\bTalon\b""")
 
+    /**
+     * Linear-time scanner for Kotlin string literals (skipping line/block
+     * comments and char literals) so long string literals never hit JVM regex
+     * stack overflow.
+     */
     private fun extractStringLiterals(source: String): List<Pair<Int, String>> {
         val out = mutableListOf<Pair<Int, String>>()
-        for (m in kotlinTokenRegex.findAll(source)) {
-            val tok = m.value
-            if (!tok.startsWith("\"")) continue
-            val inner = if (tok.startsWith("\"\"\"")) tok.removeSurrounding("\"\"\"") else tok.removeSurrounding("\"")
-            val line = source.substring(0, m.range.first).count { it == '\n' } + 1
-            out += line to inner
+        val n = source.length
+        var i = 0
+        var line = 1
+        while (i < n) {
+            val c = source[i]
+            when {
+                c == '\n' -> {
+                    line++
+                    i++
+                }
+                c == '/' && i + 1 < n && source[i + 1] == '/' -> {
+                    i += 2
+                    while (i < n && source[i] != '\n') i++
+                }
+                c == '/' && i + 1 < n && source[i + 1] == '*' -> {
+                    var depth = 1
+                    i += 2
+                    while (i < n && depth > 0) {
+                        when {
+                            source[i] == '\n' -> { line++; i++ }
+                            source[i] == '/' && i + 1 < n && source[i + 1] == '*' -> { depth++; i += 2 }
+                            source[i] == '*' && i + 1 < n && source[i + 1] == '/' -> { depth--; i += 2 }
+                            else -> i++
+                        }
+                    }
+                }
+                c == '\'' -> {
+                    i++
+                    if (i < n && source[i] == '\\') i += 2 else if (i < n) i++
+                    if (i < n && source[i] == '\'') i++
+                }
+                c == '"' && i + 2 < n && source[i + 1] == '"' && source[i + 2] == '"' -> {
+                    val startLine = line
+                    i += 3
+                    val start = i
+                    while (i < n) {
+                        if (source[i] == '"') {
+                            var quotes = 0
+                            while (i + quotes < n && source[i + quotes] == '"') quotes++
+                            if (quotes >= 3) {
+                                val contentEnd = i + quotes - 3
+                                out += startLine to source.substring(start, contentEnd)
+                                i += quotes
+                                break
+                            } else {
+                                i += quotes
+                            }
+                        } else {
+                            if (source[i] == '\n') line++
+                            i++
+                        }
+                    }
+                }
+                c == '"' -> {
+                    val startLine = line
+                    i++
+                    val start = i
+                    while (i < n && source[i] != '"') {
+                        if (source[i] == '\\' && i + 1 < n) {
+                            if (source[i + 1] == '\n') line++
+                            i += 2
+                        } else {
+                            if (source[i] == '\n') line++
+                            i++
+                        }
+                    }
+                    out += startLine to source.substring(start, i)
+                    if (i < n) i++
+                }
+                else -> i++
+            }
         }
         return out
     }
