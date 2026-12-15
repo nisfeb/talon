@@ -148,6 +148,13 @@ class TlonChatRepo(
         io.nisfeb.talon.notify.NotificationHealth(),
     /** Add %groups, Grubbery and its stock apps where the ship lacks them ([DefaultApps]). The apps pass true; tests mostly do not. */
     private val installDefaultApps: Boolean = false,
+    /**
+     * Our ship `@p` when already known at construction (both shells know it
+     * before `LaunchedEffect` runs [start]). Seeding here ensures an outgoing
+     * post or reply sent before [start] runs carries our real `@p` rather than
+     * `""`, so it attributes to us and reaps cleanly when its echo lands.
+     */
+    initialPatp: String = "",
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher + backgroundExceptionHandler)
@@ -202,7 +209,7 @@ class TlonChatRepo(
     internal fun startedForTest() { started = true }
     @Volatile private var http: HttpClient? = null
     @Volatile private var baseUrl: String? = null
-    @Volatile private var ourPatp: String = ""
+    @Volatile private var ourPatp: String = canonicalPatp(initialPatp)
 
     /** The ship signed in, "" before [start]: the assistant leaves its own messages out of what is unread. */
     val ownShip: String get() = ourPatp
@@ -459,7 +466,7 @@ class TlonChatRepo(
         if (started) return
         started = true
         _tryingSinceMs.value = nowMs()
-        ourPatp = session.ourPatp
+        ourPatp = canonicalPatp(session.ourPatp)
         // What a ship serves is learnt once a login, not again on every
         // reconnect: a new login may be another ship, or this one upgraded.
         servedPath.clear()
@@ -483,6 +490,10 @@ class TlonChatRepo(
             runCatching { db.messages().requeueStalePending() }
                 .onSuccess { if (it > 0) Log.i(TAG, "$it post(s) left in flight queued") }
                 .onFailure { Log.w(TAG, "in-flight posts not queued", it) }
+            if (ourPatp.isNotEmpty()) {
+                runCatching { db.messages().repairBlankLocalAuthors(ourPatp) }
+                    .onFailure { Log.w(TAG, "blank-author local rows not repaired", it) }
+            }
             runSessionLoop(session)
         }
         // Rows stored before searchText existed get it, a batch at a

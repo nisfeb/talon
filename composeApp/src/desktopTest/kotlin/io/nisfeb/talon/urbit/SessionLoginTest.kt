@@ -95,4 +95,73 @@ class SessionLoginTest {
         session.touchZod()
         assertEquals("${auth("bus")}=0vbus", sentToZod.last(), "one cookie in the jar, the new ship's")
     }
+
+    @Test
+    fun `login skips expired or cleared urbauth cookies and canonicalizes comet patp`() = runBlocking {
+        val oldComet = "~dilnym-ritmet-haddeb-sigfen--maslun-labtem-pilryc-locwep"
+        val gwComet = "~hadmyn-foprup-lagmur-togned--ranfep-lodryd-ponnym-daplyd"
+        val http = HttpClient(MockEngine {
+            respond(
+                "",
+                HttpStatusCode.NoContent,
+                headersOf(
+                    HttpHeaders.SetCookie,
+                    listOf(
+                        "urbauth-$oldComet=; Path=/; Max-Age=0",
+                        "urbauth-$oldComet=0vstale; Path=/; Max-Age=0",
+                        "urbauth-${gwComet.uppercase()}=0vcomet; Path=/; Max-Age=604800",
+                    ),
+                ),
+            )
+        })
+        val store = Store()
+        val session = UrbitSession(http, store)
+        val loggedIn = session.login("https://comet.example", "lidlut-tabwed").getOrThrow()
+        assertEquals(gwComet, loggedIn)
+        assertEquals(gwComet, session.shipName)
+        assertEquals(gwComet, store.activeShip())
+        assertEquals("0vcomet", store.saved.getValue(gwComet).cookieValue)
+    }
+
+    @Test
+    fun `session cookie storage ignores stray urbauth cookies from other ships`() = runBlocking {
+        val gwComet = "~hadmyn-foprup-lagmur-togned--ranfep-lodryd-ponnym-daplyd"
+        val otherComet = "~dilnym-ritmet-haddeb-sigfen--maslun-labtem-pilryc-locwep"
+        val sentHeaders = CopyOnWriteArrayList<String>()
+        val http = HttpClient(MockEngine { req ->
+            sentHeaders += req.headers[HttpHeaders.Cookie].orEmpty()
+            respond(
+                "{}",
+                HttpStatusCode.OK,
+                headersOf(
+                    HttpHeaders.SetCookie,
+                    "urbauth-$otherComet=0vother; Path=/; Max-Age=604800",
+                ),
+            )
+        })
+        val store = Store().apply {
+            save(
+                SavedSession(
+                    shipUrl = "https://comet.example",
+                    ship = gwComet,
+                    cookieName = "urbauth-$gwComet",
+                    cookieValue = "0vcomet",
+                    cookieDomain = "comet.example",
+                ),
+            )
+        }
+        val session = UrbitSession(http, store).also { it.tryRestore(gwComet) }
+        session.http.get("https://comet.example/~/scry/first.json")
+        session.http.get("https://comet.example/~/scry/second.json")
+        assertEquals("urbauth-$gwComet=0vcomet", sentHeaders.last(), "other ship cookie must not enter jar")
+    }
+
+    @Test
+    fun `iOS Darwin HTTP client disables shared NSURLSession cookie storage`() {
+        val root = generateSequence(java.io.File("").absoluteFile) { it.parentFile }
+            .first { java.io.File(it, "settings.gradle.kts").exists() }
+        val iosHttp = java.io.File(root, "core/src/iosMain/kotlin/io/nisfeb/talon/util/HttpClientFactory.ios.kt").readText()
+        assertTrue("setHTTPShouldSetCookies(false)" in iosHttp, "iOS must not store or replay NSURLSession cookies")
+        assertTrue("setHTTPCookieStorage(null)" in iosHttp, "iOS must not attach sharedHTTPCookieStorage")
+    }
 }

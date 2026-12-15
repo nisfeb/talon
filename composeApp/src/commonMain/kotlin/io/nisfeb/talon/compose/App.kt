@@ -848,6 +848,7 @@ fun App(
                 settingsSync = settingsSync,
                 notificationHealth = notificationHealth,
                 installDefaultApps = installDefaultApps,
+                initialPatp = loggedInShip.orEmpty(),
             ).also { r -> r.readListener = { whom -> notifier.clear(whom) } }
         }
         // Let user-shaped preferences ride %settings to this user's
@@ -2115,6 +2116,15 @@ fun App(
           )
           val voiceController = hostVoice.controller
           val voiceRunning = hostVoice.running
+          val cometDomes = remember(session, db) {
+              io.nisfeb.talon.ui.Mnemonym.resetGroundwire()
+              session.baseUrl?.takeIf { it.isNotBlank() }?.let {
+                  io.nisfeb.talon.ui.CometDomes(session.http, it, db, selfShip = session.shipName)
+              }
+          }
+          DisposableEffect(cometDomes) {
+              onDispose { cometDomes?.close() }
+          }
           androidx.compose.runtime.CompositionLocalProvider(
               io.nisfeb.talon.ui.LocalDictation provides hostVoice.dictation,
               io.nisfeb.talon.ui.LocalDesktopMicPicker provides desktopMicPicker,
@@ -2132,9 +2142,7 @@ fun App(
               io.nisfeb.talon.ui.LocalShipBlocking provides remember(repo) { io.nisfeb.talon.ui.shipBlocking(repo) },
               io.nisfeb.talon.ui.LocalUiSettings provides uiSettings,
               io.nisfeb.talon.ui.LocalOpenProfile provides { ship: String -> profileSheetShip = ship },
-              io.nisfeb.talon.ui.LocalCometDomes provides remember(session, db) {
-                  session.baseUrl?.takeIf { it.isNotBlank() }?.let { io.nisfeb.talon.ui.CometDomes(session.http, it, db) }
-              },
+              io.nisfeb.talon.ui.LocalCometDomes provides cometDomes,
               io.nisfeb.talon.mail.LocalGrubberyInstall provides grubberyInstall,
               *io.nisfeb.talon.ui.chatDensityLocals(uiSettings),
               io.nisfeb.talon.ui.LocalFontRepo provides fontRepo,

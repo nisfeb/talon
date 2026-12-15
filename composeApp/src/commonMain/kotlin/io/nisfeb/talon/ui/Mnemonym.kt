@@ -55,10 +55,46 @@ object Mnemonym {
     private val groundwire = HashSet<String>()
 
     /**
-     * Asked the first time a comet's name is drawn, to find out whether
-     * it is on Groundwire ([CometDomes.check]); null asks nothing.
+     * Asked the first time a comet's name is drawn under the current ship,
+     * to find out whether it is on Groundwire ([CometDomes.check]); null
+     * asks nothing. Replacing the hook resets [checked] so comets drawn
+     * before a ship attached (e.g. on LoginScreen) or under a prior ship
+     * are still checked by the new ship's Jael.
      */
-    @Volatile var onComet: ((String) -> Unit)? = null
+    var onComet: ((String) -> Unit)?
+        get() = synchronized(nymLock) { onCometHook }
+        set(value) {
+            synchronized(nymLock) {
+                onCometHook = value
+                checked.clear()
+            }
+        }
+
+    /** Detach [expected] only if it is still the active hook (safe across ship switches). */
+    fun clearOnComet(expected: (String) -> Unit) {
+        synchronized(nymLock) {
+            if (onCometHook === expected) {
+                onCometHook = null
+                checked.clear()
+            }
+        }
+    }
+
+    /**
+     * Forget Groundwire dome state from the previous ship (on ship switch
+     * or sign-out). Mirrors [AzimuthNames.reset] and [LastContactMap.forget].
+     */
+    fun resetGroundwire() {
+        val hadAny = synchronized(nymLock) {
+            val had = groundwire.isNotEmpty()
+            groundwire.clear()
+            nymCache.clear()
+            abridgedCache.clear()
+            checked.clear()
+            had
+        }
+        if (hadAny) AzimuthNames.generation.value = AzimuthNames.generation.value + 1
+    }
 
     /** [ship] is a Groundwire comet: its name is the single-dot form from now on, everywhere it shows. */
     fun markGroundwire(ship: String) {
@@ -87,13 +123,15 @@ object Mnemonym {
         // and not three allocations per recomposition. One section for
         // both: a markGroundwire between two cleared both caches, and the
         // two-dot name read before it was cached abridged for good.
-        var first = false
+        var ask: ((String) -> Unit)? = null
         val shown = synchronized(nymLock) {
             val full = nymLocked(ship) ?: return null
-            abridgedCache.getOrPut(ship) { first = true; abridge(full) }
+            val hook = onCometHook
+            if (hook != null && checked.add(ship)) ask = hook
+            abridgedCache.getOrPut(ship) { abridge(full) }
         }
-        // The first time it is drawn: is it on Groundwire? Asked outside the lock.
-        if (first) onComet?.invoke(ship)
+        // The first time it is drawn under this ship: is it on Groundwire? Asked outside the lock.
+        ask?.invoke(ship)
         return shown
     }
 
@@ -126,6 +164,8 @@ object Mnemonym {
     }
 
     private val nymLock = SynchronizedObject()
+    private var onCometHook: ((String) -> Unit)? = null
+    private val checked = HashSet<String>()
     private val nymCache = HashMap<String, String>()
     private val abridgedCache = HashMap<String, String>()
 

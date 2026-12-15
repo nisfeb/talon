@@ -86,4 +86,33 @@ class GroundwireLineTest {
             assertTrue(!shows("Groundwire") && !shows("Check again"))
         }
     }
+
+    @Test
+    fun `ContactProfileSheet updates the full mnemonym from two dots to one dot when Check again confirms Groundwire`() {
+        val c = comet()
+        runBlocking { db.cometDomes().put(CometDomeEntity(c, "")) }
+        val untweaked = Mnemonym.forShip(c)!!
+        val tweaked = untweaked.removePrefix(".")
+        runComposeUiTest {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    CompositionLocalProvider(LocalCometDomes provides domes) {
+                        ContactProfileSheet(
+                            ship = c,
+                            self = false,
+                            contact = null,
+                            onMessage = {},
+                            onEditSelf = {},
+                            onDismiss = {},
+                        )
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { shows("Not on Groundwire") && shows(untweaked) }
+            answer = "09f8ceee5ac4e8c6"
+            onNodeWithText("Check again").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Groundwire comet") && shows(tweaked) }
+            assertTrue(!shows(untweaked), "stale two-dot mnemonym replaced by single-dot")
+        }
+    }
 }

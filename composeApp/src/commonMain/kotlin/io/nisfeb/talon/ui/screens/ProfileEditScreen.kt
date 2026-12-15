@@ -37,6 +37,7 @@ import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -304,7 +305,8 @@ fun ProfileEditScreen(
                         ProfileSection.Identity -> {
                             // A comet is its word name everywhere else, so it is
                             // here too, whole, above the @p it stands for.
-                            io.nisfeb.talon.ui.Mnemonym.forShip(ourPatp)?.let { nym ->
+                            val namesGen by io.nisfeb.talon.ui.AzimuthNames.generation.collectAsState()
+                            remember(ourPatp, namesGen) { io.nisfeb.talon.ui.Mnemonym.forShip(ourPatp) }?.let { nym ->
                                 LabelledLine("Name", nym)
                             }
                             io.nisfeb.talon.ui.GroundwireLine(ourPatp)
