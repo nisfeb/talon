@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -87,7 +88,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -857,7 +858,6 @@ fun DmListScreen(
         val totalMentions = remember(mentionUnreads) {
             mentionUnreads.sumOf { it.notifyCount }
         }
-        val surface = MaterialTheme.colorScheme.surface
         val hasDrawer = io.nisfeb.talon.ui.LocalDrawerOpener.current != null
         val folderRowState = rememberLazyListState()
         ChatListTopBar(
@@ -876,20 +876,6 @@ fun DmListScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .drawBehind {
-                                val fadePx = 12.dp.toPx().coerceAtMost(size.width)
-                                val solidEnd = (size.width - fadePx).coerceAtLeast(0f)
-                                drawRect(surface, size = Size(solidEnd, size.height))
-                                drawRect(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(surface, Color.Transparent),
-                                        startX = solidEnd,
-                                        endX = size.width,
-                                    ),
-                                    topLeft = Offset(solidEnd, 0f),
-                                    size = Size(fadePx, size.height),
-                                )
-                            }
                             .padding(start = 8.dp),
                     ) {
                         io.nisfeb.talon.ui.NavIcon(onBack = null)
@@ -939,23 +925,6 @@ fun DmListScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .drawBehind {
-                            if (size.width <= 8.dp.toPx()) return@drawBehind
-                            val fadePx = 12.dp.toPx().coerceAtMost(size.width)
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(Color.Transparent, surface),
-                                    startX = 0f,
-                                    endX = fadePx,
-                                ),
-                                size = Size(fadePx, size.height),
-                            )
-                            drawRect(
-                                surface,
-                                topLeft = Offset(fadePx, 0f),
-                                size = Size(size.width - fadePx, size.height),
-                            )
-                        }
                         .padding(horizontal = 4.dp),
                 ) {
                     // Whether this device hears from its ship: a Windows user's sync
@@ -2275,14 +2244,58 @@ internal fun ShipSwitcherDrawer(
 }
 
 /**
- * The chat list's single top row: the folder strip spans the full width so
- * it can scroll under the leading drawer button and the trailing controls
- * (sync status, pointer search, desktop menu, node mark).
+ * Minimum horizontal width required for the folder strip to share the top
+ * row with leading/trailing controls. Below this threshold (e.g. a narrow
+ * split-pane list with search/menu/sync controls), the strip moves onto its
+ * own full-width row below the controls so tabs never get crushed or collide
+ * with chrome buttons.
+ */
+internal val MIN_INLINE_FOLDER_STRIP_WIDTH = 148.dp
+
+internal data class ChatListTopBarLayout(
+    val stacked: Boolean,
+    val stripX: Int,
+    val stripWidth: Int,
+    val startPadPx: Int,
+    val endPadPx: Int,
+)
+
+internal fun chatListTopBarLayout(
+    maxWidth: Int,
+    leftW: Int,
+    rightW: Int,
+    edgeGapPx: Int,
+    minInlineStripPx: Int,
+): ChatListTopBarLayout {
+    val hasChrome = leftW > 0 || rightW > 0
+    val inlineAvailable = maxWidth - leftW - rightW
+    if (hasChrome && inlineAvailable < minInlineStripPx) {
+        return ChatListTopBarLayout(
+            stacked = true,
+            stripX = 0,
+            stripWidth = maxWidth.coerceAtLeast(0),
+            startPadPx = edgeGapPx,
+            endPadPx = edgeGapPx,
+        )
+    }
+    return ChatListTopBarLayout(
+        stacked = false,
+        stripX = leftW,
+        stripWidth = inlineAvailable.coerceAtLeast(0),
+        startPadPx = if (leftW > 0) 0 else edgeGapPx,
+        endPadPx = if (rightW > 0) 0 else edgeGapPx,
+    )
+}
+
+/**
+ * The chat list's top header: keeps the folder strip strictly bounded
+ * between the leading drawer button and the trailing controls (sync status,
+ * pointer search, desktop menu, node mark) so chips never draw behind or
+ * collide with edge buttons.
  *
- * Measured in one pass via [SubcomposeLayout] so the strip's content
- * padding always matches the exact width of whatever chrome sits on either
- * edge: at rest the first tab clears the left edge, and scrolled to the
- * end the last tab clears the right controls.
+ * Measured in one pass via [SubcomposeLayout]. When the pane is too narrow
+ * to leave [MIN_INLINE_FOLDER_STRIP_WIDTH] between the edge controls, the
+ * strip drops cleanly onto its own full-width row directly beneath them.
  */
 @Composable
 private fun ChatListTopBar(
@@ -2295,25 +2308,52 @@ private fun ChatListTopBar(
     SubcomposeLayout(modifier = modifier.fillMaxWidth()) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val leftPlaceables = subcompose("leading", leading).map { it.measure(loose) }
-        val rightPlaceables = subcompose("trailing", trailing).map { it.measure(loose) }
         val leftW = leftPlaceables.maxOfOrNull { it.width } ?: 0
+        val rightMaxW = (constraints.maxWidth - leftW).coerceAtLeast(0)
+        val rightPlaceables = subcompose("trailing", trailing).map {
+            it.measure(loose.copy(maxWidth = rightMaxW))
+        }
         val rawRightW = rightPlaceables.maxOfOrNull { it.width } ?: 0
         val rightW = if (rawRightW <= 8.dp.roundToPx()) 0 else rawRightW
-        val startPad = if (leftW > 0) leftW.toDp() else edgeGap
-        val endPad = if (rightW > 0) rightW.toDp() else edgeGap
-        val contentPlaceables = subcompose("content") {
-            content(PaddingValues(start = startPad, end = endPad))
-        }.map { it.measure(loose.copy(maxWidth = constraints.maxWidth)) }
-        val height = maxOf(
-            48.dp.roundToPx(),
-            leftPlaceables.maxOfOrNull { it.height } ?: 0,
-            rightPlaceables.maxOfOrNull { it.height } ?: 0,
-            contentPlaceables.maxOfOrNull { it.height } ?: 0,
+        val plan = chatListTopBarLayout(
+            maxWidth = constraints.maxWidth,
+            leftW = leftW,
+            rightW = rightW,
+            edgeGapPx = edgeGap.roundToPx(),
+            minInlineStripPx = MIN_INLINE_FOLDER_STRIP_WIDTH.roundToPx(),
         )
-        layout(constraints.maxWidth, height) {
-            contentPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
-            leftPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
-            rightPlaceables.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
+        val contentPlaceables = subcompose("content") {
+            content(PaddingValues(start = plan.startPadPx.toDp(), end = plan.endPadPx.toDp()))
+        }.map {
+            it.measure(
+                loose.copy(
+                    minWidth = plan.stripWidth,
+                    maxWidth = plan.stripWidth,
+                ),
+            )
+        }
+        val leftH = leftPlaceables.maxOfOrNull { it.height } ?: 0
+        val rightH = if (rightW > 0) rightPlaceables.maxOfOrNull { it.height } ?: 0 else 0
+        val contentH = contentPlaceables.maxOfOrNull { it.height } ?: 0
+        if (plan.stacked) {
+            val chromeHeight = maxOf(48.dp.roundToPx(), leftH, rightH)
+            val stripHeight = maxOf(40.dp.roundToPx(), contentH)
+            layout(constraints.maxWidth, chromeHeight + stripHeight) {
+                leftPlaceables.forEach { it.placeRelative(0, (chromeHeight - it.height) / 2) }
+                if (rightW > 0) {
+                    rightPlaceables.forEach { it.placeRelative(constraints.maxWidth - it.width, (chromeHeight - it.height) / 2) }
+                }
+                contentPlaceables.forEach { it.placeRelative(0, chromeHeight + (stripHeight - it.height) / 2) }
+            }
+        } else {
+            val height = maxOf(48.dp.roundToPx(), leftH, rightH, contentH)
+            layout(constraints.maxWidth, height) {
+                leftPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
+                contentPlaceables.forEach { it.placeRelative(plan.stripX, (height - it.height) / 2) }
+                if (rightW > 0) {
+                    rightPlaceables.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
+                }
+            }
         }
     }
 }
@@ -2345,28 +2385,77 @@ private fun FolderTabs(
     contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp),
 ) {
     val specialActive = selectedFolderId == null
-    // When folders first arrive after an empty initial frame, LazyRow's
-    // key-anchoring follows "__all" to the right end of the strip and
-    // hides the first folders off the left edge. Snap back to index 0
-    // on that initial empty -> non-empty population.
-    var hadFolders by remember { mutableStateOf(folders.isNotEmpty()) }
-    LaunchedEffect(folders.isNotEmpty()) {
-        if (!hadFolders && folders.isNotEmpty()) {
-            hadFolders = true
-            rowState.scrollToItem(0)
+    val showMentions = mentionCount > 0 ||
+        (specialActive && selectedSpecial == SpecialTab.Mentions)
+    val showUnread = unreadCount > 0 ||
+        (specialActive && selectedSpecial == SpecialTab.Unread)
+    val totalItems = folders.size +
+        (if (showMentions) 1 else 0) +
+        (if (showUnread) 1 else 0) +
+        2 + // __all, __edit
+        (if (editMode || creating) 1 else 0)
+    // Track folder additions so:
+    // - On initial empty -> non-empty load outside edit mode, snap back to
+    //   index 0 so LazyRow's key-anchoring on "__all" doesn't hide the first
+    //   folders off the left edge.
+    // - When a folder is created while editing on a narrow strip, bring the
+    //   newly added folder into view instead of yanking edit controls away
+    //   or leaving the new chip off-screen.
+    var prevFolderCount by remember { mutableStateOf(folders.size) }
+    LaunchedEffect(folders.size) {
+        val grew = folders.size > prevFolderCount
+        val wasEmpty = prevFolderCount == 0
+        prevFolderCount = folders.size
+        if (grew) {
+            if (editMode) {
+                rowState.animateScrollToItem((folders.size - 1).coerceAtLeast(0))
+            } else if (wasEmpty) {
+                rowState.scrollToItem(0)
+            }
         }
     }
     // Reveal the new-folder + chip when entering edit mode at the right
     // end of a scrollable strip.
     LaunchedEffect(editMode) {
         if (editMode) {
-            val last = rowState.layoutInfo.totalItemsCount - 1
+            val last = totalItems - 1
             if (last >= 0) rowState.animateScrollToItem(last)
         }
     }
+    val surface = MaterialTheme.colorScheme.surface
+    val showLeftFade by remember(rowState) { derivedStateOf { rowState.canScrollBackward } }
+    val showRightFade by remember(rowState) { derivedStateOf { rowState.canScrollForward } }
     LazyRow(
         state = rowState,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            .drawWithContent {
+                drawContent()
+                val fadePx = 12.dp.toPx().coerceAtMost(size.width / 4f)
+                if (fadePx <= 0f) return@drawWithContent
+                if (showLeftFade) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(surface, Color.Transparent),
+                            startX = 0f,
+                            endX = fadePx,
+                        ),
+                        size = Size(fadePx, size.height),
+                    )
+                }
+                if (showRightFade) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, surface),
+                            startX = size.width - fadePx,
+                            endX = size.width,
+                        ),
+                        topLeft = Offset(size.width - fadePx, 0f),
+                        size = Size(fadePx, size.height),
+                    )
+                }
+            },
         contentPadding = contentPadding,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2390,9 +2479,7 @@ private fun FolderTabs(
         // Only keep the tab visible while actively selected — if the
         // user switches to a folder (specialActive = false) or another
         // special tab, the empty tab should disappear.
-        if (mentionCount > 0 ||
-            (specialActive && selectedSpecial == SpecialTab.Mentions)
-        ) {
+        if (showMentions) {
             item(key = "__mentions") {
                 TabChip(
                     text = "Mentions",
@@ -2403,9 +2490,7 @@ private fun FolderTabs(
                 )
             }
         }
-        if (unreadCount > 0 ||
-            (specialActive && selectedSpecial == SpecialTab.Unread)
-        ) {
+        if (showUnread) {
             item(key = "__unread") {
                 TabChip(
                     text = "Unread",
@@ -2486,6 +2571,10 @@ private fun TabChip(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
             color = fg,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 180.dp),
         )
         if (badgeCount > 0) {
             // Amber count badge. On an unselected chip the chip bg is
