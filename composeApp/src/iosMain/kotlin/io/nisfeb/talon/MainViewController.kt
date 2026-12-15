@@ -64,7 +64,7 @@ fun MainViewController(rtc: NativeRtcFactory?, models: io.nisfeb.talon.orrery.Na
     // A crash while the device is locked writes nothing.
     @OptIn(kotlin.experimental.ExperimentalNativeApi::class)
     setUnhandledExceptionHook { t ->
-        val report = "Talon ${TalonBuild.versionName} uncaught: $t\n${t.stackTraceToString()}"
+        val report = "Groundwire ${TalonBuild.versionName} uncaught: $t\n${t.stackTraceToString()}"
         println(report)
         IosFiles.write("last-crash.txt", report)
     }

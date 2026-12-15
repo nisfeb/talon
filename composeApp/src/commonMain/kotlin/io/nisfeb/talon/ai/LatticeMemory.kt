@@ -602,7 +602,7 @@ class LatticeKeys(
         }
         val refused = SKILLS_REFUSED.value
         if (got == SkillAccess.Refused && token !in refused) {
-            io.nisfeb.talon.util.Log.i("LatticeKeys", "lattice refused skills for Talon's key (no skills scope): the assistants run without the owner's skills")
+            io.nisfeb.talon.util.Log.i("LatticeKeys", "lattice refused skills for Groundwire's key (no skills scope): the assistants run without the owner's skills")
             SKILLS_REFUSED.value = refused + token
         } else if (got is SkillAccess.Listed && token in refused) {
             SKILLS_REFUSED.value = refused - token
@@ -611,7 +611,7 @@ class LatticeKeys(
         return got
     }
 
-    private fun name() = "Talon on $platform"
+    private fun name() = "Groundwire on $platform"
 
     companion object {
         /** One mint at a time in this process: the assistant and a dictation starting together make one key, not two. */

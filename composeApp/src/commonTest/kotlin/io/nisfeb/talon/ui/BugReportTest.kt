@@ -2,6 +2,7 @@ package io.nisfeb.talon.ui
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -18,8 +19,11 @@ class BugReportTest {
 
     @Test
     fun `the body says what the app is and whether logs went, which travel as a file`() {
+        assertEquals("groundwire-log.txt", BUG_REPORT_LOG_FILE)
         val r = bugReport("Calls drop", about, listOf("one", "two"))
         assertEquals("Calls drop\n\nVersion: 1.8.17 (build 505)\nPlatform: Linux\nLogs: 2 lines, in $BUG_REPORT_LOG_FILE", r.body)
+        assertFalse("talon" in r.subject.lowercase(), r.subject)
+        assertFalse("talon" in r.body.lowercase(), r.body)
         assertEquals("one\ntwo\n", r.logs!!.decodeToString())
         val none = bugReport("Calls drop", about, null)
         assertTrue(none.body.endsWith("Logs: not sent"), none.body)

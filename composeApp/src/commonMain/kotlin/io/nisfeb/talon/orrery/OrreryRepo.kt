@@ -1140,7 +1140,7 @@ class OrreryRepo(
         // Everything the ship has; the lists are only a fallback.
         val full = runCatching { a.schema() }.getOrNull()
         val key = a.mint(
-            "Talon on $platform", by(),
+            "Groundwire on $platform", by(),
             full?.let(::schemaKinds) ?: OrreryApi.KINDS,
             ((full?.let(::schemaActions) ?: OrreryApi.ACTIONS) + SHIP_APPLIES).distinct(),
         )
@@ -1599,7 +1599,7 @@ class OrreryRepo(
         }
         // A mint refused is measured all the same, so it is tried again in
         // twelve hours rather than on every pass.
-        val minted = runCatching { a.mint("Talon on $platform", by(), schemaKinds(full), (schemaActions(full) + SHIP_APPLIES).distinct()) }
+        val minted = runCatching { a.mint("Groundwire on $platform", by(), schemaKinds(full), (schemaActions(full) + SHIP_APPLIES).distinct()) }
             .onFailure { Log.w(TAG, "could not mint a key with the whole scope: ${it.message}") }
             .getOrNull() ?: return measured()
         // Waited for, as far as it goes: a key the ship has not stored yet

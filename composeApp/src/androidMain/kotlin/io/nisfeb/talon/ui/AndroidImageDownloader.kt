@@ -16,7 +16,7 @@ import java.io.IOException
 /**
  * Android backend for [ImageDownloader]. Downloads via the shared
  * OkHttp client and writes through [MediaStore] so the file shows up
- * in Photos / Files under "Pictures/Talon/" without having to scan
+ * in Photos / Files under "Pictures/Groundwire/" without having to scan
  * external storage afterwards.
  *
  * On API 29+ this uses the scoped-storage flow (RELATIVE_PATH +
@@ -77,7 +77,7 @@ class AndroidImageDownloader(
     /**
      * The same place, name and pending-flag dance as a saved recording:
      * one saveFile, not a second weaker copy that dropped the
-     * Downloads/Talon folder and the IS_PENDING step and called
+     * Downloads/Groundwire folder and the IS_PENDING step and called
      * everything octet-stream.
      */
     override suspend fun saveBytes(fileName: String, bytes: ByteArray): SaveResult {
@@ -94,7 +94,7 @@ class AndroidImageDownloader(
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, mime)
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Talon")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Groundwire")
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(collection, values)
@@ -111,18 +111,18 @@ class AndroidImageDownloader(
             runCatching { resolver.delete(uri, null, null) }
             throw t
         }
-        return "Pictures/Talon"
+        return "Pictures/Groundwire"
     }
 
     @Suppress("DEPRECATION")
     private fun writeViaLegacyExternal(fileName: String, bytes: ByteArray): String {
-        // Pre-Q path: write directly under /sdcard/Pictures/Talon/ and
+        // Pre-Q path: write directly under /sdcard/Pictures/Groundwire/ and
         // notify MediaScanner so it shows up in Photos. Needs the
         // maxSdkVersion=28 WRITE_EXTERNAL_STORAGE permission.
         val pictures = Environment.getExternalStoragePublicDirectory(
             Environment.DIRECTORY_PICTURES,
         )
-        val dir = File(pictures, "Talon").apply { mkdirs() }
+        val dir = File(pictures, "Groundwire").apply { mkdirs() }
         val out = File(dir, fileName)
         out.writeBytes(bytes)
         // Trigger a media-scan so the file is indexed in Photos
@@ -132,7 +132,7 @@ class AndroidImageDownloader(
                 context, arrayOf(out.absolutePath), null, null,
             )
         }
-        return "Pictures/Talon"
+        return "Pictures/Groundwire"
     }
 
     private fun deriveFileName(url: String, contentType: String?): String {
@@ -152,8 +152,8 @@ class AndroidImageDownloader(
         return when {
             raw.isNotBlank() && baseHasExt -> raw
             raw.isNotBlank() && ext != null -> "$raw.$ext"
-            ext != null -> "talon-${System.currentTimeMillis()}.$ext"
-            else -> "talon-${System.currentTimeMillis()}.jpg"
+            ext != null -> "groundwire-${System.currentTimeMillis()}.$ext"
+            else -> "groundwire-${System.currentTimeMillis()}.jpg"
         }
     }
 

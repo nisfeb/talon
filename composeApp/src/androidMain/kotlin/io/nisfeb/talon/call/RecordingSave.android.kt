@@ -10,7 +10,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Save a recorded party line's WAV. On API 29+ it goes through
- * MediaStore into Downloads/Talon so it shows up in Files; older
+ * MediaStore into Downloads/Groundwire so it shows up in Files; older
  * devices fall back to the app's external Music dir (no permission
  * needed). Best-effort — returns null on any failure.
  */
@@ -27,7 +27,7 @@ actual suspend fun saveFile(bytes: ByteArray, name: String, extension: String, m
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, "$safe.$extension")
                     put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Talon")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Groundwire")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val resolver = ctx.contentResolver
@@ -42,12 +42,12 @@ actual suspend fun saveFile(bytes: ByteArray, name: String, extension: String, m
                     resolver.update(uri, values, null, null)
                 } catch (t: Throwable) {
                     // A write that dies partway (ENOSPC, volume yanked) would
-                    // otherwise leave a 0-byte WAV sitting in Downloads/Talon
+                    // otherwise leave a 0-byte WAV sitting in Downloads/Groundwire
                     // while the dialog tells the user nothing was saved.
                     runCatching { resolver.delete(uri, null, null) }
                     throw t
                 }
-                "Downloads/Talon/$safe.$extension"
+                "Downloads/Groundwire/$safe.$extension"
             } else {
                 val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
                     ?: error("no external files dir")

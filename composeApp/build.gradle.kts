@@ -558,7 +558,7 @@ compose.desktop {
                 // way to launch it: no Start Menu entry, no desktop
                 // shortcut, just Talon.exe sitting in Program Files.
                 menu = true
-                menuGroup = "Talon"
+                menuGroup = "Groundwire"
                 shortcut = true
                 // Stable identity across versions. MSI uses it to
                 // recognise an existing install and upgrade in place;
@@ -624,6 +624,8 @@ compose.desktop {
                 // it because the mic permission belongs to the terminal.
                 infoPlist {
                     extraKeysRawXml = """
+                        <key>CFBundleDisplayName</key>
+                        <string>Groundwire</string>
                         <key>NSMicrophoneUsageDescription</key>
                         <string>Groundwire uses the microphone for voice calls and speech-to-text dictation.</string>
                         <key>NSCameraUsageDescription</key>

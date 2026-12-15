@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 const val BUG_REPORT_TO = "~ricsul-bilwyt"
 
 /** The logs' file name on the mail. */
-const val BUG_REPORT_LOG_FILE = "talon-log.txt"
+const val BUG_REPORT_LOG_FILE = "groundwire-log.txt"
 
 /** One bug report as a mail: its subject and body, and the logs as a file, or null without them. */
 class BugReport(val subject: String, val body: String, val logs: ByteArray?)

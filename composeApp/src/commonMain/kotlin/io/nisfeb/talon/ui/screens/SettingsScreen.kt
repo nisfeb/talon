@@ -2672,7 +2672,7 @@ private fun FontSection(uiSettings: io.nisfeb.talon.ui.UiSettings) {
     val files = repo?.files ?: io.nisfeb.talon.ui.FontFiles.default
     Text("Font", style = MaterialTheme.typography.bodyMedium)
     Text(
-        "Set on all your devices. A font you add is kept on your Groundwire node, private to you, and your other devices fetch it. A .ttf or .otf put in talon/fonts on your node's grubbery is offered too.",
+        "Set on all your devices. A font you add is kept on your Groundwire node, private to you, and your other devices fetch it. A .ttf or .otf added through your node's grubbery page is offered too.",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

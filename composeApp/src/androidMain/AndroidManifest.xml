@@ -119,7 +119,7 @@
 
     <!--
       Image-download support on pre-Q devices: writing to public
-      Pictures/Talon/ uses the legacy storage path on API 26-28,
+      Pictures/Groundwire/ uses the legacy storage path on API 26-28,
       which still requires this permission. API 29+ uses MediaStore
       with RELATIVE_PATH and doesn't need it — maxSdkVersion="28"
       keeps newer devices clean.
