@@ -3498,10 +3498,24 @@ class TlonChatRepo(
 
         // Tried first everywhere, the hosting was sent a self-hosted ship's
         // %genuine secret, and its refusal led every failure there, a Jars
-        // ship's among them (2026-11-03).
-        val useHosting = isTlonHosted(baseUrl) && !hasOwnBucket(ch)
+        // ship's among them (2026-11-03). On a Tlon-hosted ship, read
+        // %storage once so we know whether it has its own bucket and reuse
+        // the result on fallback without scrying the ship twice.
+        val prefetchedStorage = if (isTlonHosted(baseUrl)) {
+            io.nisfeb.talon.util.runSuspendCatching { readStorageConfig(ch) }
+                .also { r -> (r.exceptionOrNull() as? ShipUnavailableForUpload)?.let { throw it.original } }
+        } else {
+            null
+        }
+        val ownBucket = prefetchedStorage?.getOrNull()?.let { (creds, config) ->
+            config.service != "presigned-url" && storageS3Ready(creds, config)
+        } ?: false
+        val useHosting = isTlonHosted(baseUrl) && !ownBucket
         // A cancelled upload goes on up as one: wrapped in the failure
-        // below, it defeated every caller's cancellation check.
+        // below, it defeated every caller's cancellation check. A ship scry
+        // that failed because the ship itself is slow/down/unreachable
+        // (e.g. proxy HTTP 502 on scry storage/credentials) goes on up raw
+        // too so callers surface isShipSlow calmly instead of blaming S3.
         val memexErr = if (!useHosting) null else io.nisfeb.talon.util.runSuspendCatching {
             val fp = memexStorageFingerprint(ourPatp)
             if (deduplicate) {
@@ -3525,6 +3539,7 @@ class TlonChatRepo(
             }
             url
         }.onSuccess { return@withContext it }.exceptionOrNull()
+        if (memexErr is ShipUnavailableForUpload) throw memexErr.original
 
         val storageErr = io.nisfeb.talon.util.runSuspendCatching {
             uploadViaStorage(
@@ -3538,8 +3553,10 @@ class TlonChatRepo(
                 deduplicate = deduplicate,
                 width = dims?.first ?: 0,
                 height = dims?.second ?: 0,
+                prefetched = prefetchedStorage,
             )
         }.onSuccess { return@withContext it }.exceptionOrNull()
+        if (storageErr is ShipUnavailableForUpload) throw storageErr.original
 
         throw UploadFailed(
             uploadFailureLine(memexErr, storageErr),
@@ -3562,12 +3579,27 @@ class TlonChatRepo(
         minted
     }
 
-    /** Whether the ship's %storage holds a bucket of its own: S3 credentials, and not in Tlon's presigned-url mode. */
-    private suspend fun hasOwnBucket(ch: UrbitChannel): Boolean = io.nisfeb.talon.util.runSuspendCatching {
-        val creds = parseStorageCredentials(ch.scry("storage", "/credentials"))
-        val config = parseStorageConfiguration(ch.scry("storage", "/configuration"))
-        creds != null && config != null && config.service != "presigned-url" && storageS3Ready(creds, config)
-    }.getOrDefault(false)
+    /** Marker so a ship-down scry error is distinguished from a Memex/S3 network timeout. */
+    private class ShipUnavailableForUpload(val original: Throwable) : Exception(original.message, original)
+
+    private suspend fun scryForUpload(ch: UrbitChannel, app: String, path: String): JsonElement =
+        try {
+            ch.scry(app, path)
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (io.nisfeb.talon.util.isShipSlow(e)) throw ShipUnavailableForUpload(e)
+            throw e
+        }
+
+    private suspend fun readStorageConfig(ch: UrbitChannel): Pair<StorageCreds, StorageConfig> {
+        val credsElement = scryForUpload(ch, "storage", "/credentials")
+        val configElement = scryForUpload(ch, "storage", "/configuration")
+        val creds = parseStorageCredentials(credsElement)
+            ?: error("no %storage credentials on this ship")
+        val config = parseStorageConfiguration(configElement)
+            ?: error("no %storage configuration on this ship")
+        return creds to config
+    }
 
     private suspend fun uploadViaMemex(
         ch: UrbitChannel,
@@ -3576,7 +3608,7 @@ class TlonChatRepo(
         contentType: String,
         fileName: String,
     ): String {
-        val tokenElement = ch.scry("genuine", "/secret")
+        val tokenElement = scryForUpload(ch, "genuine", "/secret")
         val token = tokenElement.asStr() ?: error("no memex token")
 
         val bareShip = ourPatp.removePrefix("~")
@@ -3637,14 +3669,9 @@ class TlonChatRepo(
         deduplicate: Boolean,
         width: Int,
         height: Int,
+        prefetched: Result<Pair<StorageCreds, StorageConfig>>? = null,
     ): String {
-        val credsElement = ch.scry("storage", "/credentials")
-        val configElement = ch.scry("storage", "/configuration")
-
-        val creds = parseStorageCredentials(credsElement)
-            ?: error("no %storage credentials on this ship")
-        val config = parseStorageConfiguration(configElement)
-            ?: error("no %storage configuration on this ship")
+        val (creds, config) = prefetched?.getOrThrow() ?: readStorageConfig(ch)
         // Upload via direct S3 whenever the agent has full credentials,
         // regardless of the `service` mode — matching tlon-apps. We do NOT
         // reject `presigned-url` mode: that field only routes Tlon-hosted

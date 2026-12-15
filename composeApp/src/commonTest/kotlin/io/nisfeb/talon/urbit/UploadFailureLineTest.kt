@@ -57,4 +57,36 @@ class UploadFailureLineTest {
         assertEquals(uploadFailureLine(memex500, s3403), state.sendError)
         assertTrue("AccessDenied" in state.sendErrorDetails.orEmpty(), "the whole of it, behind Copy error details")
     }
+
+    @Test
+    fun ship_scry_failures_are_never_blamed_on_s3_or_tlon_hosting() {
+        val scry502 = IllegalStateException("scry storage/credentials: HTTP 502")
+        assertEquals(
+            "The upload didn't go through: your Groundwire node is down or out of reach.",
+            uploadFailureLine(null, scry502),
+        )
+        assertEquals(
+            "The upload didn't go through: your Groundwire node is down or out of reach.",
+            uploadFailureLine(IllegalStateException("scry genuine/secret: HTTP 502"), scry502),
+        )
+
+        val scry403 = IllegalStateException("scry storage/credentials: HTTP 403")
+        val signedOut = uploadFailureLine(null, scry403)
+        assertTrue("signed out" in signedOut && "keys" !in signedOut, signedOut)
+        assertEquals(signedOut, uploadFailureLine(IllegalStateException("scry genuine/secret: HTTP 403"), scry403))
+
+        assertEquals(
+            "The upload didn't go through: this Groundwire node has no image storage set up.",
+            uploadFailureLine(IllegalStateException("scry genuine/secret: HTTP 404"), IllegalStateException("scry storage/credentials: HTTP 404")),
+        )
+        assertEquals(
+            "The upload didn't go through: Tlon's image hosting had a problem on its side.",
+            uploadFailureLine(memex500, IllegalStateException("%storage is in presigned-url mode with no S3 credentials.")),
+        )
+        // S3's own 502 is still storage, not the ship.
+        assertEquals(
+            "The upload didn't go through: your Groundwire node's storage couldn't take it.",
+            uploadFailureLine(null, IllegalStateException("S3 PUT failed: HTTP 502")),
+        )
+    }
 }

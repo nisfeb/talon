@@ -167,4 +167,64 @@ class TlonChatRepoUploadTest {
         assertFailsWith<IllegalArgumentException> { repo.uploadImage(ByteArray(0), "image/png", "cat.png") }
         assertTrue(ship.api.isEmpty())
     }
+
+    // A user report: proxy HTTP 502 on scry storage/credentials used to be
+    // wrapped in UploadFailed blaming S3 ("your Groundwire node's storage
+    // couldn't take it") and hiding isShipSlow from the composer.
+    @Test
+    fun `a proxy 502 on storage scry surfaces as ship slow, not a storage failure`() = live {
+        ship.scryStatus = { io.ktor.http.HttpStatusCode.BadGateway }
+        val e = assertFailsWith<IllegalStateException> { repo.uploadImage(png, "image/png", "cat.png") }
+        assertEquals("scry storage/credentials: HTTP 502", e.message)
+        assertTrue(io.nisfeb.talon.util.isShipSlow(e))
+        val composer = io.nisfeb.talon.ui.ComposerState("")
+        composer.failed("image", e)
+        assertTrue(composer.sendErrorCalm, "shown calmly as ship slow")
+        assertTrue("storage" !in composer.sendError.orEmpty(), composer.sendError)
+    }
+
+    @Test
+    fun `a proxy 502 on a Tlon-hosted ship scry surfaces as ship slow without trying memex`() = live {
+        ship.scryStatus = { io.ktor.http.HttpStatusCode.BadGateway }
+        val e = assertFailsWith<IllegalStateException> { hostedRepo.uploadImage(png, "image/png", "cat.png") }
+        assertTrue(io.nisfeb.talon.util.isShipSlow(e), e.message)
+        assertTrue(ship.api.none { "/v1/zod/upload" in it }, "memex never called: ${ship.api}")
+    }
+
+    @Test
+    fun `a transport drop on storage scry surfaces as ship slow, while one on S3 PUT blames storage`() = live {
+        ship.loseScry = { java.io.IOException("connection reset") }
+        val scryDrop = assertFailsWith<java.io.IOException> { repo.uploadImage(png, "image/png", "cat.png") }
+        assertTrue(io.nisfeb.talon.util.isShipSlow(scryDrop))
+
+        ship.loseScry = { null }
+        ownBucket()
+        ship.answerApi = { _, path, _ -> if (path.startsWith("/pics/talon/")) throw java.io.IOException("s3 reset") else null }
+        val s3Drop = assertFailsWith<UploadFailed> { repo.uploadImage(png, "image/png", "cat.png") }
+        assertTrue("storage didn't answer" in s3Drop.message.orEmpty(), s3Drop.message)
+    }
+
+    @Test
+    fun `a lapsed login on storage scry says signed out, not bad S3 keys`() = live {
+        ship.scryStatus = { io.ktor.http.HttpStatusCode.Forbidden }
+        val e = assertFailsWith<UploadFailed> { repo.uploadImage(png, "image/png", "cat.png") }
+        assertTrue("signed out" in e.message.orEmpty() && "keys" !in e.message.orEmpty(), e.message)
+    }
+
+    @Test
+    fun `a ship without storage says no image storage set up`() = live {
+        val e = assertFailsWith<UploadFailed> { repo.uploadImage(png, "image/png", "cat.png") }
+        assertEquals("The upload didn't go through: this Groundwire node has no image storage set up.", e.message)
+    }
+
+    @Test
+    fun `a Tlon-hosted ship with its own bucket scries storage only once per upload`() = live {
+        hosted()
+        ownBucket()
+        val answer = ship.answerApi
+        ship.answerApi = { method, path, body -> if (method == "PUT" && path.startsWith("/pics/talon/")) "" else answer(method, path, body) }
+        hostedRepo.uploadImage(png, "image/png", "cat.png")
+        assertEquals(1, ship.scried.count { it == "storage/credentials" }, ship.scried.toString())
+        assertEquals(1, ship.scried.count { it == "storage/configuration" }, ship.scried.toString())
+    }
 }

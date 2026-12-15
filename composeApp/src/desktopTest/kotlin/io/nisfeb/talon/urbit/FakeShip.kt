@@ -94,6 +94,8 @@ internal class FakeShip(val us: String = "~zod", timeouts: Boolean = false) {
     @Volatile var answerApiStatus: (method: String, path: String, body: String) -> Pair<HttpStatusCode, String>? = { _, _, _ -> null }
     /** A scry the ship fails on (500), as a crashed or busy agent does; unlike one it has no answer for (404). */
     @Volatile var failScry: (path: String) -> Boolean = { false }
+    /** A scry answered with a specific HTTP status (e.g. a proxy's 502 Bad Gateway), before [failScry]. */
+    @Volatile var scryStatus: (path: String) -> HttpStatusCode? = { null }
     /** How long a scry waits before it is answered: a busy ship, by path. */
     @Volatile var holdScry: (path: String) -> Long = { 0 }
     /** A scry that never comes back: the connection dropped, or a busy ship timed out. */
@@ -389,6 +391,11 @@ internal class FakeShip(val us: String = "~zod", timeouts: Boolean = false) {
                 val asked = path.removePrefix("/~/scry/").removeSuffix(".json")
                 scried += asked
                 throw loseScry(asked)!!
+            }
+            path.startsWith("/~/scry/") && scryStatus(path.removePrefix("/~/scry/").removeSuffix(".json")) != null -> {
+                val asked = path.removePrefix("/~/scry/").removeSuffix(".json")
+                scried += asked
+                respond("<html><body>Bad Gateway</body></html>", scryStatus(asked)!!)
             }
             path.startsWith("/~/scry/") && failScry(path.removePrefix("/~/scry/").removeSuffix(".json")) ->
                 respond("", HttpStatusCode.InternalServerError)
