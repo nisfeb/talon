@@ -24,7 +24,9 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -371,6 +373,66 @@ class DesktopShellTest {
         val img = onNodeWithTag("shell").captureToImage().toPixelMap()
         fun px(x: androidx.compose.ui.unit.Dp) = with(density) { x.roundToPx() }
         assertEquals(img[px(63.dp), px(388.dp)], img[px(20.dp), px(388.dp)], "the inset matches the rail beside it")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `right-clicking a hideable rail icon offers Hide from sidebar and fires onHideItem`() = runComposeUiTest {
+        var hidden: RailItem? = null
+        var edited = false
+        setContent {
+            Box(Modifier.size(width = 1200.dp, height = 800.dp)) {
+                DesktopShell(
+                    activeRailTab = RailTab.Chats,
+                    enabledItems = listOf(RailItem.Chats, RailItem.Calendar, RailItem.Profile, RailItem.Invites, RailItem.Settings),
+                    onItemClicked = {},
+                    onHideItem = { hidden = it },
+                    onOpenSidebarSettings = { edited = true },
+                    list = { Text("LIST") },
+                    detail = null,
+                    listFraction = 0.30f,
+                    onListFractionChange = {},
+                )
+            }
+        }
+        onNodeWithContentDescription("Calendar").performMouseInput {
+            rightClick(center)
+        }
+        onNodeWithText("Hide from sidebar").assertIsDisplayed().performClick()
+        assertEquals(RailItem.Calendar, hidden)
+
+        onNodeWithContentDescription("Invites").performMouseInput {
+            rightClick(center)
+        }
+        onNodeWithText("Edit sidebar").assertIsDisplayed().performClick()
+        assertTrue(edited)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `right-clicking Chats does not offer Hide from sidebar`() = runComposeUiTest {
+        var hidden: RailItem? = null
+        setContent {
+            Box(Modifier.size(width = 1200.dp, height = 800.dp)) {
+                DesktopShell(
+                    activeRailTab = RailTab.Chats,
+                    enabledItems = listOf(RailItem.Chats, RailItem.Calendar),
+                    onItemClicked = {},
+                    onHideItem = { hidden = it },
+                    onOpenSidebarSettings = {},
+                    list = { Text("LIST") },
+                    detail = null,
+                    listFraction = 0.30f,
+                    onListFractionChange = {},
+                )
+            }
+        }
+        onNodeWithContentDescription("Chats").performMouseInput {
+            rightClick(center)
+        }
+        onNodeWithText("Edit sidebar").assertIsDisplayed()
+        onNodeWithText("Hide from sidebar").assertDoesNotExist()
+        assertEquals(null, hidden)
     }
 }
 

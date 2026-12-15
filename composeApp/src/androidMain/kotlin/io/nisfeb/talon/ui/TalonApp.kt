@@ -2546,6 +2546,9 @@ fun TalonApp(
                 groupsInstalled = app.sessionStore.active()?.shipUrl?.let { url ->
                     { io.nisfeb.talon.urbit.GroupsInstall.installedOrUnknown(app.session.http, url) ?: error("Your Groundwire node could not be asked.") }
                 },
+                pendingPermits = app.sessionStore.active()?.shipUrl?.let { url ->
+                    { io.nisfeb.talon.ui.fetchPendingPermits(app.session.http, url) }
+                },
                 onInstallGroups = io.nisfeb.talon.urbit.GroupsInstall.installer(
                     app.session.http,
                     { app.sessionStore.active()?.shipUrl },
@@ -3320,6 +3323,7 @@ fun TalonApp(
                 onOpenLocations = { locationsOpen = true },
                 onOpenActivity = { activityOpen = true },
                 onOpenCalendar = { calendarOpen = true },
+                onOpenTasks = { tasksOpen = true },
                 onOpenContacts = { contactsOpen = true },
                 onOpenHome = { homeOpen = true },
                 onOpenAdministration = { adminListOpen = true },

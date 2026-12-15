@@ -160,9 +160,9 @@ interface UiSettings {
 
     /**
      * Visibility overrides for [RailItem]s. Sparse Map — only contains
-     * rows for items the user has explicitly hidden. Read sites should
-     * use [Map.isVisible] (in `RailItem.kt`) which defaults absent
-     * items to true.
+     * rows for items whose visibility differs from [RailItem.defaultVisible].
+     * Read sites should use [Map.isVisible] (in `RailItem.kt`) which falls
+     * back to [RailItem.defaultVisible] for absent items.
      *
      * Mutation goes through [io.nisfeb.talon.urbit.SettingsSync]'s
      * `setRailItemVisibility` (which writes the underlying Room table
@@ -519,7 +519,7 @@ class InMemoryUiSettings(
         _railVisibility.asStateFlow()
     fun setRailVisibility(item: RailItem, visible: Boolean) {
         _railVisibility.value = _railVisibility.value.toMutableMap().apply {
-            if (visible) remove(item) else this[item] = false
+            if (visible == item.defaultVisible) remove(item) else this[item] = visible
         }
     }
 

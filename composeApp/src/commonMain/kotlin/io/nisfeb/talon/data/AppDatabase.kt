@@ -75,7 +75,7 @@ import androidx.sqlite.execSQL
         StickerEntity::class,
         StickerUsageEntity::class,
     ],
-    version = 61,
+    version = 62,
     exportSchema = false,
 )
 @ConstructedBy(AppDatabaseConstructor::class)
@@ -197,6 +197,26 @@ val ASSISTANT_CARDS_AND_MODEL_MIGRATION = object : androidx.room.migration.Migra
 }
 
 /**
+ * 61 to 62: minimal default sidebar made secondary [io.nisfeb.talon.ui.RailItem]s
+ * default-off. Pre-62 databases treated absence in `rail_item_prefs` as visible,
+ * so backfill explicit `visible = 1` rows for default-off items that have no row
+ * yet (preserving any existing `visible = 0` hide via `INSERT OR IGNORE`) and
+ * record the one-time migration mark. Fresh installs start at 62 and never run
+ * this migration, so they get the minimal defaults.
+ */
+internal val RAIL_DEFAULTS_MIGRATION_SQL: List<String> =
+    io.nisfeb.talon.ui.RailItem.entries
+        .filter { !it.defaultVisible }
+        .map { "INSERT OR IGNORE INTO `rail_item_prefs` (`itemName`, `visible`) VALUES ('${it.name}', 1)" } +
+        "INSERT OR IGNORE INTO `marks` (`name`, `value`) VALUES ('${MarkDao.RAIL_DEFAULTS_MIGRATED}', 1)"
+
+val RAIL_DEFAULTS_MIGRATION = object : androidx.room.migration.Migration(61, 62) {
+    override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
+        RAIL_DEFAULTS_MIGRATION_SQL.forEach { connection.execSQL(it) }
+    }
+}
+
+/**
  * Every migration the desktop and iOS databases take, so neither can miss
  * one the other has: this PR added four, to both by hand. Android runs
  * the same changes through its own Migration objects.
@@ -207,4 +227,5 @@ val SHARED_MIGRATIONS = arrayOf(
     URB_UNFURLS_MIGRATION, MESSAGE_STATUS_INDEX_MIGRATION, WATCHWORDS_DROP_MIGRATION, ASSISTANT_LOG_MIGRATION,
     FOLLOWED_THREADS_MIGRATION, ORRERY_CACHE_MIGRATION, NOTICE_MIGRATION, SYNC_STATE_MIGRATION,
     LOOP_HOLD_MIGRATION, LATTICE_KEYS_MIGRATION, STICKERS_MIGRATION, ASSISTANT_CARDS_AND_MODEL_MIGRATION,
+    RAIL_DEFAULTS_MIGRATION,
 )

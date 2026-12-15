@@ -78,7 +78,7 @@ fun createAppDatabase(context: Context, name: String): AppDatabase {
             MIGRATION_45_46, MIGRATION_46_47, MIGRATION_47_48, MIGRATION_48_49, MIGRATION_49_50,
             MIGRATION_50_51, MIGRATION_51_52, MIGRATION_52_53, MIGRATION_53_54, MIGRATION_54_55,
             MIGRATION_55_56, MIGRATION_56_57, MIGRATION_57_58,
-            MIGRATION_58_59, MIGRATION_59_60, MIGRATION_60_61,
+            MIGRATION_58_59, MIGRATION_59_60, MIGRATION_60_61, MIGRATION_61_62,
         )
         // dropAllTables = true preserves the pre-2.7 behaviour: when
         // Room can't find a migration path, drop everything and rebuild.
@@ -538,6 +538,12 @@ private val MIGRATION_60_61 = object : Migration(60, 61) {
     override fun migrate(db: SupportSQLiteDatabase) {
         if (!db.hasColumn("assistant_history", "cardJson")) db.execSQL(ASSISTANT_CARDS_AND_MODEL_SQL[0])
         if (!db.hasColumn("assistant_conversation", "modelId")) db.execSQL(ASSISTANT_CARDS_AND_MODEL_SQL[1])
+    }
+}
+
+private val MIGRATION_61_62 = object : Migration(61, 62) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        RAIL_DEFAULTS_MIGRATION_SQL.forEach { db.execSQL(it) }
     }
 }
 
