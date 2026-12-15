@@ -4037,7 +4037,12 @@ class AppShellTest {
                 waitUntil(timeoutMillis = 5_000) { showing("Infinitum SMS connected") }
                 assertEquals(
                     "e2e-portal-cookie",
-                    secretStore.get(SecureInfinitumPortalSessionStore.SECRET_KEY).bearerToken,
+                    secretStore.get(SecureInfinitumPortalSessionStore.secretKeyFor("~zod")).bearerToken,
+                )
+                assertEquals(
+                    "",
+                    secretStore.get(SecureInfinitumPortalSessionStore.secretKeyFor("~bus")).bearerToken,
+                    "Infinitum portal cookie must stay scoped to ~zod",
                 )
 
                 // 3. Signed in: phone invite hits POST /api/portal/sms-invites with the stored cookie.

@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -318,11 +319,19 @@ class InMemoryInfinitumPortalSessionStore(initial: String? = null) : InfinitumPo
  *  - iOS: Apple Keychain (`Security.SecItem*`)
  *  - Desktop: `0600` chmod-protected secrets file
  */
+/**
+ * [InfinitumPortalSessionStore] backed by [McpSecretStore], scoped per Urbit
+ * ship so switching ships never shares or bills another ship's Infinitum
+ * portal account, and cleared when that ship is signed out.
+ */
 class SecureInfinitumPortalSessionStore(
+    ship: String? = null,
     private val secretStore: () -> McpSecretStore = { McpSecretStores.default },
 ) : InfinitumPortalSessionStore {
+    private val key: String = secretKeyFor(ship)
+
     override fun loadCookie(): String? =
-        secretStore().get(SECRET_KEY).bearerToken.trim().takeIf { it.isNotEmpty() }
+        secretStore().get(key).bearerToken.trim().takeIf { it.isNotEmpty() }
 
     override fun saveCookie(cookie: String): Boolean {
         val clean = cookie.trim()
@@ -330,15 +339,33 @@ class SecureInfinitumPortalSessionStore(
             clearCookie()
             return true
         }
-        return secretStore().put(SECRET_KEY, McpServerSecrets(bearerToken = clean))
+        return secretStore().put(key, McpServerSecrets(bearerToken = clean))
     }
 
     override fun clearCookie() {
-        secretStore().remove(SECRET_KEY)
+        secretStore().remove(key)
     }
 
     companion object {
-        internal const val SECRET_KEY = "__infinitum_portal_session__"
+        internal const val SECRET_KEY_PREFIX = "__infinitum_portal_session__"
+        internal const val SECRET_KEY = SECRET_KEY_PREFIX
+
+        /**
+         * Stable secret-store key for [ship] (normalized lowercase without
+         * leading `~`), or [SECRET_KEY] when unscoped.
+         */
+        fun secretKeyFor(ship: String?): String {
+            val norm = ship?.trim()?.lowercase()?.trimStart('~')?.takeIf { it.isNotEmpty() }
+            return if (norm != null) "$SECRET_KEY_PREFIX:$norm" else SECRET_KEY
+        }
+
+        /** Removes the persisted Infinitum portal session cookie for [ship]. */
+        fun clearForShip(
+            ship: String,
+            secretStore: McpSecretStore = McpSecretStores.default,
+        ) {
+            secretStore.remove(secretKeyFor(ship))
+        }
     }
 }
 
@@ -450,8 +477,20 @@ class InfinitumSmsInviteClient(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher + backgroundExceptionHandler),
 ) : FriendInviteService {
 
-    private val noRedirectHttp: HttpClient by lazy {
+    private val noRedirectHttpLazy = lazy {
         http.config { followRedirects = false }
+    }
+    private val noRedirectHttp: HttpClient by noRedirectHttpLazy
+
+    /**
+     * Cancels this client's background scope (and closes its derived
+     * no-redirect HTTP wrapper if created, without closing the caller's [http]).
+     */
+    fun close() {
+        scope.cancel()
+        if (noRedirectHttpLazy.isInitialized()) {
+            noRedirectHttpLazy.value.close()
+        }
     }
 
     private val _isSignedIn = MutableStateFlow(sessionStore.loadCookie() != null)

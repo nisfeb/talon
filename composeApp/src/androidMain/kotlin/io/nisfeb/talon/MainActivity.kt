@@ -138,17 +138,10 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.LaunchedEffect(app) {
                 app.uiSettings.micProcessing.collect { io.nisfeb.talon.call.MicProcessingSettings.current = it }
             }
-            val friendInviteService = remember(app) {
-                io.nisfeb.talon.ui.InfinitumSmsInviteClient(
-                    http = app.ktorHttp,
-                    sessionStore = io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore(),
-                )
-            }
             // The owner's theme: light or dark, accent, a theme of their own, font.
             io.nisfeb.talon.ui.theme.TalonAppTheme(app) {
                 CompositionLocalProvider(
                     LocalImageDownloader provides imageDownloader,
-                    io.nisfeb.talon.ui.LocalFriendInviteService provides friendInviteService,
                     io.nisfeb.talon.ui.LocalGlassesCamera provides metaGlasses,
                     // The system share sheet, for inviting a friend.
                     io.nisfeb.talon.ui.LocalTextSharer provides io.nisfeb.talon.ui.TextSharer { text, subject ->

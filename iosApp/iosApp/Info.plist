@@ -36,7 +36,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Groundwire uses your camera for video calls — only while a call is on screen and you have turned your camera on — and to scan the QR code when you log in with one.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Groundwire reads your contacts on this device so you can invite friends in one tap. Your address book is never uploaded.</string>
+	<string>Groundwire reads your contacts on this device so you can invite friends in one tap. Your address book is never uploaded; if you connect Infinitum SMS, only the specific phone number you choose to invite is sent to deliver that invite.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>

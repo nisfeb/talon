@@ -838,6 +838,7 @@ class TalonApplication : Application() {
             session.logout()
         }
         runCatching { sessionStore.remove(ship) }
+        runCatching { io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore.clearForShip(ship) }
         refreshAllShips()
         io.nisfeb.talon.ui.screens.forgetHomeListSnapshot(ship)
         if (!wasActive) {

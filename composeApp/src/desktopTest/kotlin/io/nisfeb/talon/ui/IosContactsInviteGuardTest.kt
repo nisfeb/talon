@@ -51,7 +51,9 @@ class IosContactsInviteGuardTest {
         val importer = read("composeApp/src/iosMain/kotlin/io/nisfeb/talon/ui/IosDeviceContactsImporter.kt")
         val sharer = read("composeApp/src/iosMain/kotlin/io/nisfeb/talon/ui/IosTextSharer.kt")
         val app = read("composeApp/src/commonMain/kotlin/io/nisfeb/talon/compose/App.kt")
-        val mainActivity = read("composeApp/src/androidMain/kotlin/io/nisfeb/talon/MainActivity.kt")
+        val talonApp = read("composeApp/src/androidMain/kotlin/io/nisfeb/talon/ui/TalonApp.kt")
+        val talonApplication = read("composeApp/src/androidMain/kotlin/io/nisfeb/talon/TalonApplication.kt")
+        val privacy = read("PRIVACY.md")
 
         assertTrue("LocalDeviceContactsImporter provides contactsImporter" in mvc)
         assertTrue("LocalTextSharer provides textSharer" in mvc)
@@ -61,8 +63,25 @@ class IosContactsInviteGuardTest {
         assertTrue("normalizeDeviceContacts(" in importer, "delegates normalization to tested common helper")
         assertTrue("popoverPresentationController" in sharer, "anchors UIActivityViewController on iPad")
         assertTrue("LocalFriendInviteService provides friendInviteService" in app)
-        assertTrue("LocalFriendInviteService provides friendInviteService" in mainActivity)
-        assertTrue("SecureInfinitumPortalSessionStore()" in app, "App() wires secure Infinitum portal session storage")
-        assertTrue("SecureInfinitumPortalSessionStore()" in mainActivity, "MainActivity wires secure Infinitum portal session storage")
+        assertTrue("LocalFriendInviteService provides friendInviteService" in talonApp)
+        assertTrue(
+            "SecureInfinitumPortalSessionStore(ship = session.shipName)" in app,
+            "App() scopes Infinitum portal session storage per ship",
+        )
+        assertTrue(
+            "SecureInfinitumPortalSessionStore(ship = loggedInShip)" in talonApp,
+            "TalonApp() scopes Infinitum portal session storage per ship",
+        )
+        assertTrue(
+            "DisposableEffect(ownedFriendInviteClient)" in app && "ownedFriendInviteClient?.close()" in app,
+            "App() closes owned InfinitumSmsInviteClient on disposal",
+        )
+        assertTrue(
+            "DisposableEffect(ownedFriendInviteClient)" in talonApp && "ownedFriendInviteClient?.close()" in talonApp,
+            "TalonApp() closes owned InfinitumSmsInviteClient on disposal",
+        )
+        assertTrue("SecureInfinitumPortalSessionStore.clearForShip(" in app, "App() clears Infinitum cookie on sign-out")
+        assertTrue("SecureInfinitumPortalSessionStore.clearForShip(" in talonApplication, "TalonApplication clears Infinitum cookie on sign-out")
+        assertTrue("portal.infinitum.systems" in privacy, "PRIVACY.md discloses Infinitum SMS invite service")
     }
 }

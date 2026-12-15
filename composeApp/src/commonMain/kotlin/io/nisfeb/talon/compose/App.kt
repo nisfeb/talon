@@ -1614,7 +1614,12 @@ fun App(
         LaunchedEffect(Unit) {
             if (loggedInShip != null && session.shipName == null) {
                 val staleShip = sessionStore.activeShip()
-                runCatching { staleShip?.let { sessionStore.remove(it) } }
+                runCatching {
+                    staleShip?.let {
+                        sessionStore.remove(it)
+                        io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore.clearForShip(it)
+                    }
+                }
                 loginNotice = if (staleShip != null) {
                     "Couldn't restore your session for $staleShip — please sign in again."
                 } else {
@@ -2126,16 +2131,20 @@ fun App(
               onDispose { cometDomes?.close() }
           }
           val existingFriendInviteService = io.nisfeb.talon.ui.LocalFriendInviteService.current
-          val friendInviteService = remember(existingFriendInviteService, http) {
+          val ownedFriendInviteClient = remember(existingFriendInviteService, http, session.shipName) {
               if (existingFriendInviteService !== io.nisfeb.talon.ui.NoopFriendInviteService) {
-                  existingFriendInviteService
+                  null
               } else {
                   io.nisfeb.talon.ui.InfinitumSmsInviteClient(
                       http = http,
-                      sessionStore = io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore(),
+                      sessionStore = io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore(ship = session.shipName),
                   )
               }
           }
+          DisposableEffect(ownedFriendInviteClient) {
+              onDispose { ownedFriendInviteClient?.close() }
+          }
+          val friendInviteService = ownedFriendInviteClient ?: existingFriendInviteService
           androidx.compose.runtime.CompositionLocalProvider(
               io.nisfeb.talon.ui.LocalFriendInviteService provides friendInviteService,
               io.nisfeb.talon.ui.LocalDictation provides hostVoice.dictation,
@@ -2664,6 +2673,7 @@ fun App(
                     // away would leave a signed-in ship with nothing
                     // under it.
                     val removed = runCatching { sessionStore.remove(gone) }
+                    runCatching { io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore.clearForShip(gone) }
                     if (removed.isFailure) {
                         io.nisfeb.talon.util.Log.w("App", "forgetShip: session remove failed for $gone", removed.exceptionOrNull())
                     }

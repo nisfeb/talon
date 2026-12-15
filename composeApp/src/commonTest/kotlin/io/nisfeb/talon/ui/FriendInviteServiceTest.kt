@@ -131,14 +131,27 @@ class FriendInviteServiceTest {
     }
 
     @Test
-    fun `SecureInfinitumPortalSessionStore round-trips and clears cookie in McpSecretStore`() {
+    fun `SecureInfinitumPortalSessionStore round-trips, scopes cookies per ship, and clears on sign-out`() {
         val backing = InMemoryMcpSecretStore()
-        val store = SecureInfinitumPortalSessionStore { backing }
-        assertNull(store.loadCookie())
-        assertTrue(store.saveCookie("  portal-cookie-123  "))
-        assertEquals("portal-cookie-123", store.loadCookie())
-        store.clearCookie()
-        assertNull(store.loadCookie())
+        val zod = SecureInfinitumPortalSessionStore(ship = "~zod") { backing }
+        val zodAlias = SecureInfinitumPortalSessionStore(ship = "ZOD") { backing }
+        val bus = SecureInfinitumPortalSessionStore(ship = "~bus") { backing }
+
+        assertNull(zod.loadCookie())
+        assertNull(bus.loadCookie())
+
+        assertTrue(zod.saveCookie("  zod-cookie-123  "))
+        assertEquals("zod-cookie-123", zod.loadCookie())
+        assertEquals("zod-cookie-123", zodAlias.loadCookie())
+        assertNull(bus.loadCookie(), "another ship must not inherit ~zod's Infinitum session")
+
+        assertTrue(bus.saveCookie("bus-cookie-456"))
+        SecureInfinitumPortalSessionStore.clearForShip("~zod", backing)
+        assertNull(zod.loadCookie(), "clearForShip must wipe ~zod's cookie")
+        assertEquals("bus-cookie-456", bus.loadCookie(), "clearForShip(~zod) must not touch ~bus")
+
+        bus.clearCookie()
+        assertNull(bus.loadCookie())
     }
 
     // --- Phone normalization & masking ---
@@ -544,5 +557,31 @@ class FriendInviteServiceTest {
         } finally {
             serviceScope.cancel()
         }
+    }
+
+    @Test
+    fun `InfinitumSmsInviteClient close cancels its scope without closing caller HttpClient`() = runTest {
+        var requests = 0
+        val http = HttpClient(MockEngine {
+            requests++
+            respond(
+                content = "",
+                status = HttpStatusCode.SeeOther,
+                headers = headersOf(HttpHeaders.Location, "/portal/login?sent=1"),
+            )
+        })
+        val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val client = InfinitumSmsInviteClient(
+            http = http,
+            sessionStore = InMemoryInfinitumPortalSessionStore(),
+            scope = serviceScope,
+        )
+        // Exercise the lazy no-redirect HTTP wrapper too, then close the client.
+        assertTrue(client.requestPortalSignInLink("owner@example.com") is PortalSignInLinkResult.Sent)
+        client.close()
+        assertFalse(serviceScope.coroutineContext[kotlinx.coroutines.Job]!!.isActive, "close() must cancel client scope")
+        // Caller's shared HttpClient remains usable after client.close().
+        assertTrue(http.coroutineContext[kotlinx.coroutines.Job]!!.isActive, "close() must not close caller's shared HttpClient")
+        http.close()
     }
 }

@@ -1671,7 +1671,23 @@ fun TalonApp(
     DisposableEffect(cometDomes) {
         onDispose { cometDomes?.close() }
     }
+    val existingFriendInviteService = io.nisfeb.talon.ui.LocalFriendInviteService.current
+    val ownedFriendInviteClient = remember(existingFriendInviteService, app.ktorHttp, loggedInShip) {
+        if (existingFriendInviteService !== io.nisfeb.talon.ui.NoopFriendInviteService) {
+            null
+        } else {
+            io.nisfeb.talon.ui.InfinitumSmsInviteClient(
+                http = app.ktorHttp,
+                sessionStore = io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore(ship = loggedInShip),
+            )
+        }
+    }
+    DisposableEffect(ownedFriendInviteClient) {
+        onDispose { ownedFriendInviteClient?.close() }
+    }
+    val friendInviteService = ownedFriendInviteClient ?: existingFriendInviteService
     androidx.compose.runtime.CompositionLocalProvider(
+        io.nisfeb.talon.ui.LocalFriendInviteService provides friendInviteService,
         LocalDictation provides hostVoice.dictation,
         LocalSpeech provides hostVoice.speech,
         io.nisfeb.talon.ui.LocalVoiceSpeed provides hostVoice.voiceSpeed,
