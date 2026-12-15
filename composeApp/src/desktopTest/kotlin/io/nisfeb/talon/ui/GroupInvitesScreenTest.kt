@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -44,6 +45,20 @@ class GroupInvitesScreenTest {
     private var shareSheet = true
     private val sharer = TextSharer { text, _ -> if (shareSheet) { shared += text; true } else false }
     private val copied = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val smsSent = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private var contactsImporter: DeviceContactsImporter = NoopDeviceContactsImporter
+    private val friendInviteService = object : FriendInviteService {
+        override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+        override val isSignedIn = kotlinx.coroutines.flow.MutableStateFlow(true)
+        override suspend fun sendSmsInvite(
+            phoneE164: String,
+            billingMode: SmsInviteBillingMode,
+            expiresDays: Int,
+        ): SmsInviteResult {
+            smsSent += phoneE164
+            return SmsInviteResult.Sent("inv_${smsSent.size}", maskPhoneNumber(phoneE164), billingMode.wireValue, "SENT")
+        }
+    }
     private val clipboard = object : androidx.compose.ui.platform.ClipboardManager {
         override fun getText(): androidx.compose.ui.text.AnnotatedString? = null
         override fun setText(annotatedString: androidx.compose.ui.text.AnnotatedString) { copied += annotatedString.text }
@@ -62,6 +77,8 @@ class GroupInvitesScreenTest {
                 setContent {
                     androidx.compose.runtime.CompositionLocalProvider(
                         LocalTextSharer provides sharer,
+                        LocalFriendInviteService provides friendInviteService,
+                        LocalDeviceContactsImporter provides contactsImporter,
                         androidx.compose.ui.platform.LocalClipboardManager provides clipboard,
                     ) {
                         TalonTheme(darkTheme = false) { GroupInvitesScreen(repo = repo, onBack = {}, ourShip = "~zod", ourName = "Zod") }
@@ -228,6 +245,29 @@ class GroupInvitesScreenTest {
             assertTrue(shared.isEmpty())
             val m = copied.single()
             assertTrue("Add me: ~zod" in m && GROUNDWIRE_INSTALL_URL in m, "the whole invite, not an empty copy: $m")
+        }
+    }
+
+    @Test
+    fun `invites screen sends SMS invite by phone number and supports 1-tap contact invite alongside group invites`() {
+        contactsImporter = DeviceContactsImporter {
+            DeviceContactsResult.Loaded(
+                listOf(DeviceContact("c1", "Mary Smith", phones = listOf("+15553334444"))),
+            )
+        }
+        invites {
+            onNodeWithText("Email or phone number").performTextInput("+1 555-222-3333")
+            onNodeWithText("Send SMS invite").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("SMS invite sent to +1••••••3333") }
+
+            onNodeWithText("Import contacts").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Mary Smith") }
+            onNodeWithText("Invite").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("SMS invite sent to +1••••••4444") }
+
+            assertTrue(smsSent == listOf("+15552223333", "+15553334444"), "sent=$smsSent")
+            // Existing group invites below the card remain reachable.
+            assertTrue(shows("The Garden"))
         }
     }
 }

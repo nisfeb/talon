@@ -293,8 +293,13 @@ internal class FakeShip(val us: String = "~zod", timeouts: Boolean = false) {
     /** An answer for the one channel that asked: a poke's or a subscription's ack. */
     private suspend fun answer(path: String, json: String) = writing.withLock { pipeOf(path).queue.trySend(frame(json)) }
 
+    /** Optional interceptor for external (non-ship) HTTP hosts, e.g. Infinitum portal APIs. */
+    @Volatile
+    var externalHttp: (suspend io.ktor.client.engine.mock.MockRequestHandleScope.(io.ktor.client.request.HttpRequestData) -> io.ktor.client.request.HttpResponseData?)? = null
+
     /** What the app talks to the ship through; pass it as the app's client. */
     val http = HttpClient(MockEngine { req ->
+        externalHttp?.invoke(this, req)?.let { return@MockEngine it }
         val path = req.url.encodedPath
         requests += "${req.method.value} $path"
         when {

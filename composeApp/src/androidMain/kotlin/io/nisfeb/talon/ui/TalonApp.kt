@@ -2452,6 +2452,7 @@ fun TalonApp(
                 repo = app.repo,
                 onBack = { invitesOpen = false },
                 ourShip = activeShip,
+                ourName = activeShip?.let { citeContacts.nickname(it) },
                 modifier = mod,
             )
 
