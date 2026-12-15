@@ -64,11 +64,17 @@ internal data class PostAuthor(
     val isBot: Boolean get() = nickname != null || avatarUrl != null
 }
 
+/** Canonicalize a ship `@p` when present (trim + lowercase) while leaving non-`@p` tokens intact. */
+internal fun canonicalPatp(raw: String): String {
+    val trimmed = raw.trim()
+    return if (trimmed.startsWith("~")) trimmed.lowercase() else trimmed
+}
+
 /** Parse either author shape. Null only when neither form is present. */
 internal fun JsonElement?.asAuthor(): PostAuthor? {
-    asText()?.let { return PostAuthor(it) }
+    asText()?.let { return PostAuthor(canonicalPatp(it)) }
     val obj = this as? JsonObject ?: return null
-    val ship = obj["ship"].asText() ?: return null
+    val ship = obj["ship"].asText()?.let(::canonicalPatp) ?: return null
     return PostAuthor(
         ship = ship,
         nickname = obj["nickname"].asText()?.takeIf { it.isNotBlank() },

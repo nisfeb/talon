@@ -29,6 +29,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -52,8 +54,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performTextReplacement
+import io.ktor.client.engine.mock.respond
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -68,7 +72,7 @@ class AppShellTest {
     private fun app(
         seed: suspend AppDatabase.() -> Unit = {},
         ai: FakeAiSettings = FakeAiSettings(),
-        ui: UiSettings = InMemoryUiSettings(),
+        ui: UiSettings = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true }),
         // The test window is 1024dp wide: Modifier.size clamps anything
         // wider to that, so 1200 here is really 1024.
         width: androidx.compose.ui.unit.Dp = 1200.dp,
@@ -95,11 +99,15 @@ class AppShellTest {
         onDb: ((AppDatabase) -> Unit)? = null,
         /** Optional %settings sync factory (matching Main.kt); null keeps other shell tests silent on settings. */
         createSettingsSync: ((AppDatabase) -> io.nisfeb.talon.urbit.SettingsSync)? = null,
+        /** Optional per-ship UiSettings factory (matching Main.kt) for tests that exercise Room-backed railVisibility. */
+        createUiSettings: ((AppDatabase, CoroutineScope) -> UiSettings)? = null,
         /** Wait for the home list before entering [block]; false when cold-start lands directly in a section. */
         waitForHome: Boolean = true,
         /** Optional fake dictation / speech engines injected into [rememberHostVoice] for end-to-end voice tests. */
         dictation: Dictation? = null,
         speech: Speech? = null,
+        /** Optional custom UriHandler for verifying external URIs (e.g. `sms:` / `mailto:`) through real App() wiring. */
+        uriHandler: androidx.compose.ui.platform.UriHandler? = null,
         block: ComposeUiTest.(FakeShip) -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-app-").toFile()
@@ -131,10 +139,12 @@ class AppShellTest {
             runComposeUiTest {
                 setContent {
                     Box(Modifier.size(width = width, height = 800.dp)) {
+                        val defaultUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                         androidx.compose.runtime.CompositionLocalProvider(
                             io.nisfeb.talon.ui.LocalSyncThresholds provides sync,
                             io.nisfeb.talon.ui.LocalDictation provides dictation,
                             io.nisfeb.talon.ui.LocalSpeech provides speech,
+                            androidx.compose.ui.platform.LocalUriHandler provides (uriHandler ?: defaultUriHandler),
                         ) {
                         App(
                             http = ship.http,
@@ -153,7 +163,7 @@ class AppShellTest {
                             drafts = drafts,
                             relaySettings = relay,
                             updateState = UpdateState(scope, StaticUpdateRuntime(), NoopUpdateInstallerHook()),
-                            createUiSettings = { ui },
+                            createUiSettings = { db -> createUiSettings?.invoke(db, scope) ?: ui },
                             createSettingsSync = createSettingsSync,
                             callEngineProvider = calls,
                             notifier = notifier,
@@ -674,7 +684,8 @@ class AppShellTest {
     }
 
     // Review B1-2: below 840dp the More menu is the only navigation, and
-    // it had no Home. Orrery is offered there only while it is on.
+    // it had no Home. Unconfigured destinations (Assistant, Orrery) are
+    // still offered there and prompt setup when opened.
     @Test
     fun `with no rail the More menu opens Home`() = app(width = 600.dp) {
         // Its click action: a pointer pressed as the shell first settles
@@ -683,7 +694,8 @@ class AppShellTest {
         // An entry only the open menu has: "Sign out of" is in the ship
         // switcher, which is composed while closed, so it proved nothing.
         waitUntil(timeoutMillis = 20_000) { showing("People & sidebar") }
-        assertTrue(!showing("Orrery"), "Orrery is off")
+        assertTrue(showing("Assistant"), "Assistant is offered in the menu to prompt setup")
+        assertTrue(showing("Orrery"), "Orrery is offered in the menu to prompt setup")
         onNodeWithText("Home").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Set a location") }
         assertTrue(!present("New message"), "the home page, not the list")
@@ -1451,7 +1463,7 @@ class AppShellTest {
     // on Home: the chat was set behind a tab that takes the whole area.
     @Test
     fun `a chat asked for from Home or Mail is shown, on the Chats tab`() {
-        val ui = InMemoryUiSettings()
+        val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
         app(ui = ui, seed = busSaid) {
             onNodeWithContentDescription("Home").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Set a location") }
@@ -1476,7 +1488,8 @@ class AppShellTest {
         val img = java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_RGB)
         img.createGraphics().apply { color = java.awt.Color.RED; fillRect(0, 0, 64, 64); dispose() }
         javax.imageio.ImageIO.write(img, "png", f)
-        val ui = InMemoryUiSettings().apply { setChatBubbles(false); setChatBackgroundImage(f.absolutePath) }
+        val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+            .apply { setChatBubbles(false); setChatBackgroundImage(f.absolutePath) }
         app(ui = ui, seed = busSaid) {
             onNodeWithContentDescription("Home").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Set a location") }
@@ -1801,7 +1814,7 @@ class AppShellTest {
     // A chat opened from a tab that shows one beside it stays on that tab.
     @Test
     fun `a chat asked for from Bookmarks opens beside the bookmarks`() {
-        val ui = InMemoryUiSettings()
+        val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
         app(ui = ui, seed = busSaid) {
             onNodeWithContentDescription("Bookmarks").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("No bookmarks yet") }
@@ -3318,7 +3331,8 @@ class AppShellTest {
         withMockModelServer { baseUrl, _ ->
             val dictation = ShellFakeDictation()
             val speech = ShellFakeSpeech()
-            val ui = InMemoryUiSettings().apply { setRailVisibility(RailItem.Assistant, true) }
+            val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+                .apply { setRailVisibility(RailItem.Assistant, true) }
             app(ai = assistantAi(baseUrl), ui = ui, dictation = dictation, speech = speech) {
                 waitUntil(timeoutMillis = 10_000) { present("Assistant") }
                 onNodeWithContentDescription("Assistant").performClick()
@@ -3373,7 +3387,8 @@ class AppShellTest {
     @Test
     fun `voiceConfirmBeforeSend setting flows from UiSettings into host VoiceController`() {
         withMockModelServer(answer = "Draft sent.") { baseUrl, asked ->
-            val ui = InMemoryUiSettings().apply { setVoiceConfirmBeforeSend(true) }
+            val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+                .apply { setVoiceConfirmBeforeSend(true) }
             val dictation = ShellFakeDictation(ArrayDeque(listOf("schedule lunch with Alice", "send", "stop")))
             val speech = ShellFakeSpeech()
             app(ai = assistantAi(baseUrl), ui = ui, dictation = dictation, speech = speech) {
@@ -3733,6 +3748,310 @@ class AppShellTest {
                 assertTrue("TrustAll" !in wire, "trustPolicy must never sync: $wire")
                 assertTrue("approvedSurfaces" !in wire, "approvedSurfaces must never sync: $wire")
                 assertTrue("zapier-private" !in wire && "secret-token-xyz" !in wire, "localOnly server must never sync: $wire")
+            }
+        } finally {
+            io.nisfeb.talon.ai.McpSecretStores.reset()
+        }
+    }
+
+    @Test
+    fun `new user default sidebar shows only Chat, Calendar, Profile, Invites, and Settings while hidden items stay in More`() {
+        app(ui = InMemoryUiSettings()) {
+            // Exactly the five minimal default sidebar items are on the rail.
+            for (label in listOf("Chats", "Calendar", "My profile", "Invites", "Settings")) {
+                assertTrue(present(label), "$label should be on the default sidebar")
+            }
+            for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Group Moderation", "Orrery", "Assistant")) {
+                assertTrue(!present(label), "$label should be off the default sidebar")
+            }
+            // Hidden items remain reachable from the More overflow menu (including Tasks).
+            onNodeWithContentDescription("More").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Mail") && showing("Tasks") && showing("Home") }
+        }
+    }
+
+    @Test
+    fun `right-clicking a sidebar item hides it, persists to SettingsSync, and switches active tab back to Chats`() {
+        lateinit var shipDb: AppDatabase
+        app(
+            ui = InMemoryUiSettings(),
+            onDb = { db -> shipDb = db },
+            createSettingsSync = { db -> io.nisfeb.talon.urbit.SettingsSyncImpl(db = db, aiSettings = FakeAiSettings()) },
+            setup = withCalendar(),
+        ) { ship ->
+            // Open Calendar, then right-click its rail icon and hide it.
+            onNodeWithContentDescription("Calendar").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Today") }
+            onNodeWithContentDescription("Calendar").performMouseInput {
+                rightClick(center)
+            }
+            waitUntil(timeoutMillis = 5_000) { showing("Hide from sidebar") }
+            onNodeWithText("Hide from sidebar").performClick()
+
+            // Persists Calendar=false in Room and pokes %settings.
+            waitUntil(timeoutMillis = 5_000) {
+                runBlocking { shipDb.railItemPrefs().streamAll().first() }
+                    .any { it.itemName == "Calendar" && !it.visible }
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                ship.pokesTo("settings").any { "rail-items" in it.json.toString() && "Calendar" in it.json.toString() }
+            }
+            // Active pane tab switched back to Chats so the user isn't stranded.
+            home()
+
+            // Chats cannot be hidden via right-click.
+            onNodeWithContentDescription("Chats").performMouseInput {
+                rightClick(center)
+            }
+            waitUntil(timeoutMillis = 5_000) { showing("Edit sidebar") }
+            assertTrue(!showing("Hide from sidebar"), "Chats must never offer Hide from sidebar")
+        }
+    }
+
+    @Test
+    fun `unconfigured Assistant and Orrery stay on the rail and prompt setup, and hiding Tasks moves it to More`() {
+        val ui = InMemoryUiSettings(
+            initialRailVisibility = mapOf(
+                RailItem.Assistant to true,
+                RailItem.Actions to true,
+                RailItem.Tasks to false,
+            ),
+        )
+        app(ui = ui, setup = withCalendar()) { ship ->
+            // Default FakeAiSettings has no AI model and Orrery off: both
+            // still appear on the rail because they are enabled in Sidebar settings,
+            // while hidden Tasks moves to the More menu.
+            assertTrue(present("Assistant"), "Assistant stays on the rail when visible")
+            assertTrue(present("Orrery"), "Orrery stays on the rail when visible")
+            assertTrue(!present("Tasks"), "hidden Tasks is off the rail")
+
+            // Clicking Assistant opens the setup prompt and deep-links to Settings -> AI.
+            onNodeWithContentDescription("Assistant").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
+            onNodeWithText("Open AI settings").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Features") }
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
+
+            // Clicking Orrery opens the setup prompt without contacting /apps/orrery,
+            // and deep-links to Settings -> Assistant (Orrery).
+            onNodeWithContentDescription("Orrery").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Orrery isn't enabled yet") }
+            assertTrue(
+                ship.api.none { "/apps/orrery" in it } && ship.requests.none { "/apps/orrery" in it },
+                "off Orrery must not contact the ship: api=${ship.api}, req=${ship.requests}",
+            )
+            onNodeWithText("Open Orrery settings").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Enable Groundwire Assistant") }
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Orrery isn't enabled yet") }
+            onNodeWithContentDescription("Back").performClick()
+            onNodeWithContentDescription("Chats").performClick()
+            home()
+
+            // Hidden Tasks is still reachable from the More menu.
+            onNodeWithContentDescription("More").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Tasks") }
+            onNodeWithText("Tasks").performClick()
+            waitUntil(timeoutMillis = 10_000) { present("New task") }
+        }
+    }
+
+    @Test
+    fun `Assistant turned off in AI settings shows a turn-on prompt`() {
+        val ai = FakeAiSettings(
+            io.nisfeb.talon.ai.paidSettings().copy(
+                agentEnabled = false,
+                askUrbitEnabled = false,
+            ),
+        )
+        val ui = InMemoryUiSettings(initialRailVisibility = mapOf(RailItem.Assistant to true))
+        app(ui = ui, ai = ai) {
+            onNodeWithContentDescription("Assistant").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Assistant is turned off") }
+            assertTrue(showing("Open AI settings"))
+        }
+    }
+
+    @Test
+    fun `Orrery enabled but missing on ship prompts installation from Apps settings`() {
+        val ui = InMemoryUiSettings(initialRailVisibility = mapOf(RailItem.Actions to true))
+        app(
+            ui = ui,
+            ai = orreryOn,
+            setup = {
+                answerApi = { _, path, _ ->
+                    // Returning null causes FakeShip to answer 404 -> OrreryAvailability.MISSING.
+                    if (path.startsWith("/apps/orrery")) null else null
+                }
+            },
+        ) {
+            onNodeWithContentDescription("Orrery").performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Orrery isn't installed on your Groundwire node") }
+            onNodeWithText("Open Apps settings").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Apps") }
+        }
+    }
+
+    @Test
+    fun `toggling sidebar items in Settings updates the rail and keeps enabled Assistant visible without AI setup`() {
+        val ai = FakeAiSettings()
+        val uiFile = File(createTempDirectory(prefix = "talon-ui-rail-").toFile(), "ui.json")
+        try {
+            app(
+                ai = ai,
+                createUiSettings = { db, scope ->
+                    DesktopUiSettings(file = uiFile, db = db, scope = scope)
+                },
+                createSettingsSync = { db ->
+                    io.nisfeb.talon.urbit.SettingsSyncImpl(db = db, aiSettings = ai)
+                },
+            ) {
+                fun ComposeUiTest.toggleSidebarRow(label: String) {
+                    onNode(androidx.compose.ui.test.hasScrollAction())
+                        .performScrollToNode(androidx.compose.ui.test.hasText(label))
+                    val y = onAllNodesWithText(label)[0].fetchSemanticsNode().boundsInRoot.center.y
+                    val switches = onAllNodes(androidx.compose.ui.test.isToggleable())
+                    val idx = switches.fetchSemanticsNodes().indices.minBy {
+                        kotlin.math.abs(switches[it].fetchSemanticsNode().boundsInRoot.center.y - y)
+                    }
+                    switches[idx].performClick()
+                }
+
+                // Open Settings -> General -> Sidebar.
+                onNodeWithContentDescription("Settings").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("General") }
+                onNodeWithText("General").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Sidebar") }
+                onNodeWithText("Sidebar").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Chats") }
+
+                // Hide default-on Calendar, and toggle default-off Assistant on, off, then back on.
+                toggleSidebarRow("Calendar")
+                toggleSidebarRow("Assistant")
+                waitForIdle()
+                toggleSidebarRow("Assistant")
+                waitForIdle()
+                toggleSidebarRow("Assistant")
+
+                // Return to the main shell right away.
+                onNodeWithContentDescription("Back").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("General") }
+                onNodeWithContentDescription("Back").performClick()
+                home()
+
+                // Calendar is hidden from the rail and moved into More, while Assistant
+                // stays visible on the rail even with no AI/Armillary configured.
+                waitUntil(timeoutMillis = 5_000) { !present("Calendar") && present("Assistant") }
+                onNodeWithContentDescription("Assistant").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
+            }
+        } finally {
+            uiFile.parentFile?.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `Invites real App provider wiring uses sms URI when signed out and persists Infinitum session cookie after in-app sign-in`() {
+        val secretStore = io.nisfeb.talon.ai.InMemoryMcpSecretStore()
+        io.nisfeb.talon.ai.McpSecretStores.install(secretStore)
+        val openedUris = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val portalRequests = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var capturedSmsCookie: String? = null
+        try {
+            app(
+                uriHandler = object : androidx.compose.ui.platform.UriHandler {
+                    override fun openUri(uri: String) {
+                        openedUris += uri
+                    }
+                },
+                setup = {
+                    externalHttp = { req ->
+                        if (req.url.host == "portal.infinitum.systems") {
+                            portalRequests += "${req.method.value} ${req.url.encodedPath}"
+                            when (req.url.encodedPath) {
+                                "/api/auth/request-link" -> respond(
+                                    content = "",
+                                    status = io.ktor.http.HttpStatusCode.SeeOther,
+                                    headers = io.ktor.http.headersOf(
+                                        io.ktor.http.HttpHeaders.Location,
+                                        "https://portal.infinitum.systems/portal/login?sent=1",
+                                    ),
+                                )
+
+                                "/auth/verify" -> respond(
+                                    content = "",
+                                    status = io.ktor.http.HttpStatusCode.SeeOther,
+                                    headers = io.ktor.http.headersOf(
+                                        io.ktor.http.HttpHeaders.Location to listOf("/portal"),
+                                        io.ktor.http.HttpHeaders.SetCookie to listOf(
+                                            "__Host-infinitum_portal=e2e-portal-cookie; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800; Secure",
+                                        ),
+                                    ),
+                                )
+
+                                "/api/portal/sms-invites" -> {
+                                    capturedSmsCookie = req.headers[io.ktor.http.HttpHeaders.Cookie]
+                                    respond(
+                                        content = """{"ok":true,"invite":{"id":"inv_e2e","phoneMasked":"+1••••••5678","billingMode":"self_pay","status":"SENT"}}""",
+                                        status = io.ktor.http.HttpStatusCode.Created,
+                                        headers = io.ktor.http.headersOf(
+                                            io.ktor.http.HttpHeaders.ContentType,
+                                            io.ktor.http.ContentType.Application.Json.toString(),
+                                        ),
+                                    )
+                                }
+
+                                else -> respond("", io.ktor.http.HttpStatusCode.NotFound)
+                            }
+                        } else {
+                            null
+                        }
+                    }
+                },
+            ) {
+                onNodeWithContentDescription("Invites").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Invite a friend to Groundwire") }
+
+                // 1. Signed out: phone invite opens sms: URI directly and does NOT hit portal.infinitum.systems.
+                onNodeWithText("Email or phone number").performTextInput("+1 555-111-2222")
+                waitForIdle()
+                assertTrue(!showing("via Infinitum SMS"), "must not claim Infinitum SMS before signing in")
+                onNodeWithText("Send SMS invite").performClick()
+                waitForIdle()
+                assertEquals(1, openedUris.size)
+                assertTrue(openedUris.single().startsWith("sms:+15551112222?body="), openedUris.single())
+                assertTrue(portalRequests.isEmpty(), "signed-out SMS invite must not hit Infinitum API: $portalRequests")
+
+                // 2. Sign in to Infinitum in-app via the real provider wiring.
+                onNodeWithText("Connect Infinitum SMS").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Infinitum email") }
+                onNodeWithText("Infinitum email").performTextInput("owner@example.com")
+                onNodeWithText("Send sign-in link").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Sign-in link sent") }
+
+                onNodeWithText("Sign-in link or token").performTextInput(
+                    "https://portal.infinitum.systems/auth/verify?token=magic-e2e-tok",
+                )
+                onNodeWithText("Sign in").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Infinitum SMS connected") }
+                assertEquals(
+                    "e2e-portal-cookie",
+                    secretStore.get(SecureInfinitumPortalSessionStore.secretKeyFor("~zod")).bearerToken,
+                )
+                assertEquals(
+                    "",
+                    secretStore.get(SecureInfinitumPortalSessionStore.secretKeyFor("~bus")).bearerToken,
+                    "Infinitum portal cookie must stay scoped to ~zod",
+                )
+
+                // 3. Signed in: phone invite hits POST /api/portal/sms-invites with the stored cookie.
+                onNodeWithText("Email or phone number").performTextInput("+1 555-234-5678")
+                waitForIdle()
+                assertTrue(showing("via Infinitum SMS"))
+                onNodeWithText("Send SMS invite").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("SMS invite sent to +1••••••5678") }
+                assertEquals("__Host-infinitum_portal=e2e-portal-cookie", capturedSmsCookie)
             }
         } finally {
             io.nisfeb.talon.ai.McpSecretStores.reset()

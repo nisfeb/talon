@@ -133,7 +133,8 @@ fun ContactProfileSheet(
             // Every other ship shows its @p, which is its real name and
             // short enough to read. "Always show ~ship names" keeps a
             // comet's word name too: its @p is only its key.
-            val nym = remember(ship) { Mnemonym.forShip(ship) }
+            val namesGen by AzimuthNames.generation.collectAsState()
+            val nym = remember(ship, namesGen) { Mnemonym.forShip(ship) }
             Text(
                 nym ?: ship,
                 style = MaterialTheme.typography.bodyMedium,

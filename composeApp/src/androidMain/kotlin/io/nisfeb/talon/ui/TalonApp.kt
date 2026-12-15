@@ -536,8 +536,6 @@ fun TalonApp(
         app.aiSettings.state.collect { io.nisfeb.talon.orrery.LocalModels.usePrivate(it.triagePrivateSlot()) }
     }
     var openAction by remember { mutableStateOf<io.nisfeb.talon.orrery.OrreryAction?>(null) }
-    // Whether the menu offers Orrery: on, and not known to be missing.
-    val orreryOn = io.nisfeb.talon.orrery.orreryOffered(orreryGate == true, orreryRepo.availability.collectAsState().value)
     openAction?.takeIf { orreryGate == true }?.let { action ->
         io.nisfeb.talon.ui.OrreryActionDialog(
             action = action,
@@ -769,6 +767,7 @@ fun TalonApp(
     var homeOpen by remember { sections.flag() }
     var settingsOpen by remember { sections.flag() }
     var settingsStartOnAi by remember { mutableStateOf(false) }
+    var settingsStartOnOrrery by remember { mutableStateOf(false) }
     // The way back to the card from a request the empty balance failed:
     // Settings on the AI tab, with the top-up sheet already open.
     val openTopUp: () -> Unit = {
@@ -876,7 +875,12 @@ fun TalonApp(
             mailTo = null
         }
     }
-    LaunchedEffect(settingsOpen) { if (!settingsOpen) settingsStartOnAi = false }
+    LaunchedEffect(settingsOpen) {
+        if (!settingsOpen) {
+            settingsStartOnAi = false
+            settingsStartOnOrrery = false
+        }
+    }
 
     // Read once above for a cold start; this is the warm one. A mail
     // notification tapped while the app was already running set the
@@ -1658,7 +1662,32 @@ fun TalonApp(
     LaunchedEffect(app) {
         io.nisfeb.talon.ui.BuiltInSpeech.forContext(app).warm()
     }
+    val cometDomes = remember(app.session, app.db) {
+        io.nisfeb.talon.ui.Mnemonym.resetGroundwire()
+        app.session.baseUrl?.takeIf { it.isNotBlank() }?.let {
+            CometDomes(app.session.http, it, app.db, selfShip = app.session.shipName)
+        }
+    }
+    DisposableEffect(cometDomes) {
+        onDispose { cometDomes?.close() }
+    }
+    val existingFriendInviteService = io.nisfeb.talon.ui.LocalFriendInviteService.current
+    val ownedFriendInviteClient = remember(existingFriendInviteService, app.ktorHttp, loggedInShip) {
+        if (existingFriendInviteService !== io.nisfeb.talon.ui.NoopFriendInviteService) {
+            null
+        } else {
+            io.nisfeb.talon.ui.InfinitumSmsInviteClient(
+                http = app.ktorHttp,
+                sessionStore = io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore(ship = loggedInShip),
+            )
+        }
+    }
+    DisposableEffect(ownedFriendInviteClient) {
+        onDispose { ownedFriendInviteClient?.close() }
+    }
+    val friendInviteService = ownedFriendInviteClient ?: existingFriendInviteService
     androidx.compose.runtime.CompositionLocalProvider(
+        io.nisfeb.talon.ui.LocalFriendInviteService provides friendInviteService,
         LocalDictation provides hostVoice.dictation,
         LocalSpeech provides hostVoice.speech,
         io.nisfeb.talon.ui.LocalVoiceSpeed provides hostVoice.voiceSpeed,
@@ -1681,9 +1710,7 @@ fun TalonApp(
                 { app.sessionStore.active()?.shipUrl },
                 cookie = { app.sessionStore.active()?.let { "${it.cookieName}=${it.cookieValue}" } },
             ) { a, mark, body -> runCatching { app.repo.pokeRaw(a, mark, body) }.isSuccess },
-        LocalCometDomes provides remember(app.session, app.db) {
-            app.session.baseUrl?.takeIf { it.isNotBlank() }?.let { CometDomes(app.session.http, it, app.db) }
-        },
+        LocalCometDomes provides cometDomes,
         LocalOpenProfile provides { ship: String -> profileSheetShip = ship },
         // Live location rides orrery: none where the ship has none, or Orrery is off.
         io.nisfeb.talon.orrery.LocalLiveLocation provides orreryRepo.live.takeIf { orreryRepo.availability.collectAsState().value == io.nisfeb.talon.orrery.OrreryAvailability.PRESENT },
@@ -1983,12 +2010,7 @@ fun TalonApp(
                     active = null,
                     badges = drawerBadges,
                     canOpen = { item ->
-                        when (item) {
-                            io.nisfeb.talon.ui.RailItem.Assistant ->
-                                isAssistantSupported && aiState.assistantOn() && aiState.hasModelFor(io.nisfeb.talon.ai.AiFeature.Assistant)
-                            io.nisfeb.talon.ui.RailItem.Actions -> orreryOn
-                            else -> true
-                        }
+                        item != io.nisfeb.talon.ui.RailItem.Assistant || isAssistantSupported
                     },
                     onSection = { item ->
                         close()
@@ -2446,6 +2468,7 @@ fun TalonApp(
                 repo = app.repo,
                 onBack = { invitesOpen = false },
                 ourShip = activeShip,
+                ourName = activeShip?.let { citeContacts.nickname(it) },
                 modifier = mod,
             )
 
@@ -2473,6 +2496,16 @@ fun TalonApp(
                 orreryRepo = orreryRepo,
                 actions = orreryActions,
                 twentyFourHour = app.uiSettings.homeTwentyFourHour.collectAsState().value,
+                orreryEnabled = orreryGate == true,
+                onOpenSettings = {
+                    actionsOpen = false
+                    settingsStartOnOrrery = true
+                    settingsOpen = true
+                },
+                onOpenApps = {
+                    actionsOpen = false
+                    appsOpen = true
+                },
                 onBack = {
                     if (returnToEvening) {
                         if (openedOrreryFromEvening) { actionsOpen = false; openedOrreryFromEvening = false }
@@ -2539,6 +2572,9 @@ fun TalonApp(
                 groupsInstalled = app.sessionStore.active()?.shipUrl?.let { url ->
                     { io.nisfeb.talon.urbit.GroupsInstall.installedOrUnknown(app.session.http, url) ?: error("Your Groundwire node could not be asked.") }
                 },
+                pendingPermits = app.sessionStore.active()?.shipUrl?.let { url ->
+                    { io.nisfeb.talon.ui.fetchPendingPermits(app.session.http, url) }
+                },
                 onInstallGroups = io.nisfeb.talon.urbit.GroupsInstall.installer(
                     app.session.http,
                     { app.sessionStore.active()?.shipUrl },
@@ -2592,6 +2628,11 @@ fun TalonApp(
                 // the Assistant is drawn over Settings here, so Top up
                 // opened it out of sight and the next back shut it.
                 onTopUp = { assistantOpen = false; openTopUp() },
+                onOpenSettings = {
+                    assistantOpen = false
+                    settingsStartOnAi = true
+                    settingsOpen = true
+                },
                 session = assistantSession,
                 scheduler = app.loops,
                 onRunLoop = { app.loops.runOneNow(it) },
@@ -2698,6 +2739,7 @@ fun TalonApp(
                     ),
                     onBack = { settingsOpen = false },
                     startOnAi = settingsStartOnAi,
+                    startOnOrrery = settingsStartOnOrrery,
                     onOpenSidebarSettings = { sidebarSettingsOpen = true },
                     onOpenApps = { appsOpen = true },
                     onOpenShareLoginQr = { shareLoginQrOpen = true },
@@ -3248,13 +3290,7 @@ fun TalonApp(
                     openWhom = it
                 },
                 onOpenSearch = { searchOpen = true },
-                // Opt-in + key-gated assistant entry point. Mirrors
-                // App.kt's gate. isAssistantSupported is true on both
-                // platforms — the embedder only enhances retrieval.
-                onOpenAssistant = if (isAssistantSupported &&
-                    aiState.assistantOn() &&
-                    aiState.hasModelFor(io.nisfeb.talon.ai.AiFeature.Assistant)
-                ) {
+                onOpenAssistant = if (isAssistantSupported) {
                     { assistantOpen = true }
                 } else null,
                 onNewMessage = { newDmOpen = true },
@@ -3274,7 +3310,11 @@ fun TalonApp(
                             openWhom = whom
                             callController?.let { cc ->
                                 appScope.launch {
-                                    io.nisfeb.talon.call.PartyLineHost.joinLine(cc, app.db, whom)
+                                    val target = io.nisfeb.talon.call.PartyLineHost.roomFor(app.db, whom)
+                                    val state = partyLine?.state?.value ?: io.nisfeb.talon.call.PartyState.Idle
+                                    if (!io.nisfeb.talon.ui.isOnOrJoiningLine(state, target, cc.lineKey, cc.pendingJoin.value)) {
+                                        io.nisfeb.talon.call.PartyLineHost.joinLine(cc, app.db, whom)
+                                    }
                                 }
                             }
                         },
@@ -3313,8 +3353,10 @@ fun TalonApp(
                 onOpenLocations = { locationsOpen = true },
                 onOpenActivity = { activityOpen = true },
                 onOpenCalendar = { calendarOpen = true },
+                onOpenTasks = { tasksOpen = true },
                 onOpenContacts = { contactsOpen = true },
                 onOpenHome = { homeOpen = true },
+                onOpenActions = { actionsOpen = true },
                 onOpenAdministration = { adminListOpen = true },
                 onOpenInvites = { invitesOpen = true },
                 onOpenSettings = { settingsOpen = true },

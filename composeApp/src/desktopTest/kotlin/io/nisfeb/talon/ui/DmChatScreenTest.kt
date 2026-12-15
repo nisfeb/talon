@@ -1,6 +1,7 @@
 package io.nisfeb.talon.ui
 
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.background
@@ -134,7 +135,9 @@ class DmChatScreenTest {
                     ) {
                     TalonTheme(darkTheme = false) {
                     scheme(androidx.compose.material3.MaterialTheme.colorScheme)
+                    val activeDensity = ui.density.collectAsState().value
                     androidx.compose.runtime.CompositionLocalProvider(
+                        LocalChatDensity provides ChatDensity.forMode(activeDensity),
                         LocalBubbleColors provides (bubbleColors ?: LocalBubbleColors.current),
                         io.nisfeb.talon.ui.screens.LocalTapOpensMenu provides touch,
                         // Lattice's answer for an urb:// card.
@@ -252,6 +255,46 @@ class DmChatScreenTest {
     }) { _, _ ->
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("No messages yet").fetchSemanticsNodes().isNotEmpty() }
         onAllNodesWithText("Messages could not be loaded").assertCountEquals(0)
+    }
+
+    @Test
+    fun `density presets visibly tighten and loosen message pitch in bubbles and rows`() {
+        val ui = InMemoryUiSettings()
+        chat(
+            seed = {
+                messages().upsertAll(
+                    listOf(
+                        msg("~bus/170141184501", "~bus", "first message", 1_000),
+                        msg("~zod/170141184502", "~zod", "second message", 2_000),
+                    ),
+                )
+            },
+            ui = ui,
+        ) { _, _ ->
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("second message").fetchSemanticsNodes().isNotEmpty() }
+            waitListSettled()
+
+            fun verticalPitch(): Float {
+                waitForIdle()
+                val first = onNodeWithText("first message").fetchSemanticsNode().boundsInRoot.center.y
+                val second = onNodeWithText("second message").fetchSemanticsNode().boundsInRoot.center.y
+                return kotlin.math.abs(second - first)
+            }
+
+            for (bubbles in listOf(true, false)) {
+                ui.setChatBubbles(bubbles)
+                ui.setDensity(Density.Compact)
+                val compact = verticalPitch()
+                ui.setDensity(Density.Comfortable)
+                val comfortable = verticalPitch()
+                ui.setDensity(Density.Cozy)
+                val cozy = verticalPitch()
+                assertTrue(
+                    compact < comfortable && comfortable < cozy,
+                    "bubbles=$bubbles pitch must grow across densities: $compact < $comfortable < $cozy",
+                )
+            }
+        }
     }
 
     // sneagan, 2026-11-05: "the chat view should be a setting because I
@@ -1124,7 +1167,7 @@ class DmChatScreenTest {
         trunk = { _, post -> post("https://ship.example/apps/trunk/guest/abc") },
     ) { ship, _ ->
         onNode(hasSetTextAction()).performTextInput("/tru")
-        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Open a call on your ship", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Open a call on your Groundwire node", substring = true).fetchSemanticsNodes().isNotEmpty() }
         onNode(hasSetTextAction()).performTextReplacement("/trunk 5 2h Standup")
         onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
         waitUntil(timeoutMillis = 20_000) { ship.pokesTo("chat").isNotEmpty() }
@@ -1139,7 +1182,7 @@ class DmChatScreenTest {
         // Not offered where it cannot run: /t offers /talk and /tz, and no /trunk.
         onNode(hasSetTextAction()).performTextInput("/t")
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Brave Talk", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        assertTrue(onAllNodesWithText("Open a call on your ship", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("Open a call on your Groundwire node", substring = true).fetchSemanticsNodes().isEmpty())
         onNode(hasSetTextAction()).performTextReplacement("/trunk 5")
         onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("calls can't be made from here", substring = true).fetchSemanticsNodes().isNotEmpty() }

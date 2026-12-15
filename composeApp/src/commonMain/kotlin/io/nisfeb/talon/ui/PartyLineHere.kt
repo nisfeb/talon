@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import io.nisfeb.talon.call.CallController
 import io.nisfeb.talon.call.PartyLine
 import io.nisfeb.talon.call.PartyLineHost
@@ -20,8 +21,8 @@ import kotlinx.coroutines.launch
  * on a phone its Info: [groupRoom] the group's room whether or not a
  * line is open there, [room] the same once the line is known to exist,
  * [present] how many are on it, and [join] the way on (start it, where
- * we host the group, else join). [join] is null with no line here or no
- * call engine.
+ * we host the group, else join). [join] is null with no line here, no
+ * call engine, or when we are already on (or joining) this line.
  */
 data class PartyLineHere(
     val groupRoom: Pair<String, String>?,
@@ -29,6 +30,29 @@ data class PartyLineHere(
     val present: Int,
     val join: (() -> Unit)?,
 )
+
+/**
+ * Whether we are already on, connecting to, or asking to join [here]
+ * (`host` to `room`). Hides the redundant join-party-line button once
+ * the user is already in or joining this chat's line, while keeping it
+ * available to switch from another group's line or retry after failure.
+ */
+fun isOnOrJoiningLine(
+    state: PartyState,
+    here: Pair<String, String>?,
+    lineKey: String?,
+    pendingJoin: String?,
+): Boolean {
+    if (here == null) return false
+    val key = "${here.first}/${here.second}"
+    if (pendingJoin == key) return true
+    val stateRoom = when (state) {
+        is PartyState.Connecting -> state.room
+        is PartyState.Live -> state.room
+        else -> null
+    } ?: return false
+    return stateRoom == here.second && lineKey == key
+}
 
 /**
  * [PartyLineHere] for [whom], shared by both app roots and by the chat
@@ -51,8 +75,12 @@ fun rememberPartyLineHere(
     /** The app's own scope: a join outlives the screen it was asked from. */
     scope: CoroutineScope,
 ): PartyLineHere {
-    val hostedRooms by (callController?.rooms ?: MutableStateFlow(emptyMap())).collectAsState()
-    val knownInvites by (callController?.invites ?: MutableStateFlow(emptyMap())).collectAsState()
+    val hostedRooms by remember(callController) {
+        callController?.rooms ?: MutableStateFlow(emptyMap())
+    }.collectAsState()
+    val knownInvites by remember(callController) {
+        callController?.invites ?: MutableStateFlow(emptyMap())
+    }.collectAsState()
     val groupRoom by produceState<Pair<String, String>?>(null, whom) {
         value = whom?.let { PartyLineHost.roomFor(db, it) }
     }
@@ -61,12 +89,32 @@ fun rememberPartyLineHere(
         callController?.lookForLine(h, n)
     }
     val room = groupRoom?.takeIf { (h, n) -> hostedRooms.containsKey("$h/$n") || knownInvites.containsKey("$h/$n") }
-    val presence by (callController?.presence ?: MutableStateFlow(emptyMap())).collectAsState()
+    val presence by remember(callController) {
+        callController?.presence ?: MutableStateFlow(emptyMap())
+    }.collectAsState()
+    val partyState by remember(partyLine) {
+        partyLine?.state ?: MutableStateFlow(PartyState.Idle)
+    }.collectAsState()
+    val pendingJoin by remember(callController) {
+        callController?.pendingJoin ?: MutableStateFlow(null)
+    }.collectAsState()
+    val activeLineKey by remember(callController) {
+        callController?.lineKeyFlow ?: MutableStateFlow(null)
+    }.collectAsState()
     // While we are on this line the roster we can see is the floor: a
     // member on a build that does not heartbeat is still there.
-    val live = (partyLine?.state?.collectAsState()?.value as? PartyState.Live)?.takeIf { it.room == room?.second }?.members?.size ?: 0
+    val live = (partyState as? PartyState.Live)
+        ?.takeIf { onThisLine(it, room, activeLineKey) }
+        ?.members?.size ?: 0
     val present = maxOf(room?.let { (h, n) -> presence["$h/$n"] } ?: 0, live)
-    val join: (() -> Unit)? = if (callController != null && partyLine != null && room != null && whom != null) {
+    val alreadyOn = isOnOrJoiningLine(partyState, room, activeLineKey, pendingJoin)
+    val join: (() -> Unit)? = if (
+        callController != null &&
+        partyLine != null &&
+        room != null &&
+        whom != null &&
+        !alreadyOn
+    ) {
         {
             if (room.first == ourShip) {
                 scope.launch { PartyLineHost.startLine(callController, repo, db, whom, title(whom)) }

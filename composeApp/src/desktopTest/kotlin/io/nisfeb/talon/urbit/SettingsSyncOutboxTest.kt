@@ -446,7 +446,8 @@ class SettingsSyncOutboxTest {
 
     /** A desk that leaves the bootstrap nothing to seed, so it sends nothing of its own. */
     private val settled = """{"desk":{"notify-prefs":{"~nec":"{\"level\":\"all\"}"},""" +
-        """"ui-prefs":{"always-patp":"{\"enabled\":false}"},"ai-settings":{"config":"{\"schemaVersion\":3}"}}}"""
+        """"ui-prefs":{"always-patp":"{\"enabled\":false}"},"ai-settings":{"config":"{\"schemaVersion\":3}"},""" +
+        """"rail-items-v2":{"_schema":"{\"schemaVersion\":2}"}}}"""
 
     // The bootstrap waited on the write's lock, and on a resumed channel
     // that write's ack comes down a stream opened only after the
@@ -574,7 +575,13 @@ class SettingsSyncOutboxTest {
             SettingsSyncImpl(db = staleDb, aiSettings = FakeAiSettings()).apply { attach(stale.channel) }.bootstrap()
             assertEquals(emptyList(), staleDb.folders().streamFolders().first(), "the deletion took")
             assertEquals(emptyList(), staleDb.folders().streamMembers().first())
-            assertTrue(stale.pokesTo("settings").none { "put-bucket" in it.json.toString() }, "nothing seeded back: ${stale.pokesTo("settings")}")
+            assertTrue(
+                stale.pokesTo("settings").none {
+                    val s = it.json.toString()
+                    "put-bucket" in s && ("\"bucket-key\":\"folders\"" in s || "\"bucket-key\":\"folder-members\"" in s)
+                },
+                "nothing seeded back: ${stale.pokesTo("settings")}",
+            )
         } finally {
             events.cancel()
         }
@@ -592,17 +599,17 @@ class SettingsSyncOutboxTest {
         sync.removeBookmark("chat/~bus/general", "170.1")
         assertTrue(sent().none { "emptied" in it }, "170.2 stands")
         sync.removeBookmark("chat/~bus/general", "170.2")
-        sync.setRailItemVisibility(io.nisfeb.talon.ui.RailItem.entries.first(), false)
-        sync.setRailItemVisibility(io.nisfeb.talon.ui.RailItem.entries.first(), true)
+        sync.setRailItemVisibility(io.nisfeb.talon.ui.RailItem.Calendar, false)
+        sync.setRailItemVisibility(io.nisfeb.talon.ui.RailItem.Calendar, true)
         val marks = sync.createBookmarkFolder("Recipes", 0)
         sync.addBookmarkToFolder(marks, "chat/~bus/general", "170.1")
         sync.removeBookmarkFromFolder(marks, "chat/~bus/general", "170.1")
         sync.deleteBookmarkFolder(marks)
         sync.pushGroupOrders()
-        val emptied = sent().filter { "emptied" in it }.map { Regex("\"bucket-key\":\"([a-z-]+)\"").find(it)!!.groupValues[1] }
+        val emptied = sent().filter { "emptied" in it }.map { Regex("\"bucket-key\":\"([a-z0-9-]+)\"").find(it)!!.groupValues[1] }
         assertEquals(
             // notify-prefs held: trunk reads it, and its reader is not known here.
-            listOf("bookmarks", "rail-items", "bookmark-folder-members", "bookmark-folders", "group-orders"),
+            listOf("bookmarks", "rail-items-v2", "bookmark-folder-members", "bookmark-folders", "group-orders"),
             emptied,
         )
     }

@@ -112,7 +112,7 @@ val SLASH_COMMANDS: List<SlashCommandSpec> = listOf(
     SlashCommandSpec(
         name = "trunk",
         synopsis = "/trunk [people] [2h] [listen] [title]",
-        description = "Open a call on your ship and post its link: anyone joins from a browser, no ship needed",
+        description = "Open a call on your Groundwire node and post its link: anyone joins from a browser, no node needed",
     ),
     SlashCommandSpec(
         name = "tz",
@@ -497,9 +497,9 @@ private suspend fun runTrunk(
             // Said after the post: the link is still good for those it reaches.
             when {
                 isPrivateAddress(link) ->
-                    toast("That link is on an address only your own network reaches. Set your ship's public address on its trunk page.")
+                    toast("That link is on an address only your own network reaches. Set your Groundwire node's public address on its trunk page.")
                 link.startsWith("http://") ->
-                    toast("That link is not https, and browsers give a microphone only over https. Set your ship's https address on its trunk page.")
+                    toast("That link is not https, and browsers give a microphone only over https. Set your Groundwire node's https address on its trunk page.")
             }
         }
         CommandResult.Handled

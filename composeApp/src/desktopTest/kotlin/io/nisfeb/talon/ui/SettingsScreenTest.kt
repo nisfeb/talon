@@ -222,6 +222,13 @@ class SettingsScreenTest {
     @Test
     fun `density and the home list's order are stored as chosen`() = settings {
         tap("Appearance")
+        assertTrue(shows("Dense") && shows("Default") && shows("Roomy"), "density preset subtitles show")
+        assertTrue(
+            onAllNodes(androidx.compose.ui.test.hasContentDescription("Compact density preview")).fetchSemanticsNodes().isNotEmpty() &&
+                onAllNodes(androidx.compose.ui.test.hasContentDescription("Comfortable density preview")).fetchSemanticsNodes().isNotEmpty() &&
+                onAllNodes(androidx.compose.ui.test.hasContentDescription("Cozy density preview")).fetchSemanticsNodes().isNotEmpty(),
+            "Gmail-style visual density thumbnails show under Appearance",
+        )
         tap("Compact")
         assertEquals(Density.Compact, ui.density.value)
         tap("Cozy")
@@ -269,6 +276,12 @@ class SettingsScreenTest {
         assertEquals(!before, ui.swipeQuotes.value)
 
         assertTrue(ui.chatBubbles.value)
+        assertTrue(shows("Telegram-style") && shows("Slack-style"), "layout style subtitles show")
+        assertTrue(
+            onAllNodes(androidx.compose.ui.test.hasContentDescription("Telegram-style bubbles layout preview")).fetchSemanticsNodes().isNotEmpty() &&
+                onAllNodes(androidx.compose.ui.test.hasContentDescription("Slack-style rows layout preview")).fetchSemanticsNodes().isNotEmpty(),
+            "Gmail-style layout thumbnails show under Chats",
+        )
         assertTrue(shows("Background") && shows("Choose a picture"), "a background picture is offered with bubbles")
         assertTrue(shows("take their colours from your theme"))
         tap("Rows")

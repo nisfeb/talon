@@ -55,7 +55,7 @@ class TalonLogoTest {
         setContent {
             val logo = @androidx.compose.runtime.Composable {
                 primary = MaterialTheme.colorScheme.primary
-                TalonLogo(contentDescription = "Talon", modifier = Modifier.size(64.dp).testTag("logo"))
+                TalonLogo(contentDescription = "Groundwire", modifier = Modifier.size(64.dp).testTag("logo"))
             }
             if (accent != null) MaterialTheme(colorScheme = lightColorScheme(primary = accent)) { logo() }
             else TalonTheme(darkTheme = dark!!) { logo() }

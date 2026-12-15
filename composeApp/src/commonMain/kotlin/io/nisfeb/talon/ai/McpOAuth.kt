@@ -352,7 +352,7 @@ object McpOAuth {
         http: HttpClient,
         registrationEndpoint: String,
         redirectUri: String,
-        clientName: String = "Talon",
+        clientName: String = "Groundwire",
     ): OAuthDynamicClientRegistration = withContext(ioDispatcher) {
         validateEndpointUrl("registration_endpoint", registrationEndpoint)
         val payload = buildJsonObject {

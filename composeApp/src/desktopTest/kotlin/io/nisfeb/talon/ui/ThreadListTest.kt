@@ -62,6 +62,7 @@ class ThreadListTest {
         seed: suspend AppDatabase.() -> Unit = {},
         prepare: FakeShip.() -> Unit = {},
         look: ChatLook = ChatLook(),
+        chatDensity: ChatDensity = ChatDensity.Comfortable,
         /** A phone's way into a reply's menu: a tap on it, opening at the finger. */
         touch: Boolean = false,
         block: ComposeUiTest.(FakeShip, AppDatabase) -> Unit,
@@ -86,8 +87,9 @@ class ThreadListTest {
                             override fun getText(): androidx.compose.ui.text.AnnotatedString? = null
                             override fun setText(annotatedString: androidx.compose.ui.text.AnnotatedString) { copied += annotatedString.text }
                         },
-                        // What the shells provide from the bubbles setting.
+                        // What the shells provide from the bubbles and density settings.
                         LocalChatLook provides look,
+                        LocalChatDensity provides chatDensity,
                         io.nisfeb.talon.ui.screens.LocalTapOpensMenu provides touch,
                         // The shell's profile sheet, and lattice's answer for an urb:// card.
                         LocalOpenProfile provides { ship: String -> profiles += ship },
@@ -205,6 +207,25 @@ class ThreadListTest {
         shows("my answer")
         assertEquals(left("their answer"), left("my answer"))
         assertTrue(onAllNodesWithText("~zod", substring = true).fetchSemanticsNodes().isNotEmpty(), "ours under its byline")
+    }
+
+    @Test
+    fun `density presets visibly tighten and loosen thread reply pitch`() {
+        fun pitchFor(density: ChatDensity): Float {
+            var pitch = 0f
+            thread(seed = replies, chatDensity = density) { _, _ ->
+                shows("my answer")
+                val theirs = onNodeWithText("their answer").fetchSemanticsNode().boundsInRoot.center.y
+                val mine = onNodeWithText("my answer").fetchSemanticsNode().boundsInRoot.center.y
+                pitch = kotlin.math.abs(mine - theirs)
+            }
+            return pitch
+        }
+
+        val compact = pitchFor(ChatDensity.Compact)
+        val comfortable = pitchFor(ChatDensity.Comfortable)
+        val cozy = pitchFor(ChatDensity.Cozy)
+        assertTrue(compact < comfortable && comfortable < cozy, "thread pitch grows across densities: $compact < $comfortable < $cozy")
     }
 
     @Test

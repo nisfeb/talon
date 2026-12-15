@@ -7,7 +7,7 @@ import io.ktor.client.statement.readRawBytes
 /**
  * Save a posted image to the user's local device. Backends differ by
  * platform: Android writes through MediaStore so the result shows up
- * in Photos; desktop drops files into ~/Downloads/Talon/. The same
+ * in Photos; desktop drops files into ~/Downloads/Groundwire/. The same
  * interface keeps the viewer-screen download button platform-neutral.
  *
  * Implementations should be best-effort — no exceptions propagate to
@@ -36,7 +36,7 @@ interface ImageDownloader {
 
 /** Outcome of a save attempt — drives the snackbar text in the viewer. */
 sealed interface SaveResult {
-    /** Where the file landed, in the user's words ("Pictures/Talon"). */
+    /** Where the file landed, in the user's words ("Pictures/Groundwire"). */
     data class Saved(val location: String) : SaveResult
 
     /** Best-effort. The body should explain the failure plainly. */

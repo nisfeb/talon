@@ -74,6 +74,8 @@ interface MarkDao {
         /** When the newest post of every chat was last read (/heads). */
         const val HEADS_READ = "heads-read"
         const val DOTTED_IDS_DEDUPED = "dotted-ids-deduped"
+        /** One-time minimal-sidebar migration has settled for this database. */
+        const val RAIL_DEFAULTS_MIGRATED = "rail-defaults-migrated"
     }
 }
 

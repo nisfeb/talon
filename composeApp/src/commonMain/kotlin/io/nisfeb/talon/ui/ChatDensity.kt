@@ -26,22 +26,27 @@ import androidx.compose.ui.unit.dp
 enum class Density { Compact, Comfortable, Cozy }
 
 /**
- * Resolved spacing values for the active density. Lives in a
- * CompositionLocal so any row composable can opt in via
- * `LocalChatDensity.current` without plumbing the enum through every
- * call site. Centralizing the multiplier→Dp mapping here also keeps
- * the three modes visually consistent across surfaces — change the
- * shape once and every chat list / message row updates together.
+ * Resolved spacing and sizing tokens for the active density preset.
+ * Lives in a CompositionLocal so every chat-list, message, bubble, and
+ * thread composable can opt in via `LocalChatDensity.current` without
+ * plumbing the enum through every call site.
+ *
+ * The three presets are tuned to feel unmistakably different across
+ * both Bubbles (Telegram-style) and Rows (Slack-style) layouts as well
+ * as the conversation list:
+ * - [Compact]: tight spacing, small avatars, thin bubble chrome, single-line
+ *   chat-list previews, and 0.90x text scale.
+ * - [Comfortable]: balanced default matching the classic Talon rhythm.
+ * - [Cozy]: generous breathing room, larger avatars, pillowy bubbles,
+ *   and 1.12x text scale.
  */
 data class ChatDensity(
     val mode: Density,
-    /** Vertical padding above + below a chat-list row (folder /
-     *  channel / DM list). The current Comfortable value matches
-     *  what DmListScreen has been using. */
+    /** Vertical padding above + below a chat-list row (DM / channel / group card). */
     val listRowVertical: Dp,
-    /** Inter-row spacing between adjacent messages in a chat. */
+    /** Inter-row spacing between adjacent messages in a chat or thread list. */
     val messageSpacing: Dp,
-    /** Padding inside a message bubble (around the text content). */
+    /** Vertical padding inside a message bubble (around its text content). */
     val bubblePadding: Dp,
     /** Avatar size in chat-list rows. */
     val listAvatarSize: Dp,
@@ -51,31 +56,99 @@ data class ChatDensity(
      *  is exactly 1.0 so existing users see no change unless they
      *  pick a different mode. */
     val fontScaleMultiplier: Float,
+    /** Horizontal padding inside a message bubble. */
+    val bubbleHorizontalPadding: Dp = 12.dp,
+    /** Corner radius of a message bubble (the sender tail scales proportionally). */
+    val bubbleCornerRadius: Dp = 18.dp,
+    /** Top padding on the first message of a sender's run (bubbles and rows). */
+    val messageHeaderTopPadding: Dp = 10.dp,
+    /** Top padding on a continuation message from the same sender. */
+    val messageGroupedTopPadding: Dp = 2.dp,
+    /** Horizontal gap between a message avatar and the message body/bubble. */
+    val messageRowHorizontalGap: Dp = 10.dp,
+    /** Avatar diameter beside messages in chats and threads. */
+    val messageAvatarSize: Dp = 36.dp,
+    /** Horizontal content padding on the chat and thread message lists. */
+    val chatHorizontalPadding: Dp = 16.dp,
+    /** Vertical content padding on the chat and thread message lists. */
+    val chatVerticalPadding: Dp = 8.dp,
+    /** Max preview lines shown under a conversation row in the chat list. */
+    val listPreviewMaxLines: Int = 2,
+    /** Horizontal gap between the avatar and text column in chat-list rows. */
+    val listRowSpacing: Dp = 12.dp,
+    /** Avatar size on a group card in the chat list. */
+    val groupCardAvatarSize: Dp = 50.dp,
+    /** Vertical padding on an expanded group's channel rows. */
+    val groupChannelRowVertical: Dp = 8.dp,
 ) {
+    /** Short human-readable descriptor shown under the preset title in Settings. */
+    val subtitle: String
+        get() = when (mode) {
+            Density.Compact -> "Dense"
+            Density.Comfortable -> "Default"
+            Density.Cozy -> "Roomy"
+        }
+
     companion object {
         val Compact = ChatDensity(
             mode = Density.Compact,
-            listRowVertical = 6.dp,
-            messageSpacing = 4.dp,
-            bubblePadding = 6.dp,
-            listAvatarSize = 36.dp,
+            listRowVertical = 4.dp,
+            messageSpacing = 1.dp,
+            bubblePadding = 4.dp,
+            listAvatarSize = 32.dp,
             fontScaleMultiplier = 0.90f,
+            bubbleHorizontalPadding = 9.dp,
+            bubbleCornerRadius = 14.dp,
+            messageHeaderTopPadding = 4.dp,
+            messageGroupedTopPadding = 0.dp,
+            messageRowHorizontalGap = 6.dp,
+            messageAvatarSize = 26.dp,
+            chatHorizontalPadding = 10.dp,
+            chatVerticalPadding = 4.dp,
+            listPreviewMaxLines = 1,
+            listRowSpacing = 10.dp,
+            groupCardAvatarSize = 38.dp,
+            groupChannelRowVertical = 4.dp,
         )
         val Comfortable = ChatDensity(
             mode = Density.Comfortable,
-            listRowVertical = 12.dp,
-            messageSpacing = 8.dp,
-            bubblePadding = 10.dp,
+            listRowVertical = 10.dp,
+            messageSpacing = 6.dp,
+            bubblePadding = 7.dp,
             listAvatarSize = 44.dp,
             fontScaleMultiplier = 1.0f,
+            bubbleHorizontalPadding = 12.dp,
+            bubbleCornerRadius = 18.dp,
+            messageHeaderTopPadding = 10.dp,
+            messageGroupedTopPadding = 2.dp,
+            messageRowHorizontalGap = 10.dp,
+            messageAvatarSize = 36.dp,
+            chatHorizontalPadding = 16.dp,
+            chatVerticalPadding = 8.dp,
+            listPreviewMaxLines = 2,
+            listRowSpacing = 12.dp,
+            groupCardAvatarSize = 50.dp,
+            groupChannelRowVertical = 8.dp,
         )
         val Cozy = ChatDensity(
             mode = Density.Cozy,
             listRowVertical = 16.dp,
-            messageSpacing = 12.dp,
-            bubblePadding = 14.dp,
-            listAvatarSize = 52.dp,
+            messageSpacing = 14.dp,
+            bubblePadding = 11.dp,
+            listAvatarSize = 54.dp,
             fontScaleMultiplier = 1.12f,
+            bubbleHorizontalPadding = 16.dp,
+            bubbleCornerRadius = 22.dp,
+            messageHeaderTopPadding = 18.dp,
+            messageGroupedTopPadding = 5.dp,
+            messageRowHorizontalGap = 14.dp,
+            messageAvatarSize = 44.dp,
+            chatHorizontalPadding = 20.dp,
+            chatVerticalPadding = 12.dp,
+            listPreviewMaxLines = 2,
+            listRowSpacing = 14.dp,
+            groupCardAvatarSize = 58.dp,
+            groupChannelRowVertical = 12.dp,
         )
 
         fun forMode(mode: Density): ChatDensity = when (mode) {

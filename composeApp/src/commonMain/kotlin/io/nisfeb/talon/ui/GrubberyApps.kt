@@ -18,6 +18,9 @@ enum class AppState {
     /** Not on this ship. Installing is the fix. */
     MISSING,
 
+    /** Fetched on this ship, waiting for the owner to approve its Grubbery permissions. */
+    NEEDS_APPROVAL,
+
     /** Nothing to say about the app: the session is over. */
     SIGNED_OUT,
 
@@ -59,15 +62,76 @@ data class AppRow(
     val canInstall: Boolean get() = install != null
 }
 
+/**
+ * Whether [pendingPermits] (from `/apps/grubbery/asks.json`) names [appKey].
+ * Entries are paths like `/apps/auspex` or `/apps/calendar.calendar`; match on
+ * the app segment so an installed app waiting for permissions approval isn't
+ * mislabelled "not installed".
+ */
+internal fun isAppPendingApproval(appKey: String, pendingPermits: List<String>?): Boolean {
+    if (pendingPermits.isNullOrEmpty()) return false
+    val target = appKey.lowercase()
+    return pendingPermits.any { raw ->
+        raw.trim()
+            .removePrefix("/apps/")
+            .substringBefore('/')
+            .substringBefore('.')
+            .lowercase() == target
+    }
+}
+
+/**
+ * Clean up an app row's error line so Settings → Apps never displays bare
+ * `"no reason given"` (from an empty HTTP 404/500 body) or repeats the row's
+ * own signed-out sentence.
+ */
+internal fun sanitizeAppError(state: AppState, error: String?): String? {
+    val trimmed = error?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val isNoReason = trimmed.equals("no reason given", ignoreCase = true)
+    return when (state) {
+        AppState.MISSING, AppState.NEEDS_APPROVAL -> if (isNoReason) null else trimmed
+        AppState.SIGNED_OUT -> if (isNoReason || trimmed.equals("Signed out of your Groundwire node.", ignoreCase = true)) null else trimmed
+        AppState.UNKNOWN, AppState.WORKING, AppState.OFF ->
+            if (isNoReason) "Your Groundwire node returned an error without details." else trimmed
+    }
+}
+
+private fun unknownDetail(error: String?, checking: Boolean): String = when {
+    checking -> "Checking your Groundwire node…"
+    error != null -> "Could not check this app on your Groundwire node."
+    else -> "Not asked yet."
+}
+
+private fun needsApprovalRow(name: String, error: String?): AppRow =
+    AppRow(
+        name = name,
+        state = AppState.NEEDS_APPROVAL,
+        detail = "Installed on your Groundwire node, waiting for permissions approval.",
+        install = null,
+        error = sanitizeAppError(AppState.NEEDS_APPROVAL, error),
+    )
+
 /** Mail is a stock desk of the Grubbery shell, so it can be missing two ways; one install fixes both. */
-fun mailRow(availability: MailAvailability, error: String?): AppRow = when (availability) {
-    MailAvailability.PRESENT -> AppRow("Mail", AppState.WORKING, "Answering on this node.", null, error)
+fun mailRow(
+    availability: MailAvailability,
+    error: String?,
+    pendingApproval: Boolean = false,
+    checking: Boolean = false,
+): AppRow = when (availability) {
+    MailAvailability.PRESENT ->
+        AppRow("Mail", AppState.WORKING, "Answering on this node.", null, sanitizeAppError(AppState.WORKING, error))
     MailAvailability.NO_GRUBBERY ->
-        AppRow("Mail", AppState.MISSING, "Mail runs in Grubbery, which this node does not have. Groundwire can add both.", AppInstall.GRUBBERY, error)
+        if (pendingApproval) needsApprovalRow("Mail", error)
+        else AppRow("Mail", AppState.MISSING, "Mail runs in Grubbery, which this node does not have. Groundwire can add both.", AppInstall.GRUBBERY, sanitizeAppError(AppState.MISSING, error))
     MailAvailability.NOT_FETCHED ->
-        AppRow("Mail", AppState.MISSING, "Grubbery is here, but not its Mail yet. Groundwire can fetch it.", AppInstall.GRUBBERY, error)
-    MailAvailability.SIGNED_OUT -> AppRow("Mail", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, error)
-    MailAvailability.UNKNOWN -> AppRow("Mail", AppState.UNKNOWN, "Not asked yet.", null, error)
+        if (pendingApproval) needsApprovalRow("Mail", error)
+        else AppRow("Mail", AppState.MISSING, "Grubbery is here, but not its Mail yet. Groundwire can fetch it.", AppInstall.GRUBBERY, sanitizeAppError(AppState.MISSING, error))
+    MailAvailability.SIGNED_OUT ->
+        AppRow("Mail", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
+    MailAvailability.UNKNOWN -> {
+        val clean = sanitizeAppError(AppState.UNKNOWN, error)
+        AppRow("Mail", AppState.UNKNOWN, unknownDetail(clean, checking), null, clean)
+    }
 }
 
 /**
@@ -75,32 +139,60 @@ fun mailRow(availability: MailAvailability, error: String?): AppRow = when (avai
  * answer is missing, whether the shell is or only the desk, and the
  * install does what either needs, so there is nothing to tell apart.
  */
-fun calendarRow(availability: CalendarAvailability, error: String?): AppRow = when (availability) {
-    CalendarAvailability.PRESENT -> AppRow("Calendar", AppState.WORKING, "Answering on this node.", null, error)
-    CalendarAvailability.SIGNED_OUT -> AppRow("Calendar", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, error)
-    CalendarAvailability.UNKNOWN -> AppRow("Calendar", AppState.UNKNOWN, "Not asked yet.", null, error)
+fun calendarRow(
+    availability: CalendarAvailability,
+    error: String?,
+    pendingApproval: Boolean = false,
+    checking: Boolean = false,
+): AppRow = when (availability) {
+    CalendarAvailability.PRESENT ->
+        AppRow("Calendar", AppState.WORKING, "Answering on this node.", null, sanitizeAppError(AppState.WORKING, error))
+    CalendarAvailability.SIGNED_OUT ->
+        AppRow("Calendar", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
+    CalendarAvailability.UNKNOWN -> {
+        val clean = sanitizeAppError(AppState.UNKNOWN, error)
+        AppRow("Calendar", AppState.UNKNOWN, unknownDetail(clean, checking), null, clean)
+    }
     CalendarAvailability.ABSENT ->
-        AppRow("Calendar", AppState.MISSING, "Not on this node yet. Groundwire can fetch it with Grubbery.", AppInstall.GRUBBERY, error)
+        if (pendingApproval) needsApprovalRow("Calendar", error)
+        else AppRow("Calendar", AppState.MISSING, "Not on this node yet. Groundwire can fetch it with Grubbery.", AppInstall.GRUBBERY, sanitizeAppError(AppState.MISSING, error))
 }
 
 /**
  * Lattice is a stock desk of the Grubbery shell, probed rather than
  * subscribed: null is "not asked yet", which is not the same as absent.
  */
-fun latticeRow(installed: Boolean?, error: String? = null): AppRow = when (installed) {
-    true -> AppRow("Lattice", AppState.WORKING, "Answering on this node.", null, error)
-    false -> AppRow("Lattice", AppState.MISSING, "Not on this node yet. Groundwire can fetch it with Grubbery.", AppInstall.GRUBBERY, error)
-    null -> AppRow("Lattice", AppState.UNKNOWN, "Not asked yet.", null, error)
+fun latticeRow(
+    installed: Boolean?,
+    error: String? = null,
+    pendingApproval: Boolean = false,
+    checking: Boolean = false,
+): AppRow = when (installed) {
+    true -> AppRow("Lattice", AppState.WORKING, "Answering on this node.", null, sanitizeAppError(AppState.WORKING, error))
+    false ->
+        if (pendingApproval) needsApprovalRow("Lattice", error)
+        else AppRow("Lattice", AppState.MISSING, "Not on this node yet. Groundwire can fetch it with Grubbery.", AppInstall.GRUBBERY, sanitizeAppError(AppState.MISSING, error))
+    null -> {
+        val clean = sanitizeAppError(AppState.UNKNOWN, error)
+        AppRow("Lattice", AppState.UNKNOWN, unknownDetail(clean, checking), null, clean)
+    }
 }
 
 /**
  * Groups is its own desk, from its own publisher, and it is what chat
  * itself runs on: without it there are no groups, channels or DMs.
  */
-fun groupsRow(installed: Boolean?, error: String? = null): AppRow = when (installed) {
-    true -> AppRow("Groups", AppState.WORKING, "Answering on this node.", null, error)
-    false -> AppRow("Groups", AppState.MISSING, "Chat runs on Groups, which this node does not have.", AppInstall.GROUPS, error)
-    null -> AppRow("Groups", AppState.UNKNOWN, "Not asked yet.", null, error)
+fun groupsRow(
+    installed: Boolean?,
+    error: String? = null,
+    checking: Boolean = false,
+): AppRow = when (installed) {
+    true -> AppRow("Groups", AppState.WORKING, "Answering on this node.", null, sanitizeAppError(AppState.WORKING, error))
+    false -> AppRow("Groups", AppState.MISSING, "Chat runs on Groups, which this node does not have.", AppInstall.GROUPS, sanitizeAppError(AppState.MISSING, error))
+    null -> {
+        val clean = sanitizeAppError(AppState.UNKNOWN, error)
+        AppRow("Groups", AppState.UNKNOWN, unknownDetail(clean, checking), null, clean)
+    }
 }
 
 /**
@@ -109,12 +201,23 @@ fun groupsRow(installed: Boolean?, error: String? = null): AppRow = when (instal
  * authenticated call, so the row offers it, and the shell then syncs
  * the desk and asks the owner to approve what it reaches.
  */
-fun orreryRow(availability: io.nisfeb.talon.orrery.OrreryAvailability, error: String? = null): AppRow = when (availability) {
-    io.nisfeb.talon.orrery.OrreryAvailability.PRESENT -> AppRow("Orrery", AppState.WORKING, "Answering on this node.", null, error)
+fun orreryRow(
+    availability: io.nisfeb.talon.orrery.OrreryAvailability,
+    error: String? = null,
+    pendingApproval: Boolean = false,
+    checking: Boolean = false,
+): AppRow = when (availability) {
+    io.nisfeb.talon.orrery.OrreryAvailability.PRESENT ->
+        AppRow("Orrery", AppState.WORKING, "Answering on this node.", null, sanitizeAppError(AppState.WORKING, error))
     io.nisfeb.talon.orrery.OrreryAvailability.MISSING ->
-        AppRow("Orrery", AppState.MISSING, "Not on this node. Groundwire can add it to your Grubbery shell.", AppInstall.ORRERY, error)
-    io.nisfeb.talon.orrery.OrreryAvailability.SIGNED_OUT -> AppRow("Orrery", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, error)
-    io.nisfeb.talon.orrery.OrreryAvailability.UNKNOWN -> AppRow("Orrery", AppState.UNKNOWN, "Not asked yet.", null, error)
+        if (pendingApproval) needsApprovalRow("Orrery", error)
+        else AppRow("Orrery", AppState.MISSING, "Not on this node. Groundwire can add it to your Grubbery shell.", AppInstall.ORRERY, sanitizeAppError(AppState.MISSING, error))
+    io.nisfeb.talon.orrery.OrreryAvailability.SIGNED_OUT ->
+        AppRow("Orrery", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
+    io.nisfeb.talon.orrery.OrreryAvailability.UNKNOWN -> {
+        val clean = sanitizeAppError(AppState.UNKNOWN, error)
+        AppRow("Orrery", AppState.UNKNOWN, unknownDetail(clean, checking), null, clean)
+    }
 }
 
 /** Orrery while the assistant's switch is off: nothing has asked the ship, so say where it is turned on. */
@@ -125,12 +228,23 @@ fun orreryOffRow(): AppRow =
  * Armillary is its own desk app from the same publisher, added to the
  * shell the same way orrery is.
  */
-fun armillaryRow(availability: io.nisfeb.talon.armillary.ArmillaryAvailability, error: String? = null): AppRow = when (availability) {
-    io.nisfeb.talon.armillary.ArmillaryAvailability.PRESENT -> AppRow("Armillary", AppState.WORKING, "Answering on this node.", null, error)
+fun armillaryRow(
+    availability: io.nisfeb.talon.armillary.ArmillaryAvailability,
+    error: String? = null,
+    pendingApproval: Boolean = false,
+    checking: Boolean = false,
+): AppRow = when (availability) {
+    io.nisfeb.talon.armillary.ArmillaryAvailability.PRESENT ->
+        AppRow("Armillary", AppState.WORKING, "Answering on this node.", null, sanitizeAppError(AppState.WORKING, error))
     io.nisfeb.talon.armillary.ArmillaryAvailability.MISSING ->
-        AppRow("Armillary", AppState.MISSING, "Not on this node. Groundwire can add it to your Grubbery shell.", AppInstall.ARMILLARY, error)
-    io.nisfeb.talon.armillary.ArmillaryAvailability.SIGNED_OUT -> AppRow("Armillary", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, error)
-    io.nisfeb.talon.armillary.ArmillaryAvailability.UNKNOWN -> AppRow("Armillary", AppState.UNKNOWN, "Not asked yet.", null, error)
+        if (pendingApproval) needsApprovalRow("Armillary", error)
+        else AppRow("Armillary", AppState.MISSING, "Not on this node. Groundwire can add it to your Grubbery shell.", AppInstall.ARMILLARY, sanitizeAppError(AppState.MISSING, error))
+    io.nisfeb.talon.armillary.ArmillaryAvailability.SIGNED_OUT ->
+        AppRow("Armillary", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
+    io.nisfeb.talon.armillary.ArmillaryAvailability.UNKNOWN -> {
+        val clean = sanitizeAppError(AppState.UNKNOWN, error)
+        AppRow("Armillary", AppState.UNKNOWN, unknownDetail(clean, checking), null, clean)
+    }
 }
 
 /**

@@ -1363,7 +1363,10 @@ fun DmChatScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+                horizontal = chatDensity.chatHorizontalPadding,
+                vertical = chatDensity.chatVerticalPadding,
+            ),
             reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(chatDensity.messageSpacing),
         ) {
@@ -1852,6 +1855,7 @@ private fun MessageRow(
     onToggleRevealBlocked: (() -> Unit)? = null,
 ) {
     val m = row.m
+    val chatDensity = io.nisfeb.talon.ui.LocalChatDensity.current
     val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     var localRevealed by remember(m.id) { mutableStateOf(false) }
     val revealed = if (onToggleRevealBlocked != null) revealedBlocked else localRevealed
@@ -1861,8 +1865,8 @@ private fun MessageRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    top = if (row.showHeader) 8.dp else 2.dp,
-                    bottom = 2.dp,
+                    top = if (row.showHeader) chatDensity.messageHeaderTopPadding else chatDensity.messageGroupedTopPadding,
+                    bottom = if (chatDensity.mode == io.nisfeb.talon.ui.Density.Compact) 1.dp else 2.dp,
                     start = if (bubbles) 8.dp else 0.dp,
                     end = if (bubbles) 8.dp else 0.dp,
                 ),
@@ -1984,8 +1988,15 @@ private fun MessageRow(
                 } else Modifier,
             )
             .then(
-                if (bubbles) Modifier.padding(top = if (row.showHeader) 10.dp else 2.dp, start = 8.dp, end = 8.dp)
-                else Modifier.padding(top = if (row.showHeader) 12.dp else 2.dp),
+                if (bubbles) Modifier.padding(
+                    top = if (row.showHeader) chatDensity.messageHeaderTopPadding else chatDensity.messageGroupedTopPadding,
+                    start = 4.dp,
+                    end = 4.dp,
+                )
+                else Modifier.padding(
+                    top = if (row.showHeader) chatDensity.messageHeaderTopPadding else chatDensity.messageGroupedTopPadding,
+                    bottom = if (chatDensity.mode == io.nisfeb.talon.ui.Density.Compact) 1.dp else 2.dp,
+                ),
             ),
         // Bubbles blend the big messengers' shared shape: ours on the right
         // in a soft accent bubble, theirs on the left in grey with the
@@ -1994,9 +2005,9 @@ private fun MessageRow(
         // sat down by the second (sneagan, 2026-11-08).
         // Rows put every message on the left under its author and time.
         horizontalArrangement = when {
-            !bubbles -> Arrangement.spacedBy(10.dp)
+            !bubbles -> Arrangement.spacedBy(chatDensity.messageRowHorizontalGap)
             mine -> Arrangement.End
-            else -> Arrangement.spacedBy(8.dp)
+            else -> Arrangement.spacedBy((chatDensity.messageRowHorizontalGap - 2.dp).coerceAtLeast(4.dp))
         },
         verticalAlignment = Alignment.Top,
     ) {
@@ -2066,24 +2077,13 @@ private fun MessageRow(
                 }
             } else {
                 if (row.showHeader) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            contactMap.byline(m.author, authorLabel, stamp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        // Send-state indicator. status is set only on our own
-                        // outgoing messages (see TlonChatRepo.postContent /
-                        // reply), DMs included: they are "pending" until the
-                        // ship acks them, so a send cut off is requeued. "failed"
-                        // renders below the body instead — grouped rows
-                        // (a burst of your own sends) have no header, and
-                        // a failed send must never be invisible.
-                        if (m.status == "pending") SendingIcon()
-                    }
+                    MessageByline(
+                        author = m.author,
+                        authorLabel = authorLabel,
+                        stamp = stamp,
+                        contactMap = contactMap,
+                        pending = m.status == "pending",
+                    )
                 }
                 folded()
             }
@@ -2158,17 +2158,66 @@ private fun MessageRow(
  */
 @Composable
 internal fun MessageAvatar(author: String, contactMap: ContactMap, show: Boolean, onClick: () -> Unit) {
+    val size = io.nisfeb.talon.ui.LocalChatDensity.current.messageAvatarSize
     if (!show) {
-        Spacer(Modifier.width(AVATAR_SIZE))
+        Spacer(Modifier.width(size))
         return
     }
     Avatar(
         label = remember(author, contactMap) { contactMap.displayName(author) },
         url = remember(author, contactMap) { contactMap.avatar(author) },
         colorHex = remember(author, contactMap) { contactMap.shipColor(author) },
-        size = AVATAR_SIZE,
+        size = size,
         onClick = onClick,
     )
+}
+
+/**
+ * Slack-style row header: bold sender name in primary ink with the timestamp
+ * (and any bot-offline status) quietly beside it, rendered in a single
+ * AnnotatedString so semantics and search keep the exact [ContactMap.byline].
+ * Shared by the chat and the thread.
+ */
+@Composable
+internal fun MessageByline(
+    author: String,
+    authorLabel: String,
+    stamp: String,
+    contactMap: ContactMap,
+    pending: Boolean,
+) {
+    val full = remember(author, authorLabel, stamp, contactMap) {
+        contactMap.byline(author, authorLabel, stamp)
+    }
+    val nameStyle = androidx.compose.ui.text.SpanStyle(
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        fontSize = MaterialTheme.typography.bodyMedium.fontSize,
+    )
+    val metaStyle = androidx.compose.ui.text.SpanStyle(
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = MaterialTheme.typography.labelSmall.fontSize,
+    )
+    val styled = remember(full, authorLabel, nameStyle, metaStyle) {
+        androidx.compose.ui.text.buildAnnotatedString {
+            val split = authorLabel.length.coerceAtMost(full.length)
+            append(full)
+            if (split > 0) addStyle(nameStyle, 0, split)
+            if (split < full.length) addStyle(metaStyle, split, full.length)
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            styled,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (pending) SendingIcon()
+    }
 }
 
 /**
@@ -2461,7 +2510,6 @@ private fun DateDividerRow(label: String) {
 // Thread-safe formatter — message rendering happens on whatever
 // dispatcher Compose lands on, and `buildChatListItemsReusing`
 // runs on Dispatchers.Default with concurrent emissions in flight.
-private val AVATAR_SIZE = 36.dp
 private const val GROUP_GAP_MS = 5L * 60_000L
 
 private const val STORY_WARM_TAIL = 30

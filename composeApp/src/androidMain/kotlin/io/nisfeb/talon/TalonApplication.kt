@@ -649,6 +649,7 @@ class TalonApplication : Application() {
             settingsSync = settingsSync,
             notificationHealth = notificationHealth,
             installDefaultApps = true,
+            initialPatp = if (ship != "none") ship else "",
         ).also { r ->
             // Here, for the app's lifetime: the screens come and go, and a
             // chat read elsewhere should leave no notification behind.
@@ -837,6 +838,7 @@ class TalonApplication : Application() {
             session.logout()
         }
         runCatching { sessionStore.remove(ship) }
+        runCatching { io.nisfeb.talon.ui.SecureInfinitumPortalSessionStore.clearForShip(ship) }
         refreshAllShips()
         io.nisfeb.talon.ui.screens.forgetHomeListSnapshot(ship)
         if (!wasActive) {

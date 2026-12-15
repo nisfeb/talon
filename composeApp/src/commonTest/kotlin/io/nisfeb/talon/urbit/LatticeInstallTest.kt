@@ -222,6 +222,18 @@ class LatticeInstallTest {
     }
 
     @Test
+    fun `groups probe falls back to v3 scry when v2 returns 404`() = runTest {
+        val v3Only = HttpClient(MockEngine { req ->
+            when (req.url.encodedPath) {
+                "/~/scry/groups/v2/groups.json" -> respond("", HttpStatusCode.NotFound)
+                "/~/scry/groups/v3/groups.json" -> respond("{}", HttpStatusCode.OK)
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        })
+        assertEquals(true, GroupsInstall.installedOrUnknown(v3Only, "https://ship"))
+    }
+
+    @Test
     fun `a shell desk asked for where the shell could not be probed installs no grubbery`() = runTest {
         var installs = 0
         val http = HttpClient(MockEngine { req ->

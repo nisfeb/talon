@@ -166,4 +166,62 @@ class CometDomesCheckTest {
         assertEquals("", db.cometDomes().get(c)?.registry)
         assertTrue(!domes.canTell)
     }
+
+    @Test
+    fun `a Groundwire comet drawn on LoginScreen before CometDomes attaches is still checked and gets its dot`() {
+        Mnemonym.onComet = null
+        val c = comet()
+        // LoginScreen calls shipHandle(ship) -> Mnemonym.display(c) before onLoggedIn builds CometDomes.
+        assertTrue(Mnemonym.display(c)!!.startsWith(".."))
+        val attached = domes()
+        try {
+            // Next render under the logged-in ship must trigger the check despite abridgedCache.
+            Mnemonym.display(c)
+            eventually { dotted(c) }
+            assertEquals(listOf("/_~_/=/dome/=/j/$c"), asked.toList())
+        } finally {
+            attached.close()
+        }
+    }
+
+    @Test
+    fun `switching ships cancels prior dome checks, resets groundwire marks, and checks the new selfShip`() = runBlocking<Unit> {
+        val oldComet = comet()
+        val newComet = comet()
+        answer = "02"
+        holdMs = 300
+        val oldDomes = changing()
+        // Old ship starts a slow check that would answer "" (not on Groundwire) for newComet.
+        Mnemonym.display(newComet)
+        delay(50)
+        // Switch ships: reset static groundwire cache, attach new ship's CometDomes, then close oldDomes.
+        Mnemonym.resetGroundwire()
+        val newAsked = CopyOnWriteArrayList<String>()
+        val newDbDir = createTempDirectory(prefix = "talon-domes-new-").toFile()
+        val newDb = Room.databaseBuilder<AppDatabase>(File(newDbDir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        val newDomes = CometDomes(
+            HttpClient(MockEngine { req ->
+                newAsked += req.url.encodedPath
+                respond(byteArrayOf(0x09, 0xf8.toByte(), 0xce.toByte(), 0xee.toByte(), 0x5a, 0xc4.toByte(), 0xe8.toByte(), 0xc6.toByte()), HttpStatusCode.OK)
+            }),
+            "https://new.example",
+            newDb,
+            selfShip = newComet,
+        )
+        try {
+            // Closing oldDomes after newDomes initialized must not detach newDomes or unmark newComet.
+            oldDomes.close()
+            eventually { dotted(newComet) }
+            // Wait past oldDomes's holdMs to confirm its cancelled request never overwrites newComet.
+            delay(400)
+            assertTrue(dotted(newComet), "new ship's Groundwire comet stays single-dot")
+            assertTrue("/_~_/=/dome/=/j/$newComet" in newAsked, "selfShip checked on attach")
+            assertTrue(Mnemonym.forShip(oldComet)!!.startsWith(".."), "prior ship's marks were cleared")
+        } finally {
+            newDomes.close()
+            io.nisfeb.talon.urbit.closeAfter(newDb)
+            newDbDir.deleteRecursively()
+        }
+    }
 }

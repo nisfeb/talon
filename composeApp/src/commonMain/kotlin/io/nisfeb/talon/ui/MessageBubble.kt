@@ -101,8 +101,11 @@ fun MessageBubble(
     // or the photo would show through and no ink could be sure to read.
     val fill = onChatPicture(bubbleFill(kind))
     val under = MaterialTheme.colorScheme.surface
-    val corner = 18.dp
-    val tail = 6.dp
+    val chatDensity = LocalChatDensity.current
+    val corner = chatDensity.bubbleCornerRadius
+    val tail = (corner / 3f).coerceAtLeast(4.dp)
+    val verticalTop = chatDensity.bubblePadding
+    val verticalBottom = (chatDensity.bubblePadding - 2.dp).coerceAtLeast(2.dp)
     Surface(
         color = fill,
         contentColor = readableInk(fill, under, MaterialTheme.colorScheme.onSurface),
@@ -110,6 +113,14 @@ fun MessageBubble(
             else RoundedCornerShape(corner, corner, corner, tail),
         modifier = modifier,
     ) {
-        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 5.dp), content = content)
+        Column(
+            Modifier.padding(
+                start = chatDensity.bubbleHorizontalPadding,
+                end = chatDensity.bubbleHorizontalPadding,
+                top = verticalTop,
+                bottom = verticalBottom,
+            ),
+            content = content,
+        )
     }
 }

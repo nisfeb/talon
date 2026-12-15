@@ -23,8 +23,12 @@ object GroupsInstall {
     suspend fun isInstalled(http: HttpClient, shipUrl: String): Boolean = installedOrUnknown(http, shipUrl) == true
 
     /** As [isInstalled], or null where the ship could not be asked: see [LatticeInstall.probe]. */
-    suspend fun installedOrUnknown(http: HttpClient, shipUrl: String): Boolean? =
-        LatticeInstall.probe { http.get("${shipUrl.trimEnd('/')}/~/scry/groups/v2/groups.json") }
+    suspend fun installedOrUnknown(http: HttpClient, shipUrl: String): Boolean? {
+        val base = shipUrl.trimEnd('/')
+        val v2 = LatticeInstall.probe { http.get("$base/~/scry/groups/v2/groups.json") }
+        if (v2 != false) return v2
+        return LatticeInstall.probe { http.get("$base/~/scry/groups/v3/groups.json") }
+    }
 
     /** The install, for the hosts that offer it. */
     fun installer(

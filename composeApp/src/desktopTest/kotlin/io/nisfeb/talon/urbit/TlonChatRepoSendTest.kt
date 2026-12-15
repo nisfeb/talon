@@ -845,5 +845,117 @@ class TlonChatRepoSendTest {
         repo.markRead("~bus")
         assertEquals(1, ship.pokesTo("activity").size)
     }
+
+    @Test
+    fun `a repo seeded with initialPatp attributes sends made before start and reaps their echo`() = runBlocking<Unit> {
+        val comet = "~hadmyn-foprup-lagmur-togned--ranfep-lodryd-ponnym-daplyd"
+        val freshDb = createTempDirectory(prefix = "talon-comet-attr-").toFile().let { dir ->
+            Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+                .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        }
+        val cometRepo = TlonChatRepo(freshDb, initialPatp = comet)
+        try {
+            val localId = cometRepo.send(nest, "first mobile post")
+            val optimistic = freshDb.messages().getOne(nest, localId)
+            assertNotNull(optimistic)
+            assertEquals(comet, optimistic.author, "optimistic row carries our comet patp before start()")
+            assertEquals("queued", optimistic.status)
+
+            // Echo arrives from the server with the real id (and even mixed case author).
+            cometRepo.applyEvent(
+                Json.parseToJsonElement(
+                    """{
+                        "id": 1,
+                        "response": "diff",
+                        "json": {
+                            "nest": "$nest",
+                            "response": {
+                                "post": {
+                                    "id": "170.141.184.500.001",
+                                    "r-post": {
+                                        "set": {
+                                            "seal": {"id": "170.141.184.500.001", "reacts": {}, "replies": {}},
+                                            "essay": {
+                                                "author": "${comet.uppercase()}",
+                                                "sent": ${optimistic.sentMs},
+                                                "kind": "/chat",
+                                                "content": [{"inline": ["first mobile post"]}],
+                                                "blob": null,
+                                                "meta": null
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }""",
+                ),
+            )
+            val rows = freshDb.messages().latestAnyFor(nest, 10)
+            assertEquals(1, rows.size, "local twin reaped when echo landed: $rows")
+            assertEquals("170141184500001", rows.single().id)
+            assertEquals(comet, rows.single().author)
+        } finally {
+            closeAfter(freshDb, cometRepo)
+        }
+    }
+
+    @Test
+    fun `an orphaned blank-author local twin is reaped when our server echo lands`() = runBlocking<Unit> {
+        val comet = "~hadmyn-foprup-lagmur-togned--ranfep-lodryd-ponnym-daplyd"
+        val freshDb = createTempDirectory(prefix = "talon-blank-twin-").toFile().let { dir ->
+            Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+                .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        }
+        val cometRepo = TlonChatRepo(freshDb, initialPatp = comet)
+        try {
+            val sentMs = 1_700_000_000_123L
+            freshDb.messages().upsert(
+                MessageEntity(
+                    whom = nest,
+                    id = "local_170141184500001",
+                    author = "",
+                    sentMs = sentMs,
+                    contentJson = """[{"inline":["queued before start"]}]""",
+                    kind = "/chat",
+                    status = "queued",
+                ),
+            )
+            cometRepo.applyEvent(
+                Json.parseToJsonElement(
+                    """{
+                        "id": 1,
+                        "response": "diff",
+                        "json": {
+                            "nest": "$nest",
+                            "response": {
+                                "post": {
+                                    "id": "170.141.184.500.002",
+                                    "r-post": {
+                                        "set": {
+                                            "seal": {"id": "170.141.184.500.002", "reacts": {}, "replies": {}},
+                                            "essay": {
+                                                "author": "$comet",
+                                                "sent": $sentMs,
+                                                "kind": "/chat",
+                                                "content": [{"inline": ["queued before start"]}],
+                                                "blob": null,
+                                                "meta": null
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }""",
+                ),
+            )
+            val rows = freshDb.messages().latestAnyFor(nest, 10)
+            assertEquals(1, rows.size, "blank-author local twin must be reaped: $rows")
+            assertEquals(comet, rows.single().author)
+        } finally {
+            closeAfter(freshDb, cometRepo)
+        }
+    }
 }
 

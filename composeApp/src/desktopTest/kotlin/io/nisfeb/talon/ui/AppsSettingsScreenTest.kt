@@ -7,6 +7,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -41,43 +43,68 @@ class AppsSettingsScreenTest {
     @Volatile private var groupsHere = false
     @Volatile private var latticeHere = true
     @Volatile private var orreryHere = false
+    @Volatile private var calendarHere = false
 
     private fun apps(
         installGroups: (suspend () -> Result<Unit>)? = { did += "install groups"; groupsHere = true; Result.success(Unit) },
         grubbery: (suspend () -> Result<Unit>)? = null,
         withOrrery: Boolean = false,
+        withCalendar: Boolean = false,
         assistantOff: Boolean = false,
         shipUrl: String? = "https://zod.test",
+        inApp: Boolean = false,
+        cookie: String? = null,
+        pendingPermits: (suspend () -> List<String>?)? = null,
+        latticeProbe: (suspend () -> Boolean)? = null,
         memoryKey: kotlinx.coroutines.flow.Flow<io.nisfeb.talon.data.LatticeKeyEntity?>? = null,
         renewKey: (suspend () -> Result<Unit>)? = null,
+        beforeOpen: ((io.nisfeb.talon.calendar.CalendarRepo?, OrreryRepo?) -> Unit)? = null,
         block: ComposeUiTest.() -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-apps-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
-        val http = HttpClient(MockEngine { respond("{}", if (orreryHere) HttpStatusCode.OK else HttpStatusCode.NotFound) })
+        val http = HttpClient(MockEngine { req ->
+            when {
+                req.url.encodedPath.startsWith("/apps/calendar") ->
+                    if (calendarHere) respond("""{"rows":[]}""", HttpStatusCode.OK)
+                    else respond("", HttpStatusCode.NotFound)
+                else -> respond(if (orreryHere) "{}" else "", if (orreryHere) HttpStatusCode.OK else HttpStatusCode.NotFound)
+            }
+        })
         val scope = CoroutineScope(SupervisorJob())
         val orrery = if (!withOrrery) null else OrreryRepo(http, scope, db, "test", bareClient = http).apply {
             attach("https://zod.test", "~zod")
             runBlocking { probe() }
         }
+        val calendar = if (!withCalendar) null else io.nisfeb.talon.calendar.CalendarRepo(http, scope).apply {
+            attach("https://zod.test", poll = false)
+            runBlocking {
+                refresh()
+                loadRange(0L, 1_000L)
+                refreshTasks()
+            }
+        }
+        beforeOpen?.invoke(calendar, orrery)
         try {
             runComposeUiTest {
                 setContent {
                     CompositionLocalProvider(
                         LocalGrubberyInstall provides grubbery,
+                        LocalShipCookie provides cookie,
                         LocalUriHandler provides object : UriHandler {
                             override fun openUri(uri: String) { did += "open $uri" }
                         },
                     ) {
                         TalonTheme(darkTheme = false) {
                             AppsSettingsScreen(
-                                mail = null, calendar = null, orrery = orrery, assistantOff = assistantOff,
-                                latticeInstalled = { did += "asked lattice"; latticeHere },
+                                mail = null, calendar = calendar, orrery = orrery, assistantOff = assistantOff,
+                                latticeInstalled = latticeProbe ?: { did += "asked lattice"; latticeHere },
                                 groupsInstalled = { groupsHere },
+                                pendingPermits = pendingPermits,
                                 onInstallGroups = installGroups,
                                 onAddOrrery = { did += "add orrery"; orreryHere = true; Result.success(Unit) },
-                                shipUrl = shipUrl, onBack = {},
+                                shipUrl = shipUrl, inApp = inApp, onBack = {},
                                 latticeKey = memoryKey, onNewLatticeKey = renewKey,
                             )
                         }
@@ -237,6 +264,87 @@ class AppsSettingsScreenTest {
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("The key was not made", substring = true).fetchSemanticsNodes().isNotEmpty() }
             onNodeWithText("keys: 50 at most", substring = true).assertExists()
             onNodeWithText("Make a new key").assertExists()
+        }
+    }
+
+    @Test
+    fun `missing Calendar after loadRange and refreshTasks 404 never shows no reason given`() {
+        groupsHere = true
+        calendarHere = false
+        apps(withCalendar = true) {
+            row("Calendar", "not installed")
+            assertTrue(!shows("no reason given"), "empty 404 body must not show 'no reason given'")
+        }
+    }
+
+    @Test
+    fun `installed apps waiting for Grubbery permissions show needs approval with Review permissions and no Install`() {
+        groupsHere = true
+        latticeHere = false
+        calendarHere = false
+        apps(
+            withCalendar = true,
+            grubbery = { Result.success(Unit) },
+            pendingPermits = { listOf("/apps/calendar", "/apps/lattice") },
+        ) {
+            row("Calendar", "needs approval")
+            row("Lattice", "needs approval")
+            assertTrue(shows("Installed on your Groundwire node, waiting for permissions approval."))
+            assertTrue(onAllNodesWithText("Install").fetchSemanticsNodes().isEmpty(), "already installed, needs approval only")
+            assertTrue(!shows("not installed"))
+            assertEquals(2, onAllNodesWithText("Review permissions").fetchSemanticsNodes().size)
+            onAllNodesWithText("Review permissions").onFirst().performClick()
+            assertTrue("open https://zod.test/~/login?redirect=/apps/grubbery/permits" in did, did.toString())
+        }
+    }
+
+    @Test
+    fun `Review permissions opens the in-app permits sheet when supported and re-checks on close`() {
+        groupsHere = true
+        latticeHere = false
+        var stillPending = true
+        apps(
+            inApp = true,
+            cookie = "session=x",
+            pendingPermits = { if (stillPending) listOf("/apps/lattice") else emptyList() },
+        ) {
+            row("Lattice", "needs approval")
+            onNodeWithText("Review permissions").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Permissions") && onAllNodesWithText("Close").fetchSemanticsNodes().isEmpty() }
+            assertTrue(did.none { it.startsWith("open ") }, "in-app sheet, not external browser: $did")
+            // Approve while sheet is open, then close it -> screen re-probes automatically.
+            stillPending = false
+            latticeHere = true
+            onNodeWithContentDescription("Close").performClick()
+            row("Lattice", "working")
+            assertTrue(onAllNodesWithText("Review permissions").fetchSemanticsNodes().isEmpty())
+        }
+    }
+
+    @Test
+    fun `a failed probe shows unavailable instead of Not asked yet`() {
+        groupsHere = true
+        apps(latticeProbe = { error("Your Groundwire node could not be asked.") }) {
+            row("Lattice", "unavailable")
+            assertTrue(shows("Could not check this app on your Groundwire node."))
+            assertTrue(shows("Your Groundwire node could not be asked."))
+            assertTrue(!shows("Not asked yet."))
+        }
+    }
+
+    @Test
+    fun `opening Apps re-checks stale missing repos and updates them to working`() {
+        groupsHere = true
+        orreryHere = false
+        apps(
+            withOrrery = true,
+            beforeOpen = { _, _ ->
+                // Simulate Orrery finishing installation after the earlier probe saw 404.
+                orreryHere = true
+            },
+        ) {
+            row("Orrery", "working")
+            assertTrue(!shows("not installed"))
         }
     }
 }

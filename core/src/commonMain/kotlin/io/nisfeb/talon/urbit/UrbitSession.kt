@@ -48,7 +48,7 @@ class UrbitSession(
     private val store: SessionStore,
 ) {
 
-    private val cookieStorage = SessionCookieStorage()
+    private val cookieStorage = SessionCookieStorage { shipName }
 
     /**
      * A cookie-scoped derivative of the shared client, sharing its
@@ -97,12 +97,12 @@ class UrbitSession(
                     resp.bodyAsText()
                     error("login HTTP ${resp.status.value}")
                 }
-                val cookie = resp.setCookie()
-                    .firstOrNull { it.name.startsWith("urbauth-~") }
+                val cookie = pickUrbauthCookie(resp.setCookie())
                     ?: error("no urbauth cookie returned")
-                // Store with the leading ~ intact so post IDs and DmAction.ship
-                // match Tlon's wire format without client reconstruction.
-                val ship = cookie.name.removePrefix("urbauth-")
+                // Store with the leading ~ intact, canonicalized, so post IDs,
+                // author checks, and DmAction.ship match Tlon's wire format.
+                val ship = shipFromUrbauthCookieName(cookie.name)
+                    ?: error("no urbauth cookie returned")
                 // Only now, signed in, is this session changed.
                 cookieStorage.clear()
                 cookieStorage.add(Cookie(cookie.name, cookie.value, CookieEncoding.RAW, domain = Url(url).host, path = "/"))
@@ -156,10 +156,11 @@ class UrbitSession(
                 encoding = CookieEncoding.RAW,
             ),
         )
+        val restoredShip = saved.ship.trim().lowercase()
         baseUrl = saved.shipUrl.trimEnd('/')
-        shipName = saved.ship
+        shipName = restoredShip
         store.setActive(saved.ship)
-        return saved.ship
+        return restoredShip
     }
 
     /** Open a new channel connection. Caller owns the returned instance. */
@@ -176,6 +177,30 @@ class UrbitSession(
 }
 
 /**
+ * Extract the canonical ship `@p` from an `urbauth-~...` cookie name, or null
+ * when the cookie is not an Urbit auth cookie.
+ */
+internal fun shipFromUrbauthCookieName(cookieName: String): String? {
+    val trimmed = cookieName.trim()
+    if (!trimmed.startsWith("urbauth-~", ignoreCase = true)) return null
+    val ship = trimmed.substring("urbauth-".length).trim().lowercase()
+    return ship.takeIf { it.length > 1 && it.startsWith("~") }
+}
+
+/**
+ * Pick the active `urbauth-~` cookie from a `/~/login` response's `Set-Cookie`
+ * list. Skips expired (`Max-Age=0`) or cleared (blank-value) cookies and takes
+ * the last active one so a proxy or ship clearing an older session cookie
+ * before setting the new one never wins attribution.
+ */
+internal fun pickUrbauthCookie(cookies: List<Cookie>): Cookie? =
+    cookies.lastOrNull { c ->
+        shipFromUrbauthCookieName(c.name) != null &&
+            c.value.isNotBlank() &&
+            c.maxAge != 0
+    }
+
+/**
  * Minimal in-memory Ktor cookie storage — no persistence, wiped on
  * logout. The session only ever talks to its own ship's host, so
  * get() returns every stored cookie regardless of request URL (the
@@ -184,7 +209,9 @@ class UrbitSession(
  * once and a bare list would corrupt under concurrent structural
  * modification.
  */
-internal class SessionCookieStorage : io.ktor.client.plugins.cookies.CookiesStorage {
+internal class SessionCookieStorage(
+    private val expectedShip: () -> String? = { null },
+) : io.ktor.client.plugins.cookies.CookiesStorage {
     private val lock = SynchronizedObject()
     private val cookies = mutableListOf<Cookie>()
 
@@ -192,6 +219,12 @@ internal class SessionCookieStorage : io.ktor.client.plugins.cookies.CookiesStor
         synchronized(lock) { cookies.toList() }
 
     override suspend fun addCookie(requestUrl: Url, cookie: Cookie) {
+        val authShip = shipFromUrbauthCookieName(cookie.name)
+        if (authShip != null) {
+            if (cookie.value.isBlank() || cookie.maxAge == 0) return
+            val expected = expectedShip()
+            if (expected != null && authShip != expected) return
+        }
         add(cookie)
     }
 

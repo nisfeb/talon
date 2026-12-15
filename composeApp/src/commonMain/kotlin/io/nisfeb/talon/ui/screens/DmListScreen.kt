@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -87,7 +88,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -163,6 +164,7 @@ fun DmListScreen(
     onOpenLocations: () -> Unit = {},
     onOpenActivity: () -> Unit,
     onOpenCalendar: () -> Unit = {},
+    onOpenTasks: (() -> Unit)? = null,
     /** Open the curated Contacts (book) screen. Always shown in the
      *  overflow menu (not a rail item). */
     onOpenContacts: () -> Unit = {},
@@ -857,7 +859,6 @@ fun DmListScreen(
         val totalMentions = remember(mentionUnreads) {
             mentionUnreads.sumOf { it.notifyCount }
         }
-        val surface = MaterialTheme.colorScheme.surface
         val hasDrawer = io.nisfeb.talon.ui.LocalDrawerOpener.current != null
         val folderRowState = rememberLazyListState()
         ChatListTopBar(
@@ -876,20 +877,6 @@ fun DmListScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .drawBehind {
-                                val fadePx = 12.dp.toPx().coerceAtMost(size.width)
-                                val solidEnd = (size.width - fadePx).coerceAtLeast(0f)
-                                drawRect(surface, size = Size(solidEnd, size.height))
-                                drawRect(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(surface, Color.Transparent),
-                                        startX = solidEnd,
-                                        endX = size.width,
-                                    ),
-                                    topLeft = Offset(solidEnd, 0f),
-                                    size = Size(fadePx, size.height),
-                                )
-                            }
                             .padding(start = 8.dp),
                     ) {
                         io.nisfeb.talon.ui.NavIcon(onBack = null)
@@ -939,23 +926,6 @@ fun DmListScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .drawBehind {
-                            if (size.width <= 8.dp.toPx()) return@drawBehind
-                            val fadePx = 12.dp.toPx().coerceAtMost(size.width)
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(Color.Transparent, surface),
-                                    startX = 0f,
-                                    endX = fadePx,
-                                ),
-                                size = Size(fadePx, size.height),
-                            )
-                            drawRect(
-                                surface,
-                                topLeft = Offset(fadePx, 0f),
-                                size = Size(size.width - fadePx, size.height),
-                            )
-                        }
                         .padding(horizontal = 4.dp),
                 ) {
                     // Whether this device hears from its ship: a Windows user's sync
@@ -996,8 +966,8 @@ fun DmListScreen(
                                     inviteNote = inviteFriend()
                                 },
                             )
-                            // Assistant — opt-in, so gated on onOpenAssistant being
-                            // wired (null when unsupported / off / no key).
+                            // Assistant — offered whenever supported; when off or
+                            // unconfigured, opening it prompts the user to set up AI.
                             if (RailItem.Assistant in kebabItems) {
                                 onOpenAssistant?.let { open ->
                                     DropdownMenuItem(
@@ -1073,6 +1043,15 @@ fun DmListScreen(
                                     onClick = {
                                         menuOpen = false
                                         onOpenCalendar()
+                                    },
+                                )
+                            }
+                            if (RailItem.Tasks in kebabItems) onOpenTasks?.let { open ->
+                                DropdownMenuItem(
+                                    text = { Text("Tasks") },
+                                    onClick = {
+                                        menuOpen = false
+                                        open()
                                     },
                                 )
                             }
@@ -2275,14 +2254,58 @@ internal fun ShipSwitcherDrawer(
 }
 
 /**
- * The chat list's single top row: the folder strip spans the full width so
- * it can scroll under the leading drawer button and the trailing controls
- * (sync status, pointer search, desktop menu, node mark).
+ * Minimum horizontal width required for the folder strip to share the top
+ * row with leading/trailing controls. Below this threshold (e.g. a narrow
+ * split-pane list with search/menu/sync controls), the strip moves onto its
+ * own full-width row below the controls so tabs never get crushed or collide
+ * with chrome buttons.
+ */
+internal val MIN_INLINE_FOLDER_STRIP_WIDTH = 148.dp
+
+internal data class ChatListTopBarLayout(
+    val stacked: Boolean,
+    val stripX: Int,
+    val stripWidth: Int,
+    val startPadPx: Int,
+    val endPadPx: Int,
+)
+
+internal fun chatListTopBarLayout(
+    maxWidth: Int,
+    leftW: Int,
+    rightW: Int,
+    edgeGapPx: Int,
+    minInlineStripPx: Int,
+): ChatListTopBarLayout {
+    val hasChrome = leftW > 0 || rightW > 0
+    val inlineAvailable = maxWidth - leftW - rightW
+    if (hasChrome && inlineAvailable < minInlineStripPx) {
+        return ChatListTopBarLayout(
+            stacked = true,
+            stripX = 0,
+            stripWidth = maxWidth.coerceAtLeast(0),
+            startPadPx = edgeGapPx,
+            endPadPx = edgeGapPx,
+        )
+    }
+    return ChatListTopBarLayout(
+        stacked = false,
+        stripX = leftW,
+        stripWidth = inlineAvailable.coerceAtLeast(0),
+        startPadPx = if (leftW > 0) 0 else edgeGapPx,
+        endPadPx = if (rightW > 0) 0 else edgeGapPx,
+    )
+}
+
+/**
+ * The chat list's top header: keeps the folder strip strictly bounded
+ * between the leading drawer button and the trailing controls (sync status,
+ * pointer search, desktop menu, node mark) so chips never draw behind or
+ * collide with edge buttons.
  *
- * Measured in one pass via [SubcomposeLayout] so the strip's content
- * padding always matches the exact width of whatever chrome sits on either
- * edge: at rest the first tab clears the left edge, and scrolled to the
- * end the last tab clears the right controls.
+ * Measured in one pass via [SubcomposeLayout]. When the pane is too narrow
+ * to leave [MIN_INLINE_FOLDER_STRIP_WIDTH] between the edge controls, the
+ * strip drops cleanly onto its own full-width row directly beneath them.
  */
 @Composable
 private fun ChatListTopBar(
@@ -2295,25 +2318,52 @@ private fun ChatListTopBar(
     SubcomposeLayout(modifier = modifier.fillMaxWidth()) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val leftPlaceables = subcompose("leading", leading).map { it.measure(loose) }
-        val rightPlaceables = subcompose("trailing", trailing).map { it.measure(loose) }
         val leftW = leftPlaceables.maxOfOrNull { it.width } ?: 0
+        val rightMaxW = (constraints.maxWidth - leftW).coerceAtLeast(0)
+        val rightPlaceables = subcompose("trailing", trailing).map {
+            it.measure(loose.copy(maxWidth = rightMaxW))
+        }
         val rawRightW = rightPlaceables.maxOfOrNull { it.width } ?: 0
         val rightW = if (rawRightW <= 8.dp.roundToPx()) 0 else rawRightW
-        val startPad = if (leftW > 0) leftW.toDp() else edgeGap
-        val endPad = if (rightW > 0) rightW.toDp() else edgeGap
-        val contentPlaceables = subcompose("content") {
-            content(PaddingValues(start = startPad, end = endPad))
-        }.map { it.measure(loose.copy(maxWidth = constraints.maxWidth)) }
-        val height = maxOf(
-            48.dp.roundToPx(),
-            leftPlaceables.maxOfOrNull { it.height } ?: 0,
-            rightPlaceables.maxOfOrNull { it.height } ?: 0,
-            contentPlaceables.maxOfOrNull { it.height } ?: 0,
+        val plan = chatListTopBarLayout(
+            maxWidth = constraints.maxWidth,
+            leftW = leftW,
+            rightW = rightW,
+            edgeGapPx = edgeGap.roundToPx(),
+            minInlineStripPx = MIN_INLINE_FOLDER_STRIP_WIDTH.roundToPx(),
         )
-        layout(constraints.maxWidth, height) {
-            contentPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
-            leftPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
-            rightPlaceables.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
+        val contentPlaceables = subcompose("content") {
+            content(PaddingValues(start = plan.startPadPx.toDp(), end = plan.endPadPx.toDp()))
+        }.map {
+            it.measure(
+                loose.copy(
+                    minWidth = plan.stripWidth,
+                    maxWidth = plan.stripWidth,
+                ),
+            )
+        }
+        val leftH = leftPlaceables.maxOfOrNull { it.height } ?: 0
+        val rightH = if (rightW > 0) rightPlaceables.maxOfOrNull { it.height } ?: 0 else 0
+        val contentH = contentPlaceables.maxOfOrNull { it.height } ?: 0
+        if (plan.stacked) {
+            val chromeHeight = maxOf(48.dp.roundToPx(), leftH, rightH)
+            val stripHeight = maxOf(40.dp.roundToPx(), contentH)
+            layout(constraints.maxWidth, chromeHeight + stripHeight) {
+                leftPlaceables.forEach { it.placeRelative(0, (chromeHeight - it.height) / 2) }
+                if (rightW > 0) {
+                    rightPlaceables.forEach { it.placeRelative(constraints.maxWidth - it.width, (chromeHeight - it.height) / 2) }
+                }
+                contentPlaceables.forEach { it.placeRelative(0, chromeHeight + (stripHeight - it.height) / 2) }
+            }
+        } else {
+            val height = maxOf(48.dp.roundToPx(), leftH, rightH, contentH)
+            layout(constraints.maxWidth, height) {
+                leftPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
+                contentPlaceables.forEach { it.placeRelative(plan.stripX, (height - it.height) / 2) }
+                if (rightW > 0) {
+                    rightPlaceables.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
+                }
+            }
         }
     }
 }
@@ -2345,28 +2395,77 @@ private fun FolderTabs(
     contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp),
 ) {
     val specialActive = selectedFolderId == null
-    // When folders first arrive after an empty initial frame, LazyRow's
-    // key-anchoring follows "__all" to the right end of the strip and
-    // hides the first folders off the left edge. Snap back to index 0
-    // on that initial empty -> non-empty population.
-    var hadFolders by remember { mutableStateOf(folders.isNotEmpty()) }
-    LaunchedEffect(folders.isNotEmpty()) {
-        if (!hadFolders && folders.isNotEmpty()) {
-            hadFolders = true
-            rowState.scrollToItem(0)
+    val showMentions = mentionCount > 0 ||
+        (specialActive && selectedSpecial == SpecialTab.Mentions)
+    val showUnread = unreadCount > 0 ||
+        (specialActive && selectedSpecial == SpecialTab.Unread)
+    val totalItems = folders.size +
+        (if (showMentions) 1 else 0) +
+        (if (showUnread) 1 else 0) +
+        2 + // __all, __edit
+        (if (editMode || creating) 1 else 0)
+    // Track folder additions so:
+    // - On initial empty -> non-empty load outside edit mode, snap back to
+    //   index 0 so LazyRow's key-anchoring on "__all" doesn't hide the first
+    //   folders off the left edge.
+    // - When a folder is created while editing on a narrow strip, bring the
+    //   newly added folder into view instead of yanking edit controls away
+    //   or leaving the new chip off-screen.
+    var prevFolderCount by remember { mutableStateOf(folders.size) }
+    LaunchedEffect(folders.size) {
+        val grew = folders.size > prevFolderCount
+        val wasEmpty = prevFolderCount == 0
+        prevFolderCount = folders.size
+        if (grew) {
+            if (editMode) {
+                rowState.animateScrollToItem((folders.size - 1).coerceAtLeast(0))
+            } else if (wasEmpty) {
+                rowState.scrollToItem(0)
+            }
         }
     }
     // Reveal the new-folder + chip when entering edit mode at the right
     // end of a scrollable strip.
     LaunchedEffect(editMode) {
         if (editMode) {
-            val last = rowState.layoutInfo.totalItemsCount - 1
+            val last = totalItems - 1
             if (last >= 0) rowState.animateScrollToItem(last)
         }
     }
+    val surface = MaterialTheme.colorScheme.surface
+    val showLeftFade by remember(rowState) { derivedStateOf { rowState.canScrollBackward } }
+    val showRightFade by remember(rowState) { derivedStateOf { rowState.canScrollForward } }
     LazyRow(
         state = rowState,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            .drawWithContent {
+                drawContent()
+                val fadePx = 12.dp.toPx().coerceAtMost(size.width / 4f)
+                if (fadePx <= 0f) return@drawWithContent
+                if (showLeftFade) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(surface, Color.Transparent),
+                            startX = 0f,
+                            endX = fadePx,
+                        ),
+                        size = Size(fadePx, size.height),
+                    )
+                }
+                if (showRightFade) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, surface),
+                            startX = size.width - fadePx,
+                            endX = size.width,
+                        ),
+                        topLeft = Offset(size.width - fadePx, 0f),
+                        size = Size(fadePx, size.height),
+                    )
+                }
+            },
         contentPadding = contentPadding,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2390,9 +2489,7 @@ private fun FolderTabs(
         // Only keep the tab visible while actively selected — if the
         // user switches to a folder (specialActive = false) or another
         // special tab, the empty tab should disappear.
-        if (mentionCount > 0 ||
-            (specialActive && selectedSpecial == SpecialTab.Mentions)
-        ) {
+        if (showMentions) {
             item(key = "__mentions") {
                 TabChip(
                     text = "Mentions",
@@ -2403,9 +2500,7 @@ private fun FolderTabs(
                 )
             }
         }
-        if (unreadCount > 0 ||
-            (specialActive && selectedSpecial == SpecialTab.Unread)
-        ) {
+        if (showUnread) {
             item(key = "__unread") {
                 TabChip(
                     text = "Unread",
@@ -2486,6 +2581,10 @@ private fun TabChip(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
             color = fg,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 180.dp),
         )
         if (badgeCount > 0) {
             // Amber count badge. On an unselected chip the chip bg is
@@ -2879,11 +2978,11 @@ private fun ConversationRow(
             .then(rowClickModifier)
             .padding(horizontal = 16.dp, vertical = density.listRowVertical),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(density.listRowSpacing),
     ) {
         // The shared messenger row: a round avatar, the name in bold with
-        // the time at the far right, and under it a two-line preview with
-        // the red unread count beside it.
+        // the time at the far right, and under it a preview (1 line in
+        // Compact, 2 in Comfortable/Cozy) with the unread count beside it.
         Avatar(
             label = title,
             url = contactMap.conversationAvatar(m.whom),
@@ -2929,7 +3028,7 @@ private fun ConversationRow(
                             "Draft: $draftPreview",
                             style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                             color = MaterialTheme.colorScheme.primary,
-                            maxLines = 2,
+                            maxLines = density.listPreviewMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     } else if (authorBlocked) {
@@ -2937,7 +3036,7 @@ private fun ConversationRow(
                             io.nisfeb.talon.ui.BLOCKED_PREVIEW,
                             style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = density.listPreviewMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     } else if (preview.isNotEmpty()) {
@@ -2947,7 +3046,7 @@ private fun ConversationRow(
                             (who + preview).applyEmojiSpans(),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = density.listPreviewMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -3161,6 +3260,7 @@ private fun GroupCard(
         onLongClick = onLongClick?.let { { it(row.flag) } },
         onClickLabel = if (children.size > 1) (if (row.expanded) "Hide channels" else "Show channels") else null,
     )
+    val density = io.nisfeb.talon.ui.LocalChatDensity.current
     val cardBg = MaterialTheme.colorScheme.surfaceContainer
     // Edge to edge, each against the next with a fine rule between
     // (sneagan, 2026-11-06), rather than rounded cards apart.
@@ -3176,17 +3276,21 @@ private fun GroupCard(
             onMarkRead = { onMarkGroupRead?.invoke(row.flag, children) },
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().background(glow).then(clicks).padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().background(glow).then(clicks)
+                    .padding(horizontal = 16.dp, vertical = density.listRowVertical),
+                horizontalArrangement = Arrangement.spacedBy(density.listRowSpacing),
             ) {
                 val isHexTint = row.image?.startsWith("#") == true
                 Avatar(
                     label = row.title,
                     url = if (isHexTint) null else row.image,
                     colorHex = if (isHexTint) row.image else null,
-                    size = 52.dp,
+                    size = density.groupCardAvatarSize,
                 )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(if (density.mode == io.nisfeb.talon.ui.Density.Compact) 2.dp else 4.dp),
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             row.title,
@@ -3198,7 +3302,7 @@ private fun GroupCard(
                         if (row.totalUnread > 0) io.nisfeb.talon.ui.NotificationBadge(row.totalUnread)
                         if (children.size > 1) ChannelsToggle(children.size, row.expanded)
                     }
-                    CardLatest(children, contactMap, ourShip, draftOf, headsKnown)
+                    CardLatest(children, contactMap, ourShip, draftOf, headsKnown, density.listPreviewMaxLines)
                     if (news != null) {
                         Text(
                             news,
@@ -3275,6 +3379,7 @@ private fun CardLatest(
     ourShip: String?,
     draftOf: (String) -> String?,
     headsKnown: Boolean,
+    maxLines: Int = 2,
 ) {
     val drafted = children.firstNotNullOfOrNull { c -> draftOf(c.whom)?.trim()?.takeIf { it.isNotEmpty() }?.let { c.whom to it } }
     val newest = children.mapNotNull { it.m }.maxByOrNull { it.sentMs }
@@ -3293,7 +3398,7 @@ private fun CardLatest(
                     listOf(io.nisfeb.talon.ui.BLOCKED_PREVIEW, formatRelative(newest.sentMs)).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = maxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             } else {
@@ -3306,7 +3411,7 @@ private fun CardLatest(
                         .joinToString(" · ").applyEmojiSpans(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = maxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -3365,6 +3470,7 @@ private fun GroupChannelRow(
     val draftPreview = remember(draft) {
         draft?.trim()?.replace('\n', ' ')?.take(160)
     }
+    val density = io.nisfeb.talon.ui.LocalChatDensity.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -3373,10 +3479,15 @@ private fun GroupChannelRow(
                 onClick = { onClick(whom) },
                 onLongClick = { onLongClick(whom) },
             )
-            // Set in under the card's text.
-            .padding(start = 80.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+            // Set in under the card's text, tracking its avatar + gap.
+            .padding(
+                start = 16.dp + density.groupCardAvatarSize + density.listRowSpacing,
+                end = 16.dp,
+                top = density.groupChannelRowVertical,
+                bottom = density.groupChannelRowVertical,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(density.listRowSpacing),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
