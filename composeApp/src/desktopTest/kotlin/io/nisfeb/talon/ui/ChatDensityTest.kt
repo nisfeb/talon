@@ -1,10 +1,15 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
+import io.nisfeb.talon.ui.screens.MessageAvatar
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,6 +49,31 @@ class ChatDensityTest {
         waitForIdle()
         assertEquals(baseDensity * 1.5f, density, 0.0001f)
         assertEquals(base * 0.90f, seen!!.second, 0.0001f)
+    }
+
+    @Test
+    fun `message avatars scale distinctly across Compact, Comfortable, and Cozy`() = runComposeUiTest {
+        val settings = InMemoryUiSettings()
+        val contacts = ContactMap()
+        setContent {
+            CompositionLocalProvider(*chatDensityLocals(settings)) {
+                Box(Modifier.testTag("avatar-slot")) {
+                    MessageAvatar("~zod", contacts, show = true, onClick = {})
+                }
+            }
+        }
+        fun width(): Float {
+            waitForIdle()
+            return onNodeWithTag("avatar-slot").fetchSemanticsNode().boundsInRoot.width
+        }
+
+        settings.setDensity(Density.Compact)
+        val compact = width()
+        settings.setDensity(Density.Comfortable)
+        val comfortable = width()
+        settings.setDensity(Density.Cozy)
+        val cozy = width()
+        assertTrue(compact < comfortable && comfortable < cozy, "avatar width grows: $compact < $comfortable < $cozy")
     }
 
     // Nothing runs the Android shell in a test, so this is what stops it

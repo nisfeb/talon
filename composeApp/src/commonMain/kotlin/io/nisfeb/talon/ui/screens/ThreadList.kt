@@ -475,7 +475,10 @@ fun ThreadList(
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(
+                horizontal = chatDensity.chatHorizontalPadding,
+                vertical = chatDensity.chatVerticalPadding,
+            ),
             verticalArrangement = Arrangement.spacedBy(chatDensity.messageSpacing),
         ) {
             val onPollVoteHandler: (MessageEntity, List<ReactionEntity>, String) -> Unit =
@@ -800,6 +803,7 @@ private fun ThreadMessage(
     revealedBlocked: Boolean = false,
     onToggleRevealBlocked: (() -> Unit)? = null,
 ) {
+    val chatDensity = io.nisfeb.talon.ui.LocalChatDensity.current
     val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     var localRevealed by remember(m.id) { mutableStateOf(false) }
     val revealed = if (onToggleRevealBlocked != null) revealedBlocked else localRevealed
@@ -810,7 +814,10 @@ private fun ThreadMessage(
             onShow = toggleReveal,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = if (showHeader) 8.dp else 2.dp, bottom = 2.dp),
+                .padding(
+                    top = if (showHeader) chatDensity.messageHeaderTopPadding else chatDensity.messageGroupedTopPadding,
+                    bottom = if (chatDensity.mode == io.nisfeb.talon.ui.Density.Compact) 1.dp else 2.dp,
+                ),
         )
         return
     }
@@ -880,12 +887,15 @@ private fun ThreadMessage(
                     else -> Color.Transparent
                 },
             )
-            .padding(top = if (showHeader) 10.dp else 2.dp, bottom = 2.dp),
+            .padding(
+                top = if (showHeader) chatDensity.messageHeaderTopPadding else chatDensity.messageGroupedTopPadding,
+                bottom = if (chatDensity.mode == io.nisfeb.talon.ui.Density.Compact) 1.dp else 2.dp,
+            ),
         // Spaced as the chat's row, for the picture beside the message.
         horizontalArrangement = when {
-            !bubbles -> Arrangement.spacedBy(10.dp)
+            !bubbles -> Arrangement.spacedBy(chatDensity.messageRowHorizontalGap)
             onRight -> Arrangement.End
-            else -> Arrangement.spacedBy(8.dp)
+            else -> Arrangement.spacedBy((chatDensity.messageRowHorizontalGap - 2.dp).coerceAtLeast(4.dp))
         },
     ) {
         if (!onRight) MessageAvatar(m.author, contactMap, showHeader) { onAvatarTap(m.author) }
@@ -896,17 +906,13 @@ private fun ThreadMessage(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (showHeader && !bubbles) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        contactMap.byline(m.author, authorLabel, stamp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (m.status == "pending") SendingIcon()
-                }
+                MessageByline(
+                    author = m.author,
+                    authorLabel = authorLabel,
+                    stamp = stamp,
+                    contactMap = contactMap,
+                    pending = m.status == "pending",
+                )
             }
             // Only a post that could run long is measured for a fold.
             val body: @Composable () -> Unit = {
