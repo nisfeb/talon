@@ -130,6 +130,10 @@ class Push(
         parent: String? = null,
         /** An iPhone's app-icon count ([Db.nextBadge]); null for none. */
         badge: Int? = null,
+        /** Resolved display name for [author], when known from %contacts. */
+        title: String? = null,
+        /** Sender HTTPS avatar URL for rich iOS alerts. */
+        avatar: String? = null,
     ) {
         // Every iOS drop is said: they were silent, and a week of the
         // relay's log held no alert sent to an iPhone and no sign why.
@@ -151,13 +155,15 @@ class Push(
             }
             a.sendAlert(
                 token = alert,
-                title = author ?: patp,
+                title = title?.takeIf { it.isNotBlank() } ?: author ?: patp,
                 body = preview?.takeIf { it.isNotBlank() } ?: "New message",
                 patp = patp,
                 whom = whom,
                 postId = postId,
                 parent = parent,
                 badge = badge,
+                author = author,
+                avatar = avatar,
             )
             return
         }

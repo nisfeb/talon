@@ -341,16 +341,21 @@ class ShipConnection(
             return
         }
         log.info("push ($said) whom=$whom post=$postId")
+        val profile = if (dev.platform == Push.IOS && author != null) {
+            runCatching { fetchContactProfile(author) }.getOrNull()
+        } else null
         push.send(
             endpoint = dev.pushEndpoint,
             patp = patp,
             whom = whom,
             postId = postId,
             platform = dev.platform,
-            author = postId.substringBefore('/').takeIf { it.startsWith("~") },
+            author = author,
             preview = ActivityPreview.of(event),
             parent = activityParentId(event),
             badge = if (dev.platform == Push.IOS) db.nextBadge(Db.DEVICES, deviceId) else null,
+            title = profile?.name,
+            avatar = profile?.avatar,
         )
         db.setLastEventId(shipRowId, deviceId, postId)
     }
@@ -446,6 +451,25 @@ class ShipConnection(
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             return blockedShipsOf(Json.parseToJsonElement(resp.body.string()))
         }
+    }
+
+    private fun fetchContactProfile(author: String): RelayContactProfile? {
+        val base = shipUrl.trimEnd('/')
+        for (path in listOf("/~/scry/contacts/v1/contact/$author.json", "/~/scry/contacts/v1/book/$author.json")) {
+            val req = Request.Builder()
+                .url("$base$path")
+                .header("Cookie", cookie)
+                .get()
+                .build()
+            val found = runCatching {
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    parseRelayContactProfile(Json.parseToJsonElement(resp.body.string()))
+                }
+            }.getOrNull()
+            if (found != null && (found.name != null || found.avatar != null)) return found
+        }
+        return null
     }
 
     private fun fetchNotifyPrefs(): Map<String, String> {
@@ -577,6 +601,29 @@ internal fun activityGroup(source: JsonObject, event: JsonObject): String? {
  * a thread (its channel) or a DM thread (its whom); `club.id` from
  * before v4. The relay wanted `club.id` and had no thread forms.
  */
+internal data class RelayContactProfile(val name: String?, val avatar: String?)
+
+internal fun parseRelayContactProfile(el: kotlinx.serialization.json.JsonElement): RelayContactProfile {
+    fun field(obj: JsonObject?, key: String): String? {
+        val v = obj?.get(key) ?: return null
+        val text = (v as? JsonObject)?.get("value")?.let { (it as? JsonPrimitive)?.contentOrNull }
+            ?: (v as? JsonPrimitive)?.contentOrNull
+        return text?.takeIf { it.isNotBlank() }
+    }
+    val (name, rawAvatar) = when (el) {
+        is kotlinx.serialization.json.JsonArray -> {
+            val con = el.getOrNull(0) as? JsonObject
+            val mod = el.getOrNull(1) as? JsonObject
+            (field(mod, "nickname") ?: field(con, "nickname")) to
+                (field(mod, "avatar") ?: field(con, "avatar"))
+        }
+        is JsonObject -> field(el, "nickname") to field(el, "avatar")
+        else -> null to null
+    }
+    val avatar = rawAvatar?.takeIf { it.startsWith("https://") && it.length <= 2048 }
+    return RelayContactProfile(name = name, avatar = avatar)
+}
+
 internal fun activityWhom(source: JsonObject): String? {
     fun JsonElement?.text() = (this as? JsonPrimitive)?.contentOrNull
     (source["dm"] as? JsonObject)?.let { d -> (d["ship"].text() ?: d["club"].text())?.let { return it } }

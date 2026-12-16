@@ -28,6 +28,10 @@ data class GatewayPush(
     val body: String = "",
     val parent: String? = null,
     val nonce: String? = null,
+    /** The sender's @p, separate from [title] when [title] is a nickname. */
+    val author: String? = null,
+    /** The sender's HTTPS avatar URL from %contacts, for rich iOS alerts. */
+    val avatar: String? = null,
     /** A voip push's body: Push.kt's ring or ring-cancel object. */
     val payload: JsonObject? = null,
     /** The app-icon count the ship counted (trunk wire 12, the "badge"
@@ -87,15 +91,21 @@ class Gateway(
         if (!matches(row, req.secret)) return 401
         val result = when (req.kind) {
             "alert" -> {
-                val fields = listOf(req.patp, req.whom, req.postId, req.title, req.body, req.parent.orEmpty(), req.nonce.orEmpty(), req.event.orEmpty())
+                val fields = listOf(
+                    req.patp, req.whom, req.postId, req.title, req.body,
+                    req.parent.orEmpty(), req.nonce.orEmpty(), req.event.orEmpty(),
+                    req.author.orEmpty(), req.avatar.orEmpty(),
+                )
                 if (fields.any { it.length > MAX_FIELD } || (req.open?.toString()?.length ?: 0) > MAX_VOIP) return 400
                 if (req.badge != null && req.badge !in 0..MAX_BADGE) return 400
+                val cleanAvatar = req.avatar?.takeIf { it.startsWith("https://") && it.length <= MAX_AVATAR }
+                val cleanReq = if (cleanAvatar == req.avatar) req else req.copy(avatar = cleanAvatar)
                 val token = Push.iosAlertToken(row.endpoint)
                     ?: return 409.also { log.warn("gateway ${req.handle.take(6)}…: an alert, and the phone gave no alert token") }
                 // The ship's own count when it sends one (wire 12); else this
                 // gateway's (a wire 11 ship). A test alert is nothing to count.
-                val badge = req.badge ?: if (req.nonce == null) db.nextBadge(Db.GATEWAY, req.handle) else null
-                alert(token, req, badge)
+                val badge = cleanReq.badge ?: if (cleanReq.nonce == null) db.nextBadge(Db.GATEWAY, cleanReq.handle) else null
+                alert(token, cleanReq, badge)
             }
             "badge" -> {
                 val n = req.badge ?: return 400
@@ -149,6 +159,7 @@ class Gateway(
          *  4 KiB. A tighter cap here refused long notices with a 400 that
          *  trunk neither retries nor reports, so iPhones missed them. */
         const val MAX_FIELD = 4096
+        const val MAX_AVATAR = 2048
         const val MAX_VOIP = 3000
         const val MAX_BADGE = 99_999
         val rng = SecureRandom()

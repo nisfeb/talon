@@ -71,6 +71,7 @@ class Apns(
 
     private data class CachedJwt(val value: String, val mintedAtMs: Long)
     private val cachedJwt = AtomicReference<CachedJwt?>(null)
+    private val jwtLock = Any()
 
     /** Push [payload] (a JSON body the iOS app parses to report the
      *  call to CallKit) to [voipToken], a hex PushKit token. */
@@ -116,8 +117,12 @@ class Apns(
         event: String? = null,
         /** A notice's target in the app, as JSON. */
         open: String? = null,
+        /** Sender @p, separate from [title] when [title] is a nickname. */
+        author: String? = null,
+        /** Sender HTTPS avatar URL, rendered by the iOS Notification Service Extension. */
+        avatar: String? = null,
     ): ApnsResult {
-        val payload = alertPayload(title, body, patp, whom, postId, parent, nonce, badge, event, open)
+        val payload = alertPayload(title, body, patp, whom, postId, parent, nonce, badge, event, open, author, avatar)
         val req = Request.Builder()
             .url("$host/3/device/$token")
             .header("authorization", "bearer ${jwt()}")
@@ -175,13 +180,19 @@ class Apns(
     }
 
 
-    /** A cached bearer JWT, refreshed every [JWT_REFRESH_MS]. */
+    /** A cached bearer JWT, refreshed every [JWT_REFRESH_MS]. Synchronized
+     *  so concurrent pushes at the refresh boundary do not mint multiple
+     *  JWTs and trip APNs TooManyProviderTokenUpdates (HTTP 429). */
     private fun jwt(): String {
         val now = System.currentTimeMillis()
         cachedJwt.get()?.let { if (now - it.mintedAtMs < JWT_REFRESH_MS) return it.value }
-        val fresh = mintJwt(now / 1000)
-        cachedJwt.set(CachedJwt(fresh, now))
-        return fresh
+        synchronized(jwtLock) {
+            val again = System.currentTimeMillis()
+            cachedJwt.get()?.let { if (again - it.mintedAtMs < JWT_REFRESH_MS) return it.value }
+            val fresh = mintJwt(again / 1000)
+            cachedJwt.set(CachedJwt(fresh, again))
+            return fresh
+        }
     }
 
     internal fun mintJwt(iatSecs: Long): String {
@@ -255,15 +266,19 @@ internal fun alertPayload(
     event: String? = null,
     /** A notice's target in the app, as JSON, passed through. */
     open: String? = null,
+    /** Sender @p, separate from [title] when [title] is a nickname. */
+    author: String? = null,
+    /** Sender HTTPS avatar URL for the iOS Notification Service Extension. */
+    avatar: String? = null,
 ): String {
-    val full = buildAlert(title, body, patp, whom, postId, parent, nonce, badge, event, open)
+    val full = buildAlert(title, body, patp, whom, postId, parent, nonce, badge, event, open, author, avatar)
     val over = full.encodeToByteArray().size - MAX_ALERT_BYTES
     if (over <= 0) return full
     // APNs refuses an alert over 4 KiB (413). Shorten the body to fit,
     // rather than lose the alert: what is cut is the end of a long text.
     val keep = (body.encodeToByteArray().size - over - 8).coerceAtLeast(0)
     val cut = body.encodeToByteArray().copyOf(keep).decodeToString().trimEnd('\uFFFD') + "…"
-    return buildAlert(title, cut, patp, whom, postId, parent, nonce, badge, event, open)
+    return buildAlert(title, cut, patp, whom, postId, parent, nonce, badge, event, open, author, avatar)
 }
 
 /** APNs' limit for an alert's payload, less a little for safety. */
@@ -284,19 +299,25 @@ private fun buildAlert(
     badge: Int?,
     event: String?,
     open: String?,
+    author: String?,
+    avatar: String?,
 ): String = buildString {
+    val resolvedEvent = if (nonce != null) "push-test" else event ?: "new-message"
     append("{\"aps\":{\"alert\":{\"title\":\"").append(jsonEscape(title))
     append("\",\"body\":\"").append(jsonEscape(body))
     append("\"},\"sound\":\"default\",\"thread-id\":\"").append(jsonEscape(whom)).append('"')
+    if (resolvedEvent == "new-message") append(",\"mutable-content\":1")
     if (badge != null) append(",\"badge\":").append(badge)
     // Orrery's nag about a late action (orrery 110) gets the app's Done
     // and Snooze 1 h buttons (CallPush.swift registers the category).
     if (event == "notice" && whom.startsWith(OVERDUE_TAG_PREFIX)) append(",\"category\":\"").append(OVERDUE_CATEGORY).append('"')
-    append("},\"event\":\"").append(jsonEscape(if (nonce != null) "push-test" else event ?: "new-message"))
+    append("},\"event\":\"").append(jsonEscape(resolvedEvent))
     append("\",\"patp\":\"").append(jsonEscape(patp))
     append("\",\"whom\":\"").append(jsonEscape(whom))
     append("\",\"id\":\"").append(jsonEscape(postId)).append('"')
     if (parent != null) append(",\"parent\":\"").append(jsonEscape(parent)).append('"')
+    if (!author.isNullOrBlank()) append(",\"author\":\"").append(jsonEscape(author)).append('"')
+    if (!avatar.isNullOrBlank() && avatar.startsWith("https://")) append(",\"avatar\":\"").append(jsonEscape(avatar)).append('"')
     if (nonce != null) append(",\"nonce\":\"").append(jsonEscape(nonce)).append('"')
     if (open != null && open != "null") append(",\"open\":").append(open)
     append('}')

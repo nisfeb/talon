@@ -521,6 +521,10 @@ class TalonApplication : Application() {
                 if (!io.nisfeb.talon.ui.messageReaches(reach(), m.author, io.nisfeb.talon.ui.localMinuteOfDay(), shipRepo.blockedShips.value ?: blockedShipsFor(ship))) return@launch
                 val names = names()
                 val preview = io.nisfeb.talon.urbit.StoryCache.previewFor(m).replace('\n', ' ').take(160)
+                val senderName = names.displayName(m.author)
+                val senderAvatar = io.nisfeb.talon.notify.NotificationAvatars.load(
+                    this@TalonApplication, ktorHttp, names.avatar(m.author),
+                )
                 Notifications.showMessage(
                     context = this@TalonApplication,
                     whom = m.whom,
@@ -528,8 +532,11 @@ class TalonApplication : Application() {
                     postId = m.id,
                     parentId = m.parentId,
                     title = names.conversationLabel(m.whom),
-                    body = if (m.whom.startsWith("~")) preview else "${names.displayName(m.author)}: $preview",
+                    body = preview,
                     sentMs = m.sentMs,
+                    senderName = senderName,
+                    senderKey = m.author,
+                    senderAvatar = senderAvatar,
                 )
             }
         }
@@ -538,16 +545,21 @@ class TalonApplication : Application() {
             appScope.launch {
                 val blocked = shipRepo.blockedShips.value ?: blockedShipsFor(ship)
                 if (from in blocked) return@launch
-                val name = names().displayName(from)
+                val contactNames = names()
+                val name = contactNames.displayName(from)
                 notices.record(
                     "dm:$from", io.nisfeb.talon.notify.NoticeRepo.DOMAIN_CHAT, "dm-request",
                     name, "wants to message you", "dm:$from",
                 )
                 // Held, not dropped: it still waits under Requests, and in the notices.
                 if (!io.nisfeb.talon.ui.requestReaches(reach(), from, from in shipRepo.bookContacts.value, io.nisfeb.talon.ui.localMinuteOfDay(), blocked)) return@launch
+                val senderAvatar = io.nisfeb.talon.notify.NotificationAvatars.load(
+                    this@TalonApplication, ktorHttp, contactNames.avatar(from),
+                )
                 Notifications.showMessage(
                     context = this@TalonApplication, whom = from, forShip = ship, postId = from, parentId = null,
                     title = name, body = "wants to message you", sentMs = System.currentTimeMillis(),
+                    senderName = name, senderKey = from, senderAvatar = senderAvatar,
                 )
             }
         }
