@@ -373,6 +373,7 @@ fun ThreadList(
             db = db,
             ourPatp = ourPatp,
             canReact = onShip,
+            canCopyLink = onShip,
             canDelete = mayDelete(target),
             mine = isMine,
             // A chat's only: an edit to a gallery or notebook comment is
@@ -402,6 +403,15 @@ fun ThreadList(
                 val md = io.nisfeb.talon.urbit.RawMarkdown
                     .fromStoryJson(target.contentJson)
                 clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(md))
+            },
+            onCopyLink = {
+                actionTarget = null
+                // Tlon's reference for a channel post/reply, which Tlon and Talon both show as a card.
+                clipboardManager.setText(
+                    androidx.compose.ui.text.AnnotatedString(
+                        io.nisfeb.talon.urbit.TalonLink.linkFor(target.whom, target.id, target.parentId),
+                    ),
+                )
             },
             onEdit = {
                 actionTarget = null
@@ -1032,6 +1042,7 @@ private fun ThreadActionMenu(
     ourPatp: String,
     /** False for a reply the ship has not taken yet: there is nothing there to react to. */
     canReact: Boolean,
+    canCopyLink: Boolean,
     canDelete: Boolean,
     /** Our own: Delete says so, and another's says it is an admin's. */
     mine: Boolean,
@@ -1042,19 +1053,21 @@ private fun ThreadActionMenu(
     onBrowseEmoji: () -> Unit,
     onCopy: () -> Unit,
     onCopyMarkdown: () -> Unit,
+    onCopyLink: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onReport: () -> Unit,
 ) {
     val copyText = MenuAct("Copy text", onCopy)
     val copyMarkdown = MenuAct("Copy as Markdown", onCopyMarkdown)
+    val copyLink = MenuAct("Copy link", onCopyLink).takeIf { canCopyLink }
     val edit = MenuAct("Edit", onEdit).takeIf { canEdit }
     val report = MenuAct("Report", onReport, danger = true).takeIf { canReport }
     val delete = MenuAct(if (mine) "Delete" else "Delete (admin)", onDelete, danger = true).takeIf { canDelete }
     LocalTouchMenuSide.current?.let { side ->
         TouchMenu(
             side,
-            entries = listOfNotNull(edit) + group("Copy", listOf(copyText, copyMarkdown)) + listOfNotNull(report, delete),
+            entries = listOfNotNull(edit) + group("Copy", listOfNotNull(copyText, copyMarkdown, copyLink)) + listOfNotNull(report, delete),
             reactions = if (canReact) ({ TouchReactions(db, onPickReaction, onBrowseEmoji) }) else null,
         )
         return
@@ -1110,7 +1123,7 @@ private fun ThreadActionMenu(
             }
             // The menu's own ink, not the button's.
             val ink = LocalContentColor.current
-            listOfNotNull(copyText, copyMarkdown, edit, report, delete).forEach { act ->
+            listOfNotNull(copyText, copyMarkdown, copyLink, edit, report, delete).forEach { act ->
                 TextButton(
                     onClick = act.onClick,
                     modifier = Modifier

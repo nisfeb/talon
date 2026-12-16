@@ -535,7 +535,64 @@ class ThreadListTest {
         menuOf("still going")
         assertTrue(onAllNodesWithText("React").fetchSemanticsNodes().isEmpty())
         assertTrue(onAllNodesWithText("Edit").fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("Copy link").fetchSemanticsNodes().isEmpty())
         onNodeWithText("Delete").assertExists()
+    }
+
+    @Test
+    fun `copy link in a channel thread copies Tlon's reference for both the parent and a reply`() = thread(
+        whom = "chat/~darduc-mitfen/v3l8bgc0",
+        parentId = "170141184508207337420778996591277113344",
+        seed = {
+            messages().upsert(MessageEntity("chat/~darduc-mitfen/v3l8bgc0", "170141184508207337420778996591277113344", "~bus", 1_000, """[{"inline":["the question"]}]""", "/chat"))
+            messages().upsert(MessageEntity("chat/~darduc-mitfen/v3l8bgc0", "170141184508207337420778996591277113399", "~nec", 2_000, """[{"inline":["a reply worth sharing"]}]""", "/chat", parentId = "170141184508207337420778996591277113344"))
+        },
+    ) { _, _ ->
+        menuOf("a reply worth sharing")
+        onNodeWithText("Copy link").performClick()
+        waitForIdle()
+        menuOf("the question")
+        onNodeWithText("Copy link").performClick()
+        waitForIdle()
+        assertEquals(
+            listOf(
+                "/1/chan/chat/~darduc-mitfen/v3l8bgc0/msg/170.141.184.508.207.337.420.778.996.591.277.113.344/170.141.184.508.207.337.420.778.996.591.277.113.399",
+                "/1/chan/chat/~darduc-mitfen/v3l8bgc0/msg/170.141.184.508.207.337.420.778.996.591.277.113.344",
+            ),
+            copied.toList(),
+        )
+    }
+
+    @Test
+    fun `copy link on a DM thread reply stays Talon's link with its parent`() = thread(seed = {
+        messages().upsert(msg(parent, "~bus", "the question", 1_000))
+        messages().upsert(msg("~nec/170141184507", "~nec", "their answer", 2_000, parentId = parent))
+    }) { _, _ ->
+        menuOf("their answer")
+        onNodeWithText("Copy link").performClick()
+        waitForIdle()
+        assertEquals(
+            listOf(io.nisfeb.talon.urbit.TalonLink.forMessage("~bus", "~nec/170141184507", parent)),
+            copied.toList(),
+        )
+    }
+
+    @Test
+    fun `on a phone copy link is under Copy on a thread reply`() = thread(touch = true, whom = nest, parentId = "170141184506", seed = {
+        messages().upsert(post("170141184506", "~bus", "the question", 1_000))
+        messages().upsert(post("170141184507", "~nec", "their answer", 2_000, parentId = "170141184506"))
+    }) { _, _ ->
+        shows("their answer")
+        repeat(3) {
+            waitForIdle()
+            onNodeWithText("their answer").performTouchInput { click(center) }
+            if (runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Copy").fetchSemanticsNodes().isNotEmpty() } }.isSuccess) return@repeat
+        }
+        onNodeWithText("Copy").performClick()
+        shows("Copy link")
+        onNodeWithText("Copy link").performClick()
+        waitForIdle()
+        assertEquals(listOf("/1/chan/$nest/msg/170.141.184.506/170.141.184.507"), copied.toList())
     }
 
     private fun ComposeUiTest.editReply(to: String) {
