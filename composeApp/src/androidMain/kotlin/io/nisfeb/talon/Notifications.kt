@@ -5,11 +5,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import io.nisfeb.talon.util.Log
@@ -664,6 +666,11 @@ object Notifications {
         sentMs: Long,
         /** A relay's hint, which says only that something arrived. */
         hint: Boolean = false,
+        /** Sender display name and @p for MessagingStyle rich sender header. */
+        senderName: String? = null,
+        senderKey: String? = null,
+        /** Circular sender profile avatar, if available. */
+        senderAvatar: Bitmap? = null,
     ) {
         val mgr = ContextCompat.getSystemService(context, NotificationManager::class.java)
             ?: return
@@ -704,11 +711,10 @@ object Notifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+        val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat_talon)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -717,7 +723,31 @@ object Notifications {
             .setShowWhen(true)
             .addExtras(android.os.Bundle().apply { putBoolean(EXTRA_HINT, hint); putString(EXTRA_POST, postId) })
             .setOnlyAlertOnce(alert == io.nisfeb.talon.notify.ChatAlert.Quiet)
-            .build()
+
+        if (senderAvatar != null) {
+            builder.setLargeIcon(senderAvatar)
+        }
+
+        if (!hint && !senderName.isNullOrBlank()) {
+            val me = Person.Builder().setName("You").build()
+            val sender = Person.Builder()
+                .setName(senderName)
+                .apply {
+                    if (!senderKey.isNullOrBlank()) setKey(senderKey)
+                    if (senderAvatar != null) setIcon(IconCompat.createWithBitmap(senderAvatar))
+                }
+                .build()
+            val isGroup = !whom.startsWith("~")
+            val style = NotificationCompat.MessagingStyle(me)
+                .setGroupConversation(isGroup)
+                .also { if (isGroup) it.setConversationTitle(title) }
+                .addMessage(body, sentMs, sender)
+            builder.setStyle(style)
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        }
+
+        val notification = builder.build()
 
         mgr.notify(tag, NOTIFICATION_ID, notification)
     }

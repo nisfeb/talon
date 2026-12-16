@@ -46,6 +46,7 @@ fun main() {
                 a.sendAlert(
                     token, p.title, p.body, p.patp, p.whom, p.postId,
                     parent = p.parent, nonce = p.nonce, badge = badge, event = p.event, open = p.open?.toString(),
+                    author = p.author, avatar = p.avatar,
                 )
             },
             voip = { token, payload -> a.sendVoip(token, payload) },

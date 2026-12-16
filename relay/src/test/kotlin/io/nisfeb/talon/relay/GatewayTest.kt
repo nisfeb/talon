@@ -289,5 +289,61 @@ class GatewayTest {
         assertEquals("/health/<id>", maskedPath("/health/abc-123"))
         assertEquals("/gateway/push", maskedPath("/gateway/push"))
     }
+
+    @Test
+    fun `message alerts carry mutable-content, author and https avatar`() {
+        val p = Json.parseToJsonElement(
+            alertPayload(
+                title = "Jackson",
+                body = "hi",
+                patp = "~zod",
+                whom = "~nec",
+                postId = "~nec/1",
+                author = "~nec",
+                avatar = "https://cdn.example/a.jpg",
+            ),
+        ).jsonObject
+        val aps = p["aps"]!!.jsonObject
+        assertEquals("1", aps["mutable-content"]!!.jsonPrimitive.content)
+        assertEquals("Jackson", aps["alert"]!!.jsonObject["title"]!!.jsonPrimitive.content)
+        assertEquals("~nec", p["author"]!!.jsonPrimitive.content)
+        assertEquals("https://cdn.example/a.jpg", p["avatar"]!!.jsonPrimitive.content)
+
+        // Non-https avatar is dropped, and notice/test alerts do not set mutable-content.
+        val insecure = Json.parseToJsonElement(
+            alertPayload("Jackson", "hi", "~zod", "~nec", "~nec/1", author = "~nec", avatar = "http://bad/a.jpg"),
+        ).jsonObject
+        assertNull(insecure["avatar"])
+
+        val notice = Json.parseToJsonElement(
+            alertPayload("Leave now", "Meeting", "~zod", "cal-1", "", event = "notice"),
+        ).jsonObject
+        assertNull(notice["aps"]!!.jsonObject["mutable-content"])
+
+        val d = enrolled()
+        assertEquals(200, gateway.push(alert(d).copy(title = "Jackson", author = "~bus", avatar = "https://cdn.example/a.jpg")))
+        assertEquals("https://cdn.example/a.jpg", alerts.last().second.avatar)
+        assertEquals("~bus", alerts.last().second.author)
+        assertEquals(200, gateway.push(alert(d).copy(avatar = "http://insecure.example/a.jpg")))
+        assertNull(alerts.last().second.avatar)
+    }
+
+    @Test
+    fun `parseRelayContactProfile reads v1 cards and book overlays`() {
+        val v1 = parseRelayContactProfile(Json.parseToJsonElement(
+            """{"nickname":{"type":"text","value":"Jackson"},"avatar":{"type":"look","value":"https://img.example/1.jpg"}}""",
+        ))
+        assertEquals(RelayContactProfile("Jackson", "https://img.example/1.jpg"), v1)
+
+        val page = parseRelayContactProfile(Json.parseToJsonElement(
+            """[{"nickname":{"type":"text","value":"Old"},"avatar":{"type":"look","value":"https://img.example/old.jpg"}},{"nickname":{"type":"text","value":"Pet"}}]""",
+        ))
+        assertEquals(RelayContactProfile("Pet", "https://img.example/old.jpg"), page)
+
+        val bad = parseRelayContactProfile(Json.parseToJsonElement(
+            """{"nickname":{"type":"text","value":"A"},"avatar":{"type":"look","value":"http://nope/1.jpg"}}""",
+        ))
+        assertEquals(RelayContactProfile("A", null), bad)
+    }
 }
 

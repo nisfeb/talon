@@ -263,6 +263,10 @@ class TalonMessagingReceiver : MessagingReceiver() {
                         author = hintAuthor,
                     )
                 ) return@launch
+                val avatarUrl = hintAuthor?.let { names.avatar(it) } ?: names.conversationAvatar(whom)
+                val senderAvatar = app?.let { a ->
+                    NotificationAvatars.load(context, a.ktorHttp, avatarUrl)
+                }
                 io.nisfeb.talon.Notifications.showMessage(
                     context = context,
                     whom = whom,
@@ -277,6 +281,7 @@ class TalonMessagingReceiver : MessagingReceiver() {
                     body = n.body,
                     sentMs = System.currentTimeMillis(),
                     hint = true,
+                    senderAvatar = senderAvatar,
                 )
                 // A read that came while this waited, or as it posted: the
                 // chat is read, so its notification goes.
