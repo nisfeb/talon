@@ -186,7 +186,6 @@ class GroundwireBrandingGuardTest {
         assertTrue("Groundwire" in invite, invite)
         assertFalse("Talon" in invite, invite)
 
-        assertFalse("ship" in AiSettings.Provider.Reins.label.lowercase(), AiSettings.Provider.Reins.label)
         assertTrue("Groundwire node" in AiSettings.Feature.Agent.description, AiSettings.Feature.Agent.description)
 
         val trunk = SLASH_COMMANDS.single { it.name == "trunk" }

@@ -47,7 +47,7 @@ class DesktopAiSettings : AiSettingsRepository {
             backUpBeforeWrite = true
             return defaultConfig()
         }
-        return runCatching { JSON.decodeFromString<AiSettings.Config>(raw) }
+        val (decoded, scrubbed) = runCatching { decodeAiConfigCompat(JSON, raw) }
             .getOrElse {
                 // Unparseable (downgrade, hand-edit). The bytes hold the
                 // user's plaintext API key, so keep them as .bak instead of
@@ -55,8 +55,10 @@ class DesktopAiSettings : AiSettingsRepository {
                 // lease keys on deviceId, so it must land on disk now.
                 Log.w(TAG, "ai_settings.json unparseable; kept as .bak, using defaults", it)
                 runCatching { backUpExisting() }
-                defaultConfig().armillaryOnly().also(::writeAtomically)
+                return defaultConfig().armillaryOnly().also(::writeAtomically)
             }
+        return decoded
+            .let { if (scrubbed) it.also(::writeAtomically) else it }
             // SmartFeatures folded four pre-0.14 toggles into one. The old
             // fields are dropped by ignoreUnknownKeys and the new one defaults
             // true, so without this an explicit opt-out of the on-device

@@ -6,10 +6,9 @@ Talon Assistant is a private, multimodal, MCP-capable personal agent grounded in
 
 ## Architecture Overview
 
-### 1. Model Backends & Per-Conversation Model Picker
+### 1. Model Backend & Per-Conversation Model Picker
 - **Armillary backend**: Inference is bought through your Groundwire node via Armillary (`AiProfile` / `ArmillaryRepo`).
-- **Reins backend (`ReinsAiRepo` / `ReinsInferenceClient`)**: When `%reins` is installed on your ship (protocol ≥ 16), Talon discovers online, non-held hosts and allowlisted chat agents (`claude-code`, `antigravity`, `hermes`), letting you route Assistant, Catch-up, and Loops through your own Reins harnesses (with `permissionMode = "default"`, tool-free prompts, `end-session` + `forget-session` cleanup, and Quick Dictation staying on Armillary so in-app voice actions keep working).
-- **Per-conversation model switcher**: Pick any chat model offered by your active backend directly from the Assistant header (`AssistantConversationEntity.modelId`), falling back cleanly when switching backends.
+- **Per-conversation model switcher**: Pick any chat model offered by Armillary directly from the Assistant header (`AssistantConversationEntity.modelId`).
 - **Usage & spend visibility**: Live per-turn token counts and cost display in the header (`TurnUsage` / `AiSpend`).
 
 ### 2. Streaming Agent Brain (`AgentClient.kt` + `AgentLoop.kt`)

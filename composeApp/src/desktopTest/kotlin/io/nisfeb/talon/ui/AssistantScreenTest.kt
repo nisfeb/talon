@@ -1203,21 +1203,22 @@ class AssistantScreenTest {
         val repo = TlonChatRepo(db).apply { attachForTest(fakeShip.channel, "~zod") }
         fakeShip.channel.events().launchIn(scope)
         val narrowSession = AssistantSession(scope)
-        val reinsModels = listOf(
-            io.nisfeb.talon.ai.ModelInfo("claude-code/fable-5-2", "Claude Code · Fable 5.2", tools = false),
-            io.nisfeb.talon.ai.ModelInfo("claude-code/sonnet", "Claude Code · Sonnet", tools = false),
+        val armillaryModels = listOf(
+            io.nisfeb.talon.ai.ModelInfo("anthropic/claude-sonnet-4-5-thinking", "Anthropic · Claude Sonnet 4.5", tools = true),
+            io.nisfeb.talon.ai.ModelInfo("openai/gpt-5", "OpenAI · GPT-5", tools = true),
         )
-        val reinsProfile = io.nisfeb.talon.ai.AiProfile(
+        val armillaryProfile = io.nisfeb.talon.ai.AiProfile(
             providers = listOf(
                 io.nisfeb.talon.ai.AiProvider(
-                    id = io.nisfeb.talon.ai.REINS_PROVIDER,
-                    kind = io.nisfeb.talon.ai.ProviderKind.Reins,
-                    label = "Reins",
-                    baseUrl = "https://ship.test",
-                    models = reinsModels,
+                    id = io.nisfeb.talon.ai.ARMILLARY_PROVIDER,
+                    kind = io.nisfeb.talon.ai.ProviderKind.Armillary,
+                    label = "Armillary",
+                    baseUrl = "https://openrouter.ai/api/v1",
+                    apiKey = "sk-test",
+                    models = armillaryModels,
+                    suggested = mapOf("assistant" to "anthropic/claude-sonnet-4-5-thinking"),
                 ),
             ),
-            defaultModel = io.nisfeb.talon.ai.ModelRef(io.nisfeb.talon.ai.REINS_PROVIDER, "claude-code/fable-5-2"),
             features = mapOf(
                 io.nisfeb.talon.ai.AiFeature.Assistant to io.nisfeb.talon.ai.FeatureSetting(on = true),
             ),
@@ -1228,7 +1229,7 @@ class AssistantScreenTest {
                 apiKey = "",
                 model = null,
                 agentEnabled = true,
-                savedProfile = reinsProfile,
+                savedProfile = armillaryProfile,
             ),
         )
         val fakeGlasses = object : GlassesCamera {
@@ -1269,7 +1270,7 @@ class AssistantScreenTest {
                     "Assistant title must stay on one line on a 360dp phone: $titleBounds",
                 )
 
-                val modelBounds = onNodeWithText("Claude Code · Fable 5.2").fetchSemanticsNode().boundsInRoot
+                val modelBounds = onNodeWithText("claude-sonnet-4-5-thinking").fetchSemanticsNode().boundsInRoot
                 assertTrue(
                     modelBounds.top >= titleBounds.bottom - 4f,
                     "Model switcher sits cleanly below the narrow TopAppBar title: model=$modelBounds title=$titleBounds",

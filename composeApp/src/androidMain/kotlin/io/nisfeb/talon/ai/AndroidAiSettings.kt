@@ -216,7 +216,7 @@ class AndroidAiSettings(context: Context) : AiSettingsRepository {
             loopPrompt = prefs.getString(KEY_LOOP_PROMPT, "").orEmpty(),
             deviceId = deviceId(),
             savedProfile = prefs.getString(KEY_PROFILE, null)
-                ?.let { runCatching { PROFILE_JSON.decodeFromString(AiProfile.serializer(), it) }.getOrNull() },
+                ?.let { runCatching { decodeAiProfileCompat(PROFILE_JSON, it) }.getOrNull() },
         )
     }
 

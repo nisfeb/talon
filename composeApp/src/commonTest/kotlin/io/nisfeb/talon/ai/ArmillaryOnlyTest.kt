@@ -127,4 +127,52 @@ class ArmillaryOnlyTest {
         assertEquals(listOf(ProviderKind.ThisDevice), p.providers.map { it.kind })
         assertNull(p.resolve(AiFeature.CatchUp), "and nothing runs until there is an Armillary row")
     }
+
+    @Test
+    fun `legacy persisted config and profile with removed Reins entries decode cleanly back to Armillary`() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = false }
+        val legacyProfileJson = """
+            {
+              "providers": [
+                {"id": "device", "kind": "ThisDevice", "label": "On this device"},
+                {"id": "armillary", "kind": "Armillary", "label": "Armillary", "baseUrl": "https://openrouter.ai/api/v1", "apiKey": "sk-arm", "suggested": {"assistant": "anthropic/claude-sonnet-4"}},
+                {"id": "reins", "kind": "Reins", "label": "Reins", "baseUrl": "https://ship.test", "models": [{"id": "claude-code/sonnet", "name": "Sonnet"}]}
+              ],
+              "defaultModel": {"provider": "reins", "model": "claude-code/sonnet"},
+              "features": {
+                "Assistant": {"on": true, "model": {"provider": "reins", "model": "claude-code/sonnet"}},
+                "CatchUp": {"on": true}
+              },
+              "jev": true,
+              "orrery": true,
+              "armillaryOnly": true
+            }
+        """.trimIndent()
+        val profile = decodeAiProfileCompat(json, legacyProfileJson)
+        assertEquals(listOf(ProviderKind.ThisDevice, ProviderKind.Armillary), profile.providers.map { it.kind })
+        assertNull(profile.defaultModel)
+        assertNull(profile.features[AiFeature.Assistant]?.model)
+        assertEquals(true, profile.orrery)
+        assertEquals(true, profile.jev)
+        assertEquals(ProviderKind.Armillary, profile.resolve(AiFeature.Assistant)?.provider?.kind)
+        assertEquals("anthropic/claude-sonnet-4", profile.resolve(AiFeature.Assistant)?.model)
+
+        val legacyConfigJson = """
+            {
+              "provider": "Reins",
+              "apiKey": "",
+              "model": null,
+              "assistantPrompt": "Keep it brief.",
+              "deviceId": "dev-123",
+              "savedProfile": $legacyProfileJson
+            }
+        """.trimIndent()
+        val (cfg, scrubbed) = decodeAiConfigCompat(json, legacyConfigJson)
+        assertTrue(scrubbed)
+        assertEquals(AiSettings.Provider.Custom, cfg.provider)
+        assertEquals("Keep it brief.", cfg.assistantPrompt)
+        assertEquals("dev-123", cfg.deviceId)
+        assertEquals(listOf(ProviderKind.ThisDevice, ProviderKind.Armillary), cfg.savedProfile?.providers?.map { it.kind })
+        assertEquals("anthropic/claude-sonnet-4", cfg.forFeature(AiFeature.Assistant).model)
+    }
 }

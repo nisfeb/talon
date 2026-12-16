@@ -27,7 +27,6 @@ object AiSettings {
         OpenRouter("OpenRouter"),
         OpenAi("OpenAI"),
         Custom("Custom (OpenAI endpoint)"),
-        Reins("Reins (node harness)"),
     }
 
     /**
