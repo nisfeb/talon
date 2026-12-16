@@ -528,7 +528,7 @@
 
 /* Begin XCConfigurationList section */
 		A1B2C3D4000000000000002B /* Build configuration list for PBXNativeTarget "NotificationService" */ = {
-			isa = XCBuildConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				A1B2C3D4000000000000002D /* Release */,
 				A1B2C3D4000000000000002C /* Debug */,
