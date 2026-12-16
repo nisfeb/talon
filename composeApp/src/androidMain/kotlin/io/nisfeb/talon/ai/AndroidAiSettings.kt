@@ -20,15 +20,17 @@ import kotlinx.coroutines.flow.asStateFlow
 class AndroidAiSettings(context: Context) : AiSettingsRepository {
 
     private val prefs: SharedPreferences = openStore(context)
+    private var scrubbedProfileOnRead = false
 
     private val _state = MutableStateFlow(read())
     override val state: StateFlow<AiSettings.Config> = _state.asStateFlow()
 
-    // Armillary-only, once: written here, so it does not run again.
+    // Armillary-only, once, and persist any scrubbed legacy profile so old
+    // Reins rows are not left on disk across future releases.
     init {
         val now = _state.value
         val next = now.armillaryOnly()
-        if (next != now) persistAll(next)
+        if (next != now || scrubbedProfileOnRead) persistAll(next)
     }
 
     @Volatile
@@ -216,7 +218,12 @@ class AndroidAiSettings(context: Context) : AiSettingsRepository {
             loopPrompt = prefs.getString(KEY_LOOP_PROMPT, "").orEmpty(),
             deviceId = deviceId(),
             savedProfile = prefs.getString(KEY_PROFILE, null)
-                ?.let { runCatching { PROFILE_JSON.decodeFromString(AiProfile.serializer(), it) }.getOrNull() },
+                ?.let { raw ->
+                    runCatching { decodeAiProfileCompat(PROFILE_JSON, raw) }.getOrNull()?.let { (profile, scrubbed) ->
+                        if (scrubbed) scrubbedProfileOnRead = true
+                        profile
+                    }
+                },
         )
     }
 

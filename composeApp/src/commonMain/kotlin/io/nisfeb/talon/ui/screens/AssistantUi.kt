@@ -379,28 +379,20 @@ private fun ToolStepRow(step: ToolStep) {
 }
 
 /**
- * Filters a persisted per-conversation [selectedModelId] against the active
- * backend's [availableModels]. Returns null when blank or not offered by the
- * active backend so an Armillary id (`anthropic/...`) is never sent to Reins
- * and a Reins id (`claude-code/...`) is never sent to Armillary.
+ * Returns [selected] when it matches one of the active [models], or null to
+ * fall back to the backend's default model (also clearing stale or removed
+ * per-conversation model overrides).
  */
-internal fun effectiveModelOverride(
-    selectedModelId: String,
-    availableModels: List<ModelInfo>,
-): String? {
-    val trimmed = selectedModelId.trim()
-    if (trimmed.isEmpty()) return null
-    return trimmed.takeIf { id -> availableModels.any { it.id == id } }
-}
+internal fun effectiveModelOverride(selected: String, models: List<ModelInfo>): String? =
+    selected.trim().takeIf { id -> id.isNotEmpty() && models.any { it.id == id } }
 
-/** Per-conversation model switcher in the Assistant header (Armillary or Reins). */
+/** Per-conversation Armillary model switcher in the Assistant header. */
 @Composable
 internal fun ModelSwitcherChip(
     models: List<ModelInfo>,
     selectedModelId: String,
     defaultModelLabel: String,
     onSelect: (String) -> Unit,
-    defaultBackendLabel: String = "Armillary",
     modifier: Modifier = Modifier,
 ) {
     if (models.isEmpty()) return
@@ -443,7 +435,7 @@ internal fun ModelSwitcherChip(
             DropdownMenuItem(
                 text = {
                     Text(
-                        "Default (${defaultModelLabel.substringAfterLast('/').ifBlank { defaultBackendLabel }})",
+                        "Default (${defaultModelLabel.substringAfterLast('/').ifBlank { "Armillary" }})",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 },

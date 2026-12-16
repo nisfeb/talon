@@ -43,9 +43,11 @@ class IosAiSettings : AiSettingsRepository {
 
     private fun loadOrDefault(): AiSettings.Config {
         val raw = IosFiles.read(AI_FILE)
-        val loaded = raw?.let {
-            runCatching { json.decodeFromString<AiSettings.Config>(it) }.getOrNull()
+        val decoded = raw?.let {
+            runCatching { decodeAiConfigCompat(json, it) }.getOrNull()
         }
+        val loaded = decoded?.first
+        val scrubbed = decoded?.second == true
         // Absent is a fresh install and safe to write. Present but
         // unreadable, or present and unparseable, is not.
         readTheFile = loaded != null || !IosFiles.exists(AI_FILE)
@@ -54,10 +56,10 @@ class IosAiSettings : AiSettingsRepository {
             apiKey = "",
             model = null,
         )
-        return if (cfg.deviceId.isBlank() && readTheFile) {
-            cfg.copy(deviceId = NSUUID().UUIDString).also { persist(it) }
-        } else {
-            cfg
+        return when {
+            cfg.deviceId.isBlank() && readTheFile -> cfg.copy(deviceId = NSUUID().UUIDString).also { persist(it) }
+            scrubbed && readTheFile -> cfg.also { persist(it) }
+            else -> cfg
         }
     }
 

@@ -1,6 +1,12 @@
 package io.nisfeb.talon.ai
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * The AI settings as the owner thinks of them: the providers they have,
@@ -28,12 +34,6 @@ enum class ProviderKind(val label: String) {
      * ever carries this one (see [forSync]).
      */
     Armillary("Armillary"),
-
-    /**
-     * Inference routed through `%reins` harnesses on the owner's ship/fleet.
-     * Ship-local like [Armillary]: never travels in synced profiles.
-     */
-    Reins("Reins"),
 }
 
 @Serializable
@@ -141,47 +141,24 @@ data class AiProfile(
     fun provider(id: String): AiProvider? = providers.firstOrNull { it.id == id }
 
     /**
-     * What [f] runs on, whether or not it is on. Armillary by default
+     * What [f] runs on, whether or not it is on. Armillary only
      * (docs/superpowers/specs/2026-10-16-armillary-only-design.md): the
      * vendor's model for the feature, else its default, else the row's
-     * first chat model. When `%reins` is present on the ship and the owner
-     * chose Reins as the active backend ([usingReins]), text chat features
-     * (Assistant, Catch-up, OrreryGenerator) route through Reins instead;
-     * Dictation / Archie ([AiFeature.Dictation], which relies on Talon's
-     * in-app tool loop) and Call transcripts ([AiFeature.Transcription])
-     * stay on Armillary, and Triage stays on this device.
+     * first chat model. Triage reads every message unasked, so it stays
+     * on this device. A dictation the vendor names no model for runs on
+     * the assistant's. Null with no Armillary row: nothing runs.
      */
     fun resolve(f: AiFeature): Resolved? = when (f) {
         AiFeature.OrreryTriage -> Resolved(
             provider(DEVICE_PROVIDER) ?: AiProvider(DEVICE_PROVIDER, ProviderKind.ThisDevice, ProviderKind.ThisDevice.label),
             features[f]?.model?.takeIf { it.provider == DEVICE_PROVIDER }?.model.orEmpty(),
         )
-        AiFeature.Transcription -> vendorModel(f) ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
-        // Dictation / Archie relies on Talon's in-app tools, which `%reins` does not run.
-        // Fall back to Armillary's dictation model, else Armillary's assistant/default model,
-        // never to Reins.
-        AiFeature.Dictation -> vendorModel(f)
-            ?: vendorModel(AiFeature.Assistant)
-            ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
-        else -> reinsModel(f) ?: vendorModel(f) ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
+        AiFeature.Dictation -> vendorModel(f) ?: resolve(AiFeature.Assistant)
+        else -> vendorModel(f) ?: armillary()?.let { resolve(ModelRef(it.id, "")) }
     }
 
     /** The Armillary row, where this device buys from its ship. */
     fun armillary(): AiProvider? = providers.firstOrNull { it.kind == ProviderKind.Armillary }
-
-    /** The Reins row, where this device dispatches to `%reins` harnesses on its ship/fleet. */
-    fun reins(): AiProvider? = providers.firstOrNull { it.kind == ProviderKind.Reins }
-
-    /** Whether the owner has chosen Reins instead of Armillary as the active chat backend. */
-    fun usingReins(): Boolean = reins() != null && defaultModel?.provider == REINS_PROVIDER
-
-    /** The Reins model for [f] when [usingReins] is active, or null otherwise. */
-    fun reinsModel(f: AiFeature): Resolved? {
-        if (!usingReins()) return null
-        if (f == AiFeature.OrreryTriage || f == AiFeature.Transcription || f == AiFeature.Dictation) return null
-        val ref = features[f]?.model?.takeIf { it.provider == REINS_PROVIDER } ?: defaultModel
-        return resolve(ref)
-    }
 
     /** The vendor's model for [f] on the Armillary row, or null where the vendor names none. */
     fun vendorModel(f: AiFeature): Resolved? {
@@ -229,7 +206,7 @@ data class AiProfile(
         // Armillary's is the vendor's default where it names one
         // (armillary 19), so a blank Armillary default runs what Settings
         // calls "Default".
-        val listOnly = p.kind == ProviderKind.Armillary || p.kind == ProviderKind.OpenAiCompatible || p.kind == ProviderKind.Reins
+        val listOnly = p.kind == ProviderKind.Armillary || p.kind == ProviderKind.OpenAiCompatible
         val model = when {
             ref.model.isNotBlank() || !listOnly -> ref.model
             else -> p.suggested["default"]?.takeIf { it.isNotBlank() } ?: p.firstChatModel().orEmpty()
@@ -323,10 +300,10 @@ data class Resolved(val provider: AiProvider, val model: String) {
         return when {
             providerOf(p.kind) == null -> "${p.label} runs no chat model."
             p.kind == ProviderKind.OpenAiCompatible && p.baseUrl.isNullOrBlank() -> "${p.label} has no address."
-            p.kind != ProviderKind.OpenAiCompatible && p.kind != ProviderKind.Reins && p.apiKey.isBlank() -> "${p.label} has no key."
-            // A server of your own, Armillary, or Reins before a model is picked
+            p.kind != ProviderKind.OpenAiCompatible && p.apiKey.isBlank() -> "${p.label} has no key."
+            // A server of your own, or Armillary, before a model is picked
             // or listed: every call failed with "requires a model name".
-            model.isBlank() && (p.kind == ProviderKind.OpenAiCompatible || p.kind == ProviderKind.Armillary || p.kind == ProviderKind.Reins) -> "${p.label} has no model chosen."
+            model.isBlank() && (p.kind == ProviderKind.OpenAiCompatible || p.kind == ProviderKind.Armillary) -> "${p.label} has no model chosen."
             else -> null
         }
     }
@@ -350,9 +327,6 @@ const val SPEECH_PROVIDER = "speech"
 /** The one Armillary row: a device buys from one ship, its own. */
 const val ARMILLARY_PROVIDER = "armillary"
 
-/** The one Reins row: dispatches through `%reins` on the active ship. */
-const val REINS_PROVIDER = "reins"
-
 /**
  * How long a call through Armillary may wait: its proxy waits up to ten
  * minutes for an upstream (armillary 33), and a minute more covers the
@@ -368,7 +342,6 @@ internal fun providerOf(k: ProviderKind): AiSettings.Provider? = when (k) {
     // Armillary answers the OpenAI shape, whether the base is the
     // vendor's proxy or the model provider a lease points straight at.
     ProviderKind.Armillary -> AiSettings.Provider.Custom
-    ProviderKind.Reins -> AiSettings.Provider.Reins
     ProviderKind.ThisDevice -> null
 }
 
@@ -407,12 +380,11 @@ fun AiProfile.allOn(): AiProfile = copy(features = features + PAID_FEATURES.asso
 fun AiSettings.Config.armillaryOnly(): AiSettings.Config {
     if (savedProfile?.armillaryOnly == true) return this
     val p = profile()
-    val kept = p.providers.filter { it.kind == ProviderKind.Armillary || it.kind == ProviderKind.Reins || it.kind == ProviderKind.ThisDevice }
+    val kept = p.providers.filter { it.kind == ProviderKind.Armillary || it.kind == ProviderKind.ThisDevice }
     val hadOwn = kept.size != p.providers.size || apiKey.isNotBlank() || sttApiKey.isNotBlank() || braveApiKey.isNotBlank() || privateApiKey.isNotBlank()
     val triage = p.features[AiFeature.OrreryTriage]?.let { s -> s.copy(model = s.model?.takeIf { it.provider == DEVICE_PROVIDER }, own = false) }
     val profile = AiProfile(
         providers = kept.ifEmpty { listOf(AiProvider(DEVICE_PROVIDER, ProviderKind.ThisDevice, ProviderKind.ThisDevice.label)) },
-        defaultModel = p.defaultModel?.takeIf { it.provider == REINS_PROVIDER },
         features = listOfNotNull(triage?.let { AiFeature.OrreryTriage to it }, p.features[AiFeature.OrreryGenerator]?.let { AiFeature.OrreryGenerator to it.copy(model = null, own = false) }).toMap(),
         jev = p.jev,
         orrery = p.orrery,
@@ -455,11 +427,7 @@ fun AiSettings.Config.forFeature(f: AiFeature): AiSettings.Config {
         // vendor's own proxy otherwise.
         usageInclude = r.provider.kind == ProviderKind.OpenRouter || r.provider.kind == ProviderKind.Armillary,
         zdrOnly = profile().vendorZdr(f),
-        upstreamTimeoutMs = when (r.provider.kind) {
-            ProviderKind.Armillary -> ARMILLARY_WAIT_MS
-            ProviderKind.Reins -> io.nisfeb.talon.reins.ReinsInferenceClient.REINS_WAIT_MS
-            else -> 0
-        },
+        upstreamTimeoutMs = if (r.provider.kind == ProviderKind.Armillary) ARMILLARY_WAIT_MS else 0,
     )
 }
 
@@ -507,7 +475,7 @@ fun isPrivateUrl(url: String?): Boolean {
  * for this device, and goes nowhere else.
  */
 fun AiProfile.keys(): Map<String, String> =
-    providers.filter { it.apiKey.isNotBlank() && it.kind != ProviderKind.Armillary && it.kind != ProviderKind.Reins }.associate { it.id to it.apiKey }
+    providers.filter { it.apiKey.isNotBlank() && it.kind != ProviderKind.Armillary }.associate { it.id to it.apiKey }
 
 /**
  * A profile from elsewhere keeps this device's keys and model lists for
@@ -524,11 +492,10 @@ fun AiProfile.keepingLocal(local: AiProfile?): AiProfile {
             offersJev = p.offersJev || (p.models.isEmpty() && mine?.offersJev == true),
         )
     }
-    // Nothing from elsewhere carries an Armillary or Reins row, so this device's
-    // own ship-local rows are put back rather than dropped by a profile that arrives.
-    val ours = local.providers.filter { (it.kind == ProviderKind.Armillary || it.kind == ProviderKind.Reins) && provider(it.id) == null }
-    val keptDefault = defaultModel ?: local.defaultModel?.takeIf { it.provider == REINS_PROVIDER }
-    return copy(providers = arrived + ours, defaultModel = keptDefault)
+    // Nothing from elsewhere carries an Armillary row, so this device's
+    // own is put back rather than dropped by a profile that arrives.
+    val ours = local.providers.filter { it.kind == ProviderKind.Armillary && provider(it.id) == null }
+    return copy(providers = arrived + ours)
 }
 
 /**
@@ -589,8 +556,7 @@ fun AiProfile.legacyInto(cfg: AiSettings.Config): AiSettings.Config {
         apiKey = cfg.apiKey.takeUnless { it in minted }.orEmpty(),
         privateApiKey = cfg.privateApiKey.takeUnless { it in minted }.orEmpty(),
     )
-    val def = defaultModel?.let { ref -> provider(ref.provider)?.let { it to ref } }
-        ?.takeIf { it.first.kind != ProviderKind.Armillary && it.first.kind != ProviderKind.Reins }
+    val def = defaultModel?.let { ref -> provider(ref.provider)?.let { it to ref } }?.takeIf { it.first.kind != ProviderKind.Armillary }
     def?.let { (p, ref) ->
         providerOf(p.kind)?.let { kind ->
             c = c.copy(provider = kind, apiKey = p.apiKey.ifBlank { c.apiKey }, model = ref.model.ifBlank { null }, baseUrl = p.baseUrl)
@@ -656,4 +622,128 @@ fun ProviderKind.defaultModel(): String? = when (this) {
     ProviderKind.OpenRouter -> "anthropic/claude-sonnet-4"
     ProviderKind.OpenAi -> "gpt-4o-mini"
     else -> null
+}
+
+private const val LEGACY_REINS_PROVIDER_ID = "reins"
+private const val LEGACY_REINS_ENUM_NAME = "Reins"
+
+/**
+ * Strips removed Reins provider rows and refs from a persisted [AiProfile] JSON
+ * object so devices upgrading from v1.8.59-v1.8.65 keep their Armillary row,
+ * switches, and prompts instead of failing deserialization.
+ */
+private fun scrubLegacyProfileJson(obj: JsonObject): Pair<JsonObject, Boolean> {
+    var changed = false
+    val out = LinkedHashMap<String, JsonElement>(obj.size)
+    for ((k, v) in obj) {
+        when (k) {
+            "providers" -> {
+                val arr = v as? JsonArray
+                if (arr != null) {
+                    val kept = arr.filterNot { el ->
+                        val p = el as? JsonObject ?: return@filterNot false
+                        val kind = (p["kind"] as? JsonPrimitive)?.content
+                        val id = (p["id"] as? JsonPrimitive)?.content
+                        kind == LEGACY_REINS_ENUM_NAME || id == LEGACY_REINS_PROVIDER_ID
+                    }
+                    if (kept.size != arr.size) changed = true
+                    out[k] = JsonArray(kept)
+                } else {
+                    out[k] = v
+                }
+            }
+            "defaultModel" -> {
+                val ref = v as? JsonObject
+                val prov = (ref?.get("provider") as? JsonPrimitive)?.content
+                if (prov == LEGACY_REINS_PROVIDER_ID) {
+                    changed = true
+                } else {
+                    out[k] = v
+                }
+            }
+            "features" -> {
+                val feats = v as? JsonObject
+                if (feats != null) {
+                    val nextFeats = LinkedHashMap<String, JsonElement>(feats.size)
+                    for ((fk, fv) in feats) {
+                        val fObj = fv as? JsonObject
+                        val mObj = fObj?.get("model") as? JsonObject
+                        val prov = (mObj?.get("provider") as? JsonPrimitive)?.content
+                        if (fObj != null && prov == LEGACY_REINS_PROVIDER_ID) {
+                            changed = true
+                            nextFeats[fk] = JsonObject(fObj.filterKeys { it != "model" })
+                        } else {
+                            nextFeats[fk] = fv
+                        }
+                    }
+                    out[k] = JsonObject(nextFeats)
+                } else {
+                    out[k] = v
+                }
+            }
+            else -> out[k] = v
+        }
+    }
+    return JsonObject(out) to changed
+}
+
+/**
+ * Decodes a persisted [AiProfile] JSON string, falling back once to scrub any
+ * removed legacy Reins entries so upgrades stay seamless. Returns the decoded
+ * profile and whether scrubbing was needed (so callers can rewrite storage).
+ */
+internal fun decodeAiProfileCompat(
+    json: Json,
+    raw: String,
+): Pair<AiProfile, Boolean> = try {
+    json.decodeFromString(AiProfile.serializer(), raw) to false
+} catch (first: SerializationException) {
+    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+        ?: throw first
+    val (scrubbed, changed) = scrubLegacyProfileJson(obj)
+    if (!changed) throw first
+    json.decodeFromJsonElement(AiProfile.serializer(), scrubbed) to true
+}
+
+/**
+ * Decodes a persisted [AiSettings.Config] JSON string, falling back once to
+ * scrub removed legacy Reins enum values and provider rows. Returns the decoded
+ * config and whether scrubbing was needed (so the caller can rewrite disk).
+ */
+internal fun decodeAiConfigCompat(
+    json: Json,
+    raw: String,
+): Pair<AiSettings.Config, Boolean> = try {
+    json.decodeFromString(AiSettings.Config.serializer(), raw) to false
+} catch (first: SerializationException) {
+    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+        ?: throw first
+    var changed = false
+    val out = LinkedHashMap<String, JsonElement>(obj.size)
+    for ((k, v) in obj) {
+        when (k) {
+            "provider" -> {
+                val prim = (v as? JsonPrimitive)?.content
+                if (prim == LEGACY_REINS_ENUM_NAME) {
+                    changed = true
+                    out[k] = JsonPrimitive(AiSettings.Provider.Anthropic.name)
+                } else {
+                    out[k] = v
+                }
+            }
+            "savedProfile" -> {
+                val pObj = v as? JsonObject
+                if (pObj != null) {
+                    val (scrubbed, pChanged) = scrubLegacyProfileJson(pObj)
+                    if (pChanged) changed = true
+                    out[k] = scrubbed
+                } else {
+                    out[k] = v
+                }
+            }
+            else -> out[k] = v
+        }
+    }
+    if (!changed) throw first
+    json.decodeFromJsonElement(AiSettings.Config.serializer(), JsonObject(out)) to true
 }

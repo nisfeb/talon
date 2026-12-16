@@ -1203,21 +1203,22 @@ class AssistantScreenTest {
         val repo = TlonChatRepo(db).apply { attachForTest(fakeShip.channel, "~zod") }
         fakeShip.channel.events().launchIn(scope)
         val narrowSession = AssistantSession(scope)
-        val reinsModels = listOf(
-            io.nisfeb.talon.ai.ModelInfo("claude-code/fable-5-2", "Claude Code · Fable 5.2", tools = false),
-            io.nisfeb.talon.ai.ModelInfo("claude-code/sonnet", "Claude Code · Sonnet", tools = false),
+        val armillaryModels = listOf(
+            io.nisfeb.talon.ai.ModelInfo("anthropic/claude-sonnet-4-5-thinking", "Anthropic · Claude Sonnet 4.5", tools = true),
+            io.nisfeb.talon.ai.ModelInfo("openai/gpt-5", "OpenAI · GPT-5", tools = true),
         )
-        val reinsProfile = io.nisfeb.talon.ai.AiProfile(
+        val armillaryProfile = io.nisfeb.talon.ai.AiProfile(
             providers = listOf(
                 io.nisfeb.talon.ai.AiProvider(
-                    id = io.nisfeb.talon.ai.REINS_PROVIDER,
-                    kind = io.nisfeb.talon.ai.ProviderKind.Reins,
-                    label = "Reins",
-                    baseUrl = "https://ship.test",
-                    models = reinsModels,
+                    id = io.nisfeb.talon.ai.ARMILLARY_PROVIDER,
+                    kind = io.nisfeb.talon.ai.ProviderKind.Armillary,
+                    label = "Armillary",
+                    baseUrl = "https://openrouter.ai/api/v1",
+                    apiKey = "sk-test",
+                    models = armillaryModels,
+                    suggested = mapOf("assistant" to "anthropic/claude-sonnet-4-5-thinking"),
                 ),
             ),
-            defaultModel = io.nisfeb.talon.ai.ModelRef(io.nisfeb.talon.ai.REINS_PROVIDER, "claude-code/fable-5-2"),
             features = mapOf(
                 io.nisfeb.talon.ai.AiFeature.Assistant to io.nisfeb.talon.ai.FeatureSetting(on = true),
             ),
@@ -1228,7 +1229,7 @@ class AssistantScreenTest {
                 apiKey = "",
                 model = null,
                 agentEnabled = true,
-                savedProfile = reinsProfile,
+                savedProfile = armillaryProfile,
             ),
         )
         val fakeGlasses = object : GlassesCamera {
@@ -1269,7 +1270,7 @@ class AssistantScreenTest {
                     "Assistant title must stay on one line on a 360dp phone: $titleBounds",
                 )
 
-                val modelBounds = onNodeWithText("Claude Code · Fable 5.2").fetchSemanticsNode().boundsInRoot
+                val modelBounds = onNodeWithText("claude-sonnet-4-5-thinking").fetchSemanticsNode().boundsInRoot
                 assertTrue(
                     modelBounds.top >= titleBounds.bottom - 4f,
                     "Model switcher sits cleanly below the narrow TopAppBar title: model=$modelBounds title=$titleBounds",
@@ -1295,6 +1296,110 @@ class AssistantScreenTest {
             }
         } finally {
             narrowSession.disposeVoice()
+            runBlocking { scope.coroutineContext.job.cancelAndJoin() }
+            io.nisfeb.talon.urbit.closeAfter(db, repo)
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `switching model in header chip sends the newly chosen model on the next request`() {
+        val tmp = createTempDirectory(prefix = "talon-assistant-switch-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val fakeShip = FakeShip("~zod")
+        val repo = TlonChatRepo(db).apply { attachForTest(fakeShip.channel, "~zod") }
+        fakeShip.channel.events().launchIn(scope)
+        val switchSession = AssistantSession(scope)
+        val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/chat/completions") { ex ->
+                val reqBody = ex.requestBody.readBytes().decodeToString()
+                requests += reqBody
+                val reply = "Answer #${requests.size}"
+                val resp = """{"choices":[{"message":{"role":"assistant","content":"$reply"},"finish_reason":"stop"}]}""".toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            start()
+        }
+        val baseUrl = "http://127.0.0.1:${server.address.port}/v1"
+        val armillaryModels = listOf(
+            io.nisfeb.talon.ai.ModelInfo("anthropic/claude-sonnet-4", "Claude Sonnet 4", tools = true),
+            io.nisfeb.talon.ai.ModelInfo("openai/gpt-5", "GPT-5", tools = true),
+        )
+        val ai = FakeAiSettings(
+            AiSettings.Config(
+                provider = AiSettings.Provider.Custom,
+                apiKey = "",
+                model = null,
+                agentEnabled = true,
+                savedProfile = io.nisfeb.talon.ai.AiProfile(
+                    providers = listOf(
+                        io.nisfeb.talon.ai.AiProvider(
+                            id = io.nisfeb.talon.ai.ARMILLARY_PROVIDER,
+                            kind = io.nisfeb.talon.ai.ProviderKind.Armillary,
+                            label = "Armillary",
+                            baseUrl = baseUrl,
+                            apiKey = "sk-test",
+                            models = armillaryModels,
+                            suggested = mapOf("assistant" to "anthropic/claude-sonnet-4"),
+                        ),
+                    ),
+                    features = mapOf(
+                        io.nisfeb.talon.ai.AiFeature.Assistant to io.nisfeb.talon.ai.FeatureSetting(on = true),
+                    ),
+                ),
+            ),
+        )
+        try {
+            runComposeUiTest {
+                setContent {
+                    TalonTheme(darkTheme = true) {
+                        AssistantScreen(
+                            db = db,
+                            aiSettings = ai,
+                            embedder = null,
+                            onOpenMessage = { _, _, _ -> },
+                            repo = repo,
+                            session = switchSession,
+                            forceExpanded = true,
+                        )
+                    }
+                }
+                waitForIdle()
+
+                // 1. Default model sends anthropic/claude-sonnet-4.
+                onNode(hasSetTextAction()).performTextInput("First question")
+                onNodeWithText("Send").performClick()
+                waitUntil(timeoutMillis = 10_000) { requests.size >= 1 && onAllNodesWithText("Answer #1").fetchSemanticsNodes().isNotEmpty() }
+                assertTrue(""""model":"anthropic/claude-sonnet-4"""" in requests[0], "first request must use default model: ${requests[0]}")
+
+                // 2. Pick GPT-5 from the header chip; next request must use openai/gpt-5 immediately.
+                onNodeWithText("claude-sonnet-4").performClick()
+                waitForIdle()
+                onNodeWithText("GPT-5").performClick()
+                waitForIdle()
+                onNode(hasSetTextAction()).performTextInput("Second question")
+                onNodeWithText("Send").performClick()
+                waitUntil(timeoutMillis = 10_000) { requests.size >= 2 && onAllNodesWithText("Answer #2").fetchSemanticsNodes().isNotEmpty() }
+                assertTrue(""""model":"openai/gpt-5"""" in requests[1], "second request must use switched model: ${requests[1]}")
+
+                // 3. Switch back to Default; third request must return to anthropic/claude-sonnet-4.
+                onNodeWithText("GPT-5").performClick()
+                waitForIdle()
+                onNodeWithText("Default (claude-sonnet-4)").performClick()
+                waitForIdle()
+                onNode(hasSetTextAction()).performTextInput("Third question")
+                onNodeWithText("Send").performClick()
+                waitUntil(timeoutMillis = 10_000) { requests.size >= 3 && onAllNodesWithText("Answer #3").fetchSemanticsNodes().isNotEmpty() }
+                assertTrue(""""model":"anthropic/claude-sonnet-4"""" in requests[2], "third request must return to default model: ${requests[2]}")
+            }
+        } finally {
+            server.stop(0)
+            switchSession.disposeVoice()
             runBlocking { scope.coroutineContext.job.cancelAndJoin() }
             io.nisfeb.talon.urbit.closeAfter(db, repo)
             tmp.deleteRecursively()

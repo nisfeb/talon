@@ -99,8 +99,6 @@ fun SettingsScreen(
     orrery: io.nisfeb.talon.orrery.OrreryRepo? = null,
     /** Armillary on the ship, for its provider card under AI; null where no ship is known. */
     armillary: io.nisfeb.talon.armillary.ArmillaryRepo? = null,
-    /** Reins on the ship, for switching chat AI to `%reins` harnesses when installed. */
-    reins: io.nisfeb.talon.reins.ReinsAiRepo? = null,
     /** The ship's Auspex mail, which About's Report a bug sends through; null where no ship is known. */
     mailRepo: io.nisfeb.talon.mail.MailRepo? = null,
     /** Authenticated ship HTTP client & base URL, used by Settings → AI → MCP Servers to test "This node (/mcp)". */
@@ -883,8 +881,8 @@ fun SettingsScreen(
                 OrrerySettingsSection(aiSettings, orrery, twentyFourHour = uiSettings.homeTwentyFourHour.collectAsState().value)
             }
             if (safeTab == SettingsTab.Ai) {
-            // Armillary (and Reins when %reins is present) and a row per feature.
-            AiSettingsSection(aiSettings, orrery, armillary, reins = reins)
+            // Armillary and a row per feature. Web search comes with Armillary.
+            AiSettingsSection(aiSettings, orrery, armillary)
 
             // What most people never need: what the assistant is told.
             val showPrompts = isAssistantSupported && aiFeatureEnabled(aiState, AiSettings.Feature.Agent)
