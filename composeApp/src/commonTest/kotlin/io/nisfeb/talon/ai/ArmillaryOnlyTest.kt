@@ -148,7 +148,8 @@ class ArmillaryOnlyTest {
               "armillaryOnly": true
             }
         """.trimIndent()
-        val profile = decodeAiProfileCompat(json, legacyProfileJson)
+        val (profile, profileScrubbed) = decodeAiProfileCompat(json, legacyProfileJson)
+        assertTrue(profileScrubbed)
         assertEquals(listOf(ProviderKind.ThisDevice, ProviderKind.Armillary), profile.providers.map { it.kind })
         assertNull(profile.defaultModel)
         assertNull(profile.features[AiFeature.Assistant]?.model)
@@ -156,6 +157,12 @@ class ArmillaryOnlyTest {
         assertEquals(true, profile.jev)
         assertEquals(ProviderKind.Armillary, profile.resolve(AiFeature.Assistant)?.provider?.kind)
         assertEquals("anthropic/claude-sonnet-4", profile.resolve(AiFeature.Assistant)?.model)
+
+        // Round-trip: re-encoding the scrubbed profile decodes cleanly with scrubbed = false.
+        val reEncodedProfile = json.encodeToString(AiProfile.serializer(), profile)
+        val (roundTripProfile, roundTripProfileScrubbed) = decodeAiProfileCompat(json, reEncodedProfile)
+        assertFalse(roundTripProfileScrubbed)
+        assertEquals(profile, roundTripProfile)
 
         val legacyConfigJson = """
             {
@@ -169,10 +176,47 @@ class ArmillaryOnlyTest {
         """.trimIndent()
         val (cfg, scrubbed) = decodeAiConfigCompat(json, legacyConfigJson)
         assertTrue(scrubbed)
-        assertEquals(AiSettings.Provider.Custom, cfg.provider)
+        assertEquals(AiSettings.Provider.Anthropic, cfg.provider)
         assertEquals("Keep it brief.", cfg.assistantPrompt)
         assertEquals("dev-123", cfg.deviceId)
         assertEquals(listOf(ProviderKind.ThisDevice, ProviderKind.Armillary), cfg.savedProfile?.providers?.map { it.kind })
         assertEquals("anthropic/claude-sonnet-4", cfg.forFeature(AiFeature.Assistant).model)
+
+        // Round-trip: re-encoding the scrubbed config decodes cleanly with scrubbed = false.
+        val reEncodedConfig = json.encodeToString(AiSettings.Config.serializer(), cfg)
+        val (roundTripCfg, roundTripScrubbed) = decodeAiConfigCompat(json, reEncodedConfig)
+        assertFalse(roundTripScrubbed)
+        assertEquals(cfg, roundTripCfg)
+    }
+
+    @Test
+    fun `compat decoder rethrows non-Reins serialization errors and corrupt JSON`() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = false }
+        val unknownKindProfile = """{"providers":[{"id":"x","kind":"FutureBackend","label":"Future"}]}"""
+        val unknownKindConfig = """{"provider":"FutureBackend","apiKey":"","model":null}"""
+        val unknownNestedConfig = """{"provider":"Custom","apiKey":"","model":null,"savedProfile":$unknownKindProfile}"""
+
+        for (badProfile in listOf(unknownKindProfile, "[", "123", """{"providers":""" )) {
+            val err = runCatching { decodeAiProfileCompat(json, badProfile) }.exceptionOrNull()
+            assertTrue(err is kotlinx.serialization.SerializationException, "expected SerializationException for $badProfile, got $err")
+        }
+        for (badConfig in listOf(unknownKindConfig, unknownNestedConfig, "[", "123", """{"provider":""" )) {
+            val err = runCatching { decodeAiConfigCompat(json, badConfig) }.exceptionOrNull()
+            assertTrue(err is kotlinx.serialization.SerializationException, "expected SerializationException for $badConfig, got $err")
+        }
+    }
+
+    @Test
+    fun `effectiveModelOverride accepts active models and drops stale or empty-list ids`() {
+        val models = listOf(
+            ModelInfo("anthropic/claude-sonnet-4", "Claude Sonnet 4"),
+            ModelInfo("openai/gpt-5", "GPT-5"),
+        )
+        assertNull(io.nisfeb.talon.ui.screens.effectiveModelOverride("", models))
+        assertNull(io.nisfeb.talon.ui.screens.effectiveModelOverride("   ", models))
+        assertEquals("openai/gpt-5", io.nisfeb.talon.ui.screens.effectiveModelOverride("openai/gpt-5", models))
+        assertEquals("openai/gpt-5", io.nisfeb.talon.ui.screens.effectiveModelOverride("  openai/gpt-5  ", models))
+        assertNull(io.nisfeb.talon.ui.screens.effectiveModelOverride("claude-code/sonnet", models), "stale Reins id dropped")
+        assertNull(io.nisfeb.talon.ui.screens.effectiveModelOverride("openai/gpt-5", emptyList()), "empty list never forwards stale id")
     }
 }

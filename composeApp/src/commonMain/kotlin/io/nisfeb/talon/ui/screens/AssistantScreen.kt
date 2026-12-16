@@ -552,11 +552,7 @@ fun AssistantScreen(
     val defaultModelLabel = remember(aiState) {
         aiState.forFeature(io.nisfeb.talon.ai.AiFeature.Assistant).model.orEmpty()
     }
-    val activeModelOverride = remember(session.selectedModelId, armillaryModels) {
-        session.selectedModelId.takeIf { id ->
-            id.isNotBlank() && (armillaryModels.isEmpty() || armillaryModels.any { it.id == id })
-        }
-    }
+    val activeModelOverride = effectiveModelOverride(session.selectedModelId, armillaryModels)
     // The time is appended per call rather than baked in, so a
     // conversation that runs past midnight still says today.
     val completer = AgentLoop.Completer { sys, msgs, tools ->
@@ -564,7 +560,7 @@ fun AssistantScreen(
             sys + "\n\n" + io.nisfeb.talon.ai.nowHere(zoneFor(calendarZone)),
             msgs,
             tools,
-            modelOverride = activeModelOverride,
+            modelOverride = effectiveModelOverride(session.selectedModelId, armillaryModels),
         )
     }
     val streamingCompleter = AgentLoop.StreamingCompleter { sys, msgs, tools, onText, onThinking ->
@@ -572,7 +568,7 @@ fun AssistantScreen(
             sys + "\n\n" + io.nisfeb.talon.ai.nowHere(zoneFor(calendarZone)),
             msgs,
             tools,
-            modelOverride = activeModelOverride,
+            modelOverride = effectiveModelOverride(session.selectedModelId, armillaryModels),
             onTextDelta = onText,
             onThinkingDelta = onThinking,
         )
@@ -594,7 +590,7 @@ fun AssistantScreen(
         val decider = http?.let { io.nisfeb.talon.ai.CalendarQuestion.decider(it, aiSettings.state.value) } ?: return null
         return io.nisfeb.talon.ai.CalendarQuestion.fromCalendar(cal, decider, text, earlier, twentyFourHour, session.seen) { Log.i("AssistantScreen", it) }
     }
-    val agentLoop = remember(aiSettings, embedder, repo, contactMap, mcpTools, memory, autoSaveMemory, braveKeyPresent, systemPrompt, mail, calendar, calls, orrery, calendarZone, session, twentyFourHour, http) {
+    val agentLoop = remember(aiSettings, embedder, repo, contactMap, mcpTools, memory, autoSaveMemory, braveKeyPresent, systemPrompt, mail, calendar, calls, orrery, calendarZone, session, twentyFourHour, http, armillaryModels) {
         // Needs a ship session for its tools; the embedder is optional
         // (search_history degrades to keyword-only, grouping to flat).
         if (repo != null) {
@@ -778,7 +774,7 @@ fun AssistantScreen(
         var snapCentroid = currentCentroid
         val snapTurnCount = currentTurnCount
         val snapExplicit = explicitConv
-        val snapModelId = activeModelOverride.orEmpty()
+        val snapModelId = effectiveModelOverride(session.selectedModelId, armillaryModels).orEmpty()
         var wrote = false
         val job = session.scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val self = coroutineContext[kotlinx.coroutines.Job]

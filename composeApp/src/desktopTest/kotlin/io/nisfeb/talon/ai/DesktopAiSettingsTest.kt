@@ -113,4 +113,68 @@ class DesktopAiSettingsTest {
         assertEquals("", DesktopAiSettings().state.value.apiKey)
         assertNotEquals(before, s.state.value.deviceId)
     }
+
+    @Test
+    fun `upgrading a 1_8_65 file with Reins strips Reins without backing up and keeps Armillary settings`() {
+        file.parentFile.mkdirs()
+        file.writeText(
+            """
+            {
+              "provider": "Custom",
+              "apiKey": "",
+              "model": null,
+              "smartFeaturesEnabled": true,
+              "assistantPrompt": "Stay sharp.",
+              "loopPrompt": "Check mail.",
+              "deviceId": "dev-keep-me",
+              "savedProfile": {
+                "providers": [
+                  {"id": "device", "kind": "ThisDevice", "label": "On this device"},
+                  {"id": "armillary", "kind": "Armillary", "label": "Armillary", "baseUrl": "https://openrouter.ai/api/v1", "apiKey": "sk-arm-live", "suggested": {"assistant": "anthropic/claude-sonnet-4"}},
+                  {"id": "reins", "kind": "Reins", "label": "Reins", "baseUrl": "https://ship.test", "models": [{"id": "claude-code/sonnet", "name": "Sonnet"}]}
+                ],
+                "defaultModel": {"provider": "reins", "model": "claude-code/sonnet"},
+                "features": {
+                  "Assistant": {"on": true, "model": {"provider": "reins", "model": "claude-code/sonnet"}},
+                  "CatchUp": {"on": true}
+                },
+                "jev": true,
+                "orrery": true,
+                "armillaryOnly": true
+              }
+            }
+            """.trimIndent(),
+        )
+        val cfg = DesktopAiSettings().state.value
+        assertFalse(bak.exists(), "legacy Reins file must upgrade cleanly without creating .bak")
+        assertEquals("dev-keep-me", cfg.deviceId)
+        assertEquals("Stay sharp.", cfg.assistantPrompt)
+        assertEquals("Check mail.", cfg.loopPrompt)
+        assertEquals(true, cfg.savedProfile?.orrery)
+        assertEquals(true, cfg.savedProfile?.jev)
+        assertEquals(listOf(ProviderKind.ThisDevice, ProviderKind.Armillary), cfg.savedProfile?.providers?.map { it.kind })
+        assertEquals("sk-arm-live", cfg.savedProfile?.armillary()?.apiKey)
+        assertEquals("anthropic/claude-sonnet-4", cfg.forFeature(AiFeature.Assistant).model)
+
+        val rewritten = file.readText()
+        assertFalse("Reins" in rewritten, "rewritten file must drop Reins enum: $rewritten")
+        assertFalse("\"reins\"" in rewritten, "rewritten file must drop reins refs: $rewritten")
+
+        // Relaunching on the already-clean file must not rewrite it again.
+        val sentinelTime = 1_700_000_000_000L
+        assertTrue(file.setLastModified(sentinelTime))
+        val relaunched = DesktopAiSettings().state.value
+        assertEquals(sentinelTime, file.lastModified(), "clean file must not be rewritten on launch")
+        assertEquals("sk-arm-live", relaunched.savedProfile?.armillary()?.apiKey)
+    }
+
+    @Test
+    fun `non-object JSON still falls back to bak and defaults`() {
+        file.parentFile.mkdirs()
+        file.writeText("[1, 2, 3]")
+        val cfg = DesktopAiSettings().state.value
+        assertTrue(bak.exists(), "non-object JSON must be kept as .bak")
+        assertEquals("[1, 2, 3]", bak.readText())
+        assertTrue(cfg.deviceId.isNotBlank())
+    }
 }

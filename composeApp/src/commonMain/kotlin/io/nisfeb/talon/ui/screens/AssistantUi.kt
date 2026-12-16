@@ -378,6 +378,14 @@ private fun ToolStepRow(step: ToolStep) {
     }
 }
 
+/**
+ * Returns [selected] when it matches one of the active [models], or null to
+ * fall back to the backend's default model (also clearing stale or removed
+ * per-conversation model overrides).
+ */
+internal fun effectiveModelOverride(selected: String, models: List<ModelInfo>): String? =
+    selected.trim().takeIf { id -> id.isNotEmpty() && models.any { it.id == id } }
+
 /** Per-conversation Armillary model switcher in the Assistant header. */
 @Composable
 internal fun ModelSwitcherChip(

@@ -1,6 +1,12 @@
 package io.nisfeb.talon.ai
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * The AI settings as the owner thinks of them: the providers they have,
@@ -626,29 +632,29 @@ private const val LEGACY_REINS_ENUM_NAME = "Reins"
  * object so devices upgrading from v1.8.59-v1.8.65 keep their Armillary row,
  * switches, and prompts instead of failing deserialization.
  */
-private fun scrubLegacyProfileJson(obj: kotlinx.serialization.json.JsonObject): Pair<kotlinx.serialization.json.JsonObject, Boolean> {
+private fun scrubLegacyProfileJson(obj: JsonObject): Pair<JsonObject, Boolean> {
     var changed = false
-    val out = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>(obj.size)
+    val out = LinkedHashMap<String, JsonElement>(obj.size)
     for ((k, v) in obj) {
         when (k) {
             "providers" -> {
-                val arr = v as? kotlinx.serialization.json.JsonArray
+                val arr = v as? JsonArray
                 if (arr != null) {
                     val kept = arr.filterNot { el ->
-                        val p = el as? kotlinx.serialization.json.JsonObject ?: return@filterNot false
-                        val kind = (p["kind"] as? kotlinx.serialization.json.JsonPrimitive)?.content
-                        val id = (p["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                        val p = el as? JsonObject ?: return@filterNot false
+                        val kind = (p["kind"] as? JsonPrimitive)?.content
+                        val id = (p["id"] as? JsonPrimitive)?.content
                         kind == LEGACY_REINS_ENUM_NAME || id == LEGACY_REINS_PROVIDER_ID
                     }
                     if (kept.size != arr.size) changed = true
-                    out[k] = kotlinx.serialization.json.JsonArray(kept)
+                    out[k] = JsonArray(kept)
                 } else {
                     out[k] = v
                 }
             }
             "defaultModel" -> {
-                val ref = v as? kotlinx.serialization.json.JsonObject
-                val prov = (ref?.get("provider") as? kotlinx.serialization.json.JsonPrimitive)?.content
+                val ref = v as? JsonObject
+                val prov = (ref?.get("provider") as? JsonPrimitive)?.content
                 if (prov == LEGACY_REINS_PROVIDER_ID) {
                     changed = true
                 } else {
@@ -656,21 +662,21 @@ private fun scrubLegacyProfileJson(obj: kotlinx.serialization.json.JsonObject): 
                 }
             }
             "features" -> {
-                val feats = v as? kotlinx.serialization.json.JsonObject
+                val feats = v as? JsonObject
                 if (feats != null) {
-                    val nextFeats = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>(feats.size)
+                    val nextFeats = LinkedHashMap<String, JsonElement>(feats.size)
                     for ((fk, fv) in feats) {
-                        val fObj = fv as? kotlinx.serialization.json.JsonObject
-                        val mObj = fObj?.get("model") as? kotlinx.serialization.json.JsonObject
-                        val prov = (mObj?.get("provider") as? kotlinx.serialization.json.JsonPrimitive)?.content
+                        val fObj = fv as? JsonObject
+                        val mObj = fObj?.get("model") as? JsonObject
+                        val prov = (mObj?.get("provider") as? JsonPrimitive)?.content
                         if (fObj != null && prov == LEGACY_REINS_PROVIDER_ID) {
                             changed = true
-                            nextFeats[fk] = kotlinx.serialization.json.JsonObject(fObj.filterKeys { it != "model" })
+                            nextFeats[fk] = JsonObject(fObj.filterKeys { it != "model" })
                         } else {
                             nextFeats[fk] = fv
                         }
                     }
-                    out[k] = kotlinx.serialization.json.JsonObject(nextFeats)
+                    out[k] = JsonObject(nextFeats)
                 } else {
                     out[k] = v
                 }
@@ -678,24 +684,25 @@ private fun scrubLegacyProfileJson(obj: kotlinx.serialization.json.JsonObject): 
             else -> out[k] = v
         }
     }
-    return kotlinx.serialization.json.JsonObject(out) to changed
+    return JsonObject(out) to changed
 }
 
 /**
  * Decodes a persisted [AiProfile] JSON string, falling back once to scrub any
- * removed legacy Reins entries so upgrades stay seamless.
+ * removed legacy Reins entries so upgrades stay seamless. Returns the decoded
+ * profile and whether scrubbing was needed (so callers can rewrite storage).
  */
 internal fun decodeAiProfileCompat(
-    json: kotlinx.serialization.json.Json,
+    json: Json,
     raw: String,
-): AiProfile = try {
-    json.decodeFromString(AiProfile.serializer(), raw)
-} catch (first: kotlinx.serialization.SerializationException) {
-    val obj = runCatching { json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+): Pair<AiProfile, Boolean> = try {
+    json.decodeFromString(AiProfile.serializer(), raw) to false
+} catch (first: SerializationException) {
+    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
         ?: throw first
     val (scrubbed, changed) = scrubLegacyProfileJson(obj)
     if (!changed) throw first
-    json.decodeFromJsonElement(AiProfile.serializer(), scrubbed)
+    json.decodeFromJsonElement(AiProfile.serializer(), scrubbed) to true
 }
 
 /**
@@ -704,28 +711,28 @@ internal fun decodeAiProfileCompat(
  * config and whether scrubbing was needed (so the caller can rewrite disk).
  */
 internal fun decodeAiConfigCompat(
-    json: kotlinx.serialization.json.Json,
+    json: Json,
     raw: String,
 ): Pair<AiSettings.Config, Boolean> = try {
     json.decodeFromString(AiSettings.Config.serializer(), raw) to false
-} catch (first: kotlinx.serialization.SerializationException) {
-    val obj = runCatching { json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+} catch (first: SerializationException) {
+    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
         ?: throw first
     var changed = false
-    val out = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>(obj.size)
+    val out = LinkedHashMap<String, JsonElement>(obj.size)
     for ((k, v) in obj) {
         when (k) {
             "provider" -> {
-                val prim = (v as? kotlinx.serialization.json.JsonPrimitive)?.content
+                val prim = (v as? JsonPrimitive)?.content
                 if (prim == LEGACY_REINS_ENUM_NAME) {
                     changed = true
-                    out[k] = kotlinx.serialization.json.JsonPrimitive(AiSettings.Provider.Custom.name)
+                    out[k] = JsonPrimitive(AiSettings.Provider.Anthropic.name)
                 } else {
                     out[k] = v
                 }
             }
             "savedProfile" -> {
-                val pObj = v as? kotlinx.serialization.json.JsonObject
+                val pObj = v as? JsonObject
                 if (pObj != null) {
                     val (scrubbed, pChanged) = scrubLegacyProfileJson(pObj)
                     if (pChanged) changed = true
@@ -738,5 +745,5 @@ internal fun decodeAiConfigCompat(
         }
     }
     if (!changed) throw first
-    json.decodeFromJsonElement(AiSettings.Config.serializer(), kotlinx.serialization.json.JsonObject(out)) to true
+    json.decodeFromJsonElement(AiSettings.Config.serializer(), JsonObject(out)) to true
 }
