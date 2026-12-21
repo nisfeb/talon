@@ -37,7 +37,7 @@ interface FolderDao {
     suspend fun maxOrdinalIn(folderId: Long): Int
 
     @Query(
-        "INSERT OR IGNORE INTO folder_members (folderId, whom, ordinal, kind) " +
+        "INSERT OR REPLACE INTO folder_members (folderId, whom, ordinal, kind) " +
             "VALUES (:folderId, :whom, :ordinal, :kind)"
     )
     suspend fun addMemberRaw(folderId: Long, whom: String, ordinal: Int, kind: String)

@@ -1182,6 +1182,31 @@ class SettingsSyncImpl(
         return id
     }
 
+    override suspend fun createFolderWithMember(
+        name: String,
+        sortOrder: Int,
+        whom: String,
+        kind: String,
+    ): Long {
+        val id = db.folders().createFolder(FolderEntity(id = newFolderId(), name = name, sortOrder = sortOrder))
+        db.folders().addMemberRaw(id, whom, 0, kind)
+        pokePutEntry(
+            BUCKET_FOLDERS, id.toString(),
+            buildJsonObject {
+                put("name", name)
+                put("sortOrder", sortOrder)
+            },
+        )
+        pokePutEntry(
+            BUCKET_FOLDER_MEMBERS, folderMemberKey(id, whom),
+            buildJsonObject {
+                put("ordinal", 0)
+                put("kind", kind)
+            },
+        )
+        return id
+    }
+
     override suspend fun renameFolder(id: Long, name: String) {
         db.folders().rename(id, name)
         // Send the full folder row so remote devices don't regress
@@ -1667,11 +1692,16 @@ class SettingsSyncImpl(
             BUCKET_FOLDER_MEMBERS to Rows(
                 decode = { key, obj ->
                     parseFolderMemberKey(key)?.let { (folderId, whom) ->
+                        val defaultKind = if (io.nisfeb.talon.ui.screens.isGroupFlag(whom)) {
+                            FolderMemberEntity.KIND_GROUP
+                        } else {
+                            FolderMemberEntity.KIND_WHOM
+                        }
                         FolderMemberEntity(
                             folderId = folderId,
                             whom = whom,
                             ordinal = obj["ordinal"].asInt() ?: 0,
-                            kind = obj["kind"].asStr() ?: FolderMemberEntity.KIND_WHOM,
+                            kind = obj["kind"].asStr() ?: defaultKind,
                         )
                     }
                 },
@@ -2393,7 +2423,7 @@ class SettingsSyncImpl(
     private fun folderMemberKey(folderId: Long, whom: String) = "$folderId:$whom"
     private fun parseFolderMemberKey(key: String): Pair<Long, String>? {
         val colon = key.indexOf(':')
-        if (colon <= 0) return null
+        if (colon <= 0 || colon >= key.length - 1) return null
         val id = key.substring(0, colon).toLongOrNull() ?: return null
         val whom = key.substring(colon + 1)
         return id to whom

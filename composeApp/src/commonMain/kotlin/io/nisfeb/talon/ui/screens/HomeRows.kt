@@ -162,6 +162,13 @@ private fun isChannelNest(whom: String): Boolean =
         whom.startsWith("diary/") ||
         whom.startsWith("heap/")
 
+/** Group flags are `~host/name` — distinct from DMs (`~ship`), clubs (`0v...`), and channel nests (`chat/...`). */
+internal fun isGroupFlag(whom: String): Boolean =
+    whom.startsWith("~") && '/' in whom
+
+internal fun isGroupMember(m: FolderMemberEntity): Boolean =
+    m.kind == FolderMemberEntity.KIND_GROUP || isGroupFlag(m.whom)
+
 /**
  * Whether [whom] is a group channel (`chat/`, `diary/`, `heap/`) whose
  * enclosing group is absent from [contactMap] once `%groups` has synced.
@@ -194,8 +201,8 @@ fun buildFolderRows(
     groupsKnown: Boolean = false,
 ): List<HomeRow> {
     val activeMembers = if (!groupsKnown) members else members.filterNot { m ->
-        (m.kind == FolderMemberEntity.KIND_GROUP && contactMap.group(m.whom) == null) ||
-            (m.kind != FolderMemberEntity.KIND_GROUP && isOrphanedChannel(m.whom, contactMap, groupsKnown = true))
+        (isGroupMember(m) && contactMap.group(m.whom) == null) ||
+            (!isGroupMember(m) && isOrphanedChannel(m.whom, contactMap, groupsKnown = true))
     }
     if (activeMembers.isEmpty()) return emptyList()
     val byWhom = allConvs.associateBy { it.first.whom }
@@ -207,16 +214,16 @@ fun buildFolderRows(
             // unread + sentMs. Both metrics resolve to the same
             // comparators so groups and DMs interleave by recency.
             fun unreadOf(m: FolderMemberEntity): Boolean =
-                if (m.kind == FolderMemberEntity.KIND_GROUP)
+                if (isGroupMember(m))
                     contactMap.channelsOfGroup(m.whom).any { (allUnreads[it] ?: 0) > 0 }
                 else (allUnreads[m.whom] ?: 0) > 0
             fun sentOf(m: FolderMemberEntity): Long =
-                if (m.kind == FolderMemberEntity.KIND_GROUP)
+                if (isGroupMember(m))
                     contactMap.channelsOfGroup(m.whom)
                         .maxOfOrNull { byWhom[it]?.first?.sentMs ?: 0L } ?: 0L
                 else byWhom[m.whom]?.first?.sentMs ?: 0L
             fun labelOf(m: FolderMemberEntity): String =
-                if (m.kind == FolderMemberEntity.KIND_GROUP) {
+                if (isGroupMember(m)) {
                     val g = contactMap.allGroups().firstOrNull { it.flag == m.whom }
                     (g?.title ?: m.whom).lowercase()
                 } else m.whom.lowercase()
@@ -231,7 +238,7 @@ fun buildFolderRows(
 
     val coveredByGroup = buildSet {
         for (m in sorted) {
-            if (m.kind == FolderMemberEntity.KIND_GROUP) {
+            if (isGroupMember(m)) {
                 addAll(contactMap.channelsOfGroup(m.whom))
             }
         }
@@ -239,51 +246,48 @@ fun buildFolderRows(
 
     val out = mutableListOf<HomeRow>()
     for (m in sorted) {
-        when (m.kind) {
-            FolderMemberEntity.KIND_GROUP -> {
-                val flag = m.whom
-                val group = contactMap.allGroups().firstOrNull { it.flag == flag }
-                val channels = contactMap.channelsOfGroup(flag)
-                val sortedChannels = channels.sortedWith(
-                    compareByDescending<String> { (allUnreads[it] ?: 0) > 0 }
-                        .let { primary ->
-                            when (groupChannelOrder) {
-                                io.nisfeb.talon.ui.GroupChannelOrder.HostOrder ->
-                                    primary.thenBy { ordinalByNest[it] ?: Int.MAX_VALUE }
-                                io.nisfeb.talon.ui.GroupChannelOrder.Recent ->
-                                    primary.thenByDescending {
-                                        byWhom[it]?.first?.sentMs ?: 0L
-                                    }
-                            }
+        if (isGroupMember(m)) {
+            val flag = m.whom
+            val group = contactMap.allGroups().firstOrNull { it.flag == flag }
+            val channels = contactMap.channelsOfGroup(flag)
+            val sortedChannels = channels.sortedWith(
+                compareByDescending<String> { (allUnreads[it] ?: 0) > 0 }
+                    .let { primary ->
+                        when (groupChannelOrder) {
+                            io.nisfeb.talon.ui.GroupChannelOrder.HostOrder ->
+                                primary.thenBy { ordinalByNest[it] ?: Int.MAX_VALUE }
+                            io.nisfeb.talon.ui.GroupChannelOrder.Recent ->
+                                primary.thenByDescending {
+                                    byWhom[it]?.first?.sentMs ?: 0L
+                                }
                         }
-                        .thenBy { it }
+                    }
+                    .thenBy { it }
+            )
+            val totalUnread = channels.sumOf { allUnreads[it] ?: 0 }
+            val expanded = flag in expandedGroups
+            out += HomeRow.GroupHead(
+                flag = flag,
+                title = group?.title ?: flag,
+                image = group?.image,
+                childCount = channels.size,
+                totalUnread = totalUnread,
+                expanded = expanded,
+            )
+            for (whom in sortedChannels) {
+                val row = byWhom[whom]
+                out += HomeRow.GroupChild(
+                    whom = whom,
+                    m = row?.first,
+                    unread = allUnreads[whom] ?: 0,
+                    groupFlag = flag,
                 )
-                val totalUnread = channels.sumOf { allUnreads[it] ?: 0 }
-                val expanded = flag in expandedGroups
-                out += HomeRow.GroupHead(
-                    flag = flag,
-                    title = group?.title ?: flag,
-                    image = group?.image,
-                    childCount = channels.size,
-                    totalUnread = totalUnread,
-                    expanded = expanded,
-                )
-                for (whom in sortedChannels) {
-                    val row = byWhom[whom]
-                    out += HomeRow.GroupChild(
-                        whom = whom,
-                        m = row?.first,
-                        unread = allUnreads[whom] ?: 0,
-                        groupFlag = flag,
-                    )
-                }
             }
-            else -> {
-                if (m.whom in coveredByGroup) continue
-                val row = byWhom[m.whom]
-                if (row != null) {
-                    out += HomeRow.Flat(m = row.first, unread = row.second)
-                }
+        } else {
+            if (m.whom in coveredByGroup) continue
+            val row = byWhom[m.whom]
+            if (row != null) {
+                out += HomeRow.Flat(m = row.first, unread = row.second)
             }
         }
     }

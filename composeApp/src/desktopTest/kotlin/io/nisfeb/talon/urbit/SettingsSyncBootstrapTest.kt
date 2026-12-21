@@ -15,11 +15,13 @@ import io.nisfeb.talon.data.NotifyPreferenceEntity
 import io.nisfeb.talon.data.RailItemPrefEntity
 import io.nisfeb.talon.ui.InMemoryUiSettings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -240,6 +242,47 @@ class SettingsSyncBootstrapTest {
         settled { sent().any { "smart-search-preferred" in it } }
         } finally {
             watchers.cancel()
+        }
+    }
+
+    @Test
+    fun `addGroupToFolder upgrades an existing KIND_WHOM row and live put-entry updates ordinal`() = live {
+        val id = sync.createFolder("Talon", 0)
+        val flag = "~darduc-mitfen/v12s6q7e"
+        // Simulate a stale local row with wrong kind.
+        db.folders().addMemberRaw(id, flag, 0, io.nisfeb.talon.data.FolderMemberEntity.KIND_WHOM)
+        sync.addGroupToFolder(id, flag)
+        val upgraded = db.folders().streamMembers().first().single { it.folderId == id && it.whom == flag }
+        assertEquals(io.nisfeb.talon.data.FolderMemberEntity.KIND_GROUP, upgraded.kind)
+
+        // Live put-entry from another device updates ordinal rather than being ignored.
+        fact("""{"put-entry":{"desk":"talon","bucket-key":"folder-members","entry-key":"$id:$flag","value":"{\"ordinal\":5,\"kind\":\"group\"}"}}""")
+        val reordered = db.folders().streamMembers().first().single { it.folderId == id && it.whom == flag }
+        assertEquals(5, reordered.ordinal)
+        assertEquals(io.nisfeb.talon.data.FolderMemberEntity.KIND_GROUP, reordered.kind)
+    }
+
+    @Test
+    fun `createFolderWithMember persists the group member before the folder poke completes`() = live {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        ship.holdPoke = 600L
+        val job = launch(Dispatchers.IO) {
+            sync.createFolderWithMember("Talon", 0, flag, FolderMemberEntity.KIND_GROUP)
+        }
+        try {
+            // Both rows must land in Room right away while the first poke is still held.
+            settled {
+                val fs = db.folders().streamFolders().first()
+                val ms = db.folders().streamMembers().first()
+                fs.any { it.name == "Talon" } && ms.any { it.whom == flag && it.kind == io.nisfeb.talon.data.FolderMemberEntity.KIND_GROUP }
+            }
+            assertTrue(job.isActive, "member landed before the held folder poke finished")
+            job.join()
+            val pokes = sent()
+            assertTrue(pokes.any { "\"bucket-key\":\"folders\"" in it && "Talon" in it }, pokes.toString())
+            assertTrue(pokes.any { "\"bucket-key\":\"folder-members\"" in it && flag in it && "group" in it }, pokes.toString())
+        } finally {
+            job.cancel()
         }
     }
 }

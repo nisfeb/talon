@@ -1198,7 +1198,7 @@ fun DmListScreen(
                 onCreateNew = { creatingFolder = true },
                 creating = creatingFolder,
                 onCreateFolder = { name ->
-                    scope.launch { createFolderLogged(repo, name, folders.size, null) }
+                    repo.pushScope.launch { createFolderLogged(repo, name, folders.size, null) }
                     creatingFolder = false
                 },
                 onDismissCreate = { creatingFolder = false },
@@ -1943,13 +1943,13 @@ fun DmListScreen(
             folders = folders,
             selectedFolderIds = selected,
             onToggle = { folder, checked ->
-                scope.launch {
+                repo.pushScope.launch {
                     if (checked) repo.settingsSync?.addFolderMember(folder.id, whom)
                     else repo.settingsSync?.removeFolderMember(folder.id, whom)
                 }
             },
             onCreateNew = { name ->
-                scope.launch { createFolderLogged(repo, name, folders.size, whom) }
+                repo.pushScope.launch { createFolderLogged(repo, name, folders.size, addWhom = whom) }
             },
             onDismiss = { folderSheetWhom = null },
         )
@@ -1961,7 +1961,7 @@ fun DmListScreen(
         }
         val groupLabel = "Group · ${group?.title ?: flag}"
         val selected = remember(flag, members) {
-            members.filter { it.whom == flag && it.kind == FolderMemberEntity.KIND_GROUP }
+            members.filter { it.whom == flag && isGroupMember(it) }
                 .map { it.folderId }
                 .toSet()
         }
@@ -1970,13 +1970,13 @@ fun DmListScreen(
             folders = folders,
             selectedFolderIds = selected,
             onToggle = { folder, checked ->
-                scope.launch {
+                repo.pushScope.launch {
                     if (checked) repo.settingsSync?.addGroupToFolder(folder.id, flag)
                     else repo.settingsSync?.removeGroupFromFolder(folder.id, flag)
                 }
             },
             onCreateNew = { name ->
-                scope.launch {
+                repo.pushScope.launch {
                     createFolderLogged(repo, name, folders.size, addGroup = flag)
                 }
             },
@@ -2006,7 +2006,7 @@ fun DmListScreen(
         val folderWhoms = markReadFolder?.let { folder ->
             members.filter { it.folderId == folder.id }
                 .flatMap { m ->
-                    if (m.kind == FolderMemberEntity.KIND_GROUP) {
+                    if (isGroupMember(m)) {
                         contactMap.channelGroups
                             .filter { it.groupFlag == m.whom }
                             .map { it.nest }
@@ -2058,7 +2058,7 @@ fun DmListScreen(
         FolderRenameDialog(
             folder = folder,
             onRename = { newName ->
-                scope.launch { repo.settingsSync?.renameFolder(folder.id, newName) }
+                repo.pushScope.launch { repo.settingsSync?.renameFolder(folder.id, newName) }
                 renamingFolder = null
             },
             onDelete = {
@@ -2076,7 +2076,7 @@ fun DmListScreen(
             text = { Text("The conversations themselves stay; they just leave this folder.") },
             confirmButton = {
                 io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
-                    scope.launch {
+                    repo.pushScope.launch {
                         repo.settingsSync?.deleteFolder(folder.id)
                     }
                     if (selectedFolderId == folder.id) selectedFolderId = null
@@ -3805,15 +3805,19 @@ private suspend fun createFolderLogged(
         )
         return
     }
-    // Off the composition scope: these callers are rememberCoroutineScope,
-    // which dispatches on main.
-    runCatching {
+    io.nisfeb.talon.util.runSuspendCatching {
         kotlinx.coroutines.withContext(io.nisfeb.talon.util.ioDispatcher) {
-        val id = sync.createFolder(name, sortOrder)
-        io.nisfeb.talon.util.Log.i("Folders", "created \"$name\" as id=$id")
-        if (addWhom != null) sync.addFolderMember(id, addWhom)
-        if (addGroup != null) sync.addGroupToFolder(id, addGroup)
-        id
+            val id = when {
+                addGroup != null -> sync.createFolderWithMember(
+                    name, sortOrder, addGroup, FolderMemberEntity.KIND_GROUP,
+                )
+                addWhom != null -> sync.createFolderWithMember(
+                    name, sortOrder, addWhom, FolderMemberEntity.KIND_WHOM,
+                )
+                else -> sync.createFolder(name, sortOrder)
+            }
+            io.nisfeb.talon.util.Log.i("Folders", "created \"$name\" as id=$id")
+            id
         }
     }.onFailure {
         io.nisfeb.talon.util.Log.e("Folders", "creating \"$name\" failed", it)

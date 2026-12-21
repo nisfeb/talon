@@ -455,4 +455,33 @@ class HomeRowsTest {
         val flats = rows.filterIsInstance<HomeRow.Flat>().map { it.m.whom }
         assertEquals(listOf("~bus", "~zod"), flats)
     }
+
+    @Test
+    fun `folder view renders a group flag even if stored with KIND_WHOM`() {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        val rows = buildFolderRows(
+            members = listOf(
+                FolderMemberEntity(
+                    folderId = 1L,
+                    whom = flag,
+                    ordinal = 0,
+                    kind = FolderMemberEntity.KIND_WHOM,
+                ),
+            ),
+            allConvs = emptyList(),
+            contactMap = contactMapWith(
+                groups = listOf(GroupEntity(flag, title = "Nisfeb Software", image = null)),
+                channelGroups = listOf(
+                    ChannelGroupEntity(nest = "chat/~darduc-mitfen/v3l8bgc0", groupFlag = flag, title = "general"),
+                ),
+            ),
+            expandedGroups = emptySet(),
+            allUnreads = emptyMap(),
+            groupsKnown = true,
+        )
+        val head = rows.filterIsInstance<HomeRow.GroupHead>().single()
+        assertEquals(flag, head.flag)
+        assertEquals("Nisfeb Software", head.title)
+        assertEquals(1, head.childCount)
+    }
 }

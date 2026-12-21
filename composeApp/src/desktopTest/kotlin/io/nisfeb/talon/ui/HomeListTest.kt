@@ -1301,4 +1301,85 @@ class HomeListTest {
             assertEquals(io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP, ui.favouritesSizeDp.value)
         }
     }
+
+    @Test
+    fun `creating a new folder from a group adds the group immediately and survives leaving mid-poke`() {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        home(
+            synced = true,
+            shown = shown,
+            seed = {
+                groups().upsertGroups(listOf(GroupEntity(flag, "Nisfeb Software", null)))
+                groups().upsertChannelGroups(listOf(
+                    ChannelGroupEntity("chat/~darduc-mitfen/v3l8bgc0", flag, title = "general"),
+                ))
+                messages().upsert(msg("chat/~darduc-mitfen/v3l8bgc0", "170141184506", "~darduc-mitfen", "welcome", 1_000))
+            },
+        ) { ship ->
+            ship.holdPoke = 500L
+            shows("Nisfeb Software")
+            onNodeWithText("Nisfeb Software").performTouchInput { longClick() }
+            shows("+ New folder")
+            tap("+ New folder")
+            shows("New folder")
+            onNode(hasSetTextAction()).performTextInput("Talon")
+            tap("Create")
+            // Leave the screen immediately while the folder poke is still held:
+            // writes run on repo.pushScope so both DB rows and ship pokes complete.
+            runOnIdle { shown.value = false }
+            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) {
+                ship.pokesTo("settings").any {
+                    val s = it.json.toString()
+                    "\"bucket-key\":\"folder-members\"" in s && flag in s
+                }
+            }
+            // Return and open the new folder: Nisfeb Software is in the list.
+            runOnIdle { shown.value = true }
+            waitForIdle()
+            tap("Talon")
+            shows("Nisfeb Software")
+        }
+    }
+
+    @Test
+    fun `adding a group to an existing folder by tapping its name shows it in that folder`() {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        home(
+            synced = true,
+            shown = shown,
+            seed = {
+                folders().upsert(FolderEntity(id = 7L, name = "Talon", sortOrder = 0))
+                groups().upsertGroups(listOf(GroupEntity(flag, "Nisfeb Software", null)))
+                groups().upsertChannelGroups(listOf(
+                    ChannelGroupEntity("chat/~darduc-mitfen/v3l8bgc0", flag, title = "general"),
+                ))
+                messages().upsert(msg("chat/~darduc-mitfen/v3l8bgc0", "170141184506", "~darduc-mitfen", "welcome", 1_000))
+            },
+        ) { ship ->
+            ship.holdPoke = 300L
+            tap("All")
+            shows("Nisfeb Software")
+            onNodeWithText("Nisfeb Software").performTouchInput { longClick() }
+            shows("Group · Nisfeb Software")
+            // Tap the folder label itself inside the sheet (there are two "Talon" nodes: tab chip + sheet row; last is in the sheet).
+            onAllNodesWithText("Talon").fetchSemanticsNodes().let { assertTrue(it.size >= 2) }
+            onAllNodesWithText("Talon")[1].performClick()
+            // Leave mid-poke to prove repo.pushScope carries the write to the ship.
+            runOnIdle { shown.value = false }
+            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) {
+                ship.pokesTo("settings").any {
+                    val s = it.json.toString()
+                    "\"bucket-key\":\"folder-members\"" in s && flag in s
+                }
+            }
+            runOnIdle { shown.value = true }
+            waitForIdle()
+            tap("Talon")
+            shows("Nisfeb Software")
+        }
+    }
 }
