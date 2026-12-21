@@ -45,4 +45,26 @@ class FolderAssignmentSheetTest {
         assertTrue(shows("Leave The Crew?"))
         assertEquals(0, dismissed)
     }
+
+    @Test
+    fun `tapping the folder name row toggles assignment`() = runComposeUiTest {
+        val toggled = mutableListOf<Pair<Long, Boolean>>()
+        val folder = io.nisfeb.talon.data.FolderEntity(id = 42L, name = "Talon", sortOrder = 0)
+        setContent {
+            TalonTheme(darkTheme = false) {
+                FolderAssignmentSheet(
+                    conversationLabel = "Group · Nisfeb Software",
+                    folders = listOf(folder),
+                    selectedFolderIds = emptySet(),
+                    onToggle = { f, checked -> toggled += f.id to checked },
+                    onCreateNew = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Talon").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Talon").performClick()
+        waitForIdle()
+        assertEquals(listOf(42L to true), toggled)
+    }
 }

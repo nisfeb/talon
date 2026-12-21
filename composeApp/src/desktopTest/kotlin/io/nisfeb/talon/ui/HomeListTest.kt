@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeDown
@@ -1299,6 +1300,140 @@ class HomeListTest {
             assertEquals(44f, ui.favouritesSizeDp.value)
             runAction("Reset favourites size")
             assertEquals(io.nisfeb.talon.ui.FAVOURITES_SIZE_DEFAULT_DP, ui.favouritesSizeDp.value)
+        }
+    }
+
+    @Test
+    fun `creating a new folder from a group adds the group immediately and survives leaving mid-poke`() {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        home(
+            synced = true,
+            shown = shown,
+            seed = {
+                groups().upsertGroups(listOf(GroupEntity(flag, "Nisfeb Software", null)))
+                groups().upsertChannelGroups(listOf(
+                    ChannelGroupEntity("chat/~darduc-mitfen/v3l8bgc0", flag, title = "general"),
+                ))
+                messages().upsert(msg("chat/~darduc-mitfen/v3l8bgc0", "170141184506", "~darduc-mitfen", "welcome", 1_000))
+            },
+        ) { ship ->
+            ship.holdPoke = 1_500L
+            shows("Nisfeb Software")
+            onNodeWithText("Nisfeb Software").performTouchInput { longClick() }
+            shows("+ New folder")
+            tap("+ New folder")
+            shows("New folder")
+            onNode(hasSetTextAction()).performTextInput("Talon")
+            tap("Create")
+            // Immediately while the folder poke is still held, the new folder row
+            // in the sheet is already present AND checked (toggleable state On).
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodes(hasText("Talon") and isToggleable()).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(
+                androidx.compose.ui.state.ToggleableState.On,
+                onNode(hasText("Talon") and isToggleable()).fetchSemanticsNode()
+                    .config[androidx.compose.ui.semantics.SemanticsProperties.ToggleableState],
+                "group is immediately checked in the new folder before the poke completes",
+            )
+            // Leave the screen immediately while the folder poke is still held:
+            // writes run on repo.pushScope so both DB rows and ship pokes complete.
+            runOnIdle { shown.value = false }
+            waitForIdle()
+            waitUntil(timeoutMillis = 10_000) {
+                ship.pokesTo("settings").any {
+                    val s = it.json.toString()
+                    "\"bucket-key\":\"folder-members\"" in s && flag in s
+                }
+            }
+            // Return and open the new folder: Nisfeb Software is in the list.
+            runOnIdle { shown.value = true }
+            waitForIdle()
+            tap("Talon")
+            shows("Nisfeb Software")
+        }
+    }
+
+    @Test
+    fun `adding a group to an existing folder by tapping its name shows it in that folder`() {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        home(
+            synced = true,
+            shown = shown,
+            seed = {
+                folders().upsert(FolderEntity(id = 7L, name = "Talon", sortOrder = 0))
+                groups().upsertGroups(listOf(GroupEntity(flag, "Nisfeb Software", null)))
+                groups().upsertChannelGroups(listOf(
+                    ChannelGroupEntity("chat/~darduc-mitfen/v3l8bgc0", flag, title = "general"),
+                ))
+                messages().upsert(msg("chat/~darduc-mitfen/v3l8bgc0", "170141184506", "~darduc-mitfen", "welcome", 1_000))
+            },
+        ) { ship ->
+            ship.holdPoke = 300L
+            tap("All")
+            shows("Nisfeb Software")
+            onNodeWithText("Nisfeb Software").performTouchInput { longClick() }
+            shows("Group · Nisfeb Software")
+            // Tap the toggleable folder row inside the sheet directly by semantics.
+            onNode(hasText("Talon") and isToggleable()).performClick()
+            // Leave mid-poke to prove repo.pushScope carries the write to the ship.
+            runOnIdle { shown.value = false }
+            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) {
+                ship.pokesTo("settings").any {
+                    val s = it.json.toString()
+                    "\"bucket-key\":\"folder-members\"" in s && flag in s
+                }
+            }
+            runOnIdle { shown.value = true }
+            waitForIdle()
+            tap("Talon")
+            shows("Nisfeb Software")
+        }
+    }
+
+    @Test
+    fun `a quiet channel with no messages added to a folder still appears and opens on tap`() {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        val quietChan = "chat/~darduc-mitfen/quiet"
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        home(
+            synced = true,
+            shown = shown,
+            seed = {
+                folders().upsert(FolderEntity(id = 7L, name = "Talon", sortOrder = 0))
+                groups().upsertGroups(listOf(GroupEntity(flag, "Nisfeb Software", null)))
+                groups().upsertChannelGroups(listOf(
+                    ChannelGroupEntity("chat/~darduc-mitfen/v3l8bgc0", flag, title = "general"),
+                    ChannelGroupEntity(quietChan, flag, title = "quiet"),
+                ))
+            },
+        ) { ship ->
+            tap("All")
+            shows("Nisfeb Software")
+            tap("Nisfeb Software")
+            shows("quiet")
+            onNodeWithText("quiet").performTouchInput { longClick() }
+            shows("Nisfeb Software · quiet")
+            onNode(hasText("Talon") and isToggleable()).performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                ship.pokesTo("settings").any {
+                    val s = it.json.toString()
+                    "\"bucket-key\":\"folder-members\"" in s && quietChan in s
+                }
+            }
+            // Close the sheet via remount and open the folder.
+            runOnIdle { shown.value = false }
+            waitForIdle()
+            runOnIdle { shown.value = true }
+            waitForIdle()
+            tap("Talon")
+            shows("Nisfeb Software · quiet")
+            tap("Nisfeb Software · quiet")
+            waitForIdle()
+            assertEquals(listOf(quietChan), opened)
         }
     }
 }

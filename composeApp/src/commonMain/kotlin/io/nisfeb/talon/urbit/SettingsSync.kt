@@ -151,6 +151,25 @@ interface SettingsSync : io.nisfeb.talon.ai.LoopWriteCoordinator {
     // ───────── folder mutations ─────────
 
     suspend fun createFolder(name: String, sortOrder: Int): Long = -1L
+    /**
+     * Create a folder and add one initial member (group or conversation) to it.
+     * Implementations should persist both rows locally before awaiting any
+     * network poke so the newly created folder never appears empty while the
+     * ship acks the folder creation.
+     */
+    suspend fun createFolderWithMember(
+        name: String,
+        sortOrder: Int,
+        whom: String,
+        kind: String = io.nisfeb.talon.data.FolderMemberEntity.KIND_WHOM,
+    ): Long {
+        val id = createFolder(name, sortOrder)
+        if (id >= 0) {
+            if (kind == io.nisfeb.talon.data.FolderMemberEntity.KIND_GROUP) addGroupToFolder(id, whom)
+            else addFolderMember(id, whom)
+        }
+        return id
+    }
     suspend fun renameFolder(id: Long, name: String) {}
     suspend fun deleteFolder(id: Long) {}
     suspend fun addFolderMember(folderId: Long, whom: String) {}
@@ -163,6 +182,16 @@ interface SettingsSync : io.nisfeb.talon.ai.LoopWriteCoordinator {
     // user-named buckets. Returns the new folder id from create.
 
     suspend fun createBookmarkFolder(name: String, sortOrder: Int = 0): Long = -1L
+    suspend fun createBookmarkFolderWithMember(
+        name: String,
+        whom: String,
+        postId: String,
+        sortOrder: Int = 0,
+    ): Long {
+        val id = createBookmarkFolder(name, sortOrder)
+        if (id >= 0) addBookmarkToFolder(id, whom, postId)
+        return id
+    }
     suspend fun renameBookmarkFolder(id: Long, name: String) {}
     suspend fun deleteBookmarkFolder(id: Long) {}
     suspend fun addBookmarkToFolder(folderId: Long, whom: String, postId: String) {}

@@ -674,6 +674,9 @@ class SettingsSyncImpl(
             // seeded below; applying it as empty first wiped the rows the
             // seed was about to send, so a bucket new to the ship erased
             // that data here.
+            // The ship's bucket is authoritative on bootstrap; any prior
+            // echo expectations from an earlier session no longer apply.
+            clearSentFolderMemberEchoes()
             for (bucket in listOf(
                 BUCKET_GROUP_ORDERS, BUCKET_FOLDERS, BUCKET_FOLDER_MEMBERS,
                 BUCKET_NOTIFY_PREFS, BUCKET_RAIL_ITEMS, BUCKET_BOOKMARKS,
@@ -1097,16 +1100,69 @@ class SettingsSyncImpl(
         }
     }
 
+    // Our own folder-members pokes echoed back as %settings SSE facts must
+    // not overwrite newer local Room ordinals (e.g. a second drag started
+    // while the first drag's pokes are still echoing back). Keyed by
+    // entry-key (`folderId:whom`), FIFO queue of (ordinal, kind) sent on
+    // the wire. Cleared on bootstrap (which applies the authoritative desk).
+    private val sentFolderMemberEchoes = HashMap<String, ArrayDeque<Pair<Int, String>>>()
+    private val sentFolderMemberEchoesLock = kotlinx.atomicfu.locks.SynchronizedObject()
+
+    private fun recordSentFolderMember(key: String, ordinal: Int, kind: String) =
+        kotlinx.atomicfu.locks.synchronized(sentFolderMemberEchoesLock) {
+            val q = sentFolderMemberEchoes.getOrPut(key) { ArrayDeque() }
+            q.addLast(ordinal to kind)
+            if (q.size > 32) q.removeFirst()
+        }
+
+    private fun unrecordSentFolderMember(key: String, ordinal: Int, kind: String) =
+        kotlinx.atomicfu.locks.synchronized(sentFolderMemberEchoesLock) {
+            val q = sentFolderMemberEchoes[key] ?: return@synchronized
+            val idx = q.indexOfLast { it.first == ordinal && it.second == kind }
+            if (idx >= 0) q.removeAt(idx)
+            if (q.isEmpty()) sentFolderMemberEchoes.remove(key)
+        }
+
+    private fun consumeSentFolderMember(key: String, ordinal: Int, kind: String): Boolean =
+        kotlinx.atomicfu.locks.synchronized(sentFolderMemberEchoesLock) {
+            val q = sentFolderMemberEchoes[key] ?: return@synchronized false
+            val idx = q.indexOfFirst { it.first == ordinal && it.second == kind }
+            if (idx < 0) return@synchronized false
+            q.removeAt(idx)
+            if (q.isEmpty()) sentFolderMemberEchoes.remove(key)
+            true
+        }
+
+    private fun clearSentFolderMemberEchoes() =
+        kotlinx.atomicfu.locks.synchronized(sentFolderMemberEchoesLock) {
+            sentFolderMemberEchoes.clear()
+        }
+
+    private fun folderMemberPutOf(payload: JsonObject): Triple<String, Int, String>? {
+        val e = payload["put-entry"] as? JsonObject ?: return null
+        if (e.desk() != DESK || e.bucketKey() != BUCKET_FOLDER_MEMBERS) return null
+        val key = e.entryKey() ?: return null
+        val (_, whom) = parseFolderMemberKey(key) ?: return null
+        val obj = unwrap(e["value"]) as? JsonObject ?: return null
+        val ordinal = obj["ordinal"].asInt() ?: 0
+        val kind = if (io.nisfeb.talon.data.isGroupFlag(whom)) {
+            FolderMemberEntity.KIND_GROUP
+        } else {
+            obj["kind"].asStr() ?: FolderMemberEntity.KIND_WHOM
+        }
+        return Triple(key, ordinal, kind)
+    }
+
     /** Apply a %settings SSE fact to the right bucket. */
     override suspend fun applySettingsEvent(wrapper: JsonObject) {
         // %settings wraps the action; tolerate both shapes.
         val payload = (wrapper["settings-event"] as? JsonObject) ?: wrapper
-        applyFact(payload)
+        applyFact(payload, fromShip = true)
         holdPending(payload)
     }
 
     /** One write, as the ship tells it: a fact, or a kept write applied again. */
-    private suspend fun applyFact(payload: JsonObject) {
+    private suspend fun applyFact(payload: JsonObject, fromShip: Boolean = false) {
         // Expected shapes (defensively handled):
         //   {put-entry: {desk, bucket-key, entry-key, value}}
         //   {del-entry: {desk, bucket-key, entry-key}}
@@ -1117,7 +1173,7 @@ class SettingsSyncImpl(
             val bucket = e.bucketKey() ?: return
             val entry = e.entryKey() ?: return
             val value = e["value"] ?: JsonNull
-            applyEntry(bucket, entry, value)
+            applyEntry(bucket, entry, value, fromShip = fromShip)
             return
         }
         (payload["del-entry"] as? JsonObject)?.let { e ->
@@ -1178,6 +1234,41 @@ class SettingsSyncImpl(
                 put("name", name)
                 put("sortOrder", sortOrder)
             },
+        )
+        return id
+    }
+
+    override suspend fun createFolderWithMember(
+        name: String,
+        sortOrder: Int,
+        whom: String,
+        kind: String,
+    ): Long {
+        val resolvedKind = if (io.nisfeb.talon.data.isGroupFlag(whom)) FolderMemberEntity.KIND_GROUP else kind
+        val id = db.folders().createFolder(FolderEntity(id = newFolderId(), name = name, sortOrder = sortOrder))
+        db.folders().addMemberRaw(id, whom, 0, resolvedKind)
+        // Queue BOTH writes to the outbox before awaiting any network poke so
+        // an app kill / ship switch mid-poke cannot lose the member, and an
+        // immediate untick replaces the waiting member put rather than racing ahead.
+        sendBatch(
+            listOf(
+                "$BUCKET_FOLDERS/$id" to putEntryPayload(
+                    BUCKET_FOLDERS,
+                    id.toString(),
+                    buildJsonObject {
+                        put("name", name)
+                        put("sortOrder", sortOrder)
+                    },
+                ),
+                "$BUCKET_FOLDER_MEMBERS/${folderMemberKey(id, whom)}" to putEntryPayload(
+                    BUCKET_FOLDER_MEMBERS,
+                    folderMemberKey(id, whom),
+                    buildJsonObject {
+                        put("ordinal", 0)
+                        put("kind", resolvedKind)
+                    },
+                ),
+            ),
         )
         return id
     }
@@ -1498,6 +1589,36 @@ class SettingsSyncImpl(
         return id
     }
 
+    override suspend fun createBookmarkFolderWithMember(
+        name: String,
+        whom: String,
+        postId: String,
+        sortOrder: Int,
+    ): Long {
+        val id = db.bookmarkFolders().createFolder(
+            BookmarkFolderEntity(id = newFolderId(), name = name, sortOrder = sortOrder),
+        )
+        db.bookmarkFolders().addMemberRaw(id, whom, postId, 0)
+        sendBatch(
+            listOf(
+                "$BUCKET_BOOKMARK_FOLDERS/$id" to putEntryPayload(
+                    BUCKET_BOOKMARK_FOLDERS,
+                    id.toString(),
+                    buildJsonObject {
+                        put("name", name)
+                        put("sortOrder", sortOrder)
+                    },
+                ),
+                "$BUCKET_BOOKMARK_FOLDER_MEMBERS/${bookmarkFolderMemberKey(id, whom, postId)}" to putEntryPayload(
+                    BUCKET_BOOKMARK_FOLDER_MEMBERS,
+                    bookmarkFolderMemberKey(id, whom, postId),
+                    buildJsonObject { put("ordinal", 0) },
+                ),
+            ),
+        )
+        return id
+    }
+
     override suspend fun renameBookmarkFolder(id: Long, name: String) {
         val current = db.bookmarkFolders().get(id) ?: return
         db.bookmarkFolders().rename(id, name)
@@ -1667,11 +1788,16 @@ class SettingsSyncImpl(
             BUCKET_FOLDER_MEMBERS to Rows(
                 decode = { key, obj ->
                     parseFolderMemberKey(key)?.let { (folderId, whom) ->
+                        val kind = if (io.nisfeb.talon.data.isGroupFlag(whom)) {
+                            FolderMemberEntity.KIND_GROUP
+                        } else {
+                            obj["kind"].asStr() ?: FolderMemberEntity.KIND_WHOM
+                        }
                         FolderMemberEntity(
                             folderId = folderId,
                             whom = whom,
                             ordinal = obj["ordinal"].asInt() ?: 0,
-                            kind = obj["kind"].asStr() ?: FolderMemberEntity.KIND_WHOM,
+                            kind = kind,
                         )
                     }
                 },
@@ -1879,9 +2005,25 @@ class SettingsSyncImpl(
         }
     }
 
-    internal suspend fun applyEntry(bucket: String, entry: String, value: JsonElement) {
+    internal suspend fun applyEntry(
+        bucket: String,
+        entry: String,
+        value: JsonElement,
+        fromShip: Boolean = false,
+    ) {
         val unwrapped = unwrap(value)
         val obj = unwrapped as? JsonObject
+        if (fromShip && bucket == BUCKET_FOLDER_MEMBERS && obj != null) {
+            parseFolderMemberKey(entry)?.let { (_, whom) ->
+                val ordinal = obj["ordinal"].asInt() ?: 0
+                val kind = if (io.nisfeb.talon.data.isGroupFlag(whom)) {
+                    FolderMemberEntity.KIND_GROUP
+                } else {
+                    obj["kind"].asStr() ?: FolderMemberEntity.KIND_WHOM
+                }
+                if (consumeSentFolderMember(entry, ordinal, kind)) return
+            }
+        }
         rowBuckets[bucket]?.let { rows ->
             if (obj != null) rows.applyOne(entry, obj)
             return
@@ -2145,8 +2287,8 @@ class SettingsSyncImpl(
      * would overwrite what other devices wrote since.
      */
     private suspend fun send(slot: String, payload: JsonObject, keep: Boolean) {
+        val id = if (keep) db.settingsOutbox().keep(SettingsOutboxEntity(slot = slot, payload = payload.toString())) else null
         sending.withLock {
-            val id = if (keep) db.settingsOutbox().keep(SettingsOutboxEntity(slot = slot, payload = payload.toString())) else null
             val ch = channel ?: return@withLock
             if (holdingWrites) {
                 // A bootstrap is reading the desk: a kept write goes with its
@@ -2154,11 +2296,34 @@ class SettingsSyncImpl(
                 if (!keep) deliver(ch, slot, payload)
                 return@withLock
             }
+            // Superseded by a newer write to the same slot while waiting for [sending].
+            if (id != null && !db.settingsOutbox().has(id)) return@withLock
             // The kept writes before this one go first. One the ship still
             // does not answer keeps this one waiting behind it; a write not
             // kept then goes nowhere, as it would have failed the same way.
             if (!sendKept(ch, before = id)) return@withLock
+            if (id != null && !db.settingsOutbox().has(id)) return@withLock
             if (deliver(ch, slot, payload)) id?.let { taken(it) }
+        }
+        handOff()
+    }
+
+    /**
+     * Queue multiple settings writes to the outbox together before any
+     * network wait, then deliver them in order. Used for compound local
+     * actions (creating a folder with an initial member) so an app kill
+     * or follow-up toggle during the first poke cannot drop or reorder
+     * the second write.
+     */
+    private suspend fun sendBatch(writes: List<Pair<String, JsonObject>>) {
+        if (writes.isEmpty()) return
+        for ((slot, payload) in writes) {
+            db.settingsOutbox().keep(SettingsOutboxEntity(slot = slot, payload = payload.toString()))
+        }
+        sending.withLock {
+            val ch = channel ?: return@withLock
+            if (holdingWrites) return@withLock
+            sendKept(ch)
         }
         handOff()
     }
@@ -2178,9 +2343,13 @@ class SettingsSyncImpl(
      * went, leaves a write to send again.
      */
     private suspend fun deliver(ch: UrbitChannel, slot: String, payload: JsonObject): Boolean {
+        val echo = folderMemberPutOf(payload)
+        if (echo != null) recordSentFolderMember(echo.first, echo.second, echo.third)
         val failed = runSuspendCatching {
             ch.poke(app = "settings", mark = "settings-event", payload = payload)
-        }.exceptionOrNull() ?: return true
+        }.exceptionOrNull()
+        if (failed == null) return true
+        if (echo != null) unrecordSentFolderMember(echo.first, echo.second, echo.third)
         Log.w(TAG, if (failed is PokeNacked) "$slot refused" else "$slot not sent", failed)
         return failed is PokeNacked
     }
@@ -2319,8 +2488,8 @@ class SettingsSyncImpl(
 
     private fun emptiedMarker(): JsonObject = buildJsonObject { put("emptied", nowMs()) }
 
-    private suspend fun pokePutEntry(bucket: String, entry: String, value: JsonElement, keep: Boolean = true) {
-        val payload = buildJsonObject {
+    private fun putEntryPayload(bucket: String, entry: String, value: JsonElement): JsonObject =
+        buildJsonObject {
             put("put-entry", buildJsonObject {
                 put("desk", DESK)
                 put("bucket-key", bucket)
@@ -2331,7 +2500,9 @@ class SettingsSyncImpl(
                 put("value", JsonPrimitive(Json.encodeToString(JsonElement.serializer(), value)))
             })
         }
-        send("$bucket/$entry", payload, keep)
+
+    private suspend fun pokePutEntry(bucket: String, entry: String, value: JsonElement, keep: Boolean = true) {
+        send("$bucket/$entry", putEntryPayload(bucket, entry, value), keep)
     }
 
     private suspend fun pokeDelEntry(bucket: String, entry: String, keep: Boolean = true) {
@@ -2393,7 +2564,7 @@ class SettingsSyncImpl(
     private fun folderMemberKey(folderId: Long, whom: String) = "$folderId:$whom"
     private fun parseFolderMemberKey(key: String): Pair<Long, String>? {
         val colon = key.indexOf(':')
-        if (colon <= 0) return null
+        if (colon <= 0 || colon >= key.length - 1) return null
         val id = key.substring(0, colon).toLongOrNull() ?: return null
         val whom = key.substring(colon + 1)
         return id to whom

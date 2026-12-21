@@ -286,21 +286,28 @@ class HomeRowsTest {
     }
 
     @Test
-    fun `folder view drops a member that has no message yet`() {
-        // A folder member can be added before its first message arrives.
-        // The current builder skips it (Flat requires a non-null
-        // MessageEntity). Pin that — if it changes (e.g. emit a stub
-        // row), tests should be the first to know.
+    fun `folder view emits a placeholder row for a member with no cached message yet`() {
         val rows = buildFolderRows(
             members = listOf(
                 FolderMemberEntity(folderId = 1L, whom = "~zod", ordinal = 0),
+                FolderMemberEntity(folderId = 1L, whom = "chat/~darduc-mitfen/quiet", ordinal = 1),
             ),
-            allConvs = emptyList(),  // no messages
-            contactMap = contactMapWith(),
+            allConvs = emptyList(),  // no cached messages yet
+            contactMap = contactMapWith(
+                groups = listOf(GroupEntity("~darduc-mitfen/v12s6q7e", title = "Nisfeb Software", image = null)),
+                channelGroups = listOf(
+                    ChannelGroupEntity(nest = "chat/~darduc-mitfen/quiet", groupFlag = "~darduc-mitfen/v12s6q7e", title = "quiet"),
+                ),
+            ),
             expandedGroups = emptySet(),
-            allUnreads = emptyMap(),
+            allUnreads = mapOf("chat/~darduc-mitfen/quiet" to 2),
+            groupsKnown = true,
         )
-        assertTrue(rows.isEmpty())
+        val placeholders = rows.filterIsInstance<HomeRow.FlatPlaceholder>()
+        assertEquals(
+            listOf("~zod" to 0, "chat/~darduc-mitfen/quiet" to 2),
+            placeholders.map { it.whom to it.unread },
+        )
     }
 
     @Test
@@ -454,5 +461,34 @@ class HomeRowsTest {
         )
         val flats = rows.filterIsInstance<HomeRow.Flat>().map { it.m.whom }
         assertEquals(listOf("~bus", "~zod"), flats)
+    }
+
+    @Test
+    fun `folder view renders a group flag even if stored with KIND_WHOM`() {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        val rows = buildFolderRows(
+            members = listOf(
+                FolderMemberEntity(
+                    folderId = 1L,
+                    whom = flag,
+                    ordinal = 0,
+                    kind = FolderMemberEntity.KIND_WHOM,
+                ),
+            ),
+            allConvs = emptyList(),
+            contactMap = contactMapWith(
+                groups = listOf(GroupEntity(flag, title = "Nisfeb Software", image = null)),
+                channelGroups = listOf(
+                    ChannelGroupEntity(nest = "chat/~darduc-mitfen/v3l8bgc0", groupFlag = flag, title = "general"),
+                ),
+            ),
+            expandedGroups = emptySet(),
+            allUnreads = emptyMap(),
+            groupsKnown = true,
+        )
+        val head = rows.filterIsInstance<HomeRow.GroupHead>().single()
+        assertEquals(flag, head.flag)
+        assertEquals("Nisfeb Software", head.title)
+        assertEquals(1, head.childCount)
     }
 }

@@ -48,7 +48,6 @@ fun BookmarksList(
     onOpenConversation: (whom: String, postId: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scope = rememberCoroutineScope()
     val bookmarks by remember {
         db.bookmarks().streamBookmarked()
     }.collectAsState(initial = emptyList())
@@ -188,7 +187,7 @@ fun BookmarksList(
             onConfirm = { name ->
                 creatingFolder = false
                 if (name.isNotBlank()) {
-                    scope.launch {
+                    repo.pushScope.launch {
                         repo.settingsSync?.createBookmarkFolder(name.trim())
                     }
                 }
@@ -205,7 +204,7 @@ fun BookmarksList(
             onConfirm = { name ->
                 renamingFolder = null
                 if (name.isNotBlank() && name.trim() != f.name) {
-                    scope.launch {
+                    repo.pushScope.launch {
                         repo.settingsSync?.renameBookmarkFolder(f.id, name.trim())
                     }
                 }
@@ -226,7 +225,7 @@ fun BookmarksList(
                     val target = f
                     confirmDeleteFolder = null
                     if (selectedFolderId == target.id) selectedFolderId = null
-                    scope.launch {
+                    repo.pushScope.launch {
                         repo.settingsSync?.deleteBookmarkFolder(target.id)
                     }
                 }) { Text("Delete") }
@@ -252,7 +251,7 @@ fun BookmarksList(
             currentlyIn = foldersForBookmark,
             onDismiss = { assignTarget = null },
             onToggle = { folder, checked ->
-                scope.launch {
+                repo.pushScope.launch {
                     if (checked) {
                         repo.settingsSync?.addBookmarkToFolder(folder.id, target.whom, target.id)
                     } else {
@@ -261,11 +260,12 @@ fun BookmarksList(
                 }
             },
             onCreateNew = { name ->
-                scope.launch {
-                    repo.settingsSync?.let { ss ->
-                        val newId = ss.createBookmarkFolder(name.trim())
-                        ss.addBookmarkToFolder(newId, target.whom, target.id)
-                    }
+                repo.pushScope.launch {
+                    repo.settingsSync?.createBookmarkFolderWithMember(
+                        name = name.trim(),
+                        whom = target.whom,
+                        postId = target.id,
+                    )
                 }
             },
         )
