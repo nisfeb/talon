@@ -732,7 +732,7 @@ fun DmListScreen(
                     if (r.flag == flag) { idx = count; break }
                     count++
                 }
-                is HomeRow.Header, is HomeRow.Flat -> count++
+                is HomeRow.Header, is HomeRow.Flat, is HomeRow.FlatPlaceholder -> count++
                 is HomeRow.GroupChild -> Unit
             }
         }
@@ -1413,6 +1413,17 @@ fun DmListScreen(
                             open = row.m.whom == openWhom,
                         )
                     }
+                    is HomeRow.FlatPlaceholder -> item(key = "flt:" + row.key, contentType = "FlatPlaceholder") {
+                        MentionPlaceholderRow(
+                            whom = row.whom,
+                            unread = row.unread,
+                            recencyMs = 0L,
+                            contactMap = contactMap,
+                            onClick = onRowOpen,
+                            onLongClick = onRowLongPress,
+                            open = row.whom == openWhom,
+                        )
+                    }
                     is HomeRow.Header, is HomeRow.GroupChild -> Unit
                 }
                 return@LazyColumn
@@ -1736,6 +1747,34 @@ fun DmListScreen(
                             }
                             i++
                         }
+                        is HomeRow.FlatPlaceholder -> {
+                            item(key = row.key, contentType = "FlatPlaceholder") {
+                                ReorderableItem(
+                                    reorderState,
+                                    key = row.key,
+                                    enabled = editMode && canReorder,
+                                    animateItemModifier = if (editMode) Modifier.animateItem() else Modifier,
+                                ) { _ ->
+                                    MentionPlaceholderRow(
+                                        whom = row.whom,
+                                        unread = row.unread,
+                                        recencyMs = 0L,
+                                        contactMap = contactMap,
+                                        onClick = onRowOpen,
+                                        onLongClick = onRowLongPress,
+                                        open = row.whom == openWhom,
+                                        editMode = editMode,
+                                        dragHandleModifier = if (!canReorder) null else reorderHandle(
+                                            onDragStarted = {
+                                                hapticRoot.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
+                                            onDragStopped = { onDragStopped() },
+                                        ),
+                                    )
+                                }
+                            }
+                            i++
+                        }
                     }
                 }
             } else {
@@ -1860,6 +1899,20 @@ fun DmListScreen(
                             }
                             i++
                         }
+                        is HomeRow.FlatPlaceholder -> {
+                            item(key = row.key, contentType = "FlatPlaceholder") {
+                                MentionPlaceholderRow(
+                                    whom = row.whom,
+                                    unread = row.unread,
+                                    recencyMs = 0L,
+                                    contactMap = contactMap,
+                                    onClick = onRowOpen,
+                                    onLongClick = onRowLongPress,
+                                    open = row.whom == openWhom,
+                                )
+                            }
+                            i++
+                        }
                     }
                 }
             }
@@ -1961,7 +2014,7 @@ fun DmListScreen(
         }
         val groupLabel = "Group · ${group?.title ?: flag}"
         val selected = remember(flag, members) {
-            members.filter { it.whom == flag && isGroupMember(it) }
+            members.filter { it.whom == flag && io.nisfeb.talon.data.isGroupMember(it) }
                 .map { it.folderId }
                 .toSet()
         }
@@ -2006,7 +2059,7 @@ fun DmListScreen(
         val folderWhoms = markReadFolder?.let { folder ->
             members.filter { it.folderId == folder.id }
                 .flatMap { m ->
-                    if (isGroupMember(m)) {
+                    if (io.nisfeb.talon.data.isGroupMember(m)) {
                         contactMap.channelGroups
                             .filter { it.groupFlag == m.whom }
                             .map { it.nest }
@@ -3087,18 +3140,25 @@ private fun MentionPlaceholderRow(
     contactMap: ContactMap,
     onClick: (String) -> Unit,
     onLongClick: (String) -> Unit,
+    open: Boolean = false,
+    editMode: Boolean = false,
+    dragHandleModifier: Modifier? = null,
 ) {
     val title = remember(whom, contactMap) { contactMap.conversationLabel(whom) }
+    val glow = focusGlow(open)
     val timestamp = remember(recencyMs) {
         if (recencyMs > 0L) formatRelative(recencyMs) else ""
     }
+    val clicks = if (editMode && dragHandleModifier != null) dragHandleModifier
+    else Modifier.combinedClickableWithSecondary(
+        onClick = { onClick(whom) },
+        onLongClick = { onLongClick(whom) },
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickableWithSecondary(
-                onClick = { onClick(whom) },
-                onLongClick = { onLongClick(whom) },
-            )
+            .background(glow)
+            .then(clicks)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -3137,6 +3197,14 @@ private fun MentionPlaceholderRow(
         }
         if (unread > 0) {
             io.nisfeb.talon.ui.NotificationBadge(unread)
+        }
+        if (editMode && dragHandleModifier != null) {
+            Icon(
+                imageVector = TalonIcons.DragHandle,
+                contentDescription = "Drag to reorder",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -3582,6 +3650,7 @@ private fun androidx.compose.foundation.layout.BoxScope.UnreadOffscreenIndicator
         homeRows.mapIndexedNotNull { i, row ->
             val hasUnread = when (row) {
                 is HomeRow.Flat -> row.unread > 0
+                is HomeRow.FlatPlaceholder -> row.unread > 0
                 // Children of collapsed groups are hidden in the
                 // renderer; the head's totalUnread already covers
                 // them, so don't double-count here.

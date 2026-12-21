@@ -34,6 +34,13 @@ sealed interface HomeRow {
     data class Flat(val m: MessageEntity, val unread: Int) : HomeRow {
         override val key = "conv:${m.whom}"
     }
+
+    /** A loose folder member (channel/DM/club) with no cached top-level
+     *  message yet — still rendered so quiet or unopened channels added
+     *  to a folder appear and can be tapped or removed. */
+    data class FlatPlaceholder(val whom: String, val unread: Int) : HomeRow {
+        override val key = "conv:$whom"
+    }
 }
 
 /**
@@ -162,13 +169,6 @@ private fun isChannelNest(whom: String): Boolean =
         whom.startsWith("diary/") ||
         whom.startsWith("heap/")
 
-/** Group flags are `~host/name` — distinct from DMs (`~ship`), clubs (`0v...`), and channel nests (`chat/...`). */
-internal fun isGroupFlag(whom: String): Boolean =
-    whom.startsWith("~") && '/' in whom
-
-internal fun isGroupMember(m: FolderMemberEntity): Boolean =
-    m.kind == FolderMemberEntity.KIND_GROUP || isGroupFlag(m.whom)
-
 /**
  * Whether [whom] is a group channel (`chat/`, `diary/`, `heap/`) whose
  * enclosing group is absent from [contactMap] once `%groups` has synced.
@@ -201,8 +201,8 @@ fun buildFolderRows(
     groupsKnown: Boolean = false,
 ): List<HomeRow> {
     val activeMembers = if (!groupsKnown) members else members.filterNot { m ->
-        (isGroupMember(m) && contactMap.group(m.whom) == null) ||
-            (!isGroupMember(m) && isOrphanedChannel(m.whom, contactMap, groupsKnown = true))
+        (io.nisfeb.talon.data.isGroupMember(m) && contactMap.group(m.whom) == null) ||
+            (!io.nisfeb.talon.data.isGroupMember(m) && isOrphanedChannel(m.whom, contactMap, groupsKnown = true))
     }
     if (activeMembers.isEmpty()) return emptyList()
     val byWhom = allConvs.associateBy { it.first.whom }
@@ -214,16 +214,16 @@ fun buildFolderRows(
             // unread + sentMs. Both metrics resolve to the same
             // comparators so groups and DMs interleave by recency.
             fun unreadOf(m: FolderMemberEntity): Boolean =
-                if (isGroupMember(m))
+                if (io.nisfeb.talon.data.isGroupMember(m))
                     contactMap.channelsOfGroup(m.whom).any { (allUnreads[it] ?: 0) > 0 }
                 else (allUnreads[m.whom] ?: 0) > 0
             fun sentOf(m: FolderMemberEntity): Long =
-                if (isGroupMember(m))
+                if (io.nisfeb.talon.data.isGroupMember(m))
                     contactMap.channelsOfGroup(m.whom)
                         .maxOfOrNull { byWhom[it]?.first?.sentMs ?: 0L } ?: 0L
                 else byWhom[m.whom]?.first?.sentMs ?: 0L
             fun labelOf(m: FolderMemberEntity): String =
-                if (isGroupMember(m)) {
+                if (io.nisfeb.talon.data.isGroupMember(m)) {
                     val g = contactMap.allGroups().firstOrNull { it.flag == m.whom }
                     (g?.title ?: m.whom).lowercase()
                 } else m.whom.lowercase()
@@ -238,7 +238,7 @@ fun buildFolderRows(
 
     val coveredByGroup = buildSet {
         for (m in sorted) {
-            if (isGroupMember(m)) {
+            if (io.nisfeb.talon.data.isGroupMember(m)) {
                 addAll(contactMap.channelsOfGroup(m.whom))
             }
         }
@@ -246,7 +246,7 @@ fun buildFolderRows(
 
     val out = mutableListOf<HomeRow>()
     for (m in sorted) {
-        if (isGroupMember(m)) {
+        if (io.nisfeb.talon.data.isGroupMember(m)) {
             val flag = m.whom
             val group = contactMap.allGroups().firstOrNull { it.flag == flag }
             val channels = contactMap.channelsOfGroup(flag)
@@ -288,6 +288,8 @@ fun buildFolderRows(
             val row = byWhom[m.whom]
             if (row != null) {
                 out += HomeRow.Flat(m = row.first, unread = row.second)
+            } else {
+                out += HomeRow.FlatPlaceholder(whom = m.whom, unread = allUnreads[m.whom] ?: 0)
             }
         }
     }
@@ -328,6 +330,10 @@ fun filterHomeRows(rows: List<HomeRow>, query: String, labelOf: (String) -> Stri
             }
             is HomeRow.Flat -> {
                 if (hit(labelOf(r.m.whom)) || (r.m.whom.startsWith("~") && hit(r.m.whom))) out += r
+                i++
+            }
+            is HomeRow.FlatPlaceholder -> {
+                if (hit(labelOf(r.whom)) || (r.whom.startsWith("~") && hit(r.whom))) out += r
                 i++
             }
             // Section headers say nothing here; a channel is taken with its head.

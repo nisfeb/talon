@@ -286,21 +286,28 @@ class HomeRowsTest {
     }
 
     @Test
-    fun `folder view drops a member that has no message yet`() {
-        // A folder member can be added before its first message arrives.
-        // The current builder skips it (Flat requires a non-null
-        // MessageEntity). Pin that — if it changes (e.g. emit a stub
-        // row), tests should be the first to know.
+    fun `folder view emits a placeholder row for a member with no cached message yet`() {
         val rows = buildFolderRows(
             members = listOf(
                 FolderMemberEntity(folderId = 1L, whom = "~zod", ordinal = 0),
+                FolderMemberEntity(folderId = 1L, whom = "chat/~darduc-mitfen/quiet", ordinal = 1),
             ),
-            allConvs = emptyList(),  // no messages
-            contactMap = contactMapWith(),
+            allConvs = emptyList(),  // no cached messages yet
+            contactMap = contactMapWith(
+                groups = listOf(GroupEntity("~darduc-mitfen/v12s6q7e", title = "Nisfeb Software", image = null)),
+                channelGroups = listOf(
+                    ChannelGroupEntity(nest = "chat/~darduc-mitfen/quiet", groupFlag = "~darduc-mitfen/v12s6q7e", title = "quiet"),
+                ),
+            ),
             expandedGroups = emptySet(),
-            allUnreads = emptyMap(),
+            allUnreads = mapOf("chat/~darduc-mitfen/quiet" to 2),
+            groupsKnown = true,
         )
-        assertTrue(rows.isEmpty())
+        val placeholders = rows.filterIsInstance<HomeRow.FlatPlaceholder>()
+        assertEquals(
+            listOf("~zod" to 0, "chat/~darduc-mitfen/quiet" to 2),
+            placeholders.map { it.whom to it.unread },
+        )
     }
 
     @Test

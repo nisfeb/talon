@@ -49,3 +49,10 @@ data class FolderMemberEntity(
         const val KIND_GROUP = "group"
     }
 }
+
+/** Group flags are `~host/name` — distinct from DMs (`~ship`), clubs (`0v...`), and channel nests (`chat/...`). */
+internal fun isGroupFlag(whom: String): Boolean =
+    whom.startsWith("~") && '/' in whom
+
+internal fun isGroupMember(m: FolderMemberEntity): Boolean =
+    m.kind == FolderMemberEntity.KIND_GROUP || isGroupFlag(m.whom)

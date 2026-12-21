@@ -263,20 +263,24 @@ class SettingsSyncBootstrapTest {
     }
 
     @Test
-    fun `createFolderWithMember persists the group member before the folder poke completes`() = live {
+    fun `createFolderWithMember persists the group member and both outbox rows before the folder poke completes`() = live {
         val flag = "~darduc-mitfen/v12s6q7e"
         ship.holdPoke = 600L
         val job = launch(Dispatchers.IO) {
             sync.createFolderWithMember("Talon", 0, flag, FolderMemberEntity.KIND_GROUP)
         }
         try {
-            // Both rows must land in Room right away while the first poke is still held.
+            // Both Room rows AND both outbox rows must land right away while the first poke is still held.
             settled {
                 val fs = db.folders().streamFolders().first()
                 val ms = db.folders().streamMembers().first()
-                fs.any { it.name == "Talon" } && ms.any { it.whom == flag && it.kind == io.nisfeb.talon.data.FolderMemberEntity.KIND_GROUP }
+                val outbox = db.settingsOutbox().all()
+                fs.any { it.name == "Talon" } &&
+                    ms.any { it.whom == flag && it.kind == FolderMemberEntity.KIND_GROUP } &&
+                    outbox.any { it.slot.startsWith("folders/") } &&
+                    outbox.any { it.slot.startsWith("folder-members/") && flag in it.slot }
             }
-            assertTrue(job.isActive, "member landed before the held folder poke finished")
+            assertTrue(job.isActive, "both rows and outbox entries landed before the held folder poke finished")
             job.join()
             val pokes = sent()
             assertTrue(pokes.any { "\"bucket-key\":\"folders\"" in it && "Talon" in it }, pokes.toString())
@@ -284,5 +288,129 @@ class SettingsSyncBootstrapTest {
         } finally {
             job.cancel()
         }
+    }
+
+    @Test
+    fun `killing during createFolderWithMember preserves the group across bootstrap against a populated ship`() = live {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        ship.holdPoke = 2_000L
+        val job = launch(Dispatchers.IO) {
+            sync.createFolderWithMember("Talon", 0, flag, FolderMemberEntity.KIND_GROUP)
+        }
+        settled {
+            db.settingsOutbox().all().let { rows ->
+                rows.any { it.slot.startsWith("folders/") } &&
+                    rows.any { it.slot.startsWith("folder-members/") && flag in it.slot }
+            }
+        }
+        // Simulate process death / ship switch while the folder poke is still held.
+        job.cancel()
+        val restartShip = FakeShip("~zod").apply {
+            // Ship already holds another folder + member (so ship-wins bootstrap replaces local tables).
+            scries["settings/desk/talon"] = """{"desk":{
+                "folders":{"1":"{\"name\":\"Existing\",\"sortOrder\":0}"},
+                "folder-members":{"1:~bus":"{\"ordinal\":0,\"kind\":\"whom\"}"}}}"""
+        }
+        val restartEvents = restartShip.channel.events().launchIn(this)
+        try {
+            val restarted = SettingsSyncImpl(db = db, aiSettings = FakeAiSettings()).apply { attach(restartShip.channel) }
+            restarted.bootstrap()
+            assertTrue(db.folders().streamFolders().first().any { it.name == "Talon" })
+            assertTrue(db.folders().streamMembers().first().any { it.whom == flag && it.kind == FolderMemberEntity.KIND_GROUP })
+            val flushed = restartShip.pokesTo("settings").map { it.json.toString() }
+            assertTrue(flushed.any { "\"bucket-key\":\"folders\"" in it && "Talon" in it }, flushed.toString())
+            assertTrue(flushed.any { "\"bucket-key\":\"folder-members\"" in it && flag in it }, flushed.toString())
+        } finally {
+            restartEvents.cancel()
+        }
+    }
+
+    @Test
+    fun `unticking a group during createFolderWithMember's held poke does not re-add it`() = live {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        ship.holdPoke = 500L
+        val createJob = launch(Dispatchers.IO) {
+            sync.createFolderWithMember("Talon", 0, flag, FolderMemberEntity.KIND_GROUP)
+        }
+        settled {
+            db.folders().streamMembers().first().any { it.whom == flag }
+        }
+        val folderId = db.folders().streamFolders().first().single { it.name == "Talon" }.id
+        val removeJob = launch(Dispatchers.IO) {
+            sync.removeGroupFromFolder(folderId, flag)
+        }
+        createJob.join()
+        removeJob.join()
+        assertTrue(db.folders().streamMembers().first().none { it.folderId == folderId && it.whom == flag })
+        val memberPokes = sent().filter { "\"entry-key\":\"$folderId:$flag\"" in it }
+        // Either the superseded put was skipped and only del went, or del went strictly after put.
+        assertTrue(memberPokes.isNotEmpty() && "del-entry" in memberPokes.last(), memberPokes.toString())
+    }
+
+    @Test
+    fun `our own echoed folder-member pokes do not overwrite a second local drag, while peer reorders apply`() = live {
+        val id = sync.createFolder("Talon", 0)
+        val a = "~darduc-mitfen/v12s6q7e"
+        val b = "~bus/garden"
+        sync.addGroupToFolder(id, a)
+        sync.addGroupToFolder(id, b)
+        // Drag 1: move b ahead of a, push to ship.
+        sync.reorderFolderMembersLocal(id, listOf(b, a))
+        val beforeDrag1 = sent().size
+        sync.pushFolderMembersOrder(id)
+        val drag1Pokes = ship.pokesTo("settings").drop(beforeDrag1).map { it.json.jsonObject }
+        assertEquals(2, drag1Pokes.size)
+
+        // Drag 2 starts locally BEFORE drag 1's echoes arrive back from the ship.
+        sync.reorderFolderMembersLocal(id, listOf(a, b))
+        // Now the ship echoes drag 1's pokes back as live facts.
+        drag1Pokes.forEach { sync.applySettingsEvent(it) }
+        val afterEcho = db.folders().streamMembers().first()
+            .filter { it.folderId == id }
+            .sortedBy { it.ordinal }
+            .map { it.whom }
+        assertEquals(listOf(a, b), afterEcho, "late echoes of drag 1 must not clobber drag 2")
+
+        // A peer device's reorder (not echoed from us) still applies live.
+        fact("""{"put-entry":{"desk":"talon","bucket-key":"folder-members","entry-key":"$id:$a","value":"{\"ordinal\":9,\"kind\":\"group\"}"}}""")
+        val peerUpdated = db.folders().streamMembers().first().single { it.folderId == id && it.whom == a }
+        assertEquals(9, peerUpdated.ordinal)
+    }
+
+    @Test
+    fun `a refused folder-member poke clears the outbox without hanging`() = live {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        ship.refuse = { "nacked" }
+        val id = sync.createFolderWithMember("Talon", 0, flag, FolderMemberEntity.KIND_GROUP)
+        assertTrue(db.folders().streamFolders().first().any { it.id == id })
+        assertTrue(db.folders().streamMembers().first().any { it.folderId == id && it.whom == flag })
+        assertEquals(emptyList(), db.settingsOutbox().all(), "nacked pokes are not retried forever")
+    }
+
+    @Test
+    fun `createBookmarkFolderWithMember persists both rows and outbox entries before poke finishes`() = live {
+        ship.holdPoke = 500L
+        val job = launch(Dispatchers.IO) {
+            sync.createBookmarkFolderWithMember("Saved", "chat/~bus/general", "170.1")
+        }
+        try {
+            settled {
+                val fs = db.bookmarkFolders().streamFolders().first()
+                val ms = db.bookmarkFolders().streamMembers().first()
+                val outbox = db.settingsOutbox().all()
+                fs.any { it.name == "Saved" } &&
+                    ms.any { it.whom == "chat/~bus/general" && it.postId == "170.1" } &&
+                    outbox.any { it.slot.startsWith("bookmark-folders/") } &&
+                    outbox.any { it.slot.startsWith("bookmark-folder-members/") }
+            }
+            assertTrue(job.isActive)
+            job.join()
+        } finally {
+            job.cancel()
+        }
+        val id = db.bookmarkFolders().streamFolders().first().single { it.name == "Saved" }.id
+        fact("""{"put-entry":{"desk":"talon","bucket-key":"bookmark-folder-members","entry-key":"$id|chat/~bus/general|170.1","value":"{\"ordinal\":4}"}}""")
+        val updated = db.bookmarkFolders().streamMembers().first().single { it.folderId == id }
+        assertEquals(4, updated.ordinal)
     }
 }

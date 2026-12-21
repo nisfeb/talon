@@ -38,7 +38,7 @@ interface BookmarkFolderDao {
     suspend fun maxOrdinalIn(folderId: Long): Int
 
     @Query(
-        "INSERT OR IGNORE INTO bookmark_folder_members (folderId, whom, postId, ordinal) " +
+        "INSERT OR REPLACE INTO bookmark_folder_members (folderId, whom, postId, ordinal) " +
             "VALUES (:folderId, :whom, :postId, :ordinal)"
     )
     suspend fun addMemberRaw(folderId: Long, whom: String, postId: String, ordinal: Int)

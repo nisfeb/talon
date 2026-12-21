@@ -146,7 +146,12 @@ class SettingsSyncApplyBucketTest {
             })
             put("1:~darduc-mitfen/v12s6q7e", buildJsonObject {
                 put("ordinal", 9)
-                // Group flag without kind → inferred KIND_GROUP.
+                // Group flag without kind → healed to KIND_GROUP.
+            })
+            put("1:~bus/healed", buildJsonObject {
+                put("ordinal", 10)
+                // Even an explicit "whom" on a group flag heals to KIND_GROUP.
+                put("kind", FolderMemberEntity.KIND_WHOM)
             })
             // Malformed keys must be silently dropped.
             put("nokey", buildJsonObject { put("ordinal", 0) })
@@ -156,7 +161,7 @@ class SettingsSyncApplyBucketTest {
         sync.applyBucket(SettingsSyncImpl.BUCKET_FOLDER_MEMBERS, bucket)
 
         val rows = db.folders().streamMembers().first()
-        assertEquals(3, rows.size)
+        assertEquals(4, rows.size)
         val byWhom = rows.associateBy { it.whom }
         assertEquals(5, byWhom["~zod"]?.ordinal)
         assertEquals(FolderMemberEntity.KIND_WHOM, byWhom["~zod"]?.kind)
@@ -164,6 +169,8 @@ class SettingsSyncApplyBucketTest {
         assertEquals(FolderMemberEntity.KIND_WHOM, byWhom["chat/~host/general"]?.kind)
         assertEquals(9, byWhom["~darduc-mitfen/v12s6q7e"]?.ordinal)
         assertEquals(FolderMemberEntity.KIND_GROUP, byWhom["~darduc-mitfen/v12s6q7e"]?.kind)
+        assertEquals(10, byWhom["~bus/healed"]?.ordinal)
+        assertEquals(FolderMemberEntity.KIND_GROUP, byWhom["~bus/healed"]?.kind)
     }
 
     // ── notify-prefs ────────────────────────────────────────────────

@@ -42,13 +42,6 @@ interface FolderDao {
     )
     suspend fun addMemberRaw(folderId: Long, whom: String, ordinal: Int, kind: String)
 
-    /** Adds a channel/DM/club at the bottom of the folder. Idempotent. */
-    @androidx.room.Transaction
-    suspend fun addMember(folderId: Long, whom: String) {
-        val next = maxOrdinalIn(folderId) + 1
-        addMemberRaw(folderId, whom, next, FolderMemberEntity.KIND_WHOM)
-    }
-
     @Query("DELETE FROM folder_members WHERE folderId = :folderId AND whom = :whom")
     suspend fun removeMember(folderId: Long, whom: String)
 
