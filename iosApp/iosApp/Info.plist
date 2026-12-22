@@ -103,11 +103,12 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
-	<!-- Recents in the Phone app calls us back through these. -->
+	<!-- Recents in the Phone app and Communication Notifications use these. -->
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INStartCallIntent</string>
 		<string>INStartAudioCallIntent</string>
+		<string>INSendMessageIntent</string>
 	</array>
 </dict>
 </plist>
