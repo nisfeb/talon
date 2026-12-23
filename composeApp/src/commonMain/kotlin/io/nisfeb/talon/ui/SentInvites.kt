@@ -9,8 +9,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-/** How an invite went out. */
-enum class SentVia { Email, Text, Link }
+/**
+ * How an invite went out. [Email] and [TextOpened] were handed to the mail or
+ * messages app as a draft, so they read as opened. [Text] was sent by the SMS
+ * service. Rows stored before [TextOpened] existed as [Text] still read as sent.
+ */
+enum class SentVia { Email, Text, Link, TextOpened }
 
 /** An invite sent from this device. [key] is the recipient's `dedupeKey`. */
 data class SentInvite(val key: String, val label: String, val how: SentVia, val atMs: Long)

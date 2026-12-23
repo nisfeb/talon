@@ -2573,7 +2573,7 @@ class AppShellTest {
             assertTrue(!showing("Waiting"))
             onNodeWithText("Email, phone or ~address").performTextInput("friend@example.com")
             onNodeWithText("Send invite").performClick()
-            waitUntil(timeoutMillis = 5_000) { showing("Sent by email") }
+            waitUntil(timeoutMillis = 5_000) { showing("Opened in email") }
             onAllNodesWithContentDescription("Chats")[0].performClick()
             home()
             onNodeWithContentDescription("Invites").performClick()
@@ -2581,7 +2581,7 @@ class AppShellTest {
         }
         app(drafts = drafts) {
             onNodeWithContentDescription("Invites").performClick()
-            waitUntil(timeoutMillis = 5_000) { showing("Waiting") && showing("Sent by email") }
+            waitUntil(timeoutMillis = 5_000) { showing("Waiting") && showing("Opened in email") }
         }
     }
 

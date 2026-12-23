@@ -762,7 +762,7 @@ class InviteFriendCardTest {
         onNodeWithText("Email, phone or ~address").performTextInput("(555) 234-9999")
         onNodeWithText("Send invite").performClick()
         waitUntil(timeoutMillis = 5_000) { sent.all.value.size == 3 }
-        assertEquals(listOf(SentVia.Text, SentVia.Text, SentVia.Email), sent.all.value.map { it.how })
+        assertEquals(listOf(SentVia.Text, SentVia.TextOpened, SentVia.Email), sent.all.value.map { it.how })
         // A refusal records nothing until Send via device opens.
         service.refuse = true
         onNodeWithText("Email, phone or ~address").performTextInput("(555) 234-7777")

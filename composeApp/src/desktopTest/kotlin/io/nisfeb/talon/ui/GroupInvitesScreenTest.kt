@@ -234,6 +234,17 @@ class GroupInvitesScreenTest {
     }
 
     @Test
+    fun `Waiting says an invite handed to a mail or messages app was opened, not sent`() = invites {
+        val at = java.time.LocalDate.of(2026, 12, 20).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        sentInvites.add(SentInvite("email:a@b.co", "a@b.co", SentVia.Email, at))
+        sentInvites.add(SentInvite("phone:+15552223333", "+1 555-222-3333", SentVia.TextOpened, at - 1))
+        waitUntil(timeoutMillis = 5_000) { shows("Waiting") }
+        assertTrue(shows("Opened in email, Dec 20"))
+        assertTrue(shows("Opened in messages, Dec 20"))
+        assertTrue(!shows("Sent by email, Dec 20"))
+    }
+
+    @Test
     fun `Waiting lists what was sent, Resend sends it again, and dismissing removes it`() = invites {
         assertTrue(!shows("Waiting"), "nothing sent, no Waiting")
         val at = java.time.LocalDate.of(2026, 12, 20).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()

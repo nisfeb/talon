@@ -169,7 +169,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
         val opened = runCatching { uriHandler.openUri(uri) }.isSuccess
         if (opened) {
             invitedRecipients = invitedRecipients + phone.dedupeKey
-            record(phone.dedupeKey, phone.display, SentVia.Text)
+            record(phone.dedupeKey, phone.display, SentVia.TextOpened)
             note = "SMS invite opened for ${phone.display}."
             if (clearInputOnSuccess) recipientInput = ""
         } else {
@@ -673,7 +673,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                             Text(w.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                "Sent by ${if (w.how == SentVia.Email) "email" else if (w.how == SentVia.Text) "text" else "link"}, ${sentOn(w.atMs)}",
+                                "${when (w.how) { SentVia.Email -> "Opened in email"; SentVia.TextOpened -> "Opened in messages"; SentVia.Text -> "Sent by text"; SentVia.Link -> "Sent by link" }}, ${sentOn(w.atMs)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
