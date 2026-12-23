@@ -1623,7 +1623,8 @@ internal fun whenLabel(row: CalendarRow, nowMs: Long, zone: TimeZone, twentyFour
     val start = at(row.l)
     val end = at(row.r)
     return when {
-        row.l <= nowMs -> "Now · until ${clock(end)}"
+        row.l <= nowMs && row.r > nowMs -> "Now · until ${clock(end)}"
+        // Over, and shown above the line: its own hours, not "Now".
         start.date == at(nowMs).date -> "${clock(start)}–${clock(end)}"
         else -> "${dayLabel(start)} · ${clock(start)}"
     }

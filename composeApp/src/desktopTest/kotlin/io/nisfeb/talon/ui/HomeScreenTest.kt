@@ -569,6 +569,13 @@ class HomeScreenTest {
     }
 
     @Test
+    fun `an event that is over reads its hours, and only one under way reads Now`() = home(calendar = calendar(rows = mixedRows)) {
+        waitUntil(timeoutMillis = 5_000) { shows("Standup") }
+        assertTrue(!shows("Now · until"), "Standup ended 20 minutes ago")
+        assertTrue(shows("–"), "it reads its own hours")
+    }
+
+    @Test
     fun `a past event is still there, and a tap on it opens the calendar`() = home(calendar = calendar(rows = mixedRows)) {
         waitUntil(timeoutMillis = 5_000) { shows("Standup") }
         onNodeWithText("Standup").performClick()
