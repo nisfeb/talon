@@ -17,6 +17,7 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
@@ -525,6 +526,23 @@ class ThreadListTest {
         menuOf("my comment")
         assertTrue(onAllNodesWithText("Edit").fetchSemanticsNodes().isEmpty())
         onNodeWithText("Delete").assertExists()
+    }
+
+    @Test
+    fun `a thread's menu has the chat's order, edit, copies, then Report and Delete under their own line`() = thread(whom = nest, parentId = "170141184506", seed = {
+        messages().upsert(post("170141184506", "~bus", "the question", 1_000))
+        messages().upsert(MessageEntity(nest, "170141184507", "~zod", 2_000, """[{"inline":["our answer"]}]""", "/chat", parentId = "170141184506"))
+    }) { _, _ ->
+        menuOf("our answer")
+        val order = listOf("Edit", "Copy text", "Copy as Markdown", "Delete")
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Delete").fetchSemanticsNodes().isNotEmpty() }
+        val tops = order.map { onNodeWithText(it).fetchSemanticsNode().boundsInWindow.top }
+        assertEquals(tops.sorted(), tops, "the chat's order: $order")
+        val rules = onAllNodesWithTag("menuRule").fetchSemanticsNodes().map { it.boundsInWindow.top }.sorted()
+        assertEquals(2, rules.size, "a rule before the copies and one before Delete, no others")
+        assertTrue(rules[0] > onNodeWithText("Edit").fetchSemanticsNode().boundsInWindow.bottom)
+        assertTrue(rules[1] > onNodeWithText("Copy as Markdown").fetchSemanticsNode().boundsInWindow.bottom)
+        assertTrue(rules[1] < onNodeWithText("Delete").fetchSemanticsNode().boundsInWindow.top)
     }
 
     @Test

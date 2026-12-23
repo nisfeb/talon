@@ -2882,81 +2882,52 @@ private fun MessageActionMenu(
         return
     }
 
-    // Compact density tokens. The previous menu used Material's
-    // default 8.dp spacedBy + full TextButton heights (~48.dp each)
-    // and a 16.dp-tall HorizontalDivider, which on a row with 6-8
-    // actions stacked to ~400.dp of dropdown — too tall for
-    // single-thumb reach on phones.
-    val itemPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-    val itemMinHeight = 30.dp
-    Column(
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-            if (onShip) {
-                // Usage-ranked reactions first, then the palette, so the
-                // row is always 8 wide even before the user has reacted
-                // much.
-                val suggested = rememberSuggestedReactions(db, 8)
+    // One body for the chat and the thread, in the phone menu's order.
+    DesktopMenuBody(
+        sections = desktopMenuSections(
+            reply = reply, quote = quote, edit = edit,
+            copies = listOfNotNull(copyText, copyMarkdown, copyLink),
+            bookmark = bookmark,
+            rest = listOfNotNull(follow, pin, event, task, publish),
+            report = report, delete = delete,
+        ),
+        header = if (onShip) ({
+            // Usage-ranked reactions first, then the palette, so the
+            // row is always 8 wide even before the user has reacted
+            // much.
+            val suggested = rememberSuggestedReactions(db, 8)
 
-                // One line of reactions, the emoji browser at its end: the
-                // "React" heading over them took a row of its own.
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                ) {
-                    suggested.forEach { code ->
-                        val glyph = ReactionPalette.display(code)
-                        Text(
-                            glyph,
-                            fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onPickReaction(code) }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                        )
-                    }
-                    io.nisfeb.talon.ui.IconButton(tip = "Browse emojis", onClick = onBrowseEmoji,
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = "Browse emojis",
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-            }
-            // Action rows — short, left-aligned, full-width so the
-            // tap target spans the popover and reads like a menu
-            // item instead of a centered button. minHeight 36 (vs
-            // Material default 48) is the main driver of total
-            // popover height. The menu's own ink, not the button's.
-            val ink = androidx.compose.material3.LocalContentColor.current
-            listOfNotNull(
-                copyText, copyMarkdown, copyLink, bookmark, reply, event, task,
-                quote, edit, follow, pin, report, publish, delete,
-            ).forEach { act ->
-                TextButton(
-                    onClick = act.onClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = itemMinHeight),
-                    contentPadding = itemPadding,
-                    shape = RoundedCornerShape(6.dp),
-                ) {
+            // One line of reactions, the emoji browser at its end: the
+            // "React" heading over them took a row of its own.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            ) {
+                suggested.forEach { code ->
+                    val glyph = ReactionPalette.display(code)
                     Text(
-                        act.label,
-                        color = if (act.danger) MaterialTheme.colorScheme.error else ink,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
+                        glyph,
+                        fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onPickReaction(code) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+                io.nisfeb.talon.ui.IconButton(tip = "Browse emojis", onClick = onBrowseEmoji,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = "Browse emojis",
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
-    }
+        }) else null,
+    )
 }
 
 /**

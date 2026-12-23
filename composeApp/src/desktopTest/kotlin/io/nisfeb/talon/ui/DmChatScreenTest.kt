@@ -28,6 +28,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
@@ -753,6 +754,37 @@ class DmChatScreenTest {
         assertTrue(onAllNodesWithText("Edit").fetchSemanticsNodes().isEmpty(), "not ours to edit")
         onNodeWithText("Report").performClick()
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Report message?").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun `the desktop menu lists reply and quote before the copies, and Report and Delete last under their own line`() = chat(whom = "chat/~bus/general", seed = {
+        messages().upsert(MessageEntity("chat/~bus/general", "170141184506", "~bus", 1_000, """[{"inline":["order me"]}]""", "/chat"))
+    }) { _, _ ->
+        menuOf("order me")
+        waitUntil(timeoutMillis = 20_000) { shown("Report") }
+        val order = listOf("Reply in thread", "Quote", "Copy text", "Copy as Markdown", "Copy link", "Publish to Lattice", "Report")
+        val tops = order.map { label -> assertTrue(shown(label), "$label missing"); boundsOf(label).top }
+        assertEquals(tops.sorted(), tops, "not in the phone's order: $order")
+        val rules = onAllNodesWithTag("menuRule").fetchSemanticsNodes().map { it.boundsInWindow.top }.sorted()
+        // Reply and Quote | copies | Bookmark and the rest | Report: three rules, and no others.
+        assertEquals(3, rules.size, "one rule between sections only")
+        assertTrue(rules[0] > boundsOf("Quote").bottom && rules[0] < boundsOf("Copy text").top, "between Quote and Copy text")
+        assertTrue(rules[1] > boundsOf("Copy link").bottom, "after the copies")
+        assertTrue(rules[2] > boundsOf("Publish to Lattice").bottom && rules[2] < boundsOf("Report").top, "between Publish and Report")
+    }
+
+    @Test
+    fun `the phone menu is what it was`() = chat(touch = true, whom = ours, seed = ourChannel(
+        post("170141184506", "~bus", "theirs here", 1_000),
+    )) { _, _ ->
+        tapOpen("theirs here")
+        val top = listOf("Reply in thread", "Quote", "Copy", "More")
+        val tops = top.map { assertTrue(shown(it), "$it missing at the top"); boundsOf(it).top }
+        assertEquals(tops.sorted(), tops, "the phone's order")
+        assertFalse(shown("Report"), "Report is a level down")
+        assertTrue(onAllNodesWithTag("menuRule").fetchSemanticsNodes().isEmpty(), "the desktop's rules are not on the phone")
+        onNodeWithText("More").performClick()
+        waitUntil(timeoutMillis = 20_000) { shown("Report") }
     }
 
     // ─── a phone's menu, at the finger ────────────────────────────

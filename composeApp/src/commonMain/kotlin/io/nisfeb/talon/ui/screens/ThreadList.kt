@@ -1072,75 +1072,57 @@ private fun ThreadActionMenu(
         )
         return
     }
-    val itemPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-    val itemMinHeight = 36.dp
-    Column(
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-            if (canReact) {
-                // Suggested row blends the user's most-used reactions with
-                // the default palette — same blend DmChatScreen uses, so
-                // the thread sheet feels consistent with the chat sheet.
-                val suggested = rememberSuggestedReactions(db, 8)
+    // The chat's body and order: edit, the copies, then Report and Delete.
+    DesktopMenuBody(
+        sections = desktopMenuSections(
+            reply = null, quote = null, edit = edit,
+            copies = listOfNotNull(copyText, copyMarkdown, copyLink),
+            bookmark = null, rest = emptyList(),
+            report = report, delete = delete,
+        ),
+        header = if (canReact) ({
+            // Suggested row blends the user's most-used reactions with
+            // the default palette — same blend DmChatScreen uses, so
+            // the thread sheet feels consistent with the chat sheet.
+            val suggested = rememberSuggestedReactions(db, 8)
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "React",
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 4.dp),
-                    )
-                    io.nisfeb.talon.ui.IconButton(tip = "Browse emojis", onClick = onBrowseEmoji,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = "Browse emojis",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                ) {
-                    suggested.forEach { code ->
-                        val glyph = ReactionPalette.display(code)
-                        Text(
-                            glyph,
-                            fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onPickReaction(code) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-            }
-            // The menu's own ink, not the button's.
-            val ink = LocalContentColor.current
-            listOfNotNull(copyText, copyMarkdown, copyLink, edit, report, delete).forEach { act ->
-                TextButton(
-                    onClick = act.onClick,
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "React",
+                    style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = itemMinHeight),
-                    contentPadding = itemPadding,
-                    shape = RoundedCornerShape(6.dp),
+                        .weight(1f)
+                        .padding(start = 4.dp),
+                )
+                io.nisfeb.talon.ui.IconButton(tip = "Browse emojis", onClick = onBrowseEmoji,
+                    modifier = Modifier.size(32.dp),
                 ) {
-                    Text(
-                        act.label,
-                        color = if (act.danger) MaterialTheme.colorScheme.error else ink,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = "Browse emojis",
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
-    }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            ) {
+                suggested.forEach { code ->
+                    val glyph = ReactionPalette.display(code)
+                    Text(
+                        glyph,
+                        fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onPickReaction(code) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }) else null,
+    )
 }
 
 /** A %channels nest: chat, gallery or notebook. Comments on a gallery
