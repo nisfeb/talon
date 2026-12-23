@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.ContactEntity
 import io.nisfeb.talon.ui.Avatar
+import io.nisfeb.talon.ui.formWidth
 import io.nisfeb.talon.urbit.PATP_REGEX
 
 /**
@@ -191,7 +192,7 @@ fun ContactsScreen(
                 onValueChange = { query = it },
                 placeholder = { Text("Search contacts") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.formWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             )
             HorizontalDivider()
         }

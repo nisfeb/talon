@@ -181,7 +181,7 @@ fun NotebookComposeScreen(
         }
         HorizontalDivider()
 
-        Column(
+        io.nisfeb.talon.ui.FormColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())

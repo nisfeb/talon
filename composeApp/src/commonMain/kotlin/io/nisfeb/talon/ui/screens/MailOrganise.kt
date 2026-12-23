@@ -74,7 +74,7 @@ fun MailOrganiseSheet(repo: MailRepo, onDismiss: () -> Unit) {
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
+        io.nisfeb.talon.ui.FormColumn(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = 560.dp)

@@ -609,7 +609,7 @@ private fun LoopForm(
     // Scroll the whole form: a long prompt otherwise grows the field past
     // the bottom of the screen and pushes Save out of reach with no way to
     // get to it. imePadding keeps Save above the keyboard while editing.
-    Column(
+    io.nisfeb.talon.ui.FormColumn(
         modifier
             .fillMaxWidth()
             .imePadding()

@@ -338,7 +338,7 @@ fun MailComposer(
         }
         HorizontalDivider()
 
-        Column(
+        io.nisfeb.talon.ui.FormColumn(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

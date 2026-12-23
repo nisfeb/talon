@@ -225,7 +225,7 @@ fun GalleryComposeScreen(
             onSelect = { tab = GalleryTab.entries[it] },
         )
 
-        Column(
+        io.nisfeb.talon.ui.FormColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
