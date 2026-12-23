@@ -454,8 +454,8 @@ class SettingsScreenTest {
         onNodeWithText("Save and use").performScrollTo().assertIsNotEnabled()
         onNode(hasSetTextAction() and hasText("Theme name")).performTextInput("Dusk")
         onNodeWithText("Save and use").assertIsEnabled()
-        // The first colour field after the name is Primary.
-        val primary = onAllNodes(hasSetTextAction())[1]
+        // The first colour field after the search box and the name is Primary.
+        val primary = onAllNodes(hasSetTextAction())[2]
         primary.performTextReplacement("#33669")
         onNodeWithText("Save and use").assertIsNotEnabled()
         primary.performTextReplacement("#336699")
@@ -517,7 +517,7 @@ class SettingsScreenTest {
     fun `a custom accent is applied only as a real colour`() = settings {
         switchBeside("Custom accent color").performClick()
         tap("Custom hex")
-        val hex = onNode(hasSetTextAction())
+        val hex = onAllNodes(hasSetTextAction())[1] // [0] is the search box
         hex.performTextInput("#12")
         onNodeWithText("Apply").assertIsNotEnabled()
         hex.performTextReplacement("#123456")

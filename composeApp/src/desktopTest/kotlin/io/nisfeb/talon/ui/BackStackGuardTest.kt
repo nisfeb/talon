@@ -53,6 +53,16 @@ class BackStackGuardTest {
         assertTrue("PlatformBackHandler(enabled = !wide && nav.page != null) { nav.back() }" in screen)
     }
 
+    // Back closes Settings' search before a page or the section is left, so its
+    // handler is registered after the page's.
+    @Test
+    fun `Settings' search closes before a page does`() {
+        val screen = read("composeApp/src/commonMain/kotlin/io/nisfeb/talon/ui/screens/SettingsScreen.kt")
+        val page = screen.indexOf("PlatformBackHandler(enabled = !wide && nav.page != null)")
+        val search = screen.indexOf("PlatformBackHandler(enabled = searchOpen || query.isNotEmpty())")
+        assertTrue(page in 0 until search, "the search handler comes after the page's")
+    }
+
     @Test
     fun `every Android back handler goes through PlatformBackHandler`() {
         // SectionFlagsGuardTest and the order checks below read only those.

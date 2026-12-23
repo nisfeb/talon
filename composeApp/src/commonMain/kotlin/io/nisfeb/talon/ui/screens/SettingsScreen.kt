@@ -40,6 +40,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
 import androidx.compose.material3.Surface
@@ -58,6 +60,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.horizontalScroll
 import io.nisfeb.talon.ui.theme.hex
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -283,15 +286,42 @@ fun SettingsScreen(
             version = io.nisfeb.talon.TalonBuild.versionName,
             aiProvider = aiState.provider.label.substringBefore(" ("),
         )
+        // Search: behind an icon on a phone, inline beside the title when wide.
+        // Back closes it before it leaves Settings (registered after the page's).
+        var searchOpen by remember { mutableStateOf(false) }
+        var query by remember { mutableStateOf("") }
+        fun closeSearch() { query = ""; searchOpen = false }
+        io.nisfeb.talon.ui.PlatformBackHandler(enabled = searchOpen || query.isNotEmpty()) { closeSearch() }
+        val results = searchSettings(query, visible = visibleTabs.toSet())
+        val searching = query.isNotBlank()
+        val phoneSearch = !wide && searchOpen
+        val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        androidx.compose.runtime.LaunchedEffect(phoneSearch) { if (phoneSearch) runCatching { searchFocus.requestFocus() } }
+        @Composable
+        fun SearchField(modifier: Modifier) = OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search settings") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            singleLine = true,
+            modifier = modifier.focusRequester(searchFocus),
+        )
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Inside Settings a page has its own arrow, to the list.
-            CompositionLocalProvider(io.nisfeb.talon.ui.LocalNavRoot provides (io.nisfeb.talon.ui.LocalNavRoot.current && !inPage)) {
-                io.nisfeb.talon.ui.NavIcon(onBack = if (inPage) ({ nav.back(); Unit }) else onBack)
+            CompositionLocalProvider(io.nisfeb.talon.ui.LocalNavRoot provides (io.nisfeb.talon.ui.LocalNavRoot.current && !inPage && !phoneSearch)) {
+                io.nisfeb.talon.ui.NavIcon(onBack = if (phoneSearch) ({ closeSearch() }) else if (inPage) ({ nav.back(); Unit }) else onBack)
             }
-            SettingsTitle(if (inPage) nav.resolve().label else "Settings", Modifier.padding(start = 4.dp))
+            if (phoneSearch) {
+                SearchField(Modifier.weight(1f).padding(start = 4.dp))
+            } else {
+                SettingsTitle(if (inPage) nav.resolve().label else "Settings", Modifier.padding(start = 4.dp))
+                Spacer(Modifier.weight(1f))
+                if (wide) SearchField(Modifier.width(280.dp).padding(end = 8.dp))
+                else IconButton(onClick = { searchOpen = true }) { Icon(Icons.Filled.Search, contentDescription = "Search settings") }
+            }
         }
         HorizontalDivider()
 
@@ -1080,7 +1110,9 @@ fun SettingsScreen(
             }
         }
 
-        if (wide) {
+        if (searching) {
+            SettingsSearchResults(results, Modifier.fillMaxSize()) { page -> nav.open(page); closeSearch() }
+        } else if (wide) {
             Row(modifier = Modifier.fillMaxSize()) {
                 SettingsRail(visibleTabs, safeTab) { nav.open(it) }
                 VerticalDivider()

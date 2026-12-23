@@ -167,3 +167,28 @@ fun SettingsList(
         }
     }
 }
+
+/** What a search found: each hit's label and the page it is on. A tap opens that page. */
+@Composable
+fun SettingsSearchResults(
+    results: List<SettingsEntry>,
+    modifier: Modifier = Modifier,
+    onPick: (SettingsPage) -> Unit,
+) {
+    Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+        if (results.isEmpty()) {
+            Text("Nothing matches", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        results.forEach { hit ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onPick(hit.page) }
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+            ) {
+                Text(hit.label, style = MaterialTheme.typography.bodyLarge)
+                SettingsHint("in ${hit.page.label}")
+            }
+        }
+    }
+}
