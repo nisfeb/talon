@@ -160,6 +160,10 @@ shapes. Not yet generated.
 If refreshing the icon, regenerate all density variants from the 1024 masters
 using ImageMagick `-filter Lanczos` and the density ratios above.
 
+## Calendar colours
+
+A calendar with no colour of its own (blank, or anything but `#rrggbb`) takes `primary`, `secondary` and `tertiary` from the theme in turn, in the order the ship lists its colourless calendars, then goes round again. A calendar that has a colour keeps it and uses no slot. An entry's own colour wins over its calendar's. The colour is only drawn, never written to the ship, so it follows the theme. See `rememberCalendarColours`.
+
 ## How to extend
 
 1. **Needing a new semantic color?** Add it to both `LightColors` and

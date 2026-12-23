@@ -85,6 +85,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -360,8 +361,8 @@ fun CalendarScreen(
         visible.forEach { r -> daysOf(r, zone).forEach { d -> m.getOrPut(d) { mutableListOf() }.add(r) } }
         m
     }
-    val calColors = remember(calendars) { calendars.associate { it.id to it.color } }
-    fun colourOf(r: CalendarRow) = calendarHexColor(r.color ?: calColors[r.cal])
+    val calendarColour = io.nisfeb.talon.calendar.rememberCalendarColours(calendars)
+    fun colourOf(r: CalendarRow) = calendarColour(r.cal, r.color)
 
     val readOnlyNote = "That calendar is shared with you read-only; its host makes the changes."
     fun openNew() {
@@ -668,7 +669,7 @@ fun CalendarScreen(
                         onClick = { repo.setHidden(c.id, c.id !in hidden) },
                         label = { Text(c.name.ifBlank { c.id }) },
                         leadingIcon = {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(calendarHexColor(c.color) ?: MaterialTheme.colorScheme.primary))
+                            Box(Modifier.testTag("cal-dot-${c.id}").size(10.dp).clip(CircleShape).background(calendarColour(c.id, c.color)))
                         },
                     )
                 }
@@ -737,7 +738,7 @@ fun CalendarScreen(
                 calendars = calendars.filter { it.id !in hidden && it.id !in readOnly },
                 defaultCal = newEventCalendar(),
                 readOnly = readOnly,
-                colourOf = { t -> calendarHexColor(t.color ?: calColors[t.cal]) },
+                colourOf = { t -> calendarColour(t.cal, t.color) },
                 status = status ?: error,
                 onTick = ::tick,
                 onOpen = { t ->
@@ -791,7 +792,7 @@ fun CalendarScreen(
                                 Box(
                                     Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 1.dp)
                                         .height(4.dp).clip(RoundedCornerShape(2.dp))
-                                        .background((colourOf(r) ?: MaterialTheme.colorScheme.primary).copy(alpha = if (r.done) 0.3f else 1f)),
+                                        .background(colourOf(r).copy(alpha = if (r.done) 0.3f else 1f)),
                                 )
                             }
                             if (dayRows.size > 3) {
@@ -861,7 +862,7 @@ fun CalendarScreen(
                                 if (r.isTask) {
                                     Checkbox(checked = r.done, onCheckedChange = { tick(r.id, it) }, enabled = r.cal !in readOnly, modifier = Modifier.size(24.dp))
                                 }
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(colourOf(r) ?: MaterialTheme.colorScheme.primary))
+                                Box(Modifier.testTag("event-dot-${r.id}").size(10.dp).clip(CircleShape).background(colourOf(r)))
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         r.name.ifBlank { "(untitled)" }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1017,7 +1018,7 @@ fun CalendarScreen(
                     }
                     if (r.tags.isNotEmpty()) Text(r.tags.joinToString(" ") { "#$it" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(colourOf(r) ?: MaterialTheme.colorScheme.primary))
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(colourOf(r)))
                         Text(
                             (calName ?: r.cal) + if (readOnlyHere) " · shared with you, read-only" else "",
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1825,6 +1826,7 @@ private fun CalendarsDialog(
     onEdit: (id: String, name: String, colour: String) -> Unit,
     onDelete: (id: String) -> Unit,
 ) {
+    val dialogColour = io.nisfeb.talon.calendar.rememberCalendarColours(calendars)
     var newName by remember { mutableStateOf("") }
     var newColour by remember { mutableStateOf("#1e3a5f") }
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -1927,7 +1929,7 @@ private fun CalendarsDialog(
                             Modifier.fillMaxWidth().clickable { editingId = c.id; editName = c.name; editColour = c.color }.padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Box(Modifier.size(12.dp).clip(CircleShape).background(calendarHexColor(c.color) ?: MaterialTheme.colorScheme.primary))
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(dialogColour(c.id, c.color)))
                             Column(Modifier.weight(1f)) {
                                 Text(c.name.ifBlank { c.id })
                                 Text("${c.count} event${if (c.count == 1) "" else "s"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

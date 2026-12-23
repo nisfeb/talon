@@ -1,6 +1,9 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -124,6 +127,15 @@ class CalendarScreenTest {
         }
     })
 
+    /** The theme the screen was drawn in, for a test that reads pixels. */
+    private var scheme: androidx.compose.material3.ColorScheme? = null
+
+    /** The middle pixel of what is tagged: a dot, so its own colour. */
+    private fun ComposeUiTest.dot(tag: String): androidx.compose.ui.graphics.Color {
+        val img = onNodeWithTag(tag, useUnmergedTree = true).captureToImage().toPixelMap()
+        return img[img.width / 2, img.height / 2]
+    }
+
     private val opened: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
 
     private fun calendar(
@@ -141,6 +153,7 @@ class CalendarScreenTest {
             runComposeUiTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
+                        scheme = androidx.compose.material3.MaterialTheme.colorScheme
                         androidx.compose.runtime.CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalUriHandler provides (links ?: androidx.compose.ui.platform.LocalUriHandler.current),
                         ) {
@@ -192,6 +205,43 @@ class CalendarScreenTest {
             onAllNodesWithText("Lunch with Bus").fetchSemanticsNodes().size,
             "shown as often as an event the ship has, not twice",
         )
+    }
+
+    // ─── calendar colours ─────────────────────────────────────────
+
+    @Test
+    fun `colourless calendars show three different dots in the filter chips`() = calendar {
+        val dots = listOf("default", "~nec/work", "family").map { dot("cal-dot-$it") }
+        assertEquals(listOf(scheme!!.primary, scheme!!.secondary, scheme!!.tertiary), dots)
+        assertEquals(3, dots.toSet().size)
+    }
+
+    @Test
+    fun `a calendar with its own colour keeps it`() {
+        calendarsJson = """[{"id":"default","name":"Personal","color":"#112233"},{"id":"~nec/work","name":"Work"},{"id":"family","name":"Family"}]"""
+        calendar {
+            assertEquals(androidx.compose.ui.graphics.Color(0xFF112233), dot("cal-dot-default"))
+            // It used no slot: the next two take the first two.
+            assertEquals(scheme!!.primary, dot("cal-dot-~nec/work"))
+            assertEquals(scheme!!.secondary, dot("cal-dot-family"))
+        }
+    }
+
+    @Test
+    fun `an entry's own colour wins over its calendar's`() {
+        moreRows = """,{"id":"c1","cal":"default","meta":{"name":"Choir","color":"#ff0000"},"l":${soon + 4 * HOUR},"r":${soon + 5 * HOUR}}"""
+        calendar {
+            waitUntil(timeoutMillis = 5_000) { shows("Choir") }
+            assertEquals(androidx.compose.ui.graphics.Color(0xFFFF0000), dot("event-dot-c1"))
+            assertEquals(scheme!!.primary, dot("event-dot-e1"))
+            assertEquals(scheme!!.secondary, dot("event-dot-b1"))
+        }
+    }
+
+    @Test
+    fun `nothing is written to the ship for a fallback colour`() = calendar {
+        waitForIdle()
+        assertTrue(writes.isEmpty(), "no write: $writes")
     }
 
     // ─── task priority ────────────────────────────────────────────
