@@ -1314,6 +1314,7 @@ class SettingsSyncImpl(
         sendBatch {
             val next = db.folders().maxOrdinalIn(folderId) + 1
             db.folders().addMemberRaw(folderId, whom, next, kind)
+            afterMemberWrite?.invoke()
             listOf(memberPut(folderId, whom, next, kind))
         }
     }
@@ -2324,6 +2325,9 @@ class SettingsSyncImpl(
         }
         handOff()
     }
+
+    /** Test hook: runs between a member's database write and its queueing. */
+    internal var afterMemberWrite: (suspend () -> Unit)? = null
 
     /** Held from a database write to the queueing of its pokes ([sendBatch]); never across a send. */
     private val localWrites = Mutex()

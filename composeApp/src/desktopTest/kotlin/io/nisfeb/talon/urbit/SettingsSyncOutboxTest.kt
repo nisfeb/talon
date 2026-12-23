@@ -657,4 +657,24 @@ class SettingsSyncOutboxTest {
         }
         assertEquals(List(9) { 0 }, rows(), "a marked bucket is the ship's word: no rows")
     }
+
+    @Test
+    fun `a member removed while its add is between the write and the queueing ends as a del`() = live {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        val id = sync.createFolder("Talon", 0)
+        val inside = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        sync.afterMemberWrite = { inside.complete(Unit); release.await() }
+        val add = launch(Dispatchers.IO) { sync.addGroupToFolder(id, flag) }
+        inside.await()
+        assertTrue(db.folders().streamMembers().first().any { it.whom == flag }, "the add is in the database")
+        val remove = launch(Dispatchers.IO) { sync.removeGroupFromFolder(id, flag) }
+        delay(300)
+        release.complete(Unit)
+        add.join()
+        remove.join()
+        val slot = db.settingsOutbox().all().filter { "\"entry-key\":\"$id:$flag\"" in it.payload }
+        assertEquals(1, slot.size, slot.toString())
+        assertTrue("del-entry" in slot.single().payload, "the later removal wins the slot: ${slot.single().payload}")
+    }
 }
