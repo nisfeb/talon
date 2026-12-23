@@ -124,6 +124,21 @@ class AccentTextOnScreenTest {
     }
 
     @Test
+    fun `the followed threads sheet's chat names read on its rows, in amber and in a pale colour`() {
+        val row = io.nisfeb.talon.data.FollowedThreadRow(
+            whom = "~zod", parentPostId = "170", parentAuthor = null, parentContent = null,
+            replyCount = 2, lastReplyMs = null, lastReplier = null, lastReplyId = null, unread = 3,
+        )
+        val label = ContactMap().conversationLabel("~zod")
+        for (accent in listOf(null, Color(0xFFA7F3D0))) for (dark in listOf(false, true)) themed(accent, dark, content = {
+            FollowedThreadsList(listOf(row), ContactMap(), showChat = true, onOpen = {})
+        }) { seen ->
+            assertReads(words(label), seen.surface, "a thread's chat name, accent $accent dark $dark")
+            assertEquals(seen.ink, words(label))
+        }
+    }
+
+    @Test
     fun `accent words in a bubble or on an answer card read on it`() = themed(content = {
         Column {
             MessageBubble(BubbleKind.Theirs) { TextButton(onClick = {}) { Text("Show more") } }
