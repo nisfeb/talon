@@ -42,6 +42,7 @@ import io.nisfeb.talon.ai.DictationCard
 import io.nisfeb.talon.ui.icons.TalonIcons
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.theme.accentInkOnGround
+import io.nisfeb.talon.ui.theme.selectedTint
 
 /**
  * What an answer read, drawn as Talon shows it, and what orrery left
@@ -184,7 +185,8 @@ private fun Day(day: CardDay, open: (String) -> Unit) {
         day.events.forEach { e ->
             Surface(
                 onClick = { open(CALENDAR_LINK) },
-                color = if (e.now) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                color = if (e.now) MaterialTheme.selectedTint else MaterialTheme.colorScheme.surfaceContainerHighest,
+                border = if (e.now) selectedOutline() else null,
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth().alpha(if (e.over) 0.55f else 1f),
             ) {
@@ -194,7 +196,7 @@ private fun Day(day: CardDay, open: (String) -> Unit) {
                         Text(
                             if (e.now) "${e.time}  ·  now" else e.time,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (e.now) accentInkOnGround(MaterialTheme.colorScheme.primaryContainer) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (e.now) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(e.name, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
                         if (e.place.isNotBlank()) Place(e.place)

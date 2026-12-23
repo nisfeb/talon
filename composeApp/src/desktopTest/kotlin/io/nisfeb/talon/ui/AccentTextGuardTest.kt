@@ -54,10 +54,10 @@ class AccentTextGuardTest {
     }
 
     @Test
-    fun `text fields and date pickers are Talon's, whose accent words read`() {
-        val material = Regex("""import androidx\.compose\.material3\.(OutlinedTextField|DatePicker|\*)$|androidx\.compose\.material3\.(OutlinedTextField|DatePicker)\(""", RegexOption.MULTILINE)
+    fun `text fields and date and time pickers are Talon's, whose accent reads`() {
+        val material = Regex("""import androidx\.compose\.material3\.(OutlinedTextField|DatePicker|TimePicker|TimeInput|\*)$|androidx\.compose\.material3\.(OutlinedTextField|DatePicker|TimePicker|TimeInput)\(""", RegexOption.MULTILINE)
         val bad = sources.filter { it.name != "TalonTextField.kt" && material.containsMatchIn(it.readText()) }.map { it.relativeTo(root).path }
-        assertTrue(bad.isEmpty(), "Material's own in: $bad. Use io.nisfeb.talon.ui.OutlinedTextField and DatePicker (TalonTextField.kt).")
+        assertTrue(bad.isEmpty(), "Material's own in: $bad. Use io.nisfeb.talon.ui.OutlinedTextField, DatePicker, TimePicker and TimeInput (TalonTextField.kt).")
     }
 
     /** From the bracket at [open], to past the one that closes it. */

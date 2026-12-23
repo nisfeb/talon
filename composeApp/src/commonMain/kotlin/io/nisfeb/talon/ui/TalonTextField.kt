@@ -10,6 +10,8 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.TimePickerDefaults
+import androidx.compose.material3.TimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
@@ -17,6 +19,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.theme.selectedTint
 
 // Material's text field with the focused label in the accent's ink: the
 // label is small text, and the accent itself does not read on a light
@@ -99,5 +102,32 @@ fun DatePicker(state: DatePickerState) = androidx.compose.material3.DatePicker(
         todayDateBorderColor = MaterialTheme.accentInk,
         currentYearContentColor = MaterialTheme.accentInk,
         dateTextFieldColors = accentFieldColors(),
+    ),
+)
+
+/**
+ * The clock's box being set takes the solid accent: it has no outline to
+ * give, and the pale container is too near the other box to tell apart
+ * in the dark.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimePicker(state: TimePickerState) = androidx.compose.material3.TimePicker(
+    state,
+    colors = TimePickerDefaults.colors(
+        timeSelectorSelectedContainerColor = MaterialTheme.colorScheme.primary,
+        timeSelectorSelectedContentColor = MaterialTheme.colorScheme.onPrimary,
+    ),
+)
+
+/** Typed, the box has a focus ring and an accent cursor, so it is tinted, not solid. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimeInput(state: TimePickerState, modifier: Modifier = Modifier) = androidx.compose.material3.TimeInput(
+    state,
+    modifier,
+    colors = TimePickerDefaults.colors(
+        timeSelectorSelectedContainerColor = MaterialTheme.selectedTint,
+        timeSelectorSelectedContentColor = MaterialTheme.accentInk,
     ),
 )

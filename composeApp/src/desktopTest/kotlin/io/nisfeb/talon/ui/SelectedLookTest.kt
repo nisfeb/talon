@@ -24,6 +24,21 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.ui.theme.TalonTheme
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.theme.selectedTint
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onNodeWithText
+import io.nisfeb.talon.ai.CardDay
+import io.nisfeb.talon.ai.CardEvent
+import io.nisfeb.talon.ai.DictationCard
+import io.nisfeb.talon.call.AudioDevice
+import io.nisfeb.talon.call.AudioDevices
+import io.nisfeb.talon.call.AudioRouteKind
+import io.nisfeb.talon.call.MediaState
+import io.nisfeb.talon.call.PartyMember
+import io.nisfeb.talon.call.PartyState
+import io.nisfeb.talon.data.ReactionEntity
+import io.nisfeb.talon.urbit.StoryPart
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -156,5 +171,74 @@ class SelectedLookTest {
             assertClose(look.ink, img[0, at], "left at $at")
             assertClose(look.ink, img[img.width - 1, at], "right at $at")
         }
+    }
+
+    /** Light and dark, the brand's accent and a blue one. */
+    private fun everyTheme(content: @Composable () -> Unit, check: ComposeUiTest.(Look, String) -> Unit) {
+        for (dark in listOf(false, true)) for (accent in listOf(null, Color(0xFF2563EB))) {
+            themed(dark, accent, content) { check(it, "dark=$dark accent=$accent") }
+        }
+    }
+
+    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+    @Test
+    fun `the clock shows whether the hour or the minute is being set`() = everyTheme({
+        TimePicker(androidx.compose.material3.rememberTimePickerState(initialHour = 10, initialMinute = 37, is24Hour = false))
+    }) { _, what ->
+        // The two boxes are the first things to choose from; the dial and AM and PM follow.
+        val (hour, minute) = onAllNodes(isSelectable()).let { all -> listOf(0, 1).map { all[it].captureToImage().toPixelMap() } }
+        val (on, off) = listOf(hour, minute).map { it[8, it.height / 2] }
+        assertTrue(contrast(on, off) >= 1.5f, "$what: $on beside $off is ${contrast(on, off)}:1")
+    }
+
+    @Test
+    fun `the poll answer you gave is tinted and outlined, and is said to be chosen`() = everyTheme({
+        StoryRenderer(
+            listOf(StoryPart.PollWidget("Lunch?", listOf("pizza", "tacos"))),
+            reactions = listOf(ReactionEntity("~bus", "1", "~zod", ReactionPalette.normalize(VOTE_EMOJIS[1]))), ourPatp = "~zod", onPollVote = {},
+        )
+    }) { look, what ->
+        onNodeWithText("tacos").assertIsSelected()
+        onNodeWithText("pizza").assertIsNotSelected()
+        onNodeWithText("tacos").captureToImage().toPixelMap().assertSelected(look, "the vote, $what")
+        assertTrue(!onNodeWithText("pizza").captureToImage().toPixelMap().any(look.ink), "$what: only the vote")
+    }
+
+    @Test
+    fun `a call's speaker button shows that it is on`() = everyTheme({
+        val out = object : AudioDevices {
+            private val all = listOf(AudioDevice("ear", "Earpiece", AudioRouteKind.Earpiece), AudioDevice("spk", "Speaker", AudioRouteKind.Speaker))
+            override val supported = true
+            override val unifiedRoute = true
+            override val route = kotlinx.coroutines.flow.MutableStateFlow(AudioRouteKind.Speaker)
+            override fun inputs() = all
+            override fun outputs() = all
+            override val selectedInput get() = "spk"
+            override val selectedOutput get() = "spk"
+            override fun selectInput(id: String?) = Unit
+            override fun selectOutput(id: String?) = Unit
+        }
+        PartyLineFullScreen(
+            state = PartyState.Live(room = "garden", members = listOf(PartyMember(id = "1", ship = "~zod")), muted = true, canSpeak = true, media = MediaState.Live),
+            roomName = "Garden", directCall = true, nameFor = { it }, selfShip = "~zod", onToggleMute = {}, onLeave = {}, onMinimize = {}, audioDevices = out,
+        )
+    }) { look, what ->
+        val on = onNodeWithContentDescription("Speaker on", useUnmergedTree = true).captureToImage().toPixelMap()
+        // A circle's edge pixel is blended a little, so it is held to being seen, not to the exact ink.
+        assertTrue(contrast(on[on.width / 2, 0], look.tint) >= 3f, "$what: no outline")
+        assertClose(look.tint, on[on.width / 2, 6], "$what fill")
+        val muted = onNodeWithContentDescription("Unmute", useUnmergedTree = true).captureToImage().toPixelMap()
+        assertTrue(!muted.any(look.ink), "$what: one that is off has none")
+    }
+
+    @Test
+    fun `what is on now stands out on an answer's day`() = everyTheme({
+        AnswerCard(DictationCard(days = listOf(CardDay("Today", listOf(
+            CardEvent("9:00", "Standup", "", null, now = true, over = false), CardEvent("11:00", "Review", "", null, now = false, over = false),
+        ))))) {}
+    }) { look, what ->
+        val (now, later) = listOf("Standup", "Review").map { onNodeWithText(it).captureToImage().toPixelMap() }
+        now.assertSelected(look, what)
+        assertClose(later[4, later.height / 2], later[0, later.height / 2], "$what: a later one has no outline")
     }
 }

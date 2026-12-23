@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.DatePicker
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.TextButton
+import io.nisfeb.talon.ui.TimeInput
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,7 +29,6 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atTime
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
-import androidx.compose.material3.TimeInput
 import androidx.compose.material3.rememberTimePickerState
 
 /** Which of the two a message is being turned into. */
