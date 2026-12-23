@@ -1256,14 +1256,19 @@ class AppShellTest {
         waitUntil(timeoutMillis = 10_000) { showing("\"Standup, moved\" was not saved: no repeating event has an occurrence there") }
     }
 
+    /** The task list's one add button, then the form's name and Save. */
+    private fun ComposeUiTest.addTaskThroughForm(name: String) {
+        onNodeWithText("Add task").performClick()
+        field("Name").performTextInput(name)
+        onAllNodesWithText("Save")[0].performClick()
+    }
+
     /** A task typed into the calendar's task list and added. */
     private fun ComposeUiTest.addTask(name: String) {
         // The calendar's own way to its tasks, not the menu's Tasks entry before it.
         onAllNodesWithContentDescription("Tasks").onLast().performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Open") }
-        onNodeWithContentDescription("New task").performClick()
-        field("New task").performTextInput(name)
-        onNodeWithContentDescription("Add task").performClick()
+        addTaskThroughForm(name)
     }
 
     // A user, 2026-11-17: "I would love to be able to click the todo icon
@@ -1272,18 +1277,16 @@ class AppShellTest {
     @Test
     fun `Tasks in the menu opens the task list, a task is added there, and the menu leaves it`() = app(setup = withCalendar()) { ship ->
         onNodeWithContentDescription("Tasks").performClick()
-        waitUntil(timeoutMillis = 10_000) { present("New task") }
+        waitUntil(timeoutMillis = 10_000) { showing("Add task") }
         assertTrue(!showing("Standup"), "the task list, not the month")
-        onNodeWithContentDescription("New task").performClick()
-        field("New task").performTextInput("Buy bread")
-        onNodeWithContentDescription("Add task").performClick()
+        addTaskThroughForm("Buy bread")
         waitUntil(timeoutMillis = 10_000) { ship.requests.any { it.endsWith("/calendar.calendar") } }
         // The calendar is its own entry still, on its month.
         onNodeWithContentDescription("Calendar").performClick()
         waitUntil(timeoutMillis = 10_000) { showing("Standup") }
         // Two are named Tasks on the calendar: the menu's is the first.
         onAllNodesWithContentDescription("Tasks")[0].performClick()
-        waitUntil(timeoutMillis = 10_000) { present("New task") && !showing("Standup") }
+        waitUntil(timeoutMillis = 10_000) { showing("Add task") && !showing("Standup") }
         onNodeWithContentDescription("Chats").performClick()
         home()
     }
@@ -1296,7 +1299,7 @@ class AppShellTest {
         app(ui = ui, width = 600.dp, setup = withCalendar()) {
             // Where the drawer and a saved tab land.
             ui.setActiveRailTab(RailTab.Tasks)
-            waitUntil(timeoutMillis = 10_000) { present("New task") }
+            waitUntil(timeoutMillis = 10_000) { showing("Add task") }
             tap("Chats")
             waitUntil(timeoutMillis = 5_000) { present("New message") }
             // The Calendar tab, the same.
@@ -1351,7 +1354,7 @@ class AppShellTest {
         setup = withCalendar { refuseLater = { if ("Refused tea" in it) "the event could not be read: its name, kind, start or rule" else null } },
     ) { ship ->
         openCalendar()
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Also post to a chat") }
         field("Name").performTextInput("Refused tea")
         onNodeWithText("Also post to a chat…").performScrollTo().performClick()
@@ -1532,7 +1535,7 @@ class AppShellTest {
         assertTrue("call" !in edited, "Keep leaves meta alone")
 
         // A new event on the local calendar: no Meet offered, and an email refused.
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Video call") }
         assertTrue(!showing("Google Meet") && !showing("Keep the current link"))
         field("Name").performTextInput("Tea")
@@ -3971,7 +3974,7 @@ class AppShellTest {
             onNodeWithContentDescription("More").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Tasks") }
             onNodeWithText("Tasks").performClick()
-            waitUntil(timeoutMillis = 10_000) { present("New task") }
+            waitUntil(timeoutMillis = 10_000) { showing("Add task") }
         }
     }
 

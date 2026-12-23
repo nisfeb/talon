@@ -568,11 +568,6 @@ fun CalendarScreen(
     // calendar's own copy arrives. The write belongs to the repo, so
     // leaving this screen does not lose it.
     val pendingTasks by repo.pendingTasks.collectAsState()
-    fun addTask(name: String, due: LocalDate?, cal: String?, note: String = "") {
-        // A refusal is said by [unheard] while this screen is open, and
-        // kept for its next opening if it has gone.
-        repo.addTask(EventDraft(name = name, note = note, cat = EventCat.TODO, date = due ?: today, due = due, cal = cal, tags = tagFilter.toList())) { status = it }
-    }
     fun openNewTask(
         name: String = "",
         due: LocalDate? = null,
@@ -740,8 +735,6 @@ fun CalendarScreen(
                     ?.map { t -> pendingTicks[t.id]?.let { t.copy(done = it) } ?: t },
                 today = today,
                 nowMs = clock,
-                calendars = calendars.filter { it.id !in hidden && it.id !in readOnly },
-                defaultCal = newEventCalendar(),
                 readOnly = readOnly,
                 colourOf = { t -> calendarColour(t.cal, t.color) },
                 status = status ?: error,
@@ -752,9 +745,7 @@ fun CalendarScreen(
                     view(CalendarRow(id = t.id, cal = t.cal, meta = t.meta, cat = "todo", kind = "todo", all = true, l = dayMs, r = dayMs, done = t.done, priority = t.priority))
                 },
                 pending = pendingTasks,
-                onAdd = ::addTask,
                 onNewTask = { openNewTask() },
-                onMore = ::openNewTask,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             return@Column
@@ -869,7 +860,6 @@ fun CalendarScreen(
                 if (unanswered > 0) {
                     TextButton(onClick = { managing = true }) { Text("$unanswered invitation" + if (unanswered == 1) "" else "s") }
                 }
-                io.nisfeb.talon.ui.IconButton(tip = "New event", onClick = ::openNew) { Icon(Icons.Filled.Add, contentDescription = "New event") }
             }
             status?.let {
                 if (it.endsWith("…")) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
@@ -2159,8 +2149,6 @@ private fun TasksView(
     today: LocalDate,
     /** The minute it is, for what is late; [today] is its date here. */
     nowMs: Long,
-    calendars: List<CalendarInfo>,
-    defaultCal: String?,
     readOnly: Set<String>,
     /** Added here and not yet answered; shown first, greyed. */
     pending: List<CalendarTask>,
@@ -2168,40 +2156,23 @@ private fun TasksView(
     status: String?,
     onTick: (id: String, done: Boolean) -> Unit,
     onOpen: (CalendarTask) -> Unit,
-    onAdd: (name: String, due: LocalDate?, cal: String?, note: String) -> Unit,
     /** Opens the full task creation dialog directly. */
     onNewTask: () -> Unit,
-    /** The full editor, for everything a task can carry, starting from what is typed. */
-    onMore: (name: String, due: LocalDate?, cal: String?, note: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var name by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var due by remember { mutableStateOf<LocalDate?>(null) }
-    var cal by remember(calendars, defaultCal) { mutableStateOf(defaultCal ?: calendars.firstOrNull()?.id) }
-    var picking by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(io.nisfeb.talon.calendar.TaskFilter.OPEN) }
-    // Writing a task and looking for one are both occasional; the list
-    // is what the screen is for. Each is a tap away and costs a row
-    // only while it is open.
-    var adding by remember { mutableStateOf(false) }
+    // Looking for a task is occasional; the list is what the screen is
+    // for. The search is a tap away and costs a row only while it is open.
+    // Adding has one control, the button below, and it opens the form.
     var searching by remember { mutableStateOf(false) }
-    val addFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     // Without this the field appears but stays inert until tapped.
-    LaunchedEffect(adding) { if (adding) addFocus.requestFocus() }
     LaunchedEffect(searching) { if (searching) searchFocus.requestFocus() }
-    fun add() {
-        val n = name.trim()
-        if (n.isEmpty()) return
-        onAdd(n, due, cal, note.trim())
-        name = ""; note = ""; due = null
-    }
     // The counts are of everything, so a filter that would show nothing
     // says so on its own chip rather than by emptying the screen. Worked
     // out when the tasks or the words change, in one walk over them:
-    // every keystroke in the new-task field recomposes this screen.
+    // every keystroke in the search field recomposes this screen.
     val all = tasks.orEmpty()
     val zone = TimeZone.currentSystemDefault()
     val counts = remember(all, query, nowMs) {
@@ -2236,12 +2207,6 @@ private fun TasksView(
                     )
                 }
             }
-            io.nisfeb.talon.ui.IconButton(tip = if (adding) "Close the new task" else "New task", onClick = { adding = !adding }) {
-                Icon(
-                    if (adding) Icons.Filled.Clear else Icons.Filled.Add,
-                    contentDescription = if (adding) "Close the new task" else "New task",
-                )
-            }
         }
         if (searching) {
             OutlinedTextField(
@@ -2256,40 +2221,6 @@ private fun TasksView(
                 },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).focusRequester(searchFocus),
             )
-        }
-        if (adding) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = name, onValueChange = { name = it }, placeholder = { Text("New task") }, singleLine = true,
-                    modifier = Modifier.weight(1f).focusRequester(addFocus),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { add() }),
-                )
-                TextButton(onClick = { picking = true }) { Text(due?.let { "${it.day} ${MonthNames.ENGLISH_ABBREVIATED.names[it.month.number - 1]}" } ?: "Due") }
-                io.nisfeb.talon.ui.IconButton(tip = "Add task", onClick = ::add, enabled = name.isNotBlank()) { Icon(Icons.Filled.Add, contentDescription = "Add task") }
-            }
-            // A description as soon as there is something to describe; the
-            // rest of what a task carries is one tap further, in the editor.
-            if (name.isNotBlank()) {
-                OutlinedTextField(
-                    value = note, onValueChange = { note = it }, placeholder = { Text("Description") },
-                    minLines = 1, maxLines = 4,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-                TextButton(
-                    onClick = { onMore(name.trim(), due, cal, note.trim()); name = ""; note = ""; due = null; adding = false },
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                ) { Text("More: place, tags, colour") }
-            }
-            // Which calendar it lands in: asked here, where it is being
-            // written, rather than kept on screen the rest of the time.
-            if (calendars.size > 1) {
-                LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(calendars, key = { it.id }) { c ->
-                        FilterChip(selected = cal == c.id, onClick = { cal = c.id }, label = { Text(c.name.ifBlank { c.id }) })
-                    }
-                }
-            }
         }
         status?.let {
             if (it.endsWith("…")) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
@@ -2307,7 +2238,7 @@ private fun TasksView(
             groupTasks(all.filter { it.inFilter(filter, nowMs, zone) && it.matches(query) }, nowMs, zone)
         }
         val empty = shown.isEmpty() && pending.isEmpty()
-        val emptyAddAction = empty && query.isBlank() && !adding && (all.isEmpty() || filter != io.nisfeb.talon.calendar.TaskFilter.DONE)
+        val emptyAddAction = empty && query.isBlank() && (all.isEmpty() || filter != io.nisfeb.talon.calendar.TaskFilter.DONE)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (empty) {
                 Column(
@@ -2369,7 +2300,7 @@ private fun TasksView(
                     }
                 }
             }
-            if (!adding && !emptyAddAction) {
+            if (!emptyAddAction) {
                 FloatingActionButton(
                     onClick = onNewTask,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
@@ -2385,19 +2316,6 @@ private fun TasksView(
                 }
             }
         }
-    }
-    if (picking) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = (due ?: today).atTime(0, 0).toInstant(TimeZone.UTC).toEpochMilliseconds())
-        DatePickerDialog(
-            onDismissRequest = { picking = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    due = state.selectedDateMillis?.let { Instant.fromEpochMilliseconds(it).toLocalDateTime(TimeZone.UTC).date }
-                    picking = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { due = null; picking = false }) { Text("No date") } },
-        ) { DatePicker(state = state) }
     }
 }
 

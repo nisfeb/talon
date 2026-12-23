@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -196,13 +197,13 @@ class CalendarScreenTest {
 
     @Test
     fun `a new event goes to the ship with what was typed, and Cancel sends nothing`() = calendar {
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
         onAllNodesWithText("Cancel")[0].performClick()
         waitForIdle()
         assertTrue(writes.isEmpty(), "cancelled")
 
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
         field("Name").performTextInput("Lunch with Bus")
         onAllNodesWithText("Save")[0].performClick()
@@ -779,7 +780,7 @@ class CalendarScreenTest {
     // ─── the new event form ────────────────────────────────────────
 
     private fun ComposeUiTest.newEvent() {
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
     }
 
@@ -806,9 +807,9 @@ class CalendarScreenTest {
             save()
             assertTrue("\"cal\":\"work\"" in wrote("Planning"), "the event went to the first")
             onNodeWithContentDescription("Tasks").performClick()
-            onNodeWithContentDescription("New task").performClick()
-            field("New task").performTextInput("File the report")
-            onNodeWithContentDescription("Add task").performClick()
+            onNodeWithText("Add task").performClick()
+            field("Name").performTextInput("File the report")
+            save()
             assertTrue("\"cal\":\"work\"" in wrote("File the report"), "the task went to the first")
             // And a read of the ship again does not undo the order.
             kotlinx.coroutines.runBlocking { repo.refreshAll() }
@@ -825,12 +826,13 @@ class CalendarScreenTest {
         try {
             runComposeUiTest {
                 setContent { TalonTheme(darkTheme = false) { CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, tasksOnly = true) } }
-                waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("New task").fetchSemanticsNodes().isNotEmpty() }
+                waitUntil(timeoutMillis = 5_000) { shows("Add task") }
                 assertTrue(onAllNodesWithContentDescription("Month").fetchSemanticsNodes().isEmpty(), "no way to the month: the Calendar entry is that")
                 assertTrue(onAllNodesWithContentDescription("Tasks").fetchSemanticsNodes().isEmpty())
-                onNodeWithContentDescription("New task").performClick()
-                field("New task").performTextInput("Water the plants")
-                onNodeWithContentDescription("Add task").performClick()
+                onNodeWithText("Add task").performClick()
+                waitUntil(timeoutMillis = 5_000) { shows("New task") }
+                field("Name").performTextInput("Water the plants")
+                save()
                 assertTrue("Water the plants" in wrote("Water the plants"))
             }
         } finally {
@@ -946,13 +948,38 @@ class CalendarScreenTest {
     }
 
     @Test
-    fun `a task added in the list goes to the ship, due when asked`() = calendar {
+    fun `a task added through the form goes to the ship`() = calendar {
         tasks()
-        onNodeWithContentDescription("New task").performClick()
-        onNode(hasSetTextAction() and hasText("New task")).performTextInput("Water the plants")
-        onNodeWithContentDescription("Add task").performClick()
+        onNodeWithText("Add task").performClick()
+        field("Name").performTextInput("Water the plants")
+        save()
         waitUntil(timeoutMillis = 5_000) { writes.any { "Water the plants" in it.second } }
         assertTrue(sentMatching("todo"), writes.toString())
+    }
+
+    // The inline row is gone, the form is the one way in.
+    @Test
+    fun `one control makes a new event, on a phone and on a desktop`() {
+        for (w in listOf(390, 1280)) calendar(widthDp = w) {
+            assertEquals(1, onAllNodesWithContentDescription("New event").fetchSemanticsNodes().size, "at $w dp")
+        }
+    }
+
+    @Test
+    fun `Tasks has one add control, and it opens the full form with the name focused`() = calendar {
+        tasks()
+        waitUntil(timeoutMillis = 5_000) { shows("Buy milk") }
+        assertEquals(1, onAllNodesWithText("Add task").fetchSemanticsNodes().size)
+        assertTrue(onAllNodesWithContentDescription("New task").fetchSemanticsNodes().isEmpty(), "no second add in the header")
+        assertTrue(onAllNodesWithContentDescription("Add task").fetchSemanticsNodes().isEmpty())
+        onNodeWithText("Add task").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("New task") }
+        field("Name").assertIsFocused()
+        // A task the ship refuses is said, not lost: the same editor, the same refusal as an event's.
+        refuse = true
+        field("Name").performTextInput("Water the plants")
+        save()
+        waitUntil(timeoutMillis = 5_000) { shows("did not take") }
     }
 
     @Test
@@ -1156,7 +1183,7 @@ class CalendarScreenTest {
     // A slip of the thumb outside the dialog lost a half-written event.
     @Test
     fun `a dismiss closes the editor only while nothing was written in it`() = calendar {
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
         field("Name").performTextInput("Lunch with Bus")
         tapOutside()
@@ -1165,7 +1192,7 @@ class CalendarScreenTest {
         waitForIdle()
         assertTrue(!shows("Repeats"), "Cancel still closes it")
 
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
         tapOutside()
         assertTrue(!shows("Repeats"), "nothing written: it closes")
