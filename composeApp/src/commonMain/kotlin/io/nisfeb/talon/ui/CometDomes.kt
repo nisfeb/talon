@@ -1,11 +1,13 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.CometDomeEntity
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -226,7 +228,7 @@ fun GroundwireLine(ship: String) {
                 else -> "Not on Groundwire, as your node knows it"
             },
             style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-            color = if (!r.isNullOrEmpty() && !checking) androidx.compose.material3.MaterialTheme.colorScheme.primary
+            color = if (!r.isNullOrEmpty() && !checking) MaterialTheme.accentInk
             else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
         )
         TextButton(

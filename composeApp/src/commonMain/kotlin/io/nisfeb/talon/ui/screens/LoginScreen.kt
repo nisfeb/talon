@@ -35,9 +35,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -66,6 +66,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.login.TalonLoginUri
 import io.nisfeb.talon.ui.UpdateBanner
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.update.UpdateState
 import io.nisfeb.talon.update.UpdateStatus
 import io.nisfeb.talon.urbit.UrbitSession
@@ -463,7 +464,7 @@ fun LoginScreen(
                 Text(
                     text = "Signing in on another device? Make a Login QR →",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.accentInk,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -502,7 +503,7 @@ fun LoginScreen(
             }
             ClickableLinkText(
                 text = linkText,
-                primaryColor = MaterialTheme.colorScheme.primary,
+                primaryColor = MaterialTheme.accentInk,
                 baseColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 onLinkTap = { url -> runCatching { uriHandler.openUri(url) } },
             )

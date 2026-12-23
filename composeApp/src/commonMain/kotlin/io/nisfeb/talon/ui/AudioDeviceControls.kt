@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.call.AudioDevices
+import io.nisfeb.talon.ui.theme.accentInk
 
 /**
  * The microphone, speaker and camera lists, in the Devices dialog of a
@@ -142,7 +143,7 @@ private fun DeviceRow(label: String, chosen: Boolean, onClick: () -> Unit) {
                 Icons.Filled.Check,
                 contentDescription = "Selected",
                 modifier = Modifier.size(14.dp),
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.accentInk,
             )
         } else {
             Spacer(Modifier.size(14.dp))

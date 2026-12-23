@@ -20,11 +20,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,6 +58,7 @@ import io.nisfeb.talon.ai.OAuthDiscoveryResult
 import io.nisfeb.talon.ai.createMcpOAuthRedirectSession
 import io.nisfeb.talon.ai.mcpToolVisibility
 import io.nisfeb.talon.ai.openOAuthBrowser
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.util.nowMs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -188,7 +187,7 @@ fun McpToolsInspectorDialog(
                                                     badge,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = when (vis) {
-                                                        McpVisibility.Read -> MaterialTheme.colorScheme.primary
+                                                        McpVisibility.Read -> MaterialTheme.accentInk
                                                         McpVisibility.Destructive -> MaterialTheme.colorScheme.error
                                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                                     },
@@ -242,7 +241,7 @@ fun McpToolsInspectorDialog(
                                         Text(
                                             "Use",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = MaterialTheme.accentInk,
                                         )
                                     }
                                 }
@@ -404,7 +403,7 @@ fun McpServersSettingsSection(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = when {
                                             authNote?.startsWith("OAuth session expired") == true -> MaterialTheme.colorScheme.error
-                                            isMcpOAuthSupported && secrets.hasOAuth -> MaterialTheme.colorScheme.primary
+                                            isMcpOAuthSupported && secrets.hasOAuth -> MaterialTheme.accentInk
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                     )
@@ -505,7 +504,7 @@ fun McpServersSettingsSection(
                             msg,
                             style = MaterialTheme.typography.bodySmall,
                             color = if (msg.startsWith("Failed")) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.primary,
+                            else MaterialTheme.accentInk,
                         )
                     }
                 }
@@ -899,7 +898,7 @@ internal fun McpServerEditDialog(
                             Text(
                                 if (effectiveOAuthSignedIn) "Signed in with OAuth" else "OAuth 2.1 (PKCE)",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (effectiveOAuthSignedIn) MaterialTheme.colorScheme.primary
+                                color = if (effectiveOAuthSignedIn) MaterialTheme.accentInk
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (effectiveOAuthSignedIn && initial != null) {

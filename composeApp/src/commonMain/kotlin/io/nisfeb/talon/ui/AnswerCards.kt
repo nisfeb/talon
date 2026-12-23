@@ -40,6 +40,9 @@ import io.nisfeb.talon.ai.CardProposal
 import io.nisfeb.talon.ai.CardTask
 import io.nisfeb.talon.ai.DictationCard
 import io.nisfeb.talon.ui.icons.TalonIcons
+import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.theme.accentInkOnGround
+import io.nisfeb.talon.ui.theme.selectedTint
 
 /**
  * What an answer read, drawn as Talon shows it, and what orrery left
@@ -66,6 +69,8 @@ const val CALENDAR_LINK = "calendar:"
 /** One thing orrery would do, drawn as what it is. */
 @Composable
 fun ProposalCard(p: CardProposal, open: (String) -> Unit) {
+    val raised = MaterialTheme.colorScheme.surfaceContainerHighest
+    val ink = accentInkOnGround(raised)
     when (p.kind) {
         "message" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             p.to?.let { Person(it, null, open) }
@@ -74,27 +79,27 @@ fun ProposalCard(p: CardProposal, open: (String) -> Unit) {
             }
         }
         "calendar" -> Row(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(18.dp)).padding(16.dp),
+            Modifier.fillMaxWidth().background(raised, RoundedCornerShape(18.dp)).padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Icon(Icons.Filled.DateRange, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+            Icon(Icons.Filled.DateRange, contentDescription = null, tint = ink, modifier = Modifier.size(28.dp))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(p.title, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
-                p.time?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) }
+                p.time?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = ink) }
                 p.place?.let { Place(it) }
             }
         }
         "task" -> Row(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(18.dp)).padding(16.dp),
+            Modifier.fillMaxWidth().background(raised, RoundedCornerShape(18.dp)).padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+            Icon(Icons.Filled.Check, contentDescription = null, tint = ink, modifier = Modifier.size(28.dp))
             Column {
                 Text(p.title, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
                 p.time?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
-        else -> Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+        else -> Surface(color = raised, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
             Text(p.title, fontSize = 22.sp, lineHeight = 28.sp, modifier = Modifier.padding(16.dp))
         }
     }
@@ -123,8 +128,8 @@ private fun Person(name: String, ship: String?, open: (String) -> Unit) {
 private fun Section(title: String, icon: ImageVector, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.primary)
+            Icon(icon, contentDescription = null, tint = MaterialTheme.accentInk, modifier = Modifier.size(20.dp))
+            Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.accentInk)
         }
         content()
     }
@@ -174,13 +179,14 @@ private fun Place(place: String) {
 private fun Day(day: CardDay, open: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Filled.DateRange, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Text(day.label, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.primary)
+            Icon(Icons.Filled.DateRange, contentDescription = null, tint = MaterialTheme.accentInk, modifier = Modifier.size(20.dp))
+            Text(day.label, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.accentInk)
         }
         day.events.forEach { e ->
             Surface(
                 onClick = { open(CALENDAR_LINK) },
-                color = if (e.now) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                color = if (e.now) MaterialTheme.selectedTint else MaterialTheme.colorScheme.surfaceContainerHighest,
+                border = if (e.now) selectedOutline() else null,
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth().alpha(if (e.over) 0.55f else 1f),
             ) {
@@ -190,7 +196,7 @@ private fun Day(day: CardDay, open: (String) -> Unit) {
                         Text(
                             if (e.now) "${e.time}  ·  now" else e.time,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (e.now) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (e.now) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(e.name, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
                         if (e.place.isNotBlank()) Place(e.place)
@@ -205,8 +211,8 @@ private fun Day(day: CardDay, open: (String) -> Unit) {
 private fun Tasks(tasks: List<CardTask>, open: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Text("Tasks", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.primary)
+            Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.accentInk, modifier = Modifier.size(20.dp))
+            Text("Tasks", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.accentInk)
         }
         tasks.forEach { t ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.clickable { open(CALENDAR_LINK) }.padding(horizontal = 4.dp, vertical = 4.dp)) {

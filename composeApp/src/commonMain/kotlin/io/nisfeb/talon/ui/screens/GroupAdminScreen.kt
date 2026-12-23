@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.ChoiceButton
+import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.submitOnEnter
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -37,7 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.ui.Avatar
 import io.nisfeb.talon.ui.ContactMap
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.urbit.AdminChannel
 import io.nisfeb.talon.urbit.AdminGroup
 import io.nisfeb.talon.urbit.AdminMember
@@ -454,15 +456,7 @@ private fun NewChannelDialog(
                         "notes" to "Notebook",
                     ).forEach { (k, label) ->
                         val selected = k == kind
-                        OutlinedButton(
-                            onClick = { kind = k },
-                            enabled = !busy,
-                            colors = if (selected)
-                                androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                )
-                            else androidx.compose.material3.ButtonDefaults.outlinedButtonColors(),
-                        ) { Text(label) }
+                        ChoiceButton(selected = selected, onClick = { kind = k }, enabled = !busy) { Text(label) }
                     }
                 }
                 OutlinedTextField(
@@ -676,7 +670,7 @@ private fun AdminBody(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text("Settings", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text("Settings", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.accentInk)
                 }
             }
             HorizontalDivider()
@@ -1449,16 +1443,7 @@ private fun RoleGate(
     Text(label, style = MaterialTheme.typography.bodyMedium)
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf(true to "Everyone", false to "Only these roles").forEach { (all, text) ->
-            OutlinedButton(
-                onClick = { if (everyone != all) onChange(if (all) null else emptyList()) },
-                colors = if (everyone == all) {
-                    androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    )
-                } else {
-                    androidx.compose.material3.ButtonDefaults.outlinedButtonColors()
-                },
-            ) { Text(text) }
+            ChoiceButton(selected = everyone == all, onClick = { if (everyone != all) onChange(if (all) null else emptyList()) }) { Text(text) }
         }
     }
     if (selected != null) {
@@ -1883,7 +1868,7 @@ private fun CustomDelay(busy: Boolean, onSet: (Long) -> Unit) {
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((name, s) in listOf("minutes" to d.MINUTE, "hours" to d.HOUR, "days" to d.DAY, "weeks" to d.WEEK)) {
-            androidx.compose.material3.FilterChip(selected = unit == s, onClick = { unit = s }, label = { Text(name) })
+            io.nisfeb.talon.ui.FilterChip(selected = unit == s, onClick = { unit = s }, label = { Text(name) })
         }
     }
     if (amount.isNotEmpty() && seconds == null) {

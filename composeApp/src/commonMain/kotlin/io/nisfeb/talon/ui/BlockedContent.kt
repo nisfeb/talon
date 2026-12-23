@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.theme.accentInk
 
 /** What kind of entry is hidden so the placeholder matches Tlon's wording. */
 enum class BlockedContentKind(val notice: String) {
@@ -66,7 +67,7 @@ fun BlockedContentNotice(
             Text(
                 text = "Show",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.accentInk,
                 modifier = Modifier
                     .testTag("show-blocked-content")
                     .clickable(onClick = onShow)
@@ -85,7 +86,7 @@ fun HideBlockedButton(
     Text(
         text = "Hide",
         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-        color = MaterialTheme.colorScheme.primary,
+        color = MaterialTheme.accentInk,
         modifier = modifier
             .testTag("hide-blocked-content")
             .clickable(onClick = onHide)

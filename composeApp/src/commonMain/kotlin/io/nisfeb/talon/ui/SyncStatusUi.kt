@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -26,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.ui.icons.TalonIcons
+import io.nisfeb.talon.ui.theme.InkedSurface
 import io.nisfeb.talon.urbit.TlonChatRepo
 import io.nisfeb.talon.util.nowMs
 import kotlinx.coroutines.delay
@@ -146,7 +146,7 @@ fun SyncStatusIcon(repo: TlonChatRepo, ship: String, onSignIn: (() -> Unit)?) {
 fun SyncStatusBanner(repo: TlonChatRepo, ship: String, onSignIn: (() -> Unit)?) {
     val status = rememberSyncStatus(repo)
     if (status !is SyncStatus.Unreachable && status !is SyncStatus.SignedOut) return
-    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+    InkedSurface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(TalonIcons.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(10.dp))

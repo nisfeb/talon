@@ -42,7 +42,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import io.nisfeb.talon.orrery.LocalLiveLocation
@@ -92,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.MessageEntity
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.urbit.StoryCache
 import io.nisfeb.talon.urbit.Presence
 import io.nisfeb.talon.urbit.TlonChatRepo
@@ -1429,7 +1429,7 @@ fun ChatComposer(
                 Text(
                     if (state.saving) "Saving…" else "Editing message",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.accentInk,
                     modifier = Modifier.weight(1f),
                 )
                 // Not while saving: the edit lands all the same, and Cancel
@@ -1452,7 +1452,7 @@ fun ChatComposer(
                 pending = pv,
                 sending = state.uploading,
                 voicePlayer = voicePlayer,
-                sendAccent = sendAccent,
+                sendAccent = MaterialTheme.accentInk,
                 onCancel = {
                     deleteFile(pv.path)
                     state.pendingVoice = null
@@ -1555,7 +1555,7 @@ fun ChatComposer(
                         Icon(
                             StickerIcon,
                             contentDescription = "Stickers",
-                            tint = if (stickerPickerOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (stickerPickerOpen) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp),
                         )
                     }
@@ -1809,7 +1809,7 @@ fun ChatComposer(
                         Icon(
                             imageVector = if (listening) TalonIcons.Stop else TalonIcons.Mic,
                             contentDescription = if (listening) "Stop dictation" else "Cancel dictation",
-                            tint = if (listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            tint = if (listening) MaterialTheme.colorScheme.error else MaterialTheme.accentInk,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -1834,7 +1834,7 @@ fun ChatComposer(
                             Icon(
                                 TalonIcons.AttachFile,
                                 contentDescription = "Attach",
-                                tint = if (attachmentPaneOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (attachmentPaneOpen) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp),
                             )
                         }
@@ -2348,7 +2348,7 @@ private fun QuotePreviewRow(
             Text(
                 "Quoting $author",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.accentInk,
             )
             Text(
                 preview.ifBlank { "(attachment)" },

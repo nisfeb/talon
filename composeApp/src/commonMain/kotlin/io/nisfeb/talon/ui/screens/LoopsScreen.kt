@@ -1,4 +1,10 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.OutlinedTextField
+import io.nisfeb.talon.ui.theme.AccentInkOn
+import io.nisfeb.talon.ui.theme.InkedSurface
+import io.nisfeb.talon.ui.theme.selectedTint
+import io.nisfeb.talon.ui.saysSelected
+import io.nisfeb.talon.ui.selectedOutline
 import io.nisfeb.talon.util.nowMs
 
 import androidx.compose.foundation.clickable
@@ -33,18 +39,16 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import io.nisfeb.talon.ui.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import io.nisfeb.talon.ui.Switch
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
-import androidx.compose.material3.TimeInput
+import io.nisfeb.talon.ui.TimeInput
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -246,11 +250,13 @@ private fun HeldCall(hold: LoopHoldEntity, onAllow: () -> Unit, onDont: () -> Un
         Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(hold.what, style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onAllow) { Text("Allow") }
-                OutlinedButton(onClick = onDont) { Text("Don't") }
+        AccentInkOn(MaterialTheme.colorScheme.secondaryContainer) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(hold.what, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onAllow) { Text("Allow") }
+                    OutlinedButton(onClick = onDont) { Text("Don't") }
+                }
             }
         }
     }
@@ -270,12 +276,13 @@ private fun LoopListRow(
         .collectAsState(initial = emptyList())
     val run = latest.firstOrNull()
     Card(
-        Modifier.fillMaxWidth().clickable { onClick() },
+        Modifier.fillMaxWidth().saysSelected(selected).clickable { onClick() },
         colors = if (selected) {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            CardDefaults.cardColors(containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.colorScheme.onSurface)
         } else {
             CardDefaults.cardColors()
         },
+        border = if (selected) selectedOutline() else null,
     ) {
         Row(
             Modifier.padding(12.dp),
@@ -454,7 +461,7 @@ fun LoopDetail(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                Surface(
+                InkedSurface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(8.dp),
                 ) {

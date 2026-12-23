@@ -40,6 +40,7 @@ import io.nisfeb.talon.ui.calendarRow
 import io.nisfeb.talon.ui.groupsRow
 import io.nisfeb.talon.ui.latticeRow
 import io.nisfeb.talon.ui.mailRow
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.launch
 import io.nisfeb.talon.util.runSuspendCatching
 
@@ -311,7 +312,7 @@ fun AppsSettingsScreen(
                             Text(
                                 stateWord(row),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (row.state == AppState.WORKING) MaterialTheme.colorScheme.primary
+                                color = if (row.state == AppState.WORKING) MaterialTheme.accentInk
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }

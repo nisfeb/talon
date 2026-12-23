@@ -15,9 +15,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.theme.accentInkOnGround
 
 /**
  * Thread-reply indicator rendered under a message that has at least
@@ -55,12 +57,12 @@ fun ThreadIndicator(
     // primaryContainer fill showed up as dark brown (invisible
     // against surfaceVariant) regardless of the chosen accent. We use
     // a low-alpha primary fill so the pill reads clearly accent-tinted
-    // without a glaring solid block, with full-accent text/icon —
+    // without a glaring solid block, with its words in the accent's ink —
     // matching how UnreadDividerRow colors the "New" divider.
     val accent = MaterialTheme.colorScheme.primary
     val bg = if (hasUnread) accent.copy(alpha = 0.20f)
         else MaterialTheme.colorScheme.surfaceVariant
-    val fg = if (hasUnread) accent
+    val fg = if (hasUnread) accentInkOnGround(bg.compositeOver(MaterialTheme.colorScheme.surfaceVariant))
         else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,

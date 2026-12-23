@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.theme.AccentInkOn
 
 /**
  * How a conversation draws its messages: as bubbles or as rows
@@ -65,7 +66,7 @@ fun bubbleFill(kind: BubbleKind): Color {
     }
 }
 
-private fun contrast(a: Color, b: Color): Float {
+internal fun contrast(a: Color, b: Color): Float {
     val (hi, lo) = a.luminance().let { la -> b.luminance().let { lb -> if (la > lb) la to lb else lb to la } }
     return (hi + 0.05f) / (lo + 0.05f)
 }
@@ -113,14 +114,16 @@ fun MessageBubble(
             else RoundedCornerShape(corner, corner, corner, tail),
         modifier = modifier,
     ) {
-        Column(
-            Modifier.padding(
-                start = chatDensity.bubbleHorizontalPadding,
-                end = chatDensity.bubbleHorizontalPadding,
-                top = verticalTop,
-                bottom = verticalBottom,
-            ),
-            content = content,
-        )
+        AccentInkOn(fill) {
+            Column(
+                Modifier.padding(
+                    start = chatDensity.bubbleHorizontalPadding,
+                    end = chatDensity.bubbleHorizontalPadding,
+                    top = verticalTop,
+                    bottom = verticalBottom,
+                ),
+                content = content,
+            )
+        }
     }
 }

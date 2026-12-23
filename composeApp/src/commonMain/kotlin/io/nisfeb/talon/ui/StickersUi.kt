@@ -45,7 +45,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,6 +75,8 @@ import io.nisfeb.talon.data.StickerEntity
 import io.nisfeb.talon.data.StickerPackEntity
 import io.nisfeb.talon.data.StickerUsageEntity
 import io.nisfeb.talon.ui.icons.TalonIcons
+import io.nisfeb.talon.ui.theme.AccentInkOn
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.urbit.CustomStickerDraft
 import io.nisfeb.talon.urbit.LocalStickerRepo
 import io.nisfeb.talon.urbit.MAX_STICKERS_PER_PACK
@@ -518,12 +519,10 @@ private fun StickerTabChip(
     onSecondaryAction: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
     Box(
         modifier = Modifier
             .size(36.dp)
-            .clip(MaterialTheme.shapes.small)
-            .background(bg)
+            .selectedLook(selected, MaterialTheme.shapes.small, rest = MaterialTheme.colorScheme.surface)
             .combinedClickableWithSecondary(
                 onClick = onClick,
                 onLongClick = onSecondaryAction,
@@ -618,7 +617,7 @@ internal fun StickerJobBanner(
             }
             TextButton(onClick = onDismiss) { Text("OK") }
         }
-        is StickerJobState.Failed -> Column(
+        is StickerJobState.Failed -> AccentInkOn(MaterialTheme.colorScheme.errorContainer) { Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(MaterialTheme.shapes.small)
@@ -640,7 +639,7 @@ internal fun StickerJobBanner(
                 }
                 TextButton(onClick = onDismiss) { Text("Dismiss") }
             }
-        }
+        } }
     }
 }
 
@@ -815,7 +814,7 @@ internal fun StickerPackPreviewDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 statusLine?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.accentInk)
                 }
                 when {
                     loading -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {

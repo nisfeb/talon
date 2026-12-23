@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
@@ -29,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import io.nisfeb.talon.ui.theme.InkedSurface
 
 /**
  * Asks the owner to let Talon run unrestricted, while Talon keeps the
@@ -62,7 +62,7 @@ fun BatteryExemptionBanner(modifier: Modifier = Modifier) {
 
     if (dismissed || isExempt) return
 
-    Surface(
+    InkedSurface(
         color = MaterialTheme.colorScheme.tertiaryContainer,
         modifier = modifier.fillMaxWidth(),
     ) {

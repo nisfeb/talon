@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +53,8 @@ import io.nisfeb.talon.mail.MailView
 import io.nisfeb.talon.mail.Verdict
 import io.nisfeb.talon.ui.ContactMap
 import io.nisfeb.talon.ui.shortRelativeTime
+import io.nisfeb.talon.ui.theme.InkedSurface
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.util.nowMs
 import kotlinx.coroutines.launch
 import io.nisfeb.talon.ui.icons.TalonIcons
@@ -389,7 +392,7 @@ private fun MailToolbar(
         var searching by remember(query.isEmpty()) { mutableStateOf(query.isNotEmpty()) }
         var draft by remember(query) { mutableStateOf(query) }
         if (searching) {
-            androidx.compose.material3.OutlinedTextField(
+            io.nisfeb.talon.ui.OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
                 placeholder = { Text("Search all mail") },
@@ -438,7 +441,7 @@ private fun MailToolbar(
 
 @Composable
 private fun MailNotice(text: String, onDismiss: (() -> Unit)? = null, action: Pair<String, () -> Unit>? = null) {
-    Surface(
+    InkedSurface(
         color = MaterialTheme.colorScheme.errorContainer,
         modifier = Modifier.fillMaxWidth().then(if (onDismiss != null) Modifier.clickable(onClick = onDismiss) else Modifier),
     ) {
@@ -519,7 +522,7 @@ private fun MailRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (picked) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+            .selectedLook(picked)
             .combinedClickableWithSecondary(onClick = onClick, onLongClick = onPick)
             .padding(
                 start = if (touch) 8.dp else 4.dp,
@@ -565,7 +568,7 @@ private fun MailRow(
                     Text(
                         shortRelativeTime(row.last, nowMs()),
                         style = if (row.unread) timeStyle.copy(fontWeight = FontWeight.Bold) else timeStyle,
-                        color = if (row.unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (row.unread) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

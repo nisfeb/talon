@@ -3,7 +3,7 @@ package io.nisfeb.talon.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.FilterChip
+import io.nisfeb.talon.ui.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.data.NotifyLevel
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.launch
 
 /**
@@ -68,7 +69,7 @@ internal fun NotifyRulesSection(
                     )
                 }
             }
-            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.accentInk) }
         }
     }
 }

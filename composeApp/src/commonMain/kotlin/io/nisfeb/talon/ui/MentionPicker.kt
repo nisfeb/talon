@@ -56,13 +56,7 @@ fun MentionPicker(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            if (idx == sel) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                Color.Transparent
-                            },
-                        )
+                        .selectedLook(idx == sel)
                         .clickable { onPick(s.ship) }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,

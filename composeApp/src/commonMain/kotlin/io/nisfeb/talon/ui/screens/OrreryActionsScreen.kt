@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import io.nisfeb.talon.ui.Button
 import androidx.compose.material3.HorizontalDivider
 import io.nisfeb.talon.ui.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +31,8 @@ import io.nisfeb.talon.orrery.shipCarriesOut
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.filled.Refresh
+import io.nisfeb.talon.ui.theme.InkedSurface
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.launch
 import kotlin.time.Instant
 import io.nisfeb.talon.orrery.OrreryText
@@ -191,7 +192,7 @@ private fun Body(
         if (late.isNotEmpty()) {
             item(key = "late-head") { Heading("Late · ${late.size}", accent = true, color = MaterialTheme.colorScheme.error) }
             items(late, key = { "l-" + it.id }) { a ->
-                Surface(
+                InkedSurface(
                     color = MaterialTheme.colorScheme.errorContainer,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -228,7 +229,7 @@ private fun Body(
             )
         }
         items(waiting, key = { "w-" + it.id }) { a ->
-            Surface(
+            InkedSurface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -344,7 +345,7 @@ private fun Heading(text: String, accent: Boolean, color: androidx.compose.ui.gr
     Text(
         text,
         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        color = color ?: if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = color ?: if (accent) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
     )
 }

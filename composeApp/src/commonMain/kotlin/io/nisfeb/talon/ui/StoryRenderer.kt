@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +53,9 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
@@ -64,6 +68,7 @@ import io.nisfeb.talon.urbit.StoryPart
 import io.nisfeb.talon.urbit.URL_TAG
 import kotlinx.coroutines.sync.withLock
 import io.nisfeb.talon.ui.icons.TalonIcons
+import io.nisfeb.talon.ui.theme.accentInk
 
 /**
  * Resolver for citation lookups. The production app couples this
@@ -878,41 +883,38 @@ private fun PollWidgetBlock(
                 val emoji = VOTE_EMOJIS.getOrNull(i) ?: "•"
                 val count = tallies[i]
                 val mine = i == mineIndex
-                val rowMod = if (onVote != null) {
-                    Modifier.fillMaxWidth().clickable { onVote(emoji) }
-                } else Modifier.fillMaxWidth()
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (mine) MaterialTheme.colorScheme.primaryContainer
-                    else androidx.compose.ui.graphics.Color.Transparent,
-                    modifier = Modifier.padding(vertical = 2.dp),
+                val press = if (onVote != null) {
+                    Modifier.selectable(selected = mine, role = Role.RadioButton) { onVote(emoji) }
+                } else {
+                    Modifier.semantics { selected = mine }
+                }
+                Row(
+                    modifier = Modifier.padding(vertical = 2.dp).fillMaxWidth().selectedLook(mine)
+                        .then(press).padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = rowMod.padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Text(
+                        emoji,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.widthIn(min = 28.dp),
+                    )
+                    Text(
+                        opt,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (mine) FontWeight.SemiBold
+                            else FontWeight.Normal,
+                        ),
+                        color = if (mine) MaterialTheme.accentInk else Color.Unspecified,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (count > 0) {
                         Text(
-                            emoji,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.widthIn(min = 28.dp),
-                        )
-                        Text(
-                            opt,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = if (mine) FontWeight.SemiBold
-                                else FontWeight.Normal,
+                            count.toString(),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
                             ),
-                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (count > 0) {
-                            Text(
-                                count.toString(),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
             }
@@ -1089,7 +1091,7 @@ private fun EventReplies(reactions: List<io.nisfeb.talon.data.ReactionEntity>, o
     ) {
         for (reply in EventReply.entries) {
             val n = counts[reply] ?: 0
-            androidx.compose.material3.FilterChip(
+            FilterChip(
                 selected = reply == mine,
                 enabled = onReply != null,
                 onClick = { onReply?.invoke(reply.emoji) },

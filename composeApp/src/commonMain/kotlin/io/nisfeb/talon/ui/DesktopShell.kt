@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import io.nisfeb.talon.ui.theme.accentInk
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -273,21 +275,12 @@ private fun RailIconButton(
     onHide: (() -> Unit)? = null,
     onOpenSidebarSettings: (() -> Unit)? = null,
 ) {
-    val tint = if (isSelected) MaterialTheme.colorScheme.primary
+    val tint = if (isSelected) MaterialTheme.accentInk
         else MaterialTheme.colorScheme.onSurfaceVariant
     val label = railLabel(item)
     val hasContextMenu = onHide != null || onOpenSidebarSettings != null
     var menuOpen by remember(item) { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .height(24.dp)
-                .background(
-                    if (isSelected) MaterialTheme.colorScheme.primary
-                    else Color.Transparent,
-                ),
-        )
         // material3 `TooltipBox` is commonMain-safe; it positions the
         // popup relative to the anchor (the icon button), which is the
         // conventional desktop pattern. A cursor-anchored variant would
@@ -303,13 +296,19 @@ private fun RailIconButton(
             Box {
                 IconButton(
                     onClick = onClick,
+                    // Not Material's circle, which cut the look's corners off.
+                    shape = RoundedCornerShape(8.dp),
                     modifier = if (hasContextMenu) {
                         Modifier.onSecondaryClick { menuOpen = true }
                     } else {
                         Modifier
                     },
                 ) {
-                    Icon(imageVector = railIcon(item), contentDescription = label, tint = tint)
+                    Icon(
+                        imageVector = railIcon(item), contentDescription = label, tint = tint,
+                        // Behind the icon, filling the button's 40dp.
+                        modifier = Modifier.selectedLook(isSelected).padding(8.dp),
+                    )
                 }
                 if (showBadge) {
                     // 8dp dot on the icon's top-right corner. The

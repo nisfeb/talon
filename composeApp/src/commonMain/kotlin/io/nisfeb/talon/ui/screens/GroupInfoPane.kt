@@ -2,6 +2,7 @@
 
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.theme.accentInk
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import io.nisfeb.talon.ui.submitOnEnter
@@ -167,7 +168,7 @@ fun GroupInfoPane(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.size(8.dp))
-                    androidx.compose.material3.OutlinedTextField(
+                    io.nisfeb.talon.ui.OutlinedTextField(
                         value = inviteShip,
                         onValueChange = { inviteShip = it; inviteResult = null },
                         label = { Text("~address, or a word name") },
@@ -567,13 +568,12 @@ private fun NotifyLevelOption(
 ) {
     // A compact pill: the choices sit side by side instead of a stack of
     // full-width rows, and the chosen one is filled.
-    // pressable draws the fill (the chosen one tinted), so the text takes
-    // that fill's own colour: a primary fill under it was painted over,
-    // and onPrimary on the tint was unreadable in dark themes.
+    // pressable draws the fill (the chosen one tinted), so the chosen
+    // text takes the ink that reads on that tint.
     Text(
         if (selected) "✓ $label" else label,
         style = MaterialTheme.typography.labelLarge,
-        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+        color = if (selected) MaterialTheme.accentInk
                 else MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .semantics { this.selected = selected }
@@ -609,7 +609,7 @@ private fun PaneHeading(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge.copy(letterSpacing = androidx.compose.ui.unit.TextUnit(0.4f, androidx.compose.ui.unit.TextUnitType.Sp)),
-        color = MaterialTheme.colorScheme.primary,
+        color = MaterialTheme.accentInk,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
     )
 }

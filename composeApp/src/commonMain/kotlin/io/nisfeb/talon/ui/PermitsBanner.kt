@@ -28,6 +28,7 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.urbit.asText
 import io.nisfeb.talon.util.nowMs
 import kotlinx.coroutines.delay
@@ -133,7 +134,7 @@ fun PermitsBanner(http: HttpClient?, shipUrl: String?, inApp: Boolean = isUrbWeb
         Text(
             "Review",
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.accentInk,
         )
     }
 }

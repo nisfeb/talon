@@ -13,6 +13,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.theme.selectedTint
 
 // Material's buttons with Talon's corners. Material draws a button as a
 // pill and takes no shape for it from the theme, so beside the chips,
@@ -41,13 +45,57 @@ fun OutlinedButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = MaterialTheme.shapes.small,
-    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
+    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.accentInk),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null,
     content: @Composable RowScope.() -> Unit,
 ) = androidx.compose.material3.OutlinedButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+
+/** One of a few choices side by side; the [selected] one drawn as everything selected is. */
+@Composable
+fun ChoiceButton(
+    selected: Boolean,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) = OutlinedButton(
+    onClick = onClick,
+    modifier = Modifier.semantics { this.selected = selected },
+    enabled = enabled,
+    colors = if (selected) ButtonDefaults.outlinedButtonColors(
+        containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.accentInk,
+        // Still the chosen one while it waits.
+        disabledContainerColor = MaterialTheme.selectedTint.copy(alpha = DISABLED_STRENGTH),
+    )
+    else ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.accentInk),
+    border = if (selected) selectedOutline(if (enabled) 1f else DISABLED_STRENGTH) else ButtonDefaults.outlinedButtonBorder(enabled),
+    content = content,
+)
+
+/**
+ * A screen's one main action, in the solid accent. Material draws it in
+ * the pale container colour, the same as something selected.
+ */
+@Composable
+fun FloatingActionButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    androidx.compose.material3.FloatingActionButton(
+        onClick, modifier,
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        content = content,
+    )
+
+/** The smaller one, for a way back rather than a new thing: "Jump to latest". */
+@Composable
+fun SmallFloatingActionButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    androidx.compose.material3.SmallFloatingActionButton(
+        onClick, modifier,
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        content = content,
+    )
 
 /**
  * The confirm of something that cannot be taken back (delete, remove,
@@ -74,7 +122,7 @@ fun TextButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = MaterialTheme.shapes.small,
-    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    colors: ButtonColors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.accentInk),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,

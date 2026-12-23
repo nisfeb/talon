@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.OutlinedTextField
+import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
 import io.nisfeb.talon.ui.ChatBackdrop
@@ -75,12 +77,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.FilterChip
+import io.nisfeb.talon.ui.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -1447,7 +1448,7 @@ fun DmChatScreen(
         // Jump to the newest message. Only while the user is away from
         // the bottom; a snap, not an animated scroll.
         if (!isPinnedToBottom) {
-            androidx.compose.material3.SmallFloatingActionButton(
+            io.nisfeb.talon.ui.SmallFloatingActionButton(
                 onClick = { scope.launch { listState.scrollToItem(0) } },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -2271,18 +2272,13 @@ internal fun ReactionChip(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val bg = if (mine)
-        MaterialTheme.colorScheme.primaryContainer
-    else
-        MaterialTheme.colorScheme.surfaceVariant
     val sticker = remember(emoji) { io.nisfeb.talon.urbit.decodeStickerReaction(emoji) }
     val guarded = io.nisfeb.talon.ui.LocalGuardedContent.current
     // Names on hover where there is a pointer; a phone keeps the long press.
     io.nisfeb.talon.ui.HoverTip(reactors) { Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
+            .selectedLook(mine, RoundedCornerShape(12.dp), rest = MaterialTheme.colorScheme.surfaceVariant)
             .combinedClickableWithSecondary(
                 onClick = onClick,
                 onLongClick = onLongClick,

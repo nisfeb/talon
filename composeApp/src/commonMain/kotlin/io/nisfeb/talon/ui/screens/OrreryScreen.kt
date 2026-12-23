@@ -27,12 +27,11 @@ import io.nisfeb.talon.ui.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import io.nisfeb.talon.ui.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,8 +73,10 @@ import io.nisfeb.talon.orrery.leaveByOf
 import io.nisfeb.talon.orrery.matchesSphere
 import io.nisfeb.talon.orrery.orreryItems
 import io.nisfeb.talon.orrery.pauseStatusLine
+import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.PlatformBackHandler
 import io.nisfeb.talon.ui.mapsSearchUri
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.util.formatClock
 import io.nisfeb.talon.util.formatWeekdayMonthDay
 import io.nisfeb.talon.util.nowMs
@@ -483,7 +484,7 @@ private fun ComingUpList(upcoming: List<Upcoming>, plan: LeaveBy?, onOpen: (Stri
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    plan?.takeIf { it.itemId == u.item.id }?.let { Text(leaveLine(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                    plan?.takeIf { it.itemId == u.item.id }?.let { Text(leaveLine(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.accentInk) }
                 }
             }
         }
@@ -769,7 +770,7 @@ private fun ItemPage(
         }
         Text(item.name, style = MaterialTheme.typography.titleLarge)
         Text(kindLabel(item.kind), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        plan?.takeIf { it.itemId == item.id }?.let { Text(leaveLine(it), color = MaterialTheme.colorScheme.primary) }
+        plan?.takeIf { it.itemId == item.id }?.let { Text(leaveLine(it), color = MaterialTheme.accentInk) }
         val start = item.ms("next") ?: item.ms("starts")
         start?.let { s ->
             Field(if (item.kind == "activity") "Next" else "When", formatWeekdayMonthDay(s) + ", " + timeSpan(s, item.ms("ends")))
@@ -781,7 +782,7 @@ private fun ItemPage(
                     Text(
                         where,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.accentInk,
                         modifier = Modifier.clickable { onOpen(locRef) }.padding(vertical = 2.dp),
                     )
                 }
@@ -820,7 +821,7 @@ private fun ItemPage(
                 refs.forEach { r ->
                     Text(
                         if (r == me) "You" else byId[r]?.name ?: r.substringAfter('/'),
-                        color = if (byId[r] != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        color = if (byId[r] != null) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.then(if (byId[r] != null) Modifier.clickable { onOpen(r) } else Modifier).padding(vertical = 2.dp),
                     )
                 }
@@ -880,7 +881,7 @@ private fun PrepDossierCard(
                         Text(
                             p.name,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (canOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            color = if (canOpen) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurface,
                         )
                         if (meta.isNotEmpty()) {
                             Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -909,7 +910,7 @@ private fun PrepDossierCard(
                         Text(
                             display,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (canOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            color = if (canOpen) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurface,
                         )
                         since?.let {
                             Text("since $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

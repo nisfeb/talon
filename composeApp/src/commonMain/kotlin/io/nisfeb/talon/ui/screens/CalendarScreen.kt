@@ -1,5 +1,9 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.DatePicker
+import io.nisfeb.talon.ui.OutlinedTextField
+import io.nisfeb.talon.ui.selectedLook
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.datetime.number
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,19 +57,17 @@ import androidx.compose.material3.AlertDialog
 import io.nisfeb.talon.ui.theme.hex
 import io.nisfeb.talon.ui.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
+import io.nisfeb.talon.ui.FilterChip
+import io.nisfeb.talon.ui.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
-import androidx.compose.material3.TimeInput
+import io.nisfeb.talon.ui.TimeInput
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -773,14 +775,7 @@ fun CalendarScreen(
                                 // Beside the day list the grid fills its pane; above it, cells keep their shape.
                                 .then(if (fill) Modifier.fillMaxHeight() else Modifier.aspectRatio(0.9f))
                                 .padding(1.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    when {
-                                        isSel -> MaterialTheme.colorScheme.primaryContainer
-                                        d == today -> MaterialTheme.colorScheme.surfaceVariant
-                                        else -> Color.Transparent
-                                    },
-                                )
+                                .selectedLook(isSel, RoundedCornerShape(6.dp), rest = if (d == today) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
                                 .clickable { selected = d },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -1009,7 +1004,7 @@ fun CalendarScreen(
                     urlsIn(r.location + "\n" + r.note).forEach { url ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(TalonIcons.Link, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            Text(url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).clickable { open(openableUrl(url)) })
+                            Text(url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.accentInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).clickable { open(openableUrl(url)) })
                             io.nisfeb.talon.ui.IconButton(tip = "Copy the link", onClick = { copy(url) }, modifier = Modifier.size(32.dp)) {
                                 Icon(TalonIcons.ContentCopy, contentDescription = "Copy the link", modifier = Modifier.size(16.dp))
                             }
@@ -2312,7 +2307,7 @@ private fun TasksView(
                             Text(
                                 group.label + " · " + group.tasks.size,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (group.label == "Overdue") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                color = if (group.label == "Overdue") MaterialTheme.colorScheme.error else MaterialTheme.accentInk,
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
                             )
                         }
@@ -2325,7 +2320,6 @@ private fun TasksView(
             if (!adding && !emptyAddAction) {
                 FloatingActionButton(
                     onClick = onNewTask,
-                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                 ) {
                     Row(
@@ -2436,8 +2430,8 @@ private fun WeekGrid(
                 days.forEach { d ->
                     val isSel = d == selected
                     Column(
-                        Modifier.width(colWidth).clip(RoundedCornerShape(6.dp))
-                            .background(if (isSel) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        Modifier.width(colWidth)
+                            .selectedLook(isSel, RoundedCornerShape(6.dp))
                             .clickable { onSelect(d) }.padding(vertical = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -2445,7 +2439,7 @@ private fun WeekGrid(
                         Text(
                             "${d.day}",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (d == today) FontWeight.SemiBold else FontWeight.Normal),
-                            color = if (d == today) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            color = if (d == today) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
@@ -2507,7 +2501,7 @@ private fun WeekGrid(
                         val laneCount = laneEnds.size.coerceAtLeast(1)
                         Box(
                             Modifier.width(colWidth).height(hourDp * 24)
-                                .background(if (d == selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else Color.Transparent)
+                                .selectedLook(d == selected, androidx.compose.ui.graphics.RectangleShape)
                                 .clickable { onSelect(d) },
                         ) {
                             repeat(24) { h -> HorizontalDivider(Modifier.offset(y = hourDp * h), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)) }

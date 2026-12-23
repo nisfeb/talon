@@ -65,6 +65,8 @@ import io.nisfeb.talon.call.MediaState
 import io.nisfeb.talon.call.PartyMember
 import io.nisfeb.talon.call.PartyState
 import io.nisfeb.talon.ui.icons.TalonIcons
+import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.theme.selectedTint
 
 /**
  * The full-screen party-line call view for phones — big touch targets,
@@ -183,16 +185,7 @@ fun PartyLineFullScreen(
                     ControlButton(
                         label = if (state.muted) "Unmute" else "Mute",
                         onClick = { onToggleMute(!state.muted) },
-                        containerColor = if (state.muted) {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
-                        contentColor = if (state.muted) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        },
+                        on = !state.muted,
                     ) {
                         Icon(
                             if (state.muted) TalonIcons.MicOff else TalonIcons.Mic,
@@ -241,16 +234,7 @@ fun PartyLineFullScreen(
                             else -> "Speaker off"
                         },
                         onClick = speaker.press,
-                        containerColor = if (speaker.on) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        contentColor = if (speaker.on) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        on = speaker.on,
                     ) {
                         Icon(TalonIcons.VolumeUp, contentDescription = null, modifier = Modifier.size(26.dp))
                     }
@@ -260,16 +244,7 @@ fun PartyLineFullScreen(
                     ControlButton(
                         label = if (cameraOn) "Camera off" else "Camera",
                         onClick = onToggleCamera,
-                        containerColor = if (cameraOn) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        contentColor = if (cameraOn) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        on = cameraOn,
                     ) {
                         Icon(
                             if (cameraOn) TalonIcons.Videocam else TalonIcons.VideocamOff,
@@ -283,16 +258,7 @@ fun PartyLineFullScreen(
                         ControlButton(
                             label = if (sharing) "Stop sharing" else "Share",
                             onClick = press,
-                            containerColor = if (sharing) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            contentColor = if (sharing) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            on = sharing,
                         ) {
                             Icon(
                                 if (sharing) TalonIcons.StopScreenShare else TalonIcons.ScreenShare,
@@ -316,8 +282,6 @@ fun PartyLineFullScreen(
                         label = "More",
                         description = "Meeting options",
                         onClick = open,
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ) {
                         Icon(Icons.Filled.MoreVert, contentDescription = null, modifier = Modifier.size(26.dp))
                     }
@@ -480,8 +444,9 @@ fun PartyLineFullScreen(
 private fun ControlButton(
     label: String,
     onClick: () -> Unit,
-    containerColor: Color,
-    contentColor: Color,
+    on: Boolean = false,
+    containerColor: Color = if (on) MaterialTheme.selectedTint else MaterialTheme.colorScheme.surfaceVariant,
+    contentColor: Color = if (on) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
     /** What explore-by-touch says, where the word under it is not enough. */
     description: String = label,
     icon: @Composable () -> Unit,
@@ -498,6 +463,7 @@ private fun ControlButton(
             shape = CircleShape,
             color = containerColor,
             contentColor = contentColor,
+            border = if (on) selectedOutline() else null,
             // The icon carries no contentDescription; naming the circle
             // names the button on explore-by-touch.
             modifier = Modifier.size(58.dp).semantics { contentDescription = description },
