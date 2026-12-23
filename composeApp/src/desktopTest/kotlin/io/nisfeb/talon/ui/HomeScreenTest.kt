@@ -425,20 +425,55 @@ class HomeScreenTest {
         }
     }
 
+    private val dueTwo = listOf(
+        NewAction("a1", "task", "Tell Theo the fleece arrived", "x", "Thursday 24 September at 6:30 PM"),
+        NewAction("a2", "task", "Order the long wool from the barn", "x", "Friday 25 September at 6:30 PM"),
+    )
+
+    private fun ComposeUiTest.overflows(text: String): Boolean {
+        val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        onNodeWithText(text, substring = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!.invoke(out)
+        return out.first().hasVisualOverflow
+    }
+
     @Test
-    fun `phone width keeps both buttons on the row, and the title stops short`() = home(
-        width = phone,
-        actions = listOf(NewAction("a1", "message", "Tell Theo the fleece arrived and that the long wool is ready to collect from the barn", "x", null)),
-        onAnswerAction = { _, _ -> },
+    fun `at phone width a suggestion's caption is read whole and its buttons are spaced apart`() = home(
+        width = phone, actions = dueTwo, onAnswerAction = { _, _ -> },
     ) {
         waitUntil(timeoutMillis = 5_000) { shows("Approve") }
-        val page = 390f * density.density
-        val reject = onAllNodesWithText("Reject")[0].fetchSemanticsNode().boundsInRoot
+        val dp = density.density
+        assertTrue(!overflows("Task, suggested by Orrery, due Thursday 24"), "the caption is cut short")
+        val page = 390f * dp
+        val approve = onAllNodesWithText("Approve").fetchSemanticsNodes().map { it.boundsInRoot }
+        val reject = onAllNodesWithText("Reject").fetchSemanticsNodes().map { it.boundsInRoot }
+        assertTrue(reject[0].right <= page - 16f * dp + 1f, "Reject inside the page margin")
+        assertTrue(reject[0].left - approve[0].right >= 8f * dp - 1f, "Approve and Reject are 8dp apart")
+        assertTrue(approve[1].top - reject[0].bottom >= 8f * dp - 1f, "one item's buttons are 8dp clear of the next's")
+    }
+
+    @Test
+    fun `on a desktop a suggestion's buttons sit beside its words`() = home(actions = dueTwo, onAnswerAction = { _, _ -> }) {
+        waitUntil(timeoutMillis = 5_000) { shows("Approve") }
+        val title = onNodeWithText("Tell Theo the fleece arrived").fetchSemanticsNode().boundsInRoot
         val approve = onAllNodesWithText("Approve")[0].fetchSemanticsNode().boundsInRoot
-        assertTrue(reject.right <= page - 16f * density.density + 1f, "Reject inside the page margin: ${reject.right} of $page")
-        assertTrue(approve.right <= reject.left + 1f, "Approve is left of Reject")
-        val title = onNodeWithText("Tell Theo the fleece arrived", substring = true).fetchSemanticsNode().boundsInRoot
-        assertTrue(title.right <= approve.left + 1f, "the title is clear of the buttons")
+        assertTrue(title.right <= approve.left + 1f, "the words are left of the buttons")
+        assertTrue(!overflows("Task, suggested by Orrery, due Thursday 24"))
+    }
+
+    @Test
+    fun `every card's header is as tall, with a link button or without`() = home(
+        layout = HomeLayout.DEFAULT.copy(
+            widgets = HomeLayout.DEFAULT.widgets.map {
+                it.copy(visible = it.kind == HomeWidgetKind.NEEDS || it.kind == HomeWidgetKind.STATUS)
+            },
+        ),
+    ) {
+        waitUntil(timeoutMillis = 5_000) { shows("Nothing needs you.") }
+        // Needs you has no link; Statuses has "All". The gap from a title
+        // to the first thing under it is the header's height.
+        val needs = top("Nothing needs you.").top - top("Needs you").top
+        val statuses = top("No statuses yet.").top - top("Statuses").top
+        assertEquals(needs, statuses, 1f)
     }
 
     @Test

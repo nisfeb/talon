@@ -25,7 +25,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -943,7 +946,8 @@ private fun Panel(
     ) {
         Column(Modifier.padding(vertical = 10.dp)) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, bottom = 4.dp),
+                // As tall as a link button's touch target, so a card without one is no shorter.
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, bottom = 4.dp).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -990,6 +994,7 @@ private fun QuickRow(
     strong: Boolean,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
+    lineMaxLines: Int = 1,
 ) {
     Column(
         Modifier
@@ -1024,7 +1029,7 @@ private fun QuickRow(
                 line,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = lineMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -1672,6 +1677,7 @@ internal fun calendarHexColor(s: String?): Color? {
  * addressed to anybody in particular, and a panel that called all of
  * it a thing waiting on you would be wrong about most of its rows.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NewPanel(
     recent: List<io.nisfeb.talon.data.MessageEntity>,
@@ -1724,8 +1730,17 @@ private fun NewPanel(
         } else {
             rows.forEach { row ->
                 val answerId = row.answerId.takeIf { onAnswerAction != null }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
+                // Words and buttons share a line while the words keep a
+                // readable width, and the buttons drop under them when
+                // they would not. Eight dip clear all round, so a thumb
+                // aimed at one lands on that one.
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f).widthIn(min = 240.dp)) {
                         QuickRow(
                             title = row.title,
                             line = row.line,
@@ -1743,6 +1758,7 @@ private fun NewPanel(
                                 }
                             },
                             onLongPress = onLongPress,
+                            lineMaxLines = if (answerId != null) 3 else 1,
                         )
                     }
                     if (answerId != null) {
@@ -1750,17 +1766,22 @@ private fun NewPanel(
                         // row off the list at once and puts it back if the
                         // ship refuses, so nothing is held here.
                         val tight = PaddingValues(horizontal = 10.dp)
-                        Button(
-                            onClick = { onAnswerAction?.invoke(answerId, true) },
-                            contentPadding = tight,
-                            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Approve ${row.title}" },
-                        ) { Text("Approve", style = MaterialTheme.typography.labelMedium) }
-                        OutlinedButton(
-                            onClick = { onAnswerAction?.invoke(answerId, false) },
-                            contentPadding = tight,
-                            modifier = Modifier.padding(start = 4.dp, end = 6.dp).heightIn(min = 48.dp)
-                                .semantics { contentDescription = "Reject ${row.title}" },
-                        ) { Text("Reject", style = MaterialTheme.typography.labelMedium) }
+                        Row(
+                            Modifier.padding(start = 14.dp, end = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { onAnswerAction?.invoke(answerId, true) },
+                                contentPadding = tight,
+                                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Approve ${row.title}" },
+                            ) { Text("Approve", style = MaterialTheme.typography.labelMedium) }
+                            OutlinedButton(
+                                onClick = { onAnswerAction?.invoke(answerId, false) },
+                                contentPadding = tight,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                                    .semantics { contentDescription = "Reject ${row.title}" },
+                            ) { Text("Reject", style = MaterialTheme.typography.labelMedium) }
+                        }
                     }
                 }
             }
