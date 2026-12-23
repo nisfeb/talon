@@ -97,9 +97,10 @@ fun SearchScreen(
      *  Embedder + EmbeddingIndexer; desktop passes null and the screen
      *  renders substring + people-search only (no smart mode chip, no
      *  index status, no highlights — the previous gated-off shape). */
+    /** The owner's own ship, never offered as a person to open. Required,
+     *  so a shell that forgets it fails to compile. */
+    ourPatp: String,
     embedder: io.nisfeb.talon.ai.SearchEmbedderClient? = null,
-    /** The owner's own ship, never offered as a person to open. */
-    ourPatp: String = "",
     modifier: Modifier = Modifier,
 ) {
     val aiState by aiSettings.state.collectAsState()

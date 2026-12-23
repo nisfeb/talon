@@ -3243,6 +3243,7 @@ fun TalonApp(
                 aiSettings = app.aiSettings,
                 uiSettings = app.uiSettings,
                 embedder = app.searchEmbedderClient,
+                ourPatp = loggedInShip.orEmpty(),
                 // searchOpen stays true under the chat/thread so back
                 // pops back to the highlights/results list instead of
                 // home. The when-block ordering hides SearchScreen

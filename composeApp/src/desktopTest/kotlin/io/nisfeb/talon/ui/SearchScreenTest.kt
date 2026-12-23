@@ -65,6 +65,7 @@ class SearchScreenTest {
             db.messageMedia().insertAll(listOf(MessageMediaEntity("chat/~bus/general", "2", "https://x.test/a.png", "Photo", null, plans.sentMs, "~nec")))
             db.contacts().upsert(ContactEntity("~bus", "Bus", null, null))
             db.contacts().upsert(ContactEntity("~nec", "Lunch Club", null, null))
+            db.contacts().upsert(ContactEntity("~zod", "Zed Myself", null, null))
             db.groups().upsertGroups(listOf(GroupEntity("~bus/crew", "Lunch Crew", null)))
         }
     }
@@ -90,7 +91,7 @@ class SearchScreenTest {
      *  it off, as Android's chat does when it covers Search. */
     private val shown = mutableStateOf(true)
 
-    private fun search(embedder: SearchEmbedderClient? = null, fromBar: String? = null, block: ComposeUiTest.() -> Unit) = runComposeUiTest {
+    private fun search(embedder: SearchEmbedderClient? = null, fromBar: String? = null, own: String = "~zod", block: ComposeUiTest.() -> Unit) = runComposeUiTest {
         SearchDraft.query = ""
         SearchDraft.fromBar = false
         // The list's search bar hands over its first letters this way.
@@ -106,6 +107,7 @@ class SearchScreenTest {
                     onOpenGroup = { opened += "group $it" },
                     onBack = { opened += "back" },
                     embedder = embedder,
+                    ourPatp = own,
                 )
             }
         }
@@ -281,6 +283,15 @@ class SearchScreenTest {
             assertTrue(!shows("Type at least two characters."))
             assertTrue(top("RECENT SEARCHES") < top("PEOPLE") && top("PEOPLE") < top("HIGHLIGHTS"))
             assertTrue(!shows("Lunch Club"), "someone never chatted with is not offered")
+        }
+    }
+
+    @Test
+    fun `the owner is not offered as a person on the blank page`() {
+        chattedWith("~bus", "~zod")
+        search {
+            waitUntil(timeoutMillis = 5_000) { shows("PEOPLE") && shows("Bus") }
+            assertTrue(!shows("Zed Myself"), "the owner's own contact row is left out")
         }
     }
 
