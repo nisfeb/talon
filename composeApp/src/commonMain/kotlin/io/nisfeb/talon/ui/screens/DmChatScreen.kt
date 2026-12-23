@@ -1015,14 +1015,23 @@ fun DmChatScreen(
             // message does (sneagan, 2026-11-10); not in a request, where
             // the picture opens nothing either.
             val toProfile = whom.startsWith("~") && !guarded
-            Text(
+            if (whom.startsWith("~")) {
+                // Read from the row, not the contact map: the map ignores a status change.
+                val theirContact by remember(whom) { db.contacts().streamOne(whom) }.collectAsState(initial = null)
+                io.nisfeb.talon.ui.ChatHeaderIdentity(
+                    whom = whom,
+                    contactMap = contactMap,
+                    guarded = guarded,
+                    status = theirContact?.status,
+                    onOpenProfile = if (toProfile) ({ onAvatarTap(whom) }) else null,
+                    modifier = Modifier.weight(1f),
+                )
+            } else Text(
                 contactMap.conversationLabel(whom),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-                    .then(if (toProfile) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Open profile") { onAvatarTap(whom) } else Modifier)
-                    .padding(start = 4.dp),
+                modifier = Modifier.weight(1f).padding(start = 4.dp),
             )
             // Group/channel chats only for v1 — clubs (`0v...`) don't
             // map to a single group flag, so GroupInfoPane's "View

@@ -4,10 +4,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
 import okio.Path.Companion.toPath
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -109,6 +111,10 @@ class DmChatScreenTest {
         touch: Boolean = false,
         /** What makes /trunk's call, as a shell passes it. */
         trunk: TrunkMaker? = null,
+        /** A window's width, for a test of a narrow header. */
+        width: androidx.compose.ui.unit.Dp? = null,
+        /** A DM with a call engine: the header has its Voice call button. */
+        withCall: Boolean = false,
         block: ComposeUiTest.(FakeShip, AppDatabase) -> Unit,
     ) {
         // One test's rows for ~bus opened the next one's chat until its own
@@ -151,6 +157,8 @@ class DmChatScreenTest {
                             onOpenImage = {}, onOpenSelfProfile = {},
                             initialScrollMessageId = jumpTo,
                             onSlashTrunk = trunk,
+                            onStartCall = if (withCall) ({}) else null,
+                            modifier = if (width != null) Modifier.width(width) else Modifier,
                         )
                     }
                     }
@@ -1703,7 +1711,9 @@ class DmChatScreenTest {
         chat(seed = sam) { _, _ ->
             waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("hi from sam").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(onAllNodesWithText("Add to contacts").fetchSemanticsNodes().isEmpty(), "no profile yet")
-            onNode(opensProfile).assertTextEquals("~bus")
+            // The block is the picture and the name together now: its merged
+            // text is the monogram then the name, so it is no longer the name alone.
+            onNode(opensProfile).assertTextContains("~bus")
             onNode(opensProfile).clickAction()
             waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Add to contacts").fetchSemanticsNodes().isNotEmpty() }
         }
@@ -1711,6 +1721,96 @@ class DmChatScreenTest {
             waitUntil(timeoutMillis = 20_000) { shown("~bus wants to message you") }
             assertTrue(onAllNodes(opensProfile).fetchSemanticsNodes().isEmpty(), "a request opens nothing of theirs")
         }
+    }
+
+    // ─── the DM header says who it is (proposal 6) ──────────────────
+
+    private val mara: suspend AppDatabase.() -> Unit = {
+        contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~bus", "Mara", null, null, status = "Potting on")))
+        messages().upsert(msg("~bus/170141184506", "~bus", "hello there", 1_000))
+    }
+
+    private val maraLine = "~bus \u00B7 Potting on"
+
+    private fun ComposeUiTest.inHeader(text: String) =
+        onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    @Test
+    fun `a DM header shows their picture, address and status`() = chat(seed = mara) { _, _ ->
+        waitUntil(timeoutMillis = 20_000) { shown("hello there") }
+        waitUntil(timeoutMillis = 20_000) { inHeader(maraLine) > 0 }
+        assertEquals(1, inHeader("Mara"), "the name")
+        assertEquals(1, inHeader(maraLine), "the address and status, one line")
+        onNode(opensProfile).assertTextContains("MA")
+    }
+
+    @Test
+    fun `a ship with no name shows its address once`() = chat(seed = {
+        messages().upsert(msg("~bus/170141184506", "~bus", "hello there", 1_000))
+    }) { _, _ ->
+        waitUntil(timeoutMillis = 20_000) { shown("hello there") }
+        assertEquals(1, inHeader("~bus"), "the name is the address: one line, not two")
+    }
+
+    @Test
+    fun `a contact the ship has not sent yet gives the address only, with no blank line`() = chat(seed = {
+        contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~bus", "Mara", null, null)))
+        messages().upsert(msg("~bus/170141184506", "~bus", "hello there", 1_000))
+    }) { _, _ ->
+        waitUntil(timeoutMillis = 20_000) { shown("hello there") }
+        waitUntil(timeoutMillis = 20_000) { inHeader("Mara") > 0 }
+        assertEquals(1, inHeader("~bus"), "the address alone, with no dot")
+    }
+
+    @Test
+    fun `tapping the picture, the name or the status opens their profile`() {
+        for (target in listOf("MA", "Mara", maraLine)) {
+            chat(seed = mara) { _, _ ->
+                waitUntil(timeoutMillis = 20_000) { inHeader(maraLine) > 0 }
+                assertTrue(onAllNodesWithText("Add to contacts").fetchSemanticsNodes().isEmpty(), "no profile yet")
+                onAllNodesWithText(target, useUnmergedTree = true).onFirst().performClick()
+                waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Add to contacts").fetchSemanticsNodes().isNotEmpty() }
+            }
+        }
+    }
+
+    @Test
+    fun `a request shows no profile tap and no fetched picture`() = chat(seed = {
+        contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~bus", "Mara", null, "https://x.test/mara.png")))
+        strangerSaid(this)
+    }) { ship, _ ->
+        waitUntil(timeoutMillis = 20_000) { shown("Mara wants to message you") }
+        waitUntil(timeoutMillis = 20_000) { inHeader("MA") > 0 }
+        assertTrue(onAllNodes(opensProfile).fetchSemanticsNodes().isEmpty(), "a request opens nothing of theirs")
+        assertTrue(webAsked.none { "mara.png" in it } && ship.requests.none { "mara.png" in it }, "no picture fetched")
+    }
+
+    @Test
+    fun `a long status stops short of the call button`() = chat(
+        seed = {
+            contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~bus", "Mara", null, null, status = "x".repeat(80))))
+            messages().upsert(msg("~bus/170141184506", "~bus", "hello there", 1_000))
+        },
+        width = 360.dp,
+        withCall = true,
+    ) { _, _ ->
+        waitUntil(timeoutMillis = 20_000) { shown("hello there") }
+        val status = onAllNodesWithText("~bus \u00B7 " + "x".repeat(80), useUnmergedTree = true)
+        waitUntil(timeoutMillis = 20_000) { status.fetchSemanticsNodes().isNotEmpty() }
+        val line = status.onFirst().fetchSemanticsNode()
+        val call = onNodeWithContentDescription("Voice call").fetchSemanticsNode().boundsInRoot
+        assertTrue(line.boundsInRoot.right <= call.left, "the line stops short of the call button")
+        assertTrue(call.right <= 360f * density.density, "the call button is inside the window")
+        assertTrue(line.boundsInRoot.height < 20f * density.density, "one line")
+    }
+
+    @Test
+    fun `a status the contact has since cleared leaves the line`() = chat(seed = mara) { _, db ->
+        waitUntil(timeoutMillis = 20_000) { inHeader(maraLine) > 0 }
+        // The same row is the profile sheet's and Home's Statuses.
+        assertEquals("Potting on", runBlocking { db.contacts().all() }.first { it.ship == "~bus" }.status)
+        runBlocking { db.contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~bus", "Mara", null, null))) }
+        waitUntil(timeoutMillis = 20_000) { inHeader(maraLine) == 0 && inHeader("~bus") > 0 }
     }
 
     /**
