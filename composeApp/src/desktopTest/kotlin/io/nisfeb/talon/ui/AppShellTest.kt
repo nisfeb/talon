@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.hasSetTextAction
@@ -671,6 +672,139 @@ class AppShellTest {
         waitForIdle()
         assertTrue(ship.requests.none { "location" in it } && ship.scried.none { "location" in it }, ship.requests.toString())
         assertTrue(!showing("sharing where"))
+    }
+
+    // Two suggestions of Orrery's, answered from Home. The ship keeps what
+    // it was told, as the real one does, so a later read agrees. A POST to
+    // /api/actions/<id> with {"status":..} is what orrery's own parser
+    // (api actions, status and optional note) takes.
+    private fun FakeShip.suggestions() {
+        val status = java.util.concurrent.ConcurrentHashMap(mapOf("a1" to "proposed", "a2" to "proposed"))
+        answerApi = { method, path, body ->
+            when {
+                path == "/apps/orrery/api/state" -> "{}"
+                path == "/apps/orrery/api/version" -> """{"version":130}"""
+                path == "/apps/orrery/api/actions" ->
+                    """[{"id":"a1","kind":"message","title":"Tell Theo the fleece arrived","status":"${status["a1"]}"},""" +
+                        """{"id":"a2","kind":"event","title":"Work day, Saturday","status":"${status["a2"]}"}]"""
+                method == "POST" && path.startsWith("/apps/orrery/api/actions/") -> {
+                    val id = path.substringAfterLast('/')
+                    status[id] = Regex("\"status\":\"(\\w+)\"").find(body)?.groupValues?.get(1) ?: "proposed"
+                    """{"ok":true}"""
+                }
+                else -> null
+            }
+        }
+    }
+
+    private fun ComposeUiTest.goTo(place: String) {
+        waitUntil(timeoutMillis = 10_000) { present(place) }
+        onNodeWithContentDescription(place).performClick()
+    }
+
+    // The sidebar row says its count: "Orrery, 2 unread".
+    private fun ComposeUiTest.openOrreryCounted() {
+        val row = hasContentDescription("Orrery", substring = true) and androidx.compose.ui.test.hasClickAction()
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+        onAllNodes(row).onFirst().performClick()
+    }
+
+    private fun ComposeUiTest.suggestionsOnHome() {
+        goTo("Home")
+        waitUntil(timeoutMillis = 10_000) { showing("Tell Theo the fleece arrived") && present("Approve Tell Theo the fleece arrived") }
+    }
+
+    private fun FakeShip.answers(id: String) = api.filter { it.startsWith("POST /apps/orrery/api/actions/$id ") }
+
+    @Test
+    fun `Approve on Home reaches the ship, and every screen agrees`() = app(ai = orreryOn, setup = { suggestions() }) { ship ->
+        suggestionsOnHome()
+        assertTrue(present("Orrery, 2 unread"), "the sidebar's Orrery count is 2")
+        onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+        waitUntil(timeoutMillis = 10_000) { ship.answers("a1").isNotEmpty() }
+        assertEquals(listOf("POST /apps/orrery/api/actions/a1 {\"status\":\"approved\"}"), ship.answers("a1"))
+        waitUntil(timeoutMillis = 10_000) { !present("Approve Tell Theo the fleece arrived") }
+        assertTrue(present("Approve Work day, Saturday"), "the other is still asked")
+        waitUntil(timeoutMillis = 10_000) { !present("Orrery, 2 unread") && present("Orrery, 1 unread") }
+        openOrreryCounted()
+        waitUntil(timeoutMillis = 10_000) { showing("Tell Theo the fleece arrived") && showing("Work day, Saturday") }
+        assertTrue(showing("Approved"), "Actions lists it as approved")
+        assertEquals(1, onAllNodesWithText("Approve").fetchSemanticsNodes().size, "only the other waits on the owner")
+    }
+
+    @Test
+    fun `Reject on Home sends dismissed, and the action is gone everywhere`() = app(ai = orreryOn, setup = { suggestions() }) { ship ->
+        suggestionsOnHome()
+        onNodeWithContentDescription("Reject Work day, Saturday").performClick()
+        waitUntil(timeoutMillis = 10_000) { ship.answers("a2").isNotEmpty() }
+        assertEquals(listOf("POST /apps/orrery/api/actions/a2 {\"status\":\"dismissed\"}"), ship.answers("a2"))
+        waitUntil(timeoutMillis = 10_000) { !present("Reject Work day, Saturday") }
+        openOrreryCounted()
+        waitUntil(timeoutMillis = 10_000) { showing("Tell Theo the fleece arrived") }
+        assertTrue(!showing("Work day, Saturday"), "gone from the Actions page too")
+    }
+
+    @Test
+    fun `a refused answer puts the suggestion back and says why on Home and on Actions`() = app(ai = orreryOn, setup = {
+        suggestions()
+        answerApiStatus = { method, path, _ ->
+            if (method == "POST" && path == "/apps/orrery/api/actions/a1") io.ktor.http.HttpStatusCode.Conflict to """{"error":"already answered"}""" else null
+        }
+    }) { _ ->
+        suggestionsOnHome()
+        onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+        val line = "Orrery did not take that answer"
+        waitUntil(timeoutMillis = 10_000) { showing(line) }
+        waitUntil(timeoutMillis = 10_000) { present("Approve Tell Theo the fleece arrived") }
+        waitUntil(timeoutMillis = 10_000) { present("Orrery, 2 unread") }
+        openOrreryCounted()
+        waitUntil(timeoutMillis = 10_000) { showing(line) }
+    }
+
+    @Test
+    fun `a ship that does not answer puts it back with the try-again line`() = app(ai = orreryOn, setup = {
+        suggestions()
+        answerApiOther = { method, path ->
+            if (method == "POST" && path == "/apps/orrery/api/actions/a1") io.ktor.http.HttpStatusCode.BadGateway to "bad gateway" else null
+        }
+    }) { _ ->
+        suggestionsOnHome()
+        onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("Your Groundwire node did not answer, so that answer was not given. Try it again.") }
+        waitUntil(timeoutMillis = 10_000) { present("Approve Tell Theo the fleece arrived") }
+    }
+
+    @Test
+    fun `leaving Home right after Approve still sends it`() = app(ai = orreryOn, setup = { suggestions() }) { ship ->
+        suggestionsOnHome()
+        onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+        goTo("Chats")
+        waitUntil(timeoutMillis = 10_000) { ship.answers("a1").isNotEmpty() }
+        assertEquals(1, ship.answers("a1").size)
+        // The write is on the repo's scope: a refusal found after Home was
+        // left still puts the row back, and Home says why on its return.
+        ship.answerApiStatus = { method, path, _ ->
+            if (method == "POST" && path == "/apps/orrery/api/actions/a2") io.ktor.http.HttpStatusCode.Conflict to """{"error":"already answered"}""" else null
+        }
+        goTo("Home")
+        waitUntil(timeoutMillis = 10_000) { present("Approve Work day, Saturday") }
+        onNodeWithContentDescription("Approve Work day, Saturday").performClick()
+        goTo("Chats")
+        waitUntil(timeoutMillis = 10_000) { ship.api.any { it.startsWith("POST /apps/orrery/api/actions/a2 ") } }
+        goTo("Home")
+        waitUntil(timeoutMillis = 10_000) { showing("Orrery did not take that answer") && present("Approve Work day, Saturday") }
+    }
+
+    @Test
+    fun `two taps on Approve send one answer`() = app(ai = orreryOn, setup = { suggestions() }) { ship ->
+        suggestionsOnHome()
+        val button = onNodeWithContentDescription("Approve Tell Theo the fleece arrived")
+        button.performClick()
+        runCatching { button.performClick() }
+        waitUntil(timeoutMillis = 10_000) { ship.answers("a1").isNotEmpty() }
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        assertEquals(1, ship.answers("a1").size)
     }
 
     @Test

@@ -2449,6 +2449,10 @@ fun TalonApp(
                     onOpenAction = { id ->
                         orreryActions.firstOrNull { it.id == id }?.let { openAction = it } ?: run { homeOpen = false; actionsOpen = true }
                     },
+                    // The same call the Actions page makes, so every screen reads one list.
+                    // Reject is that page's "No reason" reject.
+                    onAnswerAction = { id, approve -> orreryRepo.answer(id, if (approve) "approved" else "dismissed") },
+                    answerProblem = orreryRepo.answerProblem.collectAsState().value,
                     onOpenContact = { other -> profileSheetShip = other },
                     onOpenStatuses = { homeOpen = false; statusFeedOpen = true },
                     onOpenConversation = { whom -> homeOpen = false; openWhom = whom },

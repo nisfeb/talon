@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -48,6 +50,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import io.nisfeb.talon.ui.Button
+import io.nisfeb.talon.ui.OutlinedButton
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -205,6 +209,10 @@ fun HomeScreen(
     /** The analyst's open actions, for the New widget. */
     actions: List<io.nisfeb.talon.ui.NewAction> = emptyList(),
     onOpenAction: (String) -> Unit = {},
+    /** Approve (true) or reject a suggestion in place. Null shows no buttons, as in a host without Orrery. */
+    onAnswerAction: ((id: String, approve: Boolean) -> Unit)? = null,
+    /** Why Orrery's last answer did not take, from the same repo the Actions page reads. */
+    answerProblem: String? = null,
     onOpenConversation: (whom: String) -> Unit,
     onOpenChats: () -> Unit,
     onOpenMailThread: (threadId: String) -> Unit,
@@ -443,6 +451,8 @@ fun HomeScreen(
                         onOpenInvites = onOpenInvites,
                         actions = actions,
                         onOpenAction = onOpenAction,
+                        onAnswerAction = onAnswerAction,
+                        answerProblem = answerProblem,
                         onLongPress = { editing = true },
                     )
 
@@ -837,12 +847,15 @@ private fun WidgetBody(
     onOpenInvites: () -> Unit,
     actions: List<io.nisfeb.talon.ui.NewAction>,
     onOpenAction: (String) -> Unit,
+    onAnswerAction: ((String, Boolean) -> Unit)?,
+    answerProblem: String?,
     onLongPress: () -> Unit,
 ) {
     when (widget.kind) {
         HomeWidgetKind.NEEDS -> NewPanel(
             recent, unreadBy, mail, invites, actions, contacts, ourShip, widget,
-            onOpenConversation, onOpenMailThread, onOpenInvites, onOpenAction, onLongPress,
+            onOpenConversation, onOpenMailThread, onOpenInvites, onOpenAction,
+            onAnswerAction, answerProblem, onLongPress,
         )
         HomeWidgetKind.CLOCK -> ClockWeatherPanel(
             dialSizeFor(widget.rows),
@@ -1650,6 +1663,8 @@ private fun NewPanel(
     onOpenMailThread: (String) -> Unit,
     onOpenInvites: () -> Unit,
     onOpenAction: (String) -> Unit,
+    onAnswerAction: ((String, Boolean) -> Unit)?,
+    answerProblem: String?,
     onLongPress: () -> Unit,
 ) {
     val page = mail?.page?.collectAsState()?.value
@@ -1671,28 +1686,60 @@ private fun NewPanel(
         )
     }
     Panel(title(HomeWidgetKind.NEEDS), Icons.Filled.Notifications) {
+        // The repo's own line, as the Actions page shows it. It stays
+        // until the next answer, as it does there.
+        if (answerProblem != null) {
+            Text(
+                answerProblem,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            )
+        }
         if (rows.isEmpty()) {
             Empty("Nothing needs you.")
         } else {
             rows.forEach { row ->
-                QuickRow(
-                    title = row.title,
-                    line = row.line,
-                    at = row.atMs,
-                    // A mention is the one row here that somebody was
-                    // addressed by name for, so it is the one that
-                    // carries any weight.
-                    strong = row.kind == io.nisfeb.talon.ui.NewKind.MENTION,
-                    onClick = {
-                        when (row.kind) {
-                            io.nisfeb.talon.ui.NewKind.MAIL -> onOpenMailThread(row.target)
-                            io.nisfeb.talon.ui.NewKind.INVITE -> onOpenInvites()
-                            io.nisfeb.talon.ui.NewKind.ACTION -> onOpenAction(row.target)
-                            else -> onOpenConversation(row.target)
-                        }
-                    },
-                    onLongPress = onLongPress,
-                )
+                val answerId = row.answerId.takeIf { onAnswerAction != null }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        QuickRow(
+                            title = row.title,
+                            line = row.line,
+                            at = row.atMs,
+                            // A mention is the one row here that somebody was
+                            // addressed by name for, so it is the one that
+                            // carries any weight.
+                            strong = row.kind == io.nisfeb.talon.ui.NewKind.MENTION,
+                            onClick = {
+                                when (row.kind) {
+                                    io.nisfeb.talon.ui.NewKind.MAIL -> onOpenMailThread(row.target)
+                                    io.nisfeb.talon.ui.NewKind.INVITE -> onOpenInvites()
+                                    io.nisfeb.talon.ui.NewKind.ACTION -> onOpenAction(row.target)
+                                    else -> onOpenConversation(row.target)
+                                }
+                            },
+                            onLongPress = onLongPress,
+                        )
+                    }
+                    if (answerId != null) {
+                        // Outside the tap-to-open area. The repo takes the
+                        // row off the list at once and puts it back if the
+                        // ship refuses, so nothing is held here.
+                        val tight = PaddingValues(horizontal = 10.dp)
+                        Button(
+                            onClick = { onAnswerAction?.invoke(answerId, true) },
+                            contentPadding = tight,
+                            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Approve ${row.title}" },
+                        ) { Text("Approve", style = MaterialTheme.typography.labelMedium) }
+                        OutlinedButton(
+                            onClick = { onAnswerAction?.invoke(answerId, false) },
+                            contentPadding = tight,
+                            modifier = Modifier.padding(start = 4.dp, end = 6.dp).heightIn(min = 48.dp)
+                                .semantics { contentDescription = "Reject ${row.title}" },
+                        ) { Text("Reject", style = MaterialTheme.typography.labelMedium) }
+                    }
+                }
             }
         }
     }

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.geometry.Offset
@@ -69,6 +70,9 @@ class HomeScreenTest {
         contacts: ContactMap = ContactMap.EMPTY,
         groupsKnown: Boolean = false,
         layout: HomeLayout = HomeLayout.DEFAULT,
+        actions: List<NewAction> = emptyList(),
+        onAnswerAction: ((String, Boolean) -> Unit)? = null,
+        answerProblem: String? = null,
         /** A page's width, changeable under it, or null for the test window's own. */
         width: androidx.compose.runtime.MutableState<androidx.compose.ui.unit.Dp>? = null,
         /** Handed the theme's colours, for a test that reads pixels. */
@@ -90,6 +94,8 @@ class HomeScreenTest {
                             calendar = calendar, onOpenCalendar = { calendarOpened++ }, onInstallCalendar = onInstallCalendar,
                             statuses = statuses, invites = invites,
                             onLayoutChanged = { layouts += it },
+                            actions = actions, onOpenAction = { opened += "action:$it" },
+                            onAnswerAction = onAnswerAction, answerProblem = answerProblem,
                             onOpenInvites = { invitesOpened++ },
                             onOpenConversation = { opened += it }, onOpenChats = { chatsOpened++ },
                             onOpenMailThread = {}, onOpenMail = {},
@@ -294,6 +300,84 @@ class HomeScreenTest {
             assertEquals(before, layouts.size, "the width change writes nothing")
             assertTrue(onAllNodesWithContentDescription("Height of Mail").fetchSemanticsNodes().isEmpty(), "and the grips go")
         }
+    }
+
+    private val two = listOf(
+        NewAction("a1", "message", "Tell Theo the fleece arrived", "generator", null),
+        NewAction("a2", "event", "Work day", "claude-code", "Thu 24 Sep"),
+    )
+
+    @Test
+    fun `each suggestion on Home has Approve and Reject, and a tap on the words still opens it`() =
+        home(actions = two, onAnswerAction = { _, _ -> }) {
+            waitUntil(timeoutMillis = 5_000) { shows("Tell Theo the fleece arrived") }
+            assertEquals(2, onAllNodesWithText("Approve").fetchSemanticsNodes().size)
+            assertEquals(2, onAllNodesWithText("Reject").fetchSemanticsNodes().size)
+            for (n in onAllNodesWithText("Approve").fetchSemanticsNodes() + onAllNodesWithText("Reject").fetchSemanticsNodes()) {
+                assertTrue(n.size.height >= 48 * density.density - 0.5f, "a target of at least 48dp, got ${n.size.height}")
+            }
+            onNodeWithContentDescription("Approve Tell Theo the fleece arrived").assertExists()
+            onNodeWithContentDescription("Reject Work day").assertExists()
+            assertTrue(shows("Message, suggested by Orrery"))
+            onNodeWithText("Tell Theo the fleece arrived").performClick()
+            assertEquals(listOf("action:a1"), opened.filter { it.startsWith("action:") })
+        }
+
+    @Test
+    fun `Approve and Reject report which one, and only that one`() {
+        val said = mutableListOf<Pair<String, Boolean>>()
+        home(actions = two, onAnswerAction = { id, ok -> said += id to ok }) {
+            waitUntil(timeoutMillis = 5_000) { shows("Work day") }
+            onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+            onNodeWithContentDescription("Reject Work day").performClick()
+            assertEquals(listOf("a1" to true, "a2" to false), said)
+            assertTrue(opened.none { it.startsWith("action:") }, "a button is not a tap on the row")
+        }
+    }
+
+    @Test
+    fun `no answer handler means no buttons`() = home(actions = two) {
+        waitUntil(timeoutMillis = 5_000) { shows("Work day") }
+        assertTrue(onAllNodesWithText("Approve").fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("Reject").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `an answer the ship refused is said on Home, in the error colour`() {
+        var error = androidx.compose.ui.graphics.Color.Unspecified
+        home(
+            actions = two, onAnswerAction = { _, _ -> },
+            answerProblem = "Orrery did not take that answer: already answered",
+            scheme = { error = it.error },
+        ) {
+            waitUntil(timeoutMillis = 5_000) { shows("Orrery did not take that answer: already answered") }
+            onNodeWithText("Orrery did not take that answer: already answered").assertExists()
+            val shot = onNodeWithText("Orrery did not take that answer: already answered").captureToImage().toPixelMap()
+            var hit = false
+            for (x in 0 until shot.width) for (y in 0 until shot.height) {
+                val c = shot[x, y]
+                if (kotlin.math.abs(c.red - error.red) + kotlin.math.abs(c.green - error.green) + kotlin.math.abs(c.blue - error.blue) < 0.3f) hit = true
+            }
+            assertTrue(hit, "the line is drawn in the error colour")
+            onNodeWithContentDescription("Approve Work day").assertExists()
+            assertTrue(onAllNodesWithText("Approve")[0].fetchSemanticsNode().config.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled).not())
+        }
+    }
+
+    @Test
+    fun `phone width keeps both buttons on the row, and the title stops short`() = home(
+        width = phone,
+        actions = listOf(NewAction("a1", "message", "Tell Theo the fleece arrived and that the long wool is ready to collect from the barn", "x", null)),
+        onAnswerAction = { _, _ -> },
+    ) {
+        waitUntil(timeoutMillis = 5_000) { shows("Approve") }
+        val page = 390f * density.density
+        val reject = onAllNodesWithText("Reject")[0].fetchSemanticsNode().boundsInRoot
+        val approve = onAllNodesWithText("Approve")[0].fetchSemanticsNode().boundsInRoot
+        assertTrue(reject.right <= page - 16f * density.density + 1f, "Reject inside the page margin: ${reject.right} of $page")
+        assertTrue(approve.right <= reject.left + 1f, "Approve is left of Reject")
+        val title = onNodeWithText("Tell Theo the fleece arrived", substring = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(title.right <= approve.left + 1f, "the title is clear of the buttons")
     }
 
     @Test
