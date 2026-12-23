@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onFirst
@@ -1037,6 +1038,21 @@ class PartyLineScreensTest {
 
     @Test
     fun `Leave is still alone and shown at 320dp and 1_5 text scale`() = leaveIsRedAndAlone(320, 1.5f)
+
+    private fun leaveStaysInAShortWindow(widthDp: Int, heightDp: Int, zoom: Float) = runComposeUiTest {
+        tilesScreen({ four() }, widthDp = widthDp, heightDp = heightDp, zoom = zoom)
+        val leave = onNodeWithTag("leave-button", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(leave.bottom.value <= heightDp && leave.bottom.value - leave.top.value >= 48f, "Leave is whole and in the window: $leave")
+        onNodeWithText("Mute").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Leave").performClick()
+        assertEquals(listOf("leave"), did)
+    }
+
+    @Test
+    fun `Leave stays in a phone's sideways window, and Mute can be scrolled to`() = leaveStaysInAShortWindow(640, 240, 1f)
+
+    @Test
+    fun `Leave stays in a small window with large text, and Mute can be scrolled to`() = leaveStaysInAShortWindow(320, 340, 1.5f)
 
     @Test
     fun `leave is asked once however many times the tile row recomposes`() = runComposeUiTest {
