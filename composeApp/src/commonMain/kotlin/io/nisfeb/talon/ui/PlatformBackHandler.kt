@@ -14,17 +14,14 @@ import androidx.compose.runtime.setValue
  * left-edge swipe drives. Desktop is a no-op — Compose Desktop has no
  * equivalent affordance (window-close is wired separately).
  *
- * Register one per non-root state with `enabled` gating. Every one is
- * counted in [BackDepth].
+ * Register one per non-root state with `enabled` gating.
  */
 @Composable
 expect fun PlatformBackHandler(enabled: Boolean = true, onBack: () -> Unit)
 
 /**
- * How many back handlers are on across the app. None is the top of the
- * back stack, the one place a swipe may open the sections drawer
- * ([TalonDrawer]): anywhere below it a swipe is the way back, and the
- * drawer opening instead was half of what iOS users met.
+ * How many back handlers are on, counted by iOS's actual: at none, the
+ * top of the back stack, its swipe back has nowhere to go.
  */
 object BackDepth {
     var depth by mutableStateOf(0)

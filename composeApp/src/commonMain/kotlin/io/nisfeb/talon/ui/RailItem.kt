@@ -1,5 +1,8 @@
 package io.nisfeb.talon.ui
 
+import io.nisfeb.talon.mail.MailAvailability
+import io.nisfeb.talon.orrery.OrreryAvailability
+
 /**
  * Every clickable entry on the desktop rail. Superset of [RailTab]:
  * pane-tab items (Chats / Statuses / Bookmarks / Activity) still swap
@@ -89,29 +92,53 @@ fun enabledRailItems(
     visibility.isVisible(item) && canOpen(item)
 }
 
-/**
- * Which sections the drawer shows, and the one it may never drop.
- *
- * A phone has no rail and, since the sections moved into the
- * hamburger, no kebab either. The kebab used to guarantee that every
- * destination stayed reachable however the rail was configured --
- * hiding an item on desktop only moved it into the overflow tray.
- * The drawer carries no such tray, so on a phone "hidden" means
- * "gone".
- *
- * That is fine for any section somebody chooses to ignore, and fatal
- * for exactly one: hiding Settings takes away the screen that unhides
- * it, and nothing else on a phone opens it. So Settings stays,
- * whatever the preference says, for the same reason [isVisible] keeps
- * Chats.
- */
-fun drawerSections(
+/** In a place of their own (More's profile row and last row, the sidebar's foot), whatever the order says. */
+private val FIXED = setOf(RailItem.Settings, RailItem.Profile)
+
+/** How many sections the phone's bar holds beside More. */
+private const val BAR_ITEMS = 4
+
+/** The desktop sidebar's sections, in the owner's order. Settings and the profile sit under them, always. */
+fun sidebarItems(
     order: List<RailItem>,
     visibility: Map<RailItem, Boolean>,
     canOpen: (RailItem) -> Boolean = { true },
-): List<RailItem> = order.filter { item ->
-    (item == RailItem.Settings || visibility.isVisible(item)) && canOpen(item)
+): List<RailItem> = enabledRailItems(order, visibility, canOpen) - FIXED
+
+/**
+ * False for a section whose app the node answered it does not have. Not
+ * yet asked, no answer and signed out all keep the section where it is.
+ */
+fun onNode(item: RailItem, mail: MailAvailability, orrery: OrreryAvailability): Boolean = when (item) {
+    RailItem.Mail -> mail != MailAvailability.NO_GRUBBERY && mail != MailAvailability.NOT_FETCHED
+    RailItem.Actions -> orrery != OrreryAvailability.MISSING
+    else -> true
 }
+
+/**
+ * The phone's bottom bar: the first four of those the node has the app
+ * for ([onNode]). The rest wait behind More, which can still install them.
+ */
+fun barItems(
+    order: List<RailItem>,
+    visibility: Map<RailItem, Boolean>,
+    onNode: (RailItem) -> Boolean = { true },
+    canOpen: (RailItem) -> Boolean = { true },
+): List<RailItem> = sidebarItems(order, visibility, canOpen).filter(onNode).take(BAR_ITEMS)
+
+/**
+ * What the bar has no room for, behind More. Moderation is always one of
+ * the two: it is off by default, and a phone has no overflow menu to
+ * find a hidden section in.
+ */
+fun moreItems(
+    order: List<RailItem>,
+    visibility: Map<RailItem, Boolean>,
+    onNode: (RailItem) -> Boolean = { true },
+    canOpen: (RailItem) -> Boolean = { true },
+): List<RailItem> =
+    sidebarItems(order, visibility + (RailItem.Administration to true), canOpen) -
+        barItems(order, visibility, onNode, canOpen).toSet()
 
 /**
  * Project a sparse `rail_item_prefs` row stream into the dense

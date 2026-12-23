@@ -29,7 +29,6 @@ package io.nisfeb.talon.ui
  *  - isCameraSwitchSupported — A, i; D: a webcam has one lens and no switch.
  *  - isScreenShareSupported — D (webrtc-java captures a screen or window). A: port pending (MediaProjection behind a foreground service). i: port pending (a ReplayKit broadcast extension).
  *  - isEdgeSwipeBackSupported — i (Compose's own left-edge pan is the back gesture); A: the system back owns the edge; D: no touch edge.
- *  - isDrawerNavigation — A, i (no room for a rail); D: the permanent rail is already one click from anywhere.
  *  - isTouchPrimary — A, i (thumb-sized rows); D: mouse + close screen favour density.
  *  - needsEmojiFontSpans — D (a bundled emoji family does the work); A/i: colour emoji render in the default family.
  *  - needsManualImagePaste — D, i; A: the text field's content receiver takes pasted images.
@@ -321,19 +320,6 @@ expect val isCameraSwitchSupported: Boolean
  * false on desktop, which has no touch edge at all.
  */
 expect val isEdgeSwipeBackSupported: Boolean
-
-/**
- * Whether sections are reached through a drawer rather than a rail.
- *
- * Android and iOS: true. A phone has no room for a permanent rail, so
- * a hamburger opens a drawer and that is the one way to every section.
- *
- * Desktop: false. The rail is already there and already one click from
- * anywhere; a hamburger beside it would be a second way to do the same
- * thing, and the screens keep their back buttons because a desktop has
- * neither an edge swipe nor a system back.
- */
-expect val isDrawerNavigation: Boolean
 
 /**
  * Whether the primary input is a finger rather than a pointer, so dense

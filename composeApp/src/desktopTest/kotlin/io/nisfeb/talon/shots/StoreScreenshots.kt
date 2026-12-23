@@ -17,9 +17,12 @@ import io.nisfeb.talon.data.MessageEntity
 import io.nisfeb.talon.ui.InMemoryDraftStore
 import io.nisfeb.talon.ui.InMemoryUiSettings
 import io.nisfeb.talon.ui.screens.DmChatScreen
+import io.nisfeb.talon.ui.AppFrame
 import io.nisfeb.talon.ui.DesktopShell
+import io.nisfeb.talon.ui.MenuBadges
+import io.nisfeb.talon.ui.NavProfile
+import io.nisfeb.talon.ui.Sidebar
 import io.nisfeb.talon.ui.RailItem
-import io.nisfeb.talon.ui.RailTab
 import io.nisfeb.talon.ui.screens.DmListScreen
 import io.nisfeb.talon.ui.screens.SettingsScreen
 import io.nisfeb.talon.ui.theme.InMemoryThemePreference
@@ -299,10 +302,13 @@ class StoreScreenshots {
         // universal. Renders the real tablet two-pane shell (rail +
         // list + open conversation) at 2048x2732 @2x.
         shot("06-ipad", width = 2048, height = 2732, density = 2f) {
+            AppFrame(
+                wide = true, bar = false,
+                sidebar = { Sidebar(RailItem.entries.toList() - setOf(RailItem.Settings, RailItem.Profile), RailItem.Chats, MenuBadges(), NavProfile(us, null, null, null), false, {}, null, {}, {}, null) },
+                bottomBar = {},
+            ) {
             DesktopShell(
-                activeRailTab = RailTab.Chats,
-                enabledItems = RailItem.entries.toList(),
-                onItemClicked = {},
+                expanded = true,
                 listFraction = 0.34f,
                 onListFractionChange = {},
                 list = {
@@ -343,6 +349,7 @@ class StoreScreenshots {
                     )
                 },
             )
+            }
         }
 
         runCatching { io.nisfeb.talon.urbit.closeAfter(db, repo) }

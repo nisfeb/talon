@@ -77,8 +77,6 @@ actual val isImmersiveCallSupported: Boolean = true
 actual val isUrbWebViewSupported: Boolean = true
 actual val isLiveMapSupported: Boolean = true
 
-/** As Android: a drawer, and the edge swipe to come back. */
-actual val isDrawerNavigation: Boolean = true
 actual val isTouchPrimary: Boolean = true
 
 // Port pending: CLLocationManager significant-change monitoring.

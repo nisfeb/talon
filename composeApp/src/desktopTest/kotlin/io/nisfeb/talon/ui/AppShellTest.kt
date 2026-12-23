@@ -26,6 +26,9 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -77,6 +80,10 @@ class AppShellTest {
         // The test window is 1024dp wide: Modifier.size clamps anything
         // wider to that, so 1200 here is really 1024.
         width: androidx.compose.ui.unit.Dp = 1200.dp,
+        /** The window's width where a test resizes it; [width] otherwise. */
+        window: (() -> androidx.compose.ui.unit.Dp)? = null,
+        /** Below 1 fits more dp in the test window: 0.8 makes it 1280dp wide. */
+        density: Float = 1f,
         /** The ship as it is before the app first asks it anything. */
         setup: FakeShip.() -> Unit = {},
         /** Media for 1:1 calls; null keeps calls dark, as on a platform without them. */
@@ -140,7 +147,10 @@ class AppShellTest {
         try {
             runComposeUiTest {
                 setContent {
-                    Box(Modifier.size(width = width, height = 800.dp)) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density),
+                    ) {
+                    Box(Modifier.size(width = window?.invoke() ?: width, height = 800.dp)) {
                         val defaultUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                         androidx.compose.runtime.CompositionLocalProvider(
                             io.nisfeb.talon.ui.LocalSyncThresholds provides sync,
@@ -176,6 +186,7 @@ class AppShellTest {
                             loopScheduler = loopScheduler,
                         )
                         }
+                    }
                     }
                 }
                 if (waitForHome) {
@@ -238,20 +249,245 @@ class AppShellTest {
         assertEquals(talonColors(false).surface, card, "this test means the light theme")
     }
 
+    /** The node of [item] on the sidebar: its label, or its icon where only icons show. */
+    private fun ComposeUiTest.chosen(item: String) =
+        onAllNodes(androidx.compose.ui.test.hasContentDescription(item, substring = true) and isSelected())
+            .fetchSemanticsNodes().isNotEmpty()
+
     @Test
-    fun `every full-screen section opens from the rail and its Back returns to the list`() = app {
+    fun `every section keeps the sidebar, marks its own row, and needs no back arrow`() = app {
         for ((item, marker) in listOf(
             "My profile" to "Edit profile",
-            "Group Moderation" to "Group Moderation",
+            "Moderation" to "Moderation",
             "Invites" to "No pending invites",
+            "Orrery" to "Orrery isn't enabled yet",
+            "Assistant" to "Set up AI to use Assistant",
             "Settings" to "Appearance",
         )) {
             onNodeWithContentDescription(item).performClick()
-            waitUntil(timeoutMillis = 5_000) { showing(marker) }
-            assertTrue(!present("Chats"), "$item takes the whole window")
+            waitUntil(timeoutMillis = 5_000) { showing(marker) && chosen(item) }
+            assertTrue(present("Chats") && !chosen("Chats"), "$item keeps the sidebar, and is the only one marked")
+            assertTrue(!present("Back"), "$item needs no back arrow: the sidebar leaves it")
+            press(Key.Escape)
+            home()
+            assertTrue(!showing(marker), "Escape leaves $item")
+            assertTrue(chosen("Chats"), "and the list is marked again")
+        }
+        for (tab in listOf("Home", "Mail", "Calendar", "Tasks", "Statuses", "Bookmarks", "Activity")) {
+            // The page may have a Tasks of its own: the sidebar's comes first.
+            onAllNodesWithContentDescription(tab)[0].performClick()
+            waitUntil(timeoutMillis = 5_000) { chosen(tab) }
+            assertTrue(present("Chats") && !present("Back"), "$tab is left by the sidebar")
+        }
+        // From one section straight to another, with nothing closed between.
+        onAllNodesWithContentDescription("Settings")[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
+        onAllNodesWithContentDescription("Invites")[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("No pending invites") && !showing("Appearance") }
+        onAllNodesWithContentDescription("Chats")[0].performClick()
+        home()
+    }
+
+    // Off the sidebar by default, so the sidebar cannot be the way back.
+    @Test
+    fun `a section opened from the list's More menu has its own way back`() = app(
+        ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { it == RailItem.Chats }),
+    ) {
+        for ((item, marker) in listOf(
+            "Moderation" to "Moderation",
+            "Orrery" to "Orrery isn't enabled yet",
+            "Assistant" to "Set up AI to use Assistant",
+            "Home" to "Set a location",
+            "Mail" to "Mail runs in Grubbery",
+            "Calendar" to "The Today widget on the home page can install it.",
+        )) {
+            onNodeWithContentDescription("More").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            waitUntil(timeoutMillis = 20_000) { showing("People & sidebar") }
+            onNodeWithText(item).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            waitUntil(timeoutMillis = 5_000) { showing(marker) && !showing("People & sidebar") }
+            assertTrue(present("Back"), "$item needs a way back: it is not on the sidebar")
             onNodeWithContentDescription("Back").performClick()
             home()
+            waitUntil(timeoutMillis = 5_000) { !showing(marker) }
         }
+    }
+
+    @Test
+    fun `what is not on the menu keeps the sidebar and its own way back`() = app {
+        onNodeWithContentDescription("New message").performClick()
+        waitUntil(timeoutMillis = 5_000) { present("Back") }
+        assertTrue(present("Settings") && !chosen("Chats"), "New message: beside the sidebar, with nothing marked")
+        onNodeWithContentDescription("Back").performClick()
+        home()
+    }
+
+    /**
+     * A tab of the bottom bar, or a tile or row of its More sheet: words,
+     * not an icon's name. The last on screen, as the bar is under the
+     * section and the sheet over both, and a section may say the same word.
+     */
+    private fun ComposeUiTest.tap(text: String) {
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText(text).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    }
+
+    private fun ComposeUiTest.barShown() =
+        onAllNodes(hasText("More") and isSelectable()).fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.onBar(text: String) =
+        onAllNodes(hasText(text) and isSelectable()).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun `on a node without Mail the bar moves the next place up, and More still offers Mail`() = app(width = 600.dp) {
+        waitUntil(timeoutMillis = 10_000) { barShown() && onBar("Tasks") }
+        assertTrue(!onBar("Mail"))
+        tap("More")
+        waitUntil(timeoutMillis = 5_000) { showing("Edit menu") }
+        tap("Mail")
+        waitUntil(timeoutMillis = 5_000) { showing("Mail runs in Grubbery") && !showing("Edit menu") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { present("New message") }
+    }
+
+    @Test
+    fun `a node that does not answer for Mail keeps its place on the bar`() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        app(width = 600.dp, setup = {
+            externalHttp = { req ->
+                if (!req.url.encodedPath.startsWith("/apps/auspex")) null
+                else respond("", io.ktor.http.HttpStatusCode.BadGateway).also { asked.incrementAndGet() }
+            }
+        }) {
+            waitUntil(timeoutMillis = 10_000) { asked.get() > 0 }
+            Thread.sleep(1_000)
+            waitForIdle()
+            assertTrue(onBar("Mail") && !onBar("Tasks"), "no answer is not an absent app")
+            tap("Mail")
+            waitUntil(timeoutMillis = 5_000) { !present("New message") }
+            assertTrue(!present("Back"), "the bar is the way out of Mail")
+        }
+    }
+
+    @Test
+    fun `a phone switches its first four places from the bar, and the rest from More`() = app(width = 600.dp) {
+        waitUntil(timeoutMillis = 5_000) { barShown() }
+        tap("Calendar")
+        waitUntil(timeoutMillis = 5_000) { showing("The Today widget on the home page can install it.") }
+        assertTrue(!present("Back") && barShown(), "the bar is the way out of the calendar")
+        tap("Home")
+        waitUntil(timeoutMillis = 5_000) { showing("Set a location") }
+        tap("Chats")
+        waitUntil(timeoutMillis = 5_000) { present("New message") }
+
+        // The rest open from More, keep the bar, and have a back arrow.
+        for ((item, marker) in listOf("Orrery" to "Orrery isn't enabled yet", "Invites" to "No pending invites", "Settings" to "Appearance")) {
+            tap("More")
+            waitUntil(timeoutMillis = 5_000) { showing("Edit menu") }
+            tap(item)
+            waitUntil(timeoutMillis = 5_000) { showing(marker) && !showing("Edit menu") }
+            assertTrue(barShown(), "$item keeps the bar")
+            assertTrue(onAllNodes(hasText("More") and isSelected()).fetchSemanticsNodes().isNotEmpty(), "More is marked for $item")
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 5_000) { present("New message") && !showing(marker) }
+        }
+        // And straight from one of them to a tab.
+        tap("More")
+        waitUntil(timeoutMillis = 5_000) { showing("Edit menu") }
+        tap("Settings")
+        waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
+        tap("Chats")
+        waitUntil(timeoutMillis = 5_000) { present("New message") && !showing("Appearance") }
+    }
+
+    @Test
+    fun `the bar goes inside a chat, and comes back with the list`() = app(width = 600.dp, seed = {
+        messages().upsert(MessageEntity("~bus", "~bus/170141184506", "~bus", 1_000, """[{"inline":["hello there"]}]""", "/chat"))
+    }) {
+        waitUntil(timeoutMillis = 5_000) { barShown() }
+        onNodeWithText("DMs").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("hello there") }
+        onNodeWithText("~bus").performClick()
+        waitUntil(timeoutMillis = 5_000) { present("Message actions") }
+        assertTrue(!barShown(), "a chat has the whole phone")
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { present("New message") && barShown() }
+    }
+
+    @Test
+    fun `Contacts, from More, keeps its way back`() = app(width = 600.dp) {
+        tap("More")
+        waitUntil(timeoutMillis = 5_000) { showing("Edit menu") }
+        tap("Contacts")
+        waitUntil(timeoutMillis = 5_000) { !present("New message") && present("Back") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { present("New message") }
+    }
+
+    @Test
+    fun `Edit menu, from More, opens the menu's settings over Settings`() = app(width = 600.dp) {
+        tap("More")
+        tap("Edit menu")
+        waitUntil(timeoutMillis = 5_000) { !present("New message") && !showing("Appearance") && present("Back") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
+    }
+
+    @Test
+    fun `unsaved profile edits are asked about before the sidebar or the bar leaves them`() {
+        for (width in listOf(1000.dp, 600.dp)) app(width = width) {
+            if (width == 600.dp) { tap("More"); tap("~zod") } else onNodeWithContentDescription("My profile").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+            onAllNodes(hasSetTextAction())[0].performTextReplacement("Zoddy")
+            fun toChats() = if (width == 600.dp) tap("Chats") else onNodeWithContentDescription("Chats").performClick().let { }
+            toChats()
+            waitUntil(timeoutMillis = 5_000) { showing("Discard your changes?") }
+            assertTrue(!present("New message"), "still on the profile at $width")
+            onNodeWithText("Discard").performClick()
+            waitUntil(timeoutMillis = 5_000) { present("New message") }
+        }
+    }
+
+    @Test
+    fun `narrowing the window leaves the open section open, and widening it too`() {
+        val width = androidx.compose.runtime.mutableStateOf(1000.dp)
+        app(window = { width.value }) {
+            onNodeWithContentDescription("Settings").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
+            onNodeWithText("Notifications").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Notifications") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
+            width.value = 600.dp
+            waitUntil(timeoutMillis = 5_000) { barShown() }
+            assertTrue(!present("Chats"), "the sidebar gave way to the bar")
+            // The tab chosen inside it, not only the section.
+            assertTrue(onAllNodes(hasText("Notifications") and isSelected()).fetchSemanticsNodes().isNotEmpty(), "still where it was in Settings")
+            width.value = 1000.dp
+            waitUntil(timeoutMillis = 5_000) { present("Chats") && !barShown() }
+            assertTrue(onAllNodes(hasText("Notifications") and isSelected()).fetchSemanticsNodes().isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `a wide window names the sidebar's places until it is collapsed, and that is kept`() {
+        val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+        app(ui = ui, density = 0.8f, width = 1280.dp) {
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Bookmarks").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("Collapse").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Bookmarks").fetchSemanticsNodes().isEmpty() && present("Bookmarks") }
+            assertTrue(ui.sidebarCollapsed.value)
+        }
+        app(ui = ui, density = 0.8f, width = 1280.dp) {
+            waitUntil(timeoutMillis = 5_000) { present("Expand") }
+            assertTrue(onAllNodesWithText("Bookmarks").fetchSemanticsNodes().isEmpty(), "collapsed when it opens again")
+            onNodeWithContentDescription("Expand").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Bookmarks").fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
+
+    // Under 1100dp the labels would take the chat's room, so there is nothing to collapse.
+    @Test
+    fun `a middling window has the sidebar's icons alone`() = app {
+        assertTrue(!present("Collapse") && !present("Expand") && !showing("Collapse"))
+        assertTrue(onAllNodesWithText("Bookmarks").fetchSemanticsNodes().isEmpty())
     }
 
     // "once you tap add ship there is no way to cancel and return to a
@@ -407,7 +643,7 @@ class AppShellTest {
             waitUntil(timeoutMillis = 10_000) { showing("Bus") && showing("Open map") }
             assertTrue(showing("~nec wants to share where they are"), "the ask")
             assertTrue(showing("Sharing where you are with") && showing("~fed"), "ours")
-            assertTrue(!present("Chats"), "it takes the whole window")
+            assertTrue(present("Chats") && !chosen("Chats"), "beside the sidebar, on none of its places")
             assertTrue(ship.api.none { "/location/" in it }, "reading shares writes none: ${ship.api}")
             onNodeWithContentDescription("Back").performClick()
             home()
@@ -667,11 +903,11 @@ class AppShellTest {
         onNodeWithText("Edit profile").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         onAllNodes(hasSetTextAction())[0].performClick() // typing in the section
-        onNodeWithContentDescription("Back").performClick() // closed by mouse: what had focus is gone
+        onNodeWithContentDescription("Chats").performClick() // closed by mouse: what had focus is gone
         home()
         onAllNodes(isRoot()).onFirst().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Comma) } }
         waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
-        onNodeWithContentDescription("Back").performClick()
+        onNodeWithContentDescription("Chats").performClick()
         home()
         // Taking focus back is only for when nothing has it: a field
         // clicked into keeps it.
@@ -703,35 +939,30 @@ class AppShellTest {
     // mail list, under the clock, with no menu button and no way back,
     // and the tab is saved, so Talon opened on it again.
     @Test
-    fun `with no rail, Mail has its header and a way back to the chats`() {
+    fun `on a phone Mail has its header, and the bar is the way back to the chats`() {
         val ui = InMemoryUiSettings()
         app(ui = ui, width = 600.dp) {
-            assertTrue(!present("Mail"), "a phone-width window has no rail")
             // Where the drawer, the home page and a saved tab all land.
             ui.setActiveRailTab(RailTab.Mail)
             waitUntil(timeoutMillis = 5_000) { showing("Mail runs in Grubbery, which this node does not have yet.") }
-            assertTrue(onAllNodesWithText("Mail").fetchSemanticsNodes().isNotEmpty() && present("Back"), "the mail screen's own header")
-            onNodeWithContentDescription("Back").performClick()
-            // The chat list; no rail, so no Chats button to look for.
+            assertTrue(onAllNodesWithText("Mail").fetchSemanticsNodes().isNotEmpty(), "the mail screen's own header")
+            tap("Chats")
             waitUntil(timeoutMillis = 5_000) { present("New message") }
             assertTrue(!showing("Mail runs in Grubbery"))
         }
     }
 
-    // Review B1-2: below 840dp the More menu is the only navigation, and
-    // it had no Home. Unconfigured destinations (Assistant, Orrery) are
-    // still offered there and prompt setup when opened.
+    // Review B1-2: below 840dp there was no way to Home. Unconfigured
+    // destinations (Assistant, Orrery) are still offered, and prompt setup
+    // when opened.
     @Test
-    fun `with no rail the More menu opens Home`() = app(width = 600.dp) {
-        // Its click action: a pointer pressed as the shell first settles
-        // missed it once in ten CI runs.
-        onNodeWithContentDescription("More").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        // An entry only the open menu has: "Sign out of" is in the ship
-        // switcher, which is composed while closed, so it proved nothing.
-        waitUntil(timeoutMillis = 20_000) { showing("People & sidebar") }
-        assertTrue(showing("Assistant"), "Assistant is offered in the menu to prompt setup")
-        assertTrue(showing("Orrery"), "Orrery is offered in the menu to prompt setup")
-        onNodeWithText("Home").performClick()
+    fun `on a phone every place is on the bar or in its More sheet, and the list's header has no menu`() = app(width = 600.dp) {
+        waitUntil(timeoutMillis = 5_000) { barShown() }
+        assertTrue(!present("More"), "one More, and it is the bar's")
+        tap("More")
+        waitUntil(timeoutMillis = 20_000) { showing("Edit menu") }
+        for (place in RailItem.entries) assertTrue(showing(if (place == RailItem.Profile) "~zod" else railLabel(place)), "$place is reachable")
+        tap("Home")
         waitUntil(timeoutMillis = 5_000) { showing("Set a location") }
         assertTrue(!present("New message"), "the home page, not the list")
     }
@@ -1066,12 +1297,12 @@ class AppShellTest {
             // Where the drawer and a saved tab land.
             ui.setActiveRailTab(RailTab.Tasks)
             waitUntil(timeoutMillis = 10_000) { present("New task") }
-            onNodeWithContentDescription("Back").performClick()
+            tap("Chats")
             waitUntil(timeoutMillis = 5_000) { present("New message") }
             // The Calendar tab, the same.
             ui.setActiveRailTab(RailTab.Calendar)
             waitUntil(timeoutMillis = 10_000) { showing("Standup") }
-            onNodeWithContentDescription("Back").performClick()
+            tap("Chats")
             waitUntil(timeoutMillis = 5_000) { present("New message") }
         }
     }
@@ -1487,7 +1718,7 @@ class AppShellTest {
         press(Key.Comma, ctrl = true)
         waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
         assertTrue(!showing("You haven't joined this group"))
-        onNodeWithContentDescription("Back").performClick()
+        onNodeWithContentDescription("Chats").performClick()
         home()
         Thread.sleep(300)
         waitForIdle()
@@ -1872,7 +2103,7 @@ class AppShellTest {
         waitUntil(timeoutMillis = 5_000) { showing("Generate Login QR") }
         press(Key.Escape)
         waitUntil(timeoutMillis = 5_000) { !showing("Generate Login QR") }
-        assertTrue(showing("Appearance") && !present("Chats"), "Settings, where it was opened")
+        assertTrue(showing("Appearance"), "Settings, where it was opened")
         press(Key.Escape)
         home()
     }
@@ -2230,6 +2461,23 @@ class AppShellTest {
         assertTrue(!showing("Threads you follow ("), "beside the chat, the header has them")
     }
 
+    @Test
+    fun `an admin goes from a group's page to its moderation, beside the chat and on a phone`() {
+        for (width in listOf(1200.dp, 600.dp)) app(width = width, seed = channelWithThread, setup = {
+            scries["groups/v2/groups/~bus/crew"] = """{"meta":{"title":"The Crew","description":"","image":"","cover":""},"admins":["admin"],
+                "seats":{"~bus":{"roles":[],"joined":0},"~zod":{"roles":["admin"],"joined":0}},
+                "admissions":{"privacy":"private","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{"~nec":{"requestedAt":0,"story":[]}}}}"""
+        }) {
+            io.nisfeb.talon.notify.OpenChatRequests.request("chat/~bus/general", null)
+            waitUntil(timeoutMillis = 10_000) { showing("lunch plans") && present("Info") }
+            onNodeWithContentDescription("Info").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("This channel") && showing("2 members") }
+            onNode(androidx.compose.ui.test.hasScrollToNodeAction() and androidx.compose.ui.test.hasAnyDescendant(hasText("This channel"))).performScrollToNode(hasText("Moderation"))
+            onNodeWithText("Moderation").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Requests · 1") }
+        }
+    }
+
     // ---- The evening review (orrery 130) ----
 
     private fun dayMs(plusDays: Long) = java.time.LocalDate.now().plusDays(plusDays).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
@@ -2408,7 +2656,7 @@ class AppShellTest {
         Thread.sleep(1_000)
         waitForIdle()
         assertTrue(!showing("Evening review"))
-        onNodeWithContentDescription("Back").performClick()
+        press(Key.Escape)
         home()
         onNodeWithContentDescription("Home").performClick()
         waitUntil(timeoutMillis = 5_000) { !present("New message") }
@@ -2525,7 +2773,6 @@ class AppShellTest {
             waitUntil(timeoutMillis = 10_000) { showing("Paused until") }
             assertTrue(ship.api.any { it == """POST /apps/orrery/api/pause {"hours":2}""" }, "${ship.api}")
 
-            onNodeWithContentDescription("Back").performClick()
             onNodeWithContentDescription("Settings").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
             onAllNodesWithText("Assistant")[0].performClick()
@@ -2534,7 +2781,6 @@ class AppShellTest {
             waitUntil(timeoutMillis = 10_000) { ship.api.any { it == """POST /apps/orrery/api/pause {"paused":false}""" } }
             waitUntil(timeoutMillis = 10_000) { showing("Active. Pause for 2 or 8 hours") }
 
-            onNodeWithContentDescription("Back").performClick()
             openOrrery()
             waitUntil(timeoutMillis = 10_000) { showing("Pause") && !showing("Paused until") }
         }
@@ -2595,7 +2841,6 @@ class AppShellTest {
             onNodeWithContentDescription("Back").performClick()
 
             // Settings Pause row shows error without keeping "Asking your Groundwire node…".
-            onNodeWithContentDescription("Back").performClick()
             onNodeWithContentDescription("Settings").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
             onAllNodesWithText("Assistant")[0].performClick()
@@ -3635,7 +3880,7 @@ class AppShellTest {
             for (label in listOf("Chats", "Calendar", "My profile", "Invites", "Settings")) {
                 assertTrue(present(label), "$label should be on the default sidebar")
             }
-            for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Group Moderation", "Orrery", "Assistant")) {
+            for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Moderation", "Orrery", "Assistant")) {
                 assertTrue(!present(label), "$label should be off the default sidebar")
             }
             // Hidden items remain reachable from the More overflow menu (including Tasks).
@@ -3659,8 +3904,8 @@ class AppShellTest {
             onNodeWithContentDescription("Calendar").performMouseInput {
                 rightClick(center)
             }
-            waitUntil(timeoutMillis = 5_000) { showing("Hide from sidebar") }
-            onNodeWithText("Hide from sidebar").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Hide from menu") }
+            onNodeWithText("Hide from menu").performClick()
 
             // Persists Calendar=false in Room and pokes %settings.
             waitUntil(timeoutMillis = 5_000) {
@@ -3677,8 +3922,8 @@ class AppShellTest {
             onNodeWithContentDescription("Chats").performMouseInput {
                 rightClick(center)
             }
-            waitUntil(timeoutMillis = 5_000) { showing("Edit sidebar") }
-            assertTrue(!showing("Hide from sidebar"), "Chats must never offer Hide from sidebar")
+            waitUntil(timeoutMillis = 5_000) { showing("Edit menu") }
+            assertTrue(!showing("Hide from menu"), "Chats must never offer Hide from menu")
         }
     }
 
@@ -3704,7 +3949,7 @@ class AppShellTest {
             waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
             onNodeWithText("Open AI settings").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Features") }
-            onNodeWithContentDescription("Back").performClick()
+            press(Key.Escape)
             waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
 
             // Clicking Orrery opens the setup prompt without contacting /apps/orrery,
@@ -3717,9 +3962,8 @@ class AppShellTest {
             )
             onNodeWithText("Open Orrery settings").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Enable Groundwire Assistant") }
-            onNodeWithContentDescription("Back").performClick()
+            press(Key.Escape)
             waitUntil(timeoutMillis = 5_000) { showing("Orrery isn't enabled yet") }
-            onNodeWithContentDescription("Back").performClick()
             onNodeWithContentDescription("Chats").performClick()
             home()
 
@@ -3782,7 +4026,7 @@ class AppShellTest {
                 },
             ) {
                 fun ComposeUiTest.toggleSidebarRow(label: String) {
-                    onNode(androidx.compose.ui.test.hasScrollAction())
+                    onNode(androidx.compose.ui.test.hasScrollToNodeAction())
                         .performScrollToNode(androidx.compose.ui.test.hasText(label))
                     val y = onAllNodesWithText(label)[0].fetchSemanticsNode().boundsInRoot.center.y
                     val switches = onAllNodes(androidx.compose.ui.test.isToggleable())
@@ -3796,8 +4040,8 @@ class AppShellTest {
                 onNodeWithContentDescription("Settings").performClick()
                 waitUntil(timeoutMillis = 5_000) { showing("General") }
                 onNodeWithText("General").performClick()
-                waitUntil(timeoutMillis = 5_000) { showing("Sidebar") }
-                onNodeWithText("Sidebar").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Edit menu") }
+                onNodeWithText("Edit menu").performClick()
                 waitUntil(timeoutMillis = 5_000) { showing("Chats") }
 
                 // Hide default-on Calendar, and toggle default-off Assistant on, off, then back on.
@@ -3811,7 +4055,7 @@ class AppShellTest {
                 // Return to the main shell right away.
                 onNodeWithContentDescription("Back").performClick()
                 waitUntil(timeoutMillis = 5_000) { showing("General") }
-                onNodeWithContentDescription("Back").performClick()
+                onNodeWithContentDescription("Chats").performClick()
                 home()
 
                 // Calendar is hidden from the rail and moved into More, while Assistant

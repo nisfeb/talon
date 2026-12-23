@@ -223,17 +223,16 @@ class SelectedLookTest {
     }
 
     @Test
-    fun `the rail's chosen place has its whole outline`() = themed(content = {
-        DesktopShell(
-            activeRailTab = RailTab.Chats, enabledItems = RailItem.entries.toList(), onItemClicked = {},
-            list = {}, detail = {}, listFraction = 0.3f, onListFractionChange = {}, modifier = Modifier.size(1000.dp, 700.dp),
-        )
+    fun `the sidebar's chosen place has its whole outline`() = themed(content = {
+        Sidebar(RailItem.entries.toList(), RailItem.Chats, MenuBadges(), NavProfile("~zod", null, null, null), false, {}, null, {}, {}, null)
     }) { look ->
         val img = onNodeWithContentDescription("Chats").captureToImage().toPixelMap()
         // A round button cut the corners off, leaving four short arcs.
         for (at in listOf(9, img.width / 2, img.width - 10)) {
             assertClose(look.ink, img[at, 0], "top at $at")
             assertClose(look.ink, img[at, img.height - 1], "bottom at $at")
+        }
+        for (at in listOf(9, img.height / 2, img.height - 10)) {
             assertClose(look.ink, img[0, at], "left at $at")
             assertClose(look.ink, img[img.width - 1, at], "right at $at")
         }
