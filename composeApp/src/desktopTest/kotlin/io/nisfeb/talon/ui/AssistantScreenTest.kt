@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.onNodeWithText
@@ -1043,6 +1044,37 @@ class AssistantScreenTest {
         onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
         waitUntil(timeoutMillis = 10_000) { asked.size == 1 }
         waitUntil(timeoutMillis = 10_000) { shows("Tuesday, at the library.") }
+    }
+
+    private fun ComposeUiTest.boxText() =
+        onNode(hasSetTextAction()).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+
+    private fun ComposeUiTest.select(from: Int, to: Int) {
+        onNode(hasSetTextAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetSelection) { it.invoke(from, to, true) }
+    }
+
+    private fun ComposeUiTest.shiftEnter() {
+        onNode(hasSetTextAction()).performKeyInput {
+            keyDown(Key.ShiftLeft); pressKey(Key.Enter); keyUp(Key.ShiftLeft)
+        }
+    }
+
+    @Test
+    fun `Shift+Enter in the middle puts the caret after the new line`() = assistant {
+        onNode(hasSetTextAction()).performTextInput("ab")
+        select(1, 1)
+        shiftEnter()
+        onNode(hasSetTextAction()).performTextInput("X")
+        assertEquals("a\nXb", boxText())
+    }
+
+    @Test
+    fun `Shift+Enter over a selection replaces it`() = assistant {
+        onNode(hasSetTextAction()).performTextInput("abcd")
+        select(1, 3)
+        shiftEnter()
+        onNode(hasSetTextAction()).performTextInput("X")
+        assertEquals("a\nXd", boxText())
     }
 
     @Test
