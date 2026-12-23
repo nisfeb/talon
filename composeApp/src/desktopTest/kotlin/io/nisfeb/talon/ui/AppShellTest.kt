@@ -423,6 +423,51 @@ class AppShellTest {
         waitUntil(timeoutMillis = 5_000) { present("New message") }
     }
 
+    // Settings opened from another screen lands on the page that screen
+    // asked for, at a phone's width and a desktop's. The Android shell
+    // and the top-up and local-ship ways in are not driven here: they
+    // set the same settingsStart, and SettingsDeepLinkGuardTest pins that.
+    private fun ComposeUiTest.openPlace(name: String) {
+        if (present(name)) onNodeWithContentDescription(name).performClick() else { tap("More"); tap(name) }
+    }
+
+    @Test
+    fun `the assistant's key prompt opens Settings on AI`() {
+        for (w in listOf(390.dp, 1200.dp)) app(width = w) {
+            openPlace("Assistant")
+            waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
+            tap("Open AI settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Enable Groundwire Assistant") }
+            assertTrue(!showing("Custom themes"), "not Appearance, at $w")
+        }
+    }
+
+    @Test
+    fun `Orrery's set-up prompt opens Settings on Assistant`() {
+        for (w in listOf(390.dp, 1200.dp)) app(width = w) {
+            openPlace("Orrery")
+            waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
+            tap("Open Orrery settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
+            assertTrue(!showing("Custom themes"), "not Appearance, at $w")
+        }
+    }
+
+    @Test
+    fun `Settings opened from the menu afterwards does not remember the earlier page`() {
+        for (w in listOf(390.dp, 1200.dp)) app(width = w) {
+            openPlace("Orrery")
+            waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
+            tap("Open Orrery settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
+            openPlace("Chats")
+            waitUntil(timeoutMillis = 5_000) { present("New message") }
+            openPlace("Settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Custom themes") }
+            assertTrue(!showing("Turning it on lets:"), "the earlier page is gone, at $w")
+        }
+    }
+
     @Test
     fun `Edit menu, from More, opens the menu's settings over Settings`() = app(width = 600.dp) {
         tap("More")
@@ -2100,7 +2145,7 @@ class AppShellTest {
     fun `Escape leaves the login QR for the Settings it was opened from`() = app {
         onNodeWithContentDescription("Settings").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
-        onNodeWithText("Urbit").performClick()
+        onNodeWithText("Your node").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Login QR generator") }
         onNodeWithText("Login QR generator").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Generate Login QR") }

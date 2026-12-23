@@ -344,9 +344,7 @@ fun App(
     // nothing to wait for.
     var landingProgress by remember { mutableStateOf<io.nisfeb.talon.ui.LandingProgress?>(null) }
     var landingHidden by remember { mutableStateOf(false) }
-    var settingsStartOnLocalShip by remember { mutableStateOf(false) }
-    var settingsStartOnAi by remember { mutableStateOf(false) }
-    var settingsStartOnOrrery by remember { mutableStateOf(false) }
+    var settingsStart by remember { mutableStateOf<io.nisfeb.talon.ui.screens.SettingsPage?>(null) }
     // Every full-screen section is a flag made here, so the resets and
     // the back gesture cannot miss one. See Sections for the bug this ends.
     val sections = remember { io.nisfeb.talon.ui.Sections() }
@@ -355,7 +353,7 @@ fun App(
     // Settings on the AI tab, with the top-up sheet already open.
     val openTopUp: () -> Unit = {
         io.nisfeb.talon.ai.AiSettings.pendingTopUp.value = true
-        settingsStartOnAi = true
+        settingsStart = io.nisfeb.talon.ui.screens.SettingsPage.Ai
         showSettings = true
     }
     var showSidebarSettings by remember { sections.flag() }
@@ -767,9 +765,7 @@ fun App(
     LaunchedEffect(showAssistant) { if (!showAssistant) assistantListen = false }
     LaunchedEffect(showSettings) {
         if (!showSettings) {
-            settingsStartOnLocalShip = false
-            settingsStartOnAi = false
-            settingsStartOnOrrery = false
+            settingsStart = null
         }
     }
 
@@ -2369,7 +2365,7 @@ fun App(
                         progress = progress,
                         terminalLine = lastLine,
                         onOpenTerminal = {
-                            settingsStartOnLocalShip = true
+                            settingsStart = io.nisfeb.talon.ui.screens.SettingsPage.Experimental
                             showSettings = true
                         },
                         onDismiss = { landingProgress = null; landingHidden = true },
@@ -3165,9 +3161,7 @@ fun App(
                             ),
                             onBack = {
                                 showSettings = false
-                                settingsStartOnLocalShip = false
-                                settingsStartOnAi = false
-                                settingsStartOnOrrery = false
+                                settingsStart = null
                             },
                             // wires it to dailyDigest.generateAndNotifyAsync
                             // when the production MainActivity migrates here.
@@ -3176,9 +3170,7 @@ fun App(
                             onOpenShareLoginQr = { shareLoginQrOpen = true },
                             onOpenLoops = { showLoops = true },
                             localShip = localShip,
-                            startOnLocalShip = settingsStartOnLocalShip,
-                            startOnAi = settingsStartOnAi,
-                            startOnOrrery = settingsStartOnOrrery,
+                            startOn = settingsStart,
                             onAlwaysPatpChanged = { on ->
                                 repo.pushScope.launch {
                                     runCatching { settingsSync?.pushAlwaysPatp(on) }
@@ -3358,7 +3350,7 @@ fun App(
                         twentyFourHour = uiSettings.homeTwentyFourHour.collectAsState().value,
                         orreryEnabled = orreryGate == true,
                         onOpenSettings = {
-                            settingsStartOnOrrery = true
+                            settingsStart = io.nisfeb.talon.ui.screens.SettingsPage.Orrery
                             showSettings = true
                         },
                         onOpenApps = { showApps = true },
@@ -4250,7 +4242,7 @@ fun App(
                                         listenOnOpen = assistantListen,
                                         onTopUp = openTopUp,
                                         onOpenSettings = {
-                                            settingsStartOnAi = true
+                                            settingsStart = io.nisfeb.talon.ui.screens.SettingsPage.Ai
                                             showSettings = true
                                         },
                                         session = assistantSession,

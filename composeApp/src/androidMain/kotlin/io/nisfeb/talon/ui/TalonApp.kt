@@ -760,13 +760,12 @@ fun TalonApp(
     val aiState by app.aiSettings.state.collectAsState()
     var homeOpen by remember { sections.flag() }
     var settingsOpen by remember { sections.flag() }
-    var settingsStartOnAi by remember { mutableStateOf(false) }
-    var settingsStartOnOrrery by remember { mutableStateOf(false) }
+    var settingsStart by remember { mutableStateOf<io.nisfeb.talon.ui.screens.SettingsPage?>(null) }
     // The way back to the card from a request the empty balance failed:
     // Settings on the AI tab, with the top-up sheet already open.
     val openTopUp: () -> Unit = {
         io.nisfeb.talon.ai.AiSettings.pendingTopUp.value = true
-        settingsStartOnAi = true
+        settingsStart = io.nisfeb.talon.ui.screens.SettingsPage.Ai
         settingsOpen = true
     }
     var assistantOpen by remember { sections.flag() }
@@ -871,8 +870,7 @@ fun TalonApp(
     }
     LaunchedEffect(settingsOpen) {
         if (!settingsOpen) {
-            settingsStartOnAi = false
-            settingsStartOnOrrery = false
+            settingsStart = null
         }
     }
 
@@ -2513,7 +2511,7 @@ fun TalonApp(
                 orreryEnabled = orreryGate == true,
                 onOpenSettings = {
                     actionsOpen = false
-                    settingsStartOnOrrery = true
+                    settingsStart = io.nisfeb.talon.ui.screens.SettingsPage.Orrery
                     settingsOpen = true
                 },
                 onOpenApps = {
@@ -2644,7 +2642,7 @@ fun TalonApp(
                 onTopUp = { assistantOpen = false; openTopUp() },
                 onOpenSettings = {
                     assistantOpen = false
-                    settingsStartOnAi = true
+                    settingsStart = io.nisfeb.talon.ui.screens.SettingsPage.Ai
                     settingsOpen = true
                 },
                 session = assistantSession,
@@ -2750,8 +2748,7 @@ fun TalonApp(
                         shipPushStatus = { app.repo.trunkDebug() },
                     ),
                     onBack = { settingsOpen = false },
-                    startOnAi = settingsStartOnAi,
-                    startOnOrrery = settingsStartOnOrrery,
+                    startOn = settingsStart,
                     onOpenSidebarSettings = { sidebarSettingsOpen = true },
                     onOpenApps = { appsOpen = true },
                     onOpenShareLoginQr = { shareLoginQrOpen = true },

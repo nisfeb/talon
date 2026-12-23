@@ -73,7 +73,7 @@ class SettingsScreenTest {
         fontRepo: FontRepo? = null,
         stickerRepo: io.nisfeb.talon.urbit.StickerRepo? = null,
         allGroups: (suspend (String) -> Int)? = null,
-        startOnLocalShip: Boolean = false,
+        startOn: io.nisfeb.talon.ui.screens.SettingsPage? = null,
         // Never the app's own data dir: Remove empties this one.
         files: io.nisfeb.talon.ui.ChatBackgroundFiles = io.nisfeb.talon.ui.ChatBackgroundFiles(pictures),
         block: ComposeUiTest.() -> Unit,
@@ -98,7 +98,7 @@ class SettingsScreenTest {
                         updateState = updateState,
                         homePinCandidates = pinCandidates,
                         onSetAllGroupsNotify = allGroups,
-                        startOnLocalShip = startOnLocalShip,
+                        startOn = startOn,
                         chatBackgroundFiles = files,
                     )
                 }
@@ -252,8 +252,20 @@ class SettingsScreenTest {
     // The local comet's Terminal link opened the Urbit tab once the comet
     // moved to Experimental, and that tab holds only the Login QR row.
     @Test
-    fun `the way in to the local ship opens the tab it lives on`() = settings(startOnLocalShip = true) {
+    fun `the way in to the local ship opens the tab it lives on`() = settings(startOn = io.nisfeb.talon.ui.screens.SettingsPage.Experimental) {
         assertTrue(shows("Power features"), "Experimental is open")
+    }
+
+    @Test
+    fun `startOn Ai opens AI`() = settings(startOn = io.nisfeb.talon.ui.screens.SettingsPage.Ai) {
+        assertTrue(onAllNodes(androidx.compose.ui.test.hasText("AI") and androidx.compose.ui.test.isSelected()).fetchSemanticsNodes().isNotEmpty(), "the AI row is the chosen one")
+        assertFalse(shows("Power features"))
+        assertFalse(shows("Custom themes"))
+    }
+
+    @Test
+    fun `startOn Node opens Your node`() = settings(startOn = io.nisfeb.talon.ui.screens.SettingsPage.Node) {
+        assertTrue(shows("Login QR generator"), "the node page is open")
     }
 
     @Test
@@ -702,8 +714,8 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `the login QR generator opens from Account`() = settings {
-        tap("Urbit")
+    fun `the login QR generator opens from Your node`() = settings {
+        tap("Your node")
         tap("Login QR generator")
         assertEquals(listOf("login qr"), did.toList())
     }

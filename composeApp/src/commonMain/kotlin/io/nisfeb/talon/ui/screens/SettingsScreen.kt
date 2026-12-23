@@ -166,12 +166,10 @@ fun SettingsScreen(
     onOpenLoops: () -> Unit = {},
     /** The comet Talon runs on this computer; Noop where unsupported. */
     localShip: io.nisfeb.talon.comet.LocalShip = io.nisfeb.talon.comet.LocalShip.Noop,
-    /** Open on the Experimental tab, where the local ship and its dojo live. */
-    startOnLocalShip: Boolean = false,
-    /** Open on the AI tab: the way in from a failure the balance caused. */
-    startOnAi: Boolean = false,
-    /** Open on the Assistant (Orrery) tab: the way in from Orrery's setup prompt. */
-    startOnOrrery: Boolean = false,
+    /** The page to open on: AI from a failure the balance caused,
+     *  Assistant from Orrery's setup prompt, Experimental for the local
+     *  ship and its dojo. Null opens the first page (a phone's list). */
+    startOn: SettingsPage? = null,
     /** Where the picture behind the bubbles is kept. */
     chatBackgroundFiles: io.nisfeb.talon.ui.ChatBackgroundFiles = io.nisfeb.talon.ui.ChatBackgroundFiles.default,
     onAlwaysPatpChanged: (Boolean) -> Unit = {},
@@ -232,35 +230,27 @@ fun SettingsScreen(
         val visibleTabs = buildList {
             // General holds the pages that open from Settings (apps, the
             // sidebar); Appearance only how things look.
-            add(SettingsTab.Appearance)
-            add(SettingsTab.General)
-            add(SettingsTab.Home)
-            add(SettingsTab.Chats)
+            add(SettingsPage.Appearance)
+            add(SettingsPage.General)
+            add(SettingsPage.Home)
+            add(SettingsPage.Chats)
             // Always: what notifies the owner is said here on every device.
-            add(SettingsTab.Notifications)
-            add(SettingsTab.Ai)
+            add(SettingsPage.Notifications)
+            add(SettingsPage.Ai)
             // Under AI, and its own page: many will want it off, which is
             // how it starts.
-            add(SettingsTab.Orrery)
-            if (isCallsSupported && callController != null) add(SettingsTab.Calls)
+            add(SettingsPage.Orrery)
+            if (isCallsSupported && callController != null) add(SettingsPage.Calls)
             // Where there is a keyboard to press them on.
-            if (!io.nisfeb.talon.ui.isTouchPrimary) add(SettingsTab.Shortcuts)
-            add(SettingsTab.Account)
+            if (!io.nisfeb.talon.ui.isTouchPrimary) add(SettingsPage.Shortcuts)
+            add(SettingsPage.Node)
             // Beta and power-user switches, kept apart from everyday ones.
-            add(SettingsTab.Experimental)
-            add(SettingsTab.About)
+            add(SettingsPage.Experimental)
+            add(SettingsPage.About)
         }
-        var tab by remember {
-            mutableStateOf(
-                when {
-                    startOnLocalShip -> SettingsTab.Experimental
-                    startOnAi -> SettingsTab.Ai
-                    startOnOrrery -> SettingsTab.Orrery
-                    else -> SettingsTab.Appearance
-                },
-            )
-        }
-        val safeTab = if (tab in visibleTabs) tab else visibleTabs.first()
+        val nav = remember { SettingsNav(visibleTabs, startOn, wide = true) }
+        nav.visible = visibleTabs
+        val safeTab = nav.resolve()
 
         @Composable
         fun Body(bodyModifier: Modifier) {
@@ -271,7 +261,7 @@ fun SettingsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-            if (safeTab == SettingsTab.General) {
+            if (safeTab == SettingsPage.General) {
             // ── Which sections show, and in what order ─────────────
             //
             // Drills into SidebarSettingsScreen. First thing on the
@@ -331,7 +321,7 @@ fun SettingsScreen(
                 )
             }
             }
-            if (safeTab == SettingsTab.Appearance) {
+            if (safeTab == SettingsPage.Appearance) {
             Text(
                 "Theme",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -443,7 +433,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
 
             }
-            if (safeTab == SettingsTab.General) {
+            if (safeTab == SettingsPage.General) {
             // ── Ship naming ─────────────────────────────────────────
             val alwaysPatp by io.nisfeb.talon.ui.ShipNames.alwaysPatp.collectAsState()
             FeatureToggleRow(
@@ -478,7 +468,7 @@ fun SettingsScreen(
                 switchEnabled = !alwaysPatp,
             )
             }
-            if (safeTab == SettingsTab.Appearance) {
+            if (safeTab == SettingsPage.Appearance) {
             // ── Accent color ────────────────────────────────────────
             FeatureToggleRow(
                 label = "Custom accent color",
@@ -565,7 +555,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(4.dp))
 
             }
-            if (safeTab == SettingsTab.Chats) {
+            if (safeTab == SettingsPage.Chats) {
             Text(
                 "Chat list order",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -626,7 +616,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
 
             }
-            if (safeTab == SettingsTab.General) {
+            if (safeTab == SettingsPage.General) {
             // Every time shown, not only the dial's: it sat under Home's
             // clock while the chats, search and calendar went their own way.
             Text(
@@ -650,11 +640,11 @@ fun SettingsScreen(
 
             }
             // A tab only where there is a keyboard to press them on.
-            if (safeTab == SettingsTab.Shortcuts) {
+            if (safeTab == SettingsPage.Shortcuts) {
                 KeybindsSection(uiSettings)
                 Spacer(Modifier.height(8.dp))
             }
-            if (safeTab == SettingsTab.Home) {
+            if (safeTab == SettingsPage.Home) {
             Text(
                 "Home",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -714,7 +704,7 @@ fun SettingsScreen(
                 )
             }
             }
-            if (safeTab == SettingsTab.Account) {
+            if (safeTab == SettingsPage.Node) {
             Text(
                 "Your Groundwire is an instance of the Urbit operating system: a personal " +
                     "server you own, which keeps your messages, contacts and apps. Groundwire " +
@@ -751,13 +741,13 @@ fun SettingsScreen(
             Spacer(Modifier.height(4.dp))
 
             }
-            if (safeTab == SettingsTab.Experimental &&
+            if (safeTab == SettingsPage.Experimental &&
                 io.nisfeb.talon.ui.isLocalCometSupported && localShip.pierExists()
             ) {
                 LocalShipSection(localShip)
                 Spacer(Modifier.height(8.dp))
             }
-            if (safeTab == SettingsTab.Notifications) {
+            if (safeTab == SettingsPage.Notifications) {
             ReachSection(uiSettings)
             NotifyRulesSection(onSetAllGroupsNotify)
             Spacer(Modifier.height(12.dp))
@@ -793,7 +783,7 @@ fun SettingsScreen(
             }
 
             }
-            if (safeTab == SettingsTab.Chats) {
+            if (safeTab == SettingsPage.Chats) {
             Text(
                 "Messages",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -864,7 +854,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
 
             }
-            if (safeTab == SettingsTab.Experimental) {
+            if (safeTab == SettingsPage.Experimental) {
             FeatureToggleRow(
                 label = "Power features",
                 description = "Unlocks `/poke <app> <mark> <json>` from any composer — " +
@@ -876,10 +866,10 @@ fun SettingsScreen(
             Spacer(Modifier.height(4.dp))
 
             }
-            if (safeTab == SettingsTab.Orrery) {
+            if (safeTab == SettingsPage.Orrery) {
                 OrrerySettingsSection(aiSettings, orrery, twentyFourHour = uiSettings.homeTwentyFourHour.collectAsState().value)
             }
-            if (safeTab == SettingsTab.Ai) {
+            if (safeTab == SettingsPage.Ai) {
             // Armillary and a row per feature. Web search comes with Armillary.
             AiSettingsSection(aiSettings, orrery, armillary)
 
@@ -926,9 +916,9 @@ fun SettingsScreen(
             }
 
             }
-            if (safeTab == SettingsTab.Notifications) {
+            if (safeTab == SettingsPage.Notifications) {
             }
-            if (safeTab == SettingsTab.Calls) {
+            if (safeTab == SettingsPage.Calls) {
             // Who may ring this ship. The policy lives in %trunk, not
             // here — this is only its editor, and any other app on the
             // ship sees the same lists.
@@ -979,7 +969,7 @@ fun SettingsScreen(
             }
 
             }
-            if (safeTab == SettingsTab.Ai) {
+            if (safeTab == SettingsPage.Ai) {
             if (isAssistantSupported && aiState.loopsCanRun()) {
                 val autoSaveMemory by uiSettings.assistantAutoSaveMemory.collectAsState()
                 val voiceConfirmSend by uiSettings.voiceConfirmBeforeSend.collectAsState()
@@ -1103,7 +1093,7 @@ fun SettingsScreen(
             }
 
             }
-            if (safeTab == SettingsTab.About) {
+            if (safeTab == SettingsPage.About) {
             // First section of its tab: no leading divider.
             Spacer(Modifier.height(8.dp))
             AboutSection(callController, mailRepo, updateState)
@@ -1114,13 +1104,13 @@ fun SettingsScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             if (maxWidth >= 720.dp) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    SettingsRail(visibleTabs, safeTab) { tab = it }
+                    SettingsRail(visibleTabs, safeTab) { nav.open(it) }
                     VerticalDivider()
                     Body(Modifier.weight(1f).fillMaxHeight())
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    SettingsTabRow(visibleTabs, safeTab) { tab = it }
+                    SettingsTabRow(visibleTabs, safeTab) { nav.open(it) }
                     Body(Modifier.weight(1f).fillMaxWidth())
                 }
             }
@@ -2258,28 +2248,12 @@ private fun SystemPromptEditorDialog(
     }
 }
 
-/** Settings groups. Order here is the rail / tab-row order. */
-private enum class SettingsTab(val label: String) {
-    Appearance("Appearance"),
-    General("General"),
-    Home("Home"),
-    Chats("Chats"),
-    Notifications("Notifications"),
-    Ai("AI"),
-    Orrery("Assistant"),
-    Calls("Calls"),
-    Shortcuts("Keyboard shortcuts"),
-    Account("Urbit"),
-    Experimental("Experimental"),
-    About("About"),
-}
-
 /** Vertical tab rail — wide layouts (desktop, tablet, landscape). */
 @Composable
 private fun SettingsRail(
-    tabs: List<SettingsTab>,
-    selected: SettingsTab,
-    onSelect: (SettingsTab) -> Unit,
+    tabs: List<SettingsPage>,
+    selected: SettingsPage,
+    onSelect: (SettingsPage) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -2318,9 +2292,9 @@ private fun SettingsRail(
  *  while two fit side by side, and are a dropdown below that. */
 @Composable
 private fun SettingsTabRow(
-    tabs: List<SettingsTab>,
-    selected: SettingsTab,
-    onSelect: (SettingsTab) -> Unit,
+    tabs: List<SettingsPage>,
+    selected: SettingsPage,
+    onSelect: (SettingsPage) -> Unit,
 ) {
     io.nisfeb.talon.ui.AdaptiveTabRow(
         labels = tabs.map { it.label },
