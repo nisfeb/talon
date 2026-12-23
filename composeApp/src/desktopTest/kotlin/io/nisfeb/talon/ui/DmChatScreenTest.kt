@@ -248,6 +248,7 @@ class DmChatScreenTest {
         messages().upsert(msg("~bus/170141184506", "~bus", "hello from bus", 1_000))
         messages().upsert(msg("~bus/170141184507", "~bus", "taken back", 2_000, deleted = true))
     }) { _, _ ->
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("hello from bus").fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText("hello from bus").assertIsDisplayed()
         onAllNodesWithText("taken back").assertCountEquals(0)
     }
