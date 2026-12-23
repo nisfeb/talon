@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -82,8 +83,66 @@ class ContactsAndStatusTest {
         onNode(hasSetTextAction() and hasText("Search contacts")).performTextInput("mitt")
         waitUntil(timeoutMillis = 5_000) { !shows("Doppel") }
         onNodeWithText("Mittens").performClick()
-        onNodeWithText("Remove").performClick()
+        onNodeWithContentDescription("Contact actions for Mittens").performClick()
+        onNodeWithText("Remove from contacts").performClick()
         assertEquals(listOf("open ~mitlyn-ditrel", "remove ~mitlyn-ditrel"), did)
+    }
+
+    @Test
+    fun `no row shows Remove until its menu is opened`() = book {
+        assertTrue(!shows("Remove"), "nothing to remove on a row")
+        assertEquals(2, onAllNodesWithContentDescription("Contact actions", substring = true).fetchSemanticsNodes().size)
+        onNodeWithContentDescription("Contact actions for Doppel").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Remove from contacts") }
+        assertEquals(1, onAllNodesWithText("Remove from contacts").fetchSemanticsNodes().size, "only that row's menu")
+    }
+
+    @Test
+    fun `a removal in flight reads Removing and cannot be done twice`() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        runComposeUiTest {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    ContactsScreen(
+                        db = db, bookContacts = setOf("~mitlyn-ditrel", "~dopzod-bitnux"),
+                        onAddContact = { _, _ -> },
+                        onRemoveContact = { did += "remove $it"; gate.await() },
+                        onOpenContact = {}, onBack = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { shows("Mittens") }
+            onNodeWithContentDescription("Contact actions for Mittens").performClick()
+            onNodeWithText("Remove from contacts").performClick()
+            waitUntil(timeoutMillis = 5_000) { !shows("Remove from contacts") }
+            onNodeWithContentDescription("Contact actions for Mittens").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Removing") }
+            onNodeWithText("Removing…").assertIsNotEnabled().performClick()
+            assertEquals(listOf("remove ~mitlyn-ditrel"), did, "once")
+            gate.complete(Unit)
+            waitUntil(timeoutMillis = 5_000) { !shows("Removing") }
+        }
+    }
+
+    @Test
+    fun `a removal the ship refuses says so and the row stays`() {
+        runComposeUiTest {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    ContactsScreen(
+                        db = db, bookContacts = setOf("~mitlyn-ditrel", "~dopzod-bitnux"),
+                        onAddContact = { _, _ -> },
+                        onRemoveContact = { error("not now") },
+                        onOpenContact = {}, onBack = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { shows("Mittens") }
+            onNodeWithContentDescription("Contact actions for Mittens").performClick()
+            onNodeWithText("Remove from contacts").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Couldn't remove") }
+            assertTrue(shows("Mittens"))
+        }
     }
 
     @Test
