@@ -79,8 +79,10 @@ class MailThreadViewTest {
 
     @Test
     fun `reply goes to the others in the thread, and forward to nobody yet`() = pane {
-        onAllNodesWithContentDescription("Reply").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
-        onAllNodesWithContentDescription("Forward").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        // The message read is the newest: its Reply and Forward are the buttons
+        // under it, the icons being left off it.
+        onAllNodesWithText("Reply").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        onAllNodesWithText("Forward").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
         val (reply, forward) = composed.toList()
         assertEquals(listOf("~zod") to false, reply.to to reply.forwarding)
         assertTrue(forward.forwarding && forward.to.isEmpty() && forward.subject.startsWith("Fwd", ignoreCase = true), forward.toString())

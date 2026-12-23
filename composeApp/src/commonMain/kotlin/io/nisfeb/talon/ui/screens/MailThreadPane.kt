@@ -337,8 +337,6 @@ fun MailThreadPane(
             )
 
             else -> {
-                TravelLine(travelling.size)
-                HorizontalDivider()
                 if (drawn) {
                     // The picture, and under it the message it selects.
                     MailThreadTree(
@@ -632,22 +630,6 @@ internal fun answerSubject(subject: String, forwarding: Boolean): String {
     return if (subject.isBlank()) prefix.trimEnd() else prefix + subject
 }
 
-/** What a reply or forward from the selected message would carry. Drawn
- *  from the same path the tree lights, because they are one fact. */
-@Composable
-private fun TravelLine(count: Int) {
-    Text(
-        when (count) {
-            0 -> "Nothing selected."
-            1 -> "1 signed message travels with a reply from here."
-            else -> "$count signed messages travel with a reply from here."
-        },
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-    )
-}
-
 @Composable
 private fun MailMessageCard(
     node: MailNode,
@@ -744,8 +726,9 @@ private fun MailMessageCard(
                 )
             }
             // On every message, so answering one never means selecting it
-            // and then going back up to the top of the thread.
-            if (onAnswer != null) {
+            // and then going back up to the top of the thread. Not on the
+            // one read in full: the buttons under it already say it.
+            if (onAnswer != null && !full) {
                 io.nisfeb.talon.ui.IconButton(tip = "Reply", onClick = { onAnswer(false) }, modifier = Modifier.size(30.dp)) {
                     Icon(TalonIcons.Reply, contentDescription = "Reply", modifier = Modifier.size(18.dp))
                 }

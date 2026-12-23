@@ -24,6 +24,7 @@ import io.nisfeb.talon.ui.theme.TalonTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -90,5 +91,11 @@ class MailAnsweringTest {
     @Test
     fun `a forward says it is forwarding`() = composing(reply.copy(forwarding = true, to = emptyList(), subject = "Fwd: Lunch")) {
         assertTrue(shows("Forwarding Nec"))
+    }
+
+    // The thread pane no longer says what travels; the composer does, once.
+    @Test
+    fun `a forward says it goes to people who have not seen it, once`() = composing(reply.copy(forwarding = true, to = emptyList(), subject = "Fwd: Lunch", travels = 2)) {
+        assertEquals(1, onAllNodesWithText("people who have not seen", substring = true).fetchSemanticsNodes().size)
     }
 }
