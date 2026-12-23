@@ -131,6 +131,12 @@ class CalendarAgendaTest {
         assertEquals(listOf("late", "today"), p.undated.map { it.id })
     }
 
+    @Test fun `a task due at a time is listed once, among the timed lines and not again below`() {
+        val p = plan(emptyList(), listOf(task("t15", at(15.0)), task("day", day0)), nowAt = 10.0)
+        assertEquals(listOf("NOW", "t15"), shape(p))
+        assertEquals(listOf("day"), p.undated.map { it.id })
+    }
+
     @Test fun `a done task is left out`() {
         val p = plan(emptyList(), listOf(task("x", at(12.0), done = true), task("y", day0, done = true)), nowAt = 10.0)
         assertEquals(emptyList(), p.timed)
