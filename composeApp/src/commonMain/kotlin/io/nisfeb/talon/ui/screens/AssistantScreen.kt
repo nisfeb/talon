@@ -1,6 +1,7 @@
 package io.nisfeb.talon.ui.screens
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.AccentInkOn
+import io.nisfeb.talon.ui.theme.InkedSurface
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.theme.selectedTint
 import io.nisfeb.talon.ui.selectedOutline
@@ -1789,7 +1790,7 @@ fun AssistantScreen(
                             }
 
                             if (voiceRunning) {
-                                Surface(
+                                InkedSurface(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = MaterialTheme.shapes.small,
                                     color = MaterialTheme.colorScheme.primaryContainer,

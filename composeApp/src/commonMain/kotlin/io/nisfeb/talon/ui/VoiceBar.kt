@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -26,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.ui.icons.TalonIcons
 import io.nisfeb.talon.ui.screens.AssistantSession
+import io.nisfeb.talon.ui.theme.InkedSurface
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Host-scoped hands-free voice controller provided by [io.nisfeb.talon.compose.App] / [TalonApp]. */
@@ -146,9 +146,8 @@ fun ActiveVoiceBar(
 ) {
     val doing by controller.doing.collectAsState()
     val heard by controller.heard.collectAsState()
-    Surface(
+    InkedSurface(
         color = MaterialTheme.colorScheme.primaryContainer,
-        tonalElevation = 2.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(

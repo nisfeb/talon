@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.theme.selectedTint
 
 /**
  * Schematic geometry for a density preset's miniature thumbnail.
@@ -325,11 +326,8 @@ private fun PresetPreviewCard(
     val frameShape = MaterialTheme.shapes.small
     Surface(
         shape = cardShape,
-        color = if (selected) scheme.primary.copy(alpha = 0.08f) else scheme.surface,
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) scheme.primary else scheme.outlineVariant,
-        ),
+        color = if (selected) MaterialTheme.selectedTint else scheme.surface,
+        border = if (selected) selectedOutline() else BorderStroke(1.dp, scheme.outlineVariant),
         modifier = modifier
             .testTag(cardTag)
             .clip(cardShape)
@@ -386,8 +384,8 @@ private fun PresetPreviewCard(
 @Composable
 private fun PresetRadioDot(selected: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    val ringColor = if (selected) scheme.primary else scheme.outline
-    val fillColor = scheme.primary
+    val fillColor = MaterialTheme.accentInk
+    val ringColor = if (selected) fillColor else scheme.outline
     Canvas(modifier = Modifier.size(15.dp)) {
         val stroke = 1.6.dp.toPx()
         val radius = (size.minDimension - stroke) / 2f

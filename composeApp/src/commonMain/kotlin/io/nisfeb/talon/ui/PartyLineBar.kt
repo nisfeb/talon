@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
+import io.nisfeb.talon.ui.theme.InkedSurface
 import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
@@ -258,10 +259,9 @@ fun PartyLineBarContent(
     // stack vertically, and emitting them loose leaves that to whatever
     // container the caller happens to use — a Box would overlay them.
     Column(modifier.fillMaxWidth()) {
-    Surface(
+    InkedSurface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.secondaryContainer,
-        tonalElevation = 2.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -604,10 +604,9 @@ fun PartyLineAsking(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    InkedSurface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.secondaryContainer,
-        tonalElevation = 2.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),

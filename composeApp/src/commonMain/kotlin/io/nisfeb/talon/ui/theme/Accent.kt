@@ -2,11 +2,15 @@ package io.nisfeb.talon.ui.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import io.nisfeb.talon.ui.contrast
@@ -64,6 +68,11 @@ fun accentInkOnGround(ground: Color): Color {
 @Composable
 fun AccentInkOn(ground: Color, content: @Composable () -> Unit) =
     CompositionLocalProvider(LocalAccentInk provides accentInkOnGround(ground), content = content)
+
+/** A coloured band or card: a Surface whose accent words read on it. */
+@Composable
+fun InkedSurface(color: Color, modifier: Modifier = Modifier, shape: Shape = RectangleShape, content: @Composable () -> Unit) =
+    Surface(modifier, shape, color) { AccentInkOn(color, content) }
 
 val MaterialTheme.selectedTint: Color
     @Composable get() = colorScheme.selectedTint()

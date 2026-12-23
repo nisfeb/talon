@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import io.nisfeb.talon.ui.theme.accentInk
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
@@ -295,6 +296,8 @@ private fun RailIconButton(
             Box {
                 IconButton(
                     onClick = onClick,
+                    // Not Material's circle, which cut the look's corners off.
+                    shape = RoundedCornerShape(8.dp),
                     modifier = if (hasContextMenu) {
                         Modifier.onSecondaryClick { menuOpen = true }
                     } else {

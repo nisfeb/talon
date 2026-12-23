@@ -24,9 +24,6 @@ class AccentTextGuardTest {
 
     /** Shapes, not words: these are the solid accent on purpose. The text after the file is on the line. */
     private val fills = mapOf(
-        ("ChatLayoutPreviews.kt" to "scheme.primary else scheme.outlineVariant") to "the chosen layout's border",
-        ("ChatLayoutPreviews.kt" to "val ringColor") to "a drawn radio's ring",
-        ("ChatLayoutPreviews.kt" to "val fillColor") to "a drawn radio's dot",
         ("TalonButtons.kt" to "containerColor") to "the main action's fill",
         ("UnreadDivider.kt" to "val tint") to "the divider's lines; its word is the ink",
         ("CalendarScreen.kt" to "calendarHexColor(d.color)") to "where the colour wheel starts",
@@ -61,5 +58,31 @@ class AccentTextGuardTest {
         val material = Regex("""import androidx\.compose\.material3\.(OutlinedTextField|DatePicker|\*)$|androidx\.compose\.material3\.(OutlinedTextField|DatePicker)\(""", RegexOption.MULTILINE)
         val bad = sources.filter { it.name != "TalonTextField.kt" && material.containsMatchIn(it.readText()) }.map { it.relativeTo(root).path }
         assertTrue(bad.isEmpty(), "Material's own in: $bad. Use io.nisfeb.talon.ui.OutlinedTextField and DatePicker (TalonTextField.kt).")
+    }
+
+    /** From the bracket at [open], to past the one that closes it. */
+    private fun String.closing(open: Int): Int {
+        var depth = 0
+        for (i in open until length) when (this[i]) {
+            '(', '{' -> depth++
+            ')', '}' -> if (--depth == 0) return i + 1
+        }
+        return length
+    }
+
+    /** A band drawn with a plain background, or whose button is in a helper, is the reviewer's to see. */
+    @Test
+    fun `accent words on a coloured surface take its ink`() {
+        val colour = Regex("""\bcolor = .*(primary|secondary|tertiary|error)Container\b""")
+        val words = Regex("""\b(TextButton|OutlinedButton)\(|\baccentInk\b""")
+        val bad = sources.flatMap { f ->
+            val text = f.readText()
+            Regex("""(?<![A-Za-z])Surface\(""").findAll(text).mapNotNull { m ->
+                val args = text.closing(m.range.last)
+                val body = Regex("""\s*\{""").matchAt(text, args)?.let { text.substring(args, text.closing(it.range.last)) } ?: return@mapNotNull null
+                if (colour.containsMatchIn(text.substring(m.range.last, args)) && words.containsMatchIn(body)) "${f.relativeTo(root).path}:${text.substring(0, m.range.first).count { it == '\n' } + 1}" else null
+            }
+        }
+        assertTrue(bad.isEmpty(), "Use InkedSurface (theme/Accent.kt), whose accent words read on it:\n" + bad.joinToString("\n"))
     }
 }

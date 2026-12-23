@@ -75,6 +75,7 @@ import io.nisfeb.talon.data.StickerEntity
 import io.nisfeb.talon.data.StickerPackEntity
 import io.nisfeb.talon.data.StickerUsageEntity
 import io.nisfeb.talon.ui.icons.TalonIcons
+import io.nisfeb.talon.ui.theme.AccentInkOn
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.urbit.CustomStickerDraft
 import io.nisfeb.talon.urbit.LocalStickerRepo
@@ -616,7 +617,7 @@ internal fun StickerJobBanner(
             }
             TextButton(onClick = onDismiss) { Text("OK") }
         }
-        is StickerJobState.Failed -> Column(
+        is StickerJobState.Failed -> AccentInkOn(MaterialTheme.colorScheme.errorContainer) { Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(MaterialTheme.shapes.small)
@@ -638,7 +639,7 @@ internal fun StickerJobBanner(
                 }
                 TextButton(onClick = onDismiss) { Text("Dismiss") }
             }
-        }
+        } }
     }
 }
 

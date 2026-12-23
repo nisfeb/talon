@@ -53,6 +53,7 @@ import io.nisfeb.talon.mail.MailView
 import io.nisfeb.talon.mail.Verdict
 import io.nisfeb.talon.ui.ContactMap
 import io.nisfeb.talon.ui.shortRelativeTime
+import io.nisfeb.talon.ui.theme.InkedSurface
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.util.nowMs
 import kotlinx.coroutines.launch
@@ -440,7 +441,7 @@ private fun MailToolbar(
 
 @Composable
 private fun MailNotice(text: String, onDismiss: (() -> Unit)? = null, action: Pair<String, () -> Unit>? = null) {
-    Surface(
+    InkedSurface(
         color = MaterialTheme.colorScheme.errorContainer,
         modifier = Modifier.fillMaxWidth().then(if (onDismiss != null) Modifier.clickable(onClick = onDismiss) else Modifier),
     ) {

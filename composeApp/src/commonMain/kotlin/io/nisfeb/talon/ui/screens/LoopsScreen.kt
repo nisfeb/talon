@@ -1,6 +1,7 @@
 package io.nisfeb.talon.ui.screens
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.AccentInkOn
+import io.nisfeb.talon.ui.theme.InkedSurface
 import io.nisfeb.talon.ui.theme.selectedTint
 import io.nisfeb.talon.ui.selectedOutline
 import io.nisfeb.talon.util.nowMs
@@ -43,7 +44,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import io.nisfeb.talon.ui.Switch
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
@@ -460,7 +460,7 @@ fun LoopDetail(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                Surface(
+                InkedSurface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(8.dp),
                 ) {

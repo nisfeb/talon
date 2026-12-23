@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -20,8 +22,13 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import io.nisfeb.talon.ai.CardProposal
+import io.nisfeb.talon.orrery.OrreryAction
+import io.nisfeb.talon.ui.screens.OrreryActionsScreen
 import io.nisfeb.talon.ui.theme.TalonTheme
 import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.urbit.StickerJobState
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -39,10 +46,10 @@ internal fun SemanticsNodeInteraction.textColour(): Color {
 class AccentTextOnScreenTest {
     private class Seen(var ink: Color = Color.Unspecified, var primary: Color = Color.Unspecified, var variant: Color = Color.Unspecified, var surface: Color = Color.Unspecified, var raised: Color = Color.Unspecified)
 
-    private fun themed(accent: Color? = null, content: @Composable () -> Unit, check: ComposeUiTest.(Seen) -> Unit) = runComposeUiTest {
+    private fun themed(accent: Color? = null, dark: Boolean = false, content: @Composable () -> Unit, check: ComposeUiTest.(Seen) -> Unit) = runComposeUiTest {
         val seen = Seen()
         setContent {
-            TalonTheme(darkTheme = false, accentOverride = accent) {
+            TalonTheme(darkTheme = dark, accentOverride = accent) {
                 MaterialTheme.colorScheme.let { seen.primary = it.primary; seen.variant = it.surfaceVariant; seen.surface = it.surface; seen.raised = it.surfaceContainerHighest }
                 seen.ink = MaterialTheme.accentInk
                 Surface { content() }
@@ -59,7 +66,7 @@ class AccentTextOnScreenTest {
 
     @Test
     fun `a text button reads in light mode`() = themed(content = {
-        androidx.compose.foundation.layout.Column {
+        Column {
             TextButton(onClick = {}) { Text("Cancel") }
             OutlinedButton(onClick = {}) { Text("Deny") }
         }
@@ -104,7 +111,7 @@ class AccentTextOnScreenTest {
     fun `an unread thread's line reads on its own band, in the chat and in the thread list`() {
         // Amber, and a pale colour a profile could be.
         for (accent in listOf(null, Color(0xFFA7F3D0))) themed(accent, content = {
-            androidx.compose.foundation.layout.Column {
+            Column {
                 ThreadIndicator(count = 3, lastSentMs = 0, lastAuthor = "", contactMap = ContactMap(), nowMs = 0, onClick = {}, hasUnread = true)
                 FollowedThreadsChip(2) {}
             }
@@ -118,7 +125,7 @@ class AccentTextOnScreenTest {
 
     @Test
     fun `accent words in a bubble or on an answer card read on it`() = themed(content = {
-        androidx.compose.foundation.layout.Column {
+        Column {
             MessageBubble(BubbleKind.Theirs) { TextButton(onClick = {}) { Text("Show more") } }
             MessageBubble(BubbleKind.Mine) { TextButton(onClick = {}) { Text("Show less") } }
             ProposalCard(CardProposal(kind = "calendar", title = "Dentist", time = "Tomorrow, 9:00")) {}
@@ -127,5 +134,33 @@ class AccentTextOnScreenTest {
         assertReads(words("Show more"), seen.raised, "another's bubble")
         assertReads(words("Show less"), seen.primary.copy(alpha = 0.22f).compositeOver(seen.surface), "our bubble")
         assertReads(words("Tomorrow, 9:00"), seen.raised, "an answer card")
+    }
+
+    @Test
+    fun `a button on a coloured band reads on it, in light and dark, whatever the accent`() {
+        val late = OrreryAction("a", "task", "Renew passport", JsonObject(mapOf("priority" to JsonPrimitive("high"))), emptyList(), "2026-01-01T00:00:00Z", "approved", "owner")
+        for (dark in listOf(false, true)) for (accent in listOf(null, Color(0xFF2563EB), Color(0xFFA7F3D0))) {
+            lateinit var cs: ColorScheme
+            themed(accent, dark, content = {
+                cs = MaterialTheme.colorScheme
+                Column {
+                    PartyLineAsking(onCancel = {})
+                    LandingBanner(LandingProgress("Joining", 9), terminalLine = null, onOpenTerminal = {}, onDismiss = {})
+                    StickerJobBanner(StickerJobState.Failed("No", details = "x"), onDismiss = {}, onDismissDone = {})
+                    OrreryActionsScreen(
+                        actions = listOf(late, late.copy(id = "b", title = "Call Mum", due = null, status = "proposed", payload = JsonObject(emptyMap()))),
+                        onBack = {}, header = false, marks = true, onDecide = { _, _, _ -> }, onOpen = {}, onSnooze = {}, onPriority = { _, _ -> },
+                    )
+                }
+            }) {
+                val what = "dark=$dark accent=$accent"
+                assertReads(words("Cancel"), cs.secondaryContainer, "the party line's Cancel, $what")
+                assertReads(words("Terminal"), cs.secondaryContainer, "the landing's Terminal, $what")
+                assertReads(words("Dismiss"), cs.errorContainer, "a failed sticker's Dismiss, $what")
+                assertReads(words("Not high"), cs.errorContainer, "a late action's Not high, $what")
+                assertReads(words("Snooze 1 h"), cs.errorContainer, "a late action's Snooze, $what")
+                assertReads(words("Reject"), cs.primaryContainer, "a waiting action's Reject, $what")
+            }
+        }
     }
 }

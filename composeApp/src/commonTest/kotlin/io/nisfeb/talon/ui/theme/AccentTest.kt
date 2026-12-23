@@ -38,6 +38,16 @@ class AccentTest {
         }
     }
 
+    // A profile's yellow is darkened only until it reads, and is not swapped for the brand's amber.
+    @Test
+    fun anotherAccentTakesItsOwnNearestShade() {
+        val yellow = Color(0xFFFACC15)
+        val ink = accentInkOn(yellow, Color.White)
+        assertReads(ink, Color.White, "yellow")
+        assertTrue(contrast(ink, Color.White) < 5f, "no darker than it need be: ${ink.hex()}")
+        assertTrue(ink != accentInkOn(light.primary, Color.White), "its own shade")
+    }
+
     @Test
     fun aRaisedCardGetsADarkerInk() {
         val ink = accentInkOn(light.primary, light.surfaceContainerHighest)

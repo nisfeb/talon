@@ -17,6 +17,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -127,5 +128,33 @@ class SelectedLookTest {
         val img = pixels("rest")
         assertClose(Color.Red, img[0, 20], "edge")
         assertClose(Color.Red, img[20, 20], "fill")
+    }
+
+    @Test
+    fun `a chosen density card is the same tint and outline, and so is its dot`() = themed(content = {
+        DensityPresetPicker(selected = Density.entries.first(), bubbles = false, onSelect = {}, modifier = Modifier.size(500.dp, 200.dp))
+    }) { look ->
+        val card = pixels("density-preset-${Density.entries.first().name.lowercase()}")
+        card.assertSelected(look, "density card")
+        // The dot is under the title's left, in the card's last 45dp.
+        val dot = (card.height - 45 until card.height - 2).flatMap { y -> (8..23).map { x -> card[x, y] } }
+        assertTrue(dot.count { close(it, look.ink) } > 20, "its dot is in the ink")
+    }
+
+    @Test
+    fun `the rail's chosen place has its whole outline`() = themed(content = {
+        DesktopShell(
+            activeRailTab = RailTab.Chats, enabledItems = RailItem.entries.toList(), onItemClicked = {},
+            list = {}, detail = {}, listFraction = 0.3f, onListFractionChange = {}, modifier = Modifier.size(1000.dp, 700.dp),
+        )
+    }) { look ->
+        val img = onNodeWithContentDescription("Chats").captureToImage().toPixelMap()
+        // A round button cut the corners off, leaving four short arcs.
+        for (at in listOf(9, img.width / 2, img.width - 10)) {
+            assertClose(look.ink, img[at, 0], "top at $at")
+            assertClose(look.ink, img[at, img.height - 1], "bottom at $at")
+            assertClose(look.ink, img[0, at], "left at $at")
+            assertClose(look.ink, img[img.width - 1, at], "right at $at")
+        }
     }
 }
