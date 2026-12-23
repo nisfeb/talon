@@ -25,6 +25,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -145,5 +151,45 @@ private fun SheetRow(icon: ImageVector, label: String, onClick: () -> Unit) {
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
         Text(label)
+    }
+}
+
+/**
+ * A phone's menu: the bar, and the sheet behind its More. Both shells
+ * draw this one. [onItem] opens a section, having asked about unsaved work.
+ */
+@Composable
+fun PhoneMenu(
+    current: RailItem?,
+    barItems: List<RailItem>,
+    moreItems: List<RailItem>,
+    badges: MenuBadges,
+    profile: NavProfile,
+    onItem: (RailItem) -> Unit,
+    onContacts: () -> Unit,
+    onLocations: (() -> Unit)?,
+    onEditMenu: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val invite = rememberInviteFriend(profile.ship, profile.name)
+    // What the invite has to say, where no share sheet took it.
+    var note by remember { mutableStateOf<String?>(null) }
+    if (open) MoreSheet(
+        items = moreItems,
+        badges = badges,
+        profile = profile,
+        onItem = onItem,
+        onContacts = onContacts,
+        onLocations = onLocations,
+        onEditMenu = onEditMenu,
+        onInviteFriend = { note = invite() },
+        onDismiss = { open = false },
+    )
+    Column {
+        note?.let {
+            LaunchedEffect(it) { delay(5_000); note = null }
+            Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
+        }
+        BottomBar(barItems, current, badges, more = badges.combined(moreItems), onItem = onItem, onMore = { open = true })
     }
 }

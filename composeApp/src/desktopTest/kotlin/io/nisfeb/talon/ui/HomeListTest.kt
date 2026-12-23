@@ -96,7 +96,6 @@ class HomeListTest {
         partyLinesTab: (@androidx.compose.runtime.Composable () -> Unit)? = null,
         allShips: List<String> = listOf("~zod"),
         shipNicknames: Map<String, String> = emptyMap(),
-        drawerOpener: (() -> Unit)? = null,
         paneWidth: Dp? = null,
         railShown: Boolean = false,
         block: ComposeUiTest.(FakeShip) -> Unit,
@@ -120,7 +119,6 @@ class HomeListTest {
                 setContent {
                     androidx.compose.runtime.CompositionLocalProvider(
                         io.nisfeb.talon.ui.LocalUiSettings provides ui,
-                        io.nisfeb.talon.ui.LocalDrawerOpener provides drawerOpener,
                         io.nisfeb.talon.ui.LocalRailShown provides railShown,
                     ) {
                     TalonTheme(darkTheme = false) {
@@ -928,34 +926,28 @@ class HomeListTest {
     }
 
     @Test
-    fun `folders share the top row with the drawer and node icons, with no ship name when two are signed in`() = home(
+    fun `folders start the top row and share it with the node icon, with no ship name when two are signed in`() = home(
         seed = {
             folders().upsert(FolderEntity(id = 1, name = "Alpha", sortOrder = 0))
             folders().upsert(FolderEntity(id = 2, name = "Beta", sortOrder = 1))
         },
         allShips = listOf("~zod", "~bus"),
         shipNicknames = mapOf("~zod" to "Alice", "~bus" to "Bob"),
-        drawerOpener = { did += "Drawer" },
     ) {
         shows("Alpha")
         shows("All")
         assertTrue(onAllNodesWithText("Alice").fetchSemanticsNodes().isEmpty(), "ship name removed from top bar")
         assertTrue(onAllNodesWithText("~zod").fetchSemanticsNodes().isEmpty(), "ship handle removed from top bar")
-        val menu = onNodeWithContentDescription("Open the menu").getUnclippedBoundsInRoot()
         val alpha = onNodeWithText("Alpha").getUnclippedBoundsInRoot()
         val all = onNodeWithText("All").getUnclippedBoundsInRoot()
         val edit = onNodeWithContentDescription("Edit folders").getUnclippedBoundsInRoot()
         val mark = onNodeWithContentDescription("Switch node").getUnclippedBoundsInRoot()
         // Same top row vertically.
-        assertTrue(alpha.top < menu.bottom && alpha.bottom > menu.top, "folders sit in the top row: alpha=$alpha menu=$menu")
+        assertTrue(alpha.top < mark.bottom && alpha.bottom > mark.top, "folders sit in the top row: alpha=$alpha mark=$mark")
         assertTrue(all.top < mark.bottom && all.bottom > mark.top, "All aligns with node mark: all=$all mark=$mark")
-        // First tab clears the leading drawer button; edit pencil sits beside All.
-        assertTrue(alpha.left >= menu.right, "first folder clears the hamburger: alpha=$alpha menu=$menu")
+        // The bottom bar and the sidebar are the menu: nothing comes before the folders.
+        assertTrue(onAllNodesWithContentDescription("Open the menu").fetchSemanticsNodes().isEmpty() && alpha.left < 32.dp, "the first folder starts the row: alpha=$alpha")
         assertTrue(edit.left >= all.right, "pencil sits to the right of All: edit=$edit all=$all")
-        // Both edge buttons stay clickable on top of the strip.
-        onNodeWithContentDescription("Open the menu").performClick()
-        waitForIdle()
-        assertTrue("Drawer" in did)
     }
 
     @Test
@@ -963,21 +955,19 @@ class HomeListTest {
         seed = {
             for (i in 1..16) folders().upsert(FolderEntity(id = i.toLong(), name = "Folder$i", sortOrder = i))
         },
-        drawerOpener = { did += "Drawer" },
     ) {
         shows("Folder1")
-        val menu = onNodeWithContentDescription("Open the menu").getUnclippedBoundsInRoot()
         val search = onNodeWithContentDescription("Search messages").getUnclippedBoundsInRoot()
         val firstBefore = onNodeWithText("Folder1").getUnclippedBoundsInRoot()
-        assertTrue(firstBefore.left >= menu.right, "starts clear of hamburger: $firstBefore vs $menu")
+        assertTrue(firstBefore.left < 32.dp, "starts the row: $firstBefore")
         // Swipe the folder strip left until the edit pencil at the end appears.
         var attempts = 0
         while (onAllNodesWithContentDescription("Edit folders").fetchSemanticsNodes().isEmpty() && attempts < 12) {
             onRoot().performTouchInput {
-                val y = (menu.top.toPx() + menu.bottom.toPx()) / 2f
+                val y = (search.top.toPx() + search.bottom.toPx()) / 2f
                 swipe(
                     start = Offset(search.left.toPx() - 20f, y),
-                    end = Offset(menu.right.toPx() + 20f, y),
+                    end = Offset(20f, y),
                 )
             }
             waitForIdle()
@@ -986,10 +976,10 @@ class HomeListTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Edit folders").fetchSemanticsNodes().isNotEmpty() }
         // One more swipe to hit the right scroll bound so the pencil clears the right controls.
         onRoot().performTouchInput {
-            val y = (menu.top.toPx() + menu.bottom.toPx()) / 2f
+            val y = (search.top.toPx() + search.bottom.toPx()) / 2f
             swipe(
                 start = Offset(search.left.toPx() - 20f, y),
-                end = Offset(menu.right.toPx() + 20f, y),
+                end = Offset(20f, y),
             )
         }
         waitForIdle()
@@ -1085,31 +1075,6 @@ class HomeListTest {
         }
         onNodeWithContentDescription("Search messages").performClick()
         waitForIdle()
-        assertTrue("Search" in did)
-    }
-
-    @Test
-    fun `very narrow 240dp pane with drawer and trailing buttons avoids collisions between chrome and folders`() = home(
-        seed = {
-            folders().upsert(FolderEntity(id = 1, name = "Alpha", sortOrder = 0))
-            folders().upsert(FolderEntity(id = 2, name = "Beta", sortOrder = 1))
-            folders().upsert(FolderEntity(id = 3, name = "Gamma", sortOrder = 2))
-        },
-        drawerOpener = { did += "Drawer" },
-        paneWidth = 240.dp,
-        railShown = false,
-    ) {
-        shows("Alpha")
-        val menu = onNodeWithContentDescription("Open the menu").getUnclippedBoundsInRoot()
-        val search = onNodeWithContentDescription("Search messages").getUnclippedBoundsInRoot()
-        val alpha = onNodeWithText("Alpha").getUnclippedBoundsInRoot()
-        assertTrue(menu.right <= search.left, "drawer button clears trailing search: menu=$menu search=$search")
-        assertTrue(alpha.top >= menu.bottom, "folder row sits cleanly below drawer row: alpha=$alpha menu=$menu")
-        assertTrue(alpha.top >= search.bottom, "folder row sits cleanly below trailing row: alpha=$alpha search=$search")
-        onNodeWithContentDescription("Open the menu").performClick()
-        onNodeWithContentDescription("Search messages").performClick()
-        waitForIdle()
-        assertTrue("Drawer" in did)
         assertTrue("Search" in did)
     }
 

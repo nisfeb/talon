@@ -27,12 +27,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.FocusRequester
@@ -2936,26 +2933,10 @@ fun App(
                         openChat != null && inChat && activeRailTab !in WHOLE_AREA_TABS -> NavPlace.Chat
                         else -> NavPlace(RailItem.entries.first { it.toRailTab() == activeRailTab })
                     }
-                    var moreOpen by remember { mutableStateOf(false) }
                     val collapsed by uiSettings.sidebarCollapsed.collectAsState()
                     val navProfile = ownContactsList.firstOrNull { it.ship == ship }.let {
                         io.nisfeb.talon.ui.NavProfile(ship.orEmpty(), it?.nickname, it?.avatarUrl, it?.color)
                     }
-                    val inviteFriend = io.nisfeb.talon.ui.rememberInviteFriend(ship, navProfile.name)
-                    var inviteNote by remember { mutableStateOf<String?>(null) }
-                    if (moreOpen && !expanded) io.nisfeb.talon.ui.MoreSheet(
-                        items = moreItems,
-                        badges = menuBadges,
-                        profile = navProfile,
-                        onItem = onRailItemClicked,
-                        onContacts = { leaveAllFor { showContacts = true } },
-                        onLocations = if (io.nisfeb.talon.orrery.LocalLiveLocation.current != null) {
-                            { leaveAllFor { showLocations = true } }
-                        } else null,
-                        onEditMenu = onEditMenu,
-                        onInviteFriend = { inviteNote = inviteFriend() },
-                        onDismiss = { moreOpen = false },
-                    )
                     val roomForLabels = maxWidth >= io.nisfeb.talon.ui.LABELLED_FROM
                     io.nisfeb.talon.ui.AppFrame(
                         wide = expanded && !place.fullWindow,
@@ -2978,20 +2959,19 @@ fun App(
                             )
                         },
                         bottomBar = {
-                            Column {
-                                inviteNote?.let { note ->
-                                    LaunchedEffect(note) { delay(5_000); inviteNote = null }
-                                    Text(note, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
-                                }
-                                io.nisfeb.talon.ui.BottomBar(
-                                    items = barItems,
-                                    current = place.item,
-                                    badges = menuBadges,
-                                    more = menuBadges.combined(moreItems),
-                                    onItem = onRailItemClicked,
-                                    onMore = { moreOpen = true },
-                                )
-                            }
+                            io.nisfeb.talon.ui.PhoneMenu(
+                                current = place.item,
+                                barItems = barItems,
+                                moreItems = moreItems,
+                                badges = menuBadges,
+                                profile = navProfile,
+                                onItem = onRailItemClicked,
+                                onContacts = { leaveAllFor { showContacts = true } },
+                                onLocations = if (io.nisfeb.talon.orrery.LocalLiveLocation.current != null) {
+                                    { leaveAllFor { showLocations = true } }
+                                } else null,
+                                onEditMenu = onEditMenu,
+                            )
                         },
                     ) {
                     CompositionLocalProvider(LocalNavRoot provides (place.root && (expanded || place.item in barItems))) {

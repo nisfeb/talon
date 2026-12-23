@@ -867,7 +867,6 @@ fun DmListScreen(
         val totalMentions = remember(visibleMentionUnreads) {
             visibleMentionUnreads.sumOf { it.notifyCount }
         }
-        val hasDrawer = io.nisfeb.talon.ui.LocalDrawerOpener.current != null
         val folderRowState = rememberLazyListState()
         ChatListTopBar(
             modifier = Modifier
@@ -876,21 +875,6 @@ fun DmListScreen(
                 .semantics {
                     customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("Search") { onOpenSearch(); true })
                 },
-            leading = {
-                // The hamburger takes the left where there is a drawer.
-                // Nothing on desktop: the rail is already the way to every
-                // section, so the folder strip starts right at the edge.
-                if (hasDrawer) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .padding(start = 8.dp),
-                    ) {
-                        io.nisfeb.talon.ui.NavIcon(onBack = null)
-                    }
-                }
-            },
             trailing = {
                 var menuOpen by remember { mutableStateOf(false) }
                 var peopleOpen by remember(menuOpen) { mutableStateOf(false) }
@@ -947,9 +931,8 @@ fun DmListScreen(
                             Icon(Icons.Filled.Search, contentDescription = "Search messages")
                         }
                     }
-                    // Desktop only. A phone reaches every section through
-                    // the drawer, and two ways to one set of sections is
-                    // one way too many.
+                    // Beside the sidebar only, for what the owner hid from
+                    // it. A phone has all of that behind the bar's More.
                     if (io.nisfeb.talon.ui.LocalRailShown.current) Box {
                         io.nisfeb.talon.ui.IconButton(tip = "More", onClick = { menuOpen = true }) {
                             Box {
@@ -2314,85 +2297,56 @@ internal fun ShipSwitcherDrawer(
 
 /**
  * Minimum horizontal width required for the folder strip to share the top
- * row with leading/trailing controls. Below this threshold (e.g. a narrow
+ * row with the trailing controls. Below this threshold (e.g. a narrow
  * split-pane list with search/menu/sync controls), the strip moves onto its
  * own full-width row below the controls so tabs never get crushed or collide
  * with chrome buttons.
  */
 internal val MIN_INLINE_FOLDER_STRIP_WIDTH = 148.dp
 
-internal data class ChatListTopBarLayout(
-    val stacked: Boolean,
-    val stripX: Int,
-    val stripWidth: Int,
-    val startPadPx: Int,
-    val endPadPx: Int,
-)
+/** [stacked] puts the strip on a row under the controls; [endPadPx] is its gap to the pane's edge, none beside a control. */
+internal data class ChatListTopBarLayout(val stacked: Boolean, val stripWidth: Int, val endPadPx: Int)
 
 internal fun chatListTopBarLayout(
     maxWidth: Int,
-    leftW: Int,
     rightW: Int,
     edgeGapPx: Int,
     minInlineStripPx: Int,
 ): ChatListTopBarLayout {
-    val hasChrome = leftW > 0 || rightW > 0
-    val inlineAvailable = maxWidth - leftW - rightW
-    if (hasChrome && inlineAvailable < minInlineStripPx) {
-        return ChatListTopBarLayout(
-            stacked = true,
-            stripX = 0,
-            stripWidth = maxWidth.coerceAtLeast(0),
-            startPadPx = edgeGapPx,
-            endPadPx = edgeGapPx,
-        )
-    }
-    return ChatListTopBarLayout(
-        stacked = false,
-        stripX = leftW,
-        stripWidth = inlineAvailable.coerceAtLeast(0),
-        startPadPx = if (leftW > 0) 0 else edgeGapPx,
-        endPadPx = if (rightW > 0) 0 else edgeGapPx,
-    )
+    val inline = maxWidth - rightW
+    if (rightW > 0 && inline < minInlineStripPx) return ChatListTopBarLayout(true, maxWidth, edgeGapPx)
+    return ChatListTopBarLayout(false, inline.coerceAtLeast(0), if (rightW > 0) 0 else edgeGapPx)
 }
 
 /**
- * The chat list's top header: keeps the folder strip strictly bounded
- * between the leading drawer button and the trailing controls (sync status,
- * pointer search, desktop menu, node mark) so chips never draw behind or
- * collide with edge buttons.
+ * The chat list's top header: keeps the folder strip clear of the
+ * trailing controls (sync status, pointer search, desktop menu, node mark)
+ * so chips never draw behind or collide with them.
  *
  * Measured in one pass via [SubcomposeLayout]. When the pane is too narrow
- * to leave [MIN_INLINE_FOLDER_STRIP_WIDTH] between the edge controls, the
+ * to leave [MIN_INLINE_FOLDER_STRIP_WIDTH] beside them, the
  * strip drops cleanly onto its own full-width row directly beneath them.
  */
 @Composable
 private fun ChatListTopBar(
     modifier: Modifier = Modifier,
-    leading: @Composable () -> Unit,
     trailing: @Composable () -> Unit,
     content: @Composable (contentPadding: PaddingValues) -> Unit,
 ) {
     val edgeGap = 8.dp
     SubcomposeLayout(modifier = modifier.fillMaxWidth()) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val leftPlaceables = subcompose("leading", leading).map { it.measure(loose) }
-        val leftW = leftPlaceables.maxOfOrNull { it.width } ?: 0
-        val rightMaxW = (constraints.maxWidth - leftW).coerceAtLeast(0)
-        val rightPlaceables = subcompose("trailing", trailing).map {
-            it.measure(loose.copy(maxWidth = rightMaxW))
-        }
+        val rightPlaceables = subcompose("trailing", trailing).map { it.measure(loose) }
         val rawRightW = rightPlaceables.maxOfOrNull { it.width } ?: 0
         val rightW = if (rawRightW <= 8.dp.roundToPx()) 0 else rawRightW
         val plan = chatListTopBarLayout(
             maxWidth = constraints.maxWidth,
-            leftW = leftW,
             rightW = rightW,
             edgeGapPx = edgeGap.roundToPx(),
             minInlineStripPx = MIN_INLINE_FOLDER_STRIP_WIDTH.roundToPx(),
         )
         val contentPlaceables = subcompose("content") {
-            content(PaddingValues(start = plan.startPadPx.toDp(), end = plan.endPadPx.toDp()))
+            content(PaddingValues(start = edgeGap, end = plan.endPadPx.toDp()))
         }.map {
             it.measure(
                 loose.copy(
@@ -2401,24 +2355,21 @@ private fun ChatListTopBar(
                 ),
             )
         }
-        val leftH = leftPlaceables.maxOfOrNull { it.height } ?: 0
         val rightH = if (rightW > 0) rightPlaceables.maxOfOrNull { it.height } ?: 0 else 0
         val contentH = contentPlaceables.maxOfOrNull { it.height } ?: 0
         if (plan.stacked) {
-            val chromeHeight = maxOf(48.dp.roundToPx(), leftH, rightH)
+            val chromeHeight = maxOf(48.dp.roundToPx(), rightH)
             val stripHeight = maxOf(40.dp.roundToPx(), contentH)
             layout(constraints.maxWidth, chromeHeight + stripHeight) {
-                leftPlaceables.forEach { it.placeRelative(0, (chromeHeight - it.height) / 2) }
                 if (rightW > 0) {
                     rightPlaceables.forEach { it.placeRelative(constraints.maxWidth - it.width, (chromeHeight - it.height) / 2) }
                 }
                 contentPlaceables.forEach { it.placeRelative(0, chromeHeight + (stripHeight - it.height) / 2) }
             }
         } else {
-            val height = maxOf(48.dp.roundToPx(), leftH, rightH, contentH)
+            val height = maxOf(48.dp.roundToPx(), rightH, contentH)
             layout(constraints.maxWidth, height) {
-                leftPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
-                contentPlaceables.forEach { it.placeRelative(plan.stripX, (height - it.height) / 2) }
+                contentPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
                 if (rightW > 0) {
                     rightPlaceables.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
                 }

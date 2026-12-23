@@ -8,7 +8,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** The count the sections drawer's swipe goes by: every back handler that is on, and only while it is. */
+/** The count iOS's swipe back goes by: every back handler that is on, and only while it is. */
 @OptIn(ExperimentalTestApi::class)
 class BackDepthTest {
     @Test

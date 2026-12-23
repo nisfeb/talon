@@ -83,23 +83,14 @@ fun SidebarSettingsScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             Text(
-                // One screen, two things in front of people: a rail on
-                // a desktop and a drawer on a phone, both driven by
-                // these preferences.
-                if (io.nisfeb.talon.ui.isDrawerNavigation) "Menu" else "Sidebar",
+                "Edit menu",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 modifier = Modifier.padding(start = 4.dp),
             )
         }
         Text(
-            if (io.nisfeb.talon.ui.isDrawerNavigation) {
-                "Drag the handle to reorder. Toggle off to leave an item " +
-                    "out of the menu. Settings stays: it is the only way " +
-                    "back here."
-            } else {
-                "Drag the handle to reorder. Toggle off to hide an item " +
-                    "from the sidebar (it stays available in the More menu)."
-            },
+            "Drag the handle to reorder, and switch off what you do not use. " +
+                "On a phone the first four are the bottom bar, and the rest are behind More.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -214,7 +205,7 @@ private data class SidebarRowState(
 private fun sidebarRowState(item: RailItem): SidebarRowState = when (item) {
     RailItem.Chats -> SidebarRowState(
         label = "Chats",
-        subtitle = if (io.nisfeb.talon.ui.isDrawerNavigation) "Always in the menu" else "Always on the sidebar",
+        subtitle = "Always in the menu",
         fixedAlwaysOn = true,
     )
     RailItem.Home -> SidebarRowState("Home", null, false)
@@ -225,21 +216,9 @@ private fun sidebarRowState(item: RailItem): SidebarRowState = when (item) {
     RailItem.Bookmarks -> SidebarRowState("Bookmarks", null, false)
     RailItem.Activity -> SidebarRowState("Activity", null, false)
     RailItem.Assistant -> SidebarRowState("Assistant", null, false)
-    RailItem.Profile -> SidebarRowState("My profile", null, false)
+    RailItem.Profile -> SidebarRowState("My profile", "Always in the menu", true)
     RailItem.Administration -> SidebarRowState("Group Moderation", null, false)
     RailItem.Invites -> SidebarRowState("Invites", null, false)
     RailItem.Actions -> SidebarRowState("Orrery", null, false)
-    // On a phone the drawer is the only thing that opens Settings,
-    // so the toggle that would hide it is not offered: turning it off
-    // would take away the screen the toggle lives on. The sidebar has
-    // the kebab to fall back on, so there it stays a choice.
-    RailItem.Settings -> SidebarRowState(
-        label = "Settings",
-        subtitle = if (io.nisfeb.talon.ui.isDrawerNavigation) {
-            "Always in the menu"
-        } else {
-            null
-        },
-        fixedAlwaysOn = io.nisfeb.talon.ui.isDrawerNavigation,
-    )
+    RailItem.Settings -> SidebarRowState("Settings", "Always in the menu", true)
 }

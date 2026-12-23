@@ -3967,8 +3967,8 @@ class AppShellTest {
                 onNodeWithContentDescription("Settings").performClick()
                 waitUntil(timeoutMillis = 5_000) { showing("General") }
                 onNodeWithText("General").performClick()
-                waitUntil(timeoutMillis = 5_000) { showing("Sidebar") }
-                onNodeWithText("Sidebar").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("Edit menu") }
+                onNodeWithText("Edit menu").performClick()
                 waitUntil(timeoutMillis = 5_000) { showing("Chats") }
 
                 // Hide default-on Calendar, and toggle default-off Assistant on, off, then back on.

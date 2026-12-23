@@ -91,8 +91,8 @@ should be infrequent and intentional.
 
 ### 7. A new section is declared with `sections.flag()`, in both shells
 
-This bug shipped with nearly every new drawer section: open it, and back
-does nothing and picking another section from the drawer does nothing.
+This bug shipped with nearly every new menu section: open it, and back
+does nothing and picking another section from the menu does nothing.
 Each section used to be its own boolean that had to be written into
 hand-kept reset lists and given a back handler; the render is a `when`
 that shows the first true flag, so one missing from the reset list can
@@ -104,8 +104,13 @@ Declare every full-screen section as
 `io.nisfeb.talon.ui.Sections` then resets it and backs out of it without
 anyone listing it anywhere. `SectionFlagsGuardTest` fails the build for a
 section flag made with `mutableStateOf(false)`. Before calling a new
-section done, check that back leaves it and that the drawer can switch
+section done, check that back leaves it and that the menu can switch
 away from it, not only that it opens.
+
+Give it a line in `val place = when` in both shells too, in the order of
+the `when` that draws it: that is what the menu marks, and what says
+whether a phone keeps its bottom bar. `NavPlaceGuardTest` fails the build
+without it.
 
 ## A message in a thread does what a message in the chat does
 

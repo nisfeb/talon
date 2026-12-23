@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -95,5 +98,22 @@ fun AppFrame(
                 if (bar) Box(Modifier.windowInsetsPadding(safeArea.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) { bottomBar() }
             }
         }
+    }
+}
+
+/**
+ * A screen's way back. No arrow where the sidebar or the bottom bar is
+ * the way out ([LocalNavRoot]). One place, so changing the rule does not
+ * mean visiting every screen in the app again.
+ */
+@Composable
+fun NavIcon(
+    onBack: (() -> Unit)?,
+    /** What the arrow says. */
+    backLabel: String = "Back",
+) {
+    if (LocalNavRoot.current || onBack == null) return
+    IconButton(tip = backLabel, onClick = onBack) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backLabel)
     }
 }

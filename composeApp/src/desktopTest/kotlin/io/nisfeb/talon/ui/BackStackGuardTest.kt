@@ -8,9 +8,8 @@ import kotlin.test.assertTrue
 /**
  * iOS's back swipe failed about half the time (2026-10-28): Talon's own
  * edge strip lost the outer edge to Compose's native recognizer, which
- * had no handler, and a swipe past the strip opened the sections drawer.
- * Back is now Compose's navigation events on iOS, and the drawer swipes
- * only at the top of the back stack. Neither gesture runs on desktop, so
+ * had no handler. Back is now Compose's navigation events on iOS, with a
+ * swipe of our own past the edge. Neither gesture runs on desktop, so
  * the wiring is guarded by its source (BackDepthTest runs the count).
  */
 class BackStackGuardTest {
@@ -33,11 +32,11 @@ class BackStackGuardTest {
     }
 
     @Test
-    fun `iOS's swipe from anywhere leaves the edge to iOS and the top to the drawer`() {
+    fun `iOS's swipe from anywhere leaves the edge to iOS and does nothing at the top`() {
         val host = read("composeApp/src/iosMain/kotlin/io/nisfeb/talon/ui/IosBackSwipe.kt")
         // One swipe never starts two backs: the edge band is the native recognizer's.
         assertTrue("down.position.x < EDGE_BAND.toPx()" in host && "private val EDGE_BAND = 32.dp" in host)
-        assertTrue("BackDepth.depth == 0" in host, "at the top the swipe is the drawer's")
+        assertTrue("BackDepth.depth == 0" in host, "at the top there is nowhere to go back to")
         assertTrue("DirectNavigationEventInput()" in host && "dispatcher?.addInput(input)" in host, "it goes through the same dispatcher as iOS's own")
         // Read the finger before the layer moves the screen, or the screen chases its own offset.
         val reads = host.indexOf(".swipeBackAnywhere(input, width)")
@@ -46,19 +45,14 @@ class BackStackGuardTest {
     }
 
     @Test
-    fun `every Android back handler is counted`() {
-        val android = read("composeApp/src/androidMain/kotlin/io/nisfeb/talon/ui/PlatformBackHandler.android.kt")
-        assertTrue("BackHandler(enabled = enabled, onBack = onBack)" in android && "BackDepth.Count(enabled)" in android)
-        // A handler past PlatformBackHandler is not counted, and the drawer would swipe open over it.
+    fun `every Android back handler goes through PlatformBackHandler`() {
+        // SectionFlagsGuardTest and the order checks below read only those.
         val app = read("composeApp/src/androidMain/kotlin/io/nisfeb/talon/ui/TalonApp.kt")
         assertFalse(Regex("""(?<!Platform)BackHandler\(""").containsMatchIn(app), "TalonApp calls androidx's BackHandler directly")
     }
 
     @Test
-    fun `an open drawer is shut by back, not the screen under it`() {
-        val drawer = read("composeApp/src/commonMain/kotlin/io/nisfeb/talon/ui/TalonDrawer.kt")
-        assertTrue("if (state.isOpen) PlatformBackHandler { scope.launch { state.close() } }" in drawer)
-        assertTrue("gesturesEnabled = drawerSwipes(state.isOpen, BackDepth.depth)" in drawer)
+    fun `an open ship picker is shut by back, not the screen under it`() {
         val app = read("composeApp/src/commonMain/kotlin/io/nisfeb/talon/compose/App.kt")
         assertTrue("if (drawerState.isOpen) io.nisfeb.talon.ui.PlatformBackHandler { drawerScope.launch { drawerState.close() } }" in app)
     }
