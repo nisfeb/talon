@@ -120,6 +120,12 @@ class DisappearingMessagesTest {
         }
     }
 
+    /** Tap the row that opens the Disappearing messages page. */
+    private fun ComposeUiTest.openPage() {
+        onNodeWithText("Disappearing messages").performScrollTo().performClick()
+        waitForIdle()
+    }
+
     private fun host(
         me: String = "~zod",
         hooksOnShip: Boolean = true,
@@ -144,6 +150,8 @@ class DisappearingMessagesTest {
                     }
                 }
                 waitUntil(timeoutMillis = 5_000) { shows("The Garden") }
+                // The setting is a page behind a row. Only the host is offered the row.
+                if (me == "~zod") openPage()
                 block(ship, hooks)
             }
         } finally {
@@ -520,7 +528,9 @@ class DisappearingMessagesTest {
                 setContent {
                     TalonTheme(darkTheme = false) { GroupAdminScreen(db = db, repo = repo, flag = shown, onBack = {}, me = "~zod") }
                 }
-                waitUntil(timeoutMillis = 5_000) { shows("Disappearing messages") && shows("1 week") }
+                waitUntil(timeoutMillis = 5_000) { shows("Disappearing messages") }
+                openPage()
+                waitUntil(timeoutMillis = 5_000) { shows("1 week") }
                 shown = orchard
                 waitForIdle()
                 assertTrue(shows("The Garden"), "still the last group's record")
