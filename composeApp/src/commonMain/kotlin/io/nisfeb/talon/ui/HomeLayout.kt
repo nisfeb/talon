@@ -230,23 +230,28 @@ data class HomeLayout(
 
     companion object {
         /**
-         * What somebody sees before they have touched any of it: the
-         * dial across the top because it is the centrepiece, then the
-         * two panels that carry live traffic, then the calendar.
-         * Status starts off — it is the one people either want badly or
-         * not at all.
+         * What somebody sees before they have touched any of it: Today
+         * at the top left, what needs them and the two panels that
+         * carry live traffic stacked at its right, then the dial as a
+         * small card. Reading order, row then column, is the order a
+         * phone stacks them in. Status starts off, as it is the one
+         * people either want badly or not at all.
+         *
+         * Only a blank or unreadable store reads this. A stored layout
+         * never does, and nothing writes this back to the store, so an
+         * arrangement somebody already has is not moved by a change here.
          */
         val DEFAULT = HomeLayout(
             listOf(
-                HomeWidget(HomeWidgetKind.CLOCK, col = 0, row = 0, span = 5, rows = 9),
-                HomeWidget(HomeWidgetKind.NEEDS, count = 5, col = 0, row = 9, span = 5, rows = 6),
-                HomeWidget(HomeWidgetKind.MESSAGES, count = 5, col = 5, row = 0, span = 7, rows = 5),
-                HomeWidget(HomeWidgetKind.MAIL, count = 5, col = 5, row = 5, span = 7, rows = 4),
-                HomeWidget(HomeWidgetKind.CALENDAR, col = 0, row = 15, span = 5, rows = 4),
-                HomeWidget(HomeWidgetKind.ASSISTANT, col = 9, row = 9, span = 3, rows = 3),
+                HomeWidget(HomeWidgetKind.CALENDAR, col = 0, row = 0, span = 6, rows = 14),
+                HomeWidget(HomeWidgetKind.NEEDS, count = 5, col = 6, row = 0, span = 6, rows = 7),
+                HomeWidget(HomeWidgetKind.MESSAGES, count = 5, col = 6, row = 7, span = 6, rows = 6),
+                HomeWidget(HomeWidgetKind.MAIL, count = 5, col = 6, row = 13, span = 6, rows = 5),
+                HomeWidget(HomeWidgetKind.CLOCK, col = 0, row = 14, span = 6, rows = 4),
+                HomeWidget(HomeWidgetKind.ASSISTANT, col = 0, row = 18, span = 3, rows = 3),
                 HomeWidget(
                     HomeWidgetKind.STATUS, visible = false, count = 5,
-                    col = 5, row = 9, span = 7, rows = 4,
+                    col = 6, row = 18, span = 6, rows = 4,
                 ),
             ),
             version = HOME_LAYOUT_VERSION,

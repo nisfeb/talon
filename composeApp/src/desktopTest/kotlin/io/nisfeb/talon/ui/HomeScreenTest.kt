@@ -14,6 +14,7 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.engine.mock.respond
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.geometry.Offset
@@ -66,6 +67,9 @@ class HomeScreenTest {
         backgroundImage: String = "",
         contacts: ContactMap = ContactMap.EMPTY,
         groupsKnown: Boolean = false,
+        layout: HomeLayout = HomeLayout.DEFAULT,
+        /** A phone's width, or null for the test window's own. */
+        width: androidx.compose.ui.unit.Dp? = null,
         /** Handed the theme's colours, for a test that reads pixels. */
         scheme: (androidx.compose.material3.ColorScheme) -> Unit = {},
         block: ComposeUiTest.(AppDatabase) -> Unit,
@@ -90,6 +94,8 @@ class HomeScreenTest {
                             onOpenMailThread = {}, onOpenMail = {},
                             onTalk = onTalk,
                             backgroundImage = backgroundImage,
+                            layout = layout,
+                            modifier = if (width == null) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.width(width),
                         )
                     }
                 }
@@ -190,6 +196,48 @@ class HomeScreenTest {
         assertTrue(shows("This host has no calendar."))
     }
 
+    // ─── the default page: Today first ──────────────────────────────
+
+    /** The page as it was stored before Today came first. */
+    private val oldDefault = """{"widgets":[
+        {"kind":"CLOCK","col":0,"row":0,"span":5,"rows":9},
+        {"kind":"NEEDS","count":5,"col":0,"row":9,"span":5,"rows":6},
+        {"kind":"MESSAGES","count":5,"col":5,"row":0,"span":7,"rows":5},
+        {"kind":"MAIL","count":5,"col":5,"row":5,"span":7,"rows":4},
+        {"kind":"CALENDAR","col":0,"row":15,"span":5,"rows":4},
+        {"kind":"ASSISTANT","col":9,"row":9,"span":3,"rows":3},
+        {"kind":"STATUS","visible":false,"count":5,"col":5,"row":9,"span":7,"rows":4}],
+        "version":5}"""
+
+    private fun ComposeUiTest.top(text: String) = onAllNodesWithText(text)[0].fetchSemanticsNode().boundsInRoot
+
+    @Test
+    fun `a page with nothing stored opens on Today and Needs you`() = home {
+        val today = top("Today")
+        assertTrue(kotlin.math.abs(today.top - top("Needs you").top) < 2f, "Today and Needs you share the top row")
+        assertTrue(top("Needs you").top < top("Chat").top, "Needs you above Chat")
+        assertTrue(top("Chat").top < top("Mail").top, "Chat above Mail")
+        assertTrue(top("Mail").top < top("Set a location").top, "Mail above the dial")
+        assertTrue(today.left < top("Needs you").left, "Today at the left, the others at the right")
+        // Page margin 16, panel padding 14, icon 16, gap 8: 54dp, with room.
+        assertTrue(today.left < 70f * density.density, "Today starts at the page's left edge: ${today.left}")
+    }
+
+    @Test
+    fun `a page arranged before this change opens as it was`() = home(layout = HomeLayoutCodec.decode(oldDefault)) {
+        val dial = top("Set a location")
+        assertTrue(dial.top < top("Today").top, "the dial is above Today, as before")
+        assertTrue(top("Chat").top < top("Mail").top)
+        assertTrue(top("Chat").left > top("Today").left, "Chat sits right of Today, as before")
+    }
+
+    @Test
+    fun `the widget is called Needs you, and says when nothing does`() = home {
+        waitUntil(timeoutMillis = 5_000) { shows("Nothing needs you.") }
+        assertTrue(onAllNodesWithText("New").fetchSemanticsNodes().isEmpty(), "the old heading is gone")
+        assertTrue(!shows("Nothing new."))
+    }
+
     @Test
     fun `the chat widget lists conversations newest first and opens them`() = home(seed = seeded) {
         waitUntil(timeoutMillis = 5_000) { shows("old news") }
@@ -279,9 +327,9 @@ class HomeScreenTest {
     fun `a grip makes a widget taller or narrower, and the page keeps it`() = home {
         arranging()
         pull("Height of Mail", Offset(0f, 200f))
-        waitUntil(timeoutMillis = 5_000) { layouts.isNotEmpty() && saved(HomeWidgetKind.MAIL).rows > 4 }
+        waitUntil(timeoutMillis = 5_000) { layouts.isNotEmpty() && saved(HomeWidgetKind.MAIL).rows > 5 }
         pull("Width of Mail", Offset(-200f, 0f))
-        waitUntil(timeoutMillis = 5_000) { saved(HomeWidgetKind.MAIL).span < 7 }
+        waitUntil(timeoutMillis = 5_000) { saved(HomeWidgetKind.MAIL).span < 6 }
     }
 
     @Test
@@ -299,7 +347,7 @@ class HomeScreenTest {
         onAllNodesWithText("Mail")[0].performTouchInput { down(center); moveBy(Offset(0f, 150f)); moveBy(Offset(0f, 150f)); up() }
         waitUntil(timeoutMillis = 5_000) { layouts.isNotEmpty() }
         val mail = saved(HomeWidgetKind.MAIL)
-        assertTrue(mail.row > 5, "moved down from row 5: $mail")
+        assertTrue(mail.row > 13, "moved down from row 13: $mail")
     }
 
     // ─── the Today widget ──────────────────────────────────────────

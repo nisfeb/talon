@@ -781,7 +781,7 @@ private fun Grip(
 /** What each widget is called, wherever one needs naming. */
 fun title(kind: HomeWidgetKind): String = when (kind) {
     HomeWidgetKind.CLOCK -> "Clock and weather"
-    HomeWidgetKind.NEEDS -> "New"
+    HomeWidgetKind.NEEDS -> "Needs you"
     HomeWidgetKind.MESSAGES -> "Chat"
     HomeWidgetKind.MAIL -> "Mail"
     HomeWidgetKind.CALENDAR -> "Today"
@@ -1617,9 +1617,9 @@ private fun NewPanel(
             actions = actions,
         )
     }
-    Panel("New", Icons.Filled.Notifications) {
+    Panel(title(HomeWidgetKind.NEEDS), Icons.Filled.Notifications) {
         if (rows.isEmpty()) {
-            Empty("Nothing new.")
+            Empty("Nothing needs you.")
         } else {
             rows.forEach { row ->
                 QuickRow(
