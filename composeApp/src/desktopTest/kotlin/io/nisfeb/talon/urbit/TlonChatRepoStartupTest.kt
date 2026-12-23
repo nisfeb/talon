@@ -254,6 +254,11 @@ class TlonChatRepoStartupTest {
     }) { repo ->
         until("history") { db.messages().getOne("~bus", "~bus/170141184506") != null }
         until("the stream") { streams() >= 1 }
+        // The app was open and idle before it went away: the notebooks are
+        // the first pass's last read. A reconnect asked for during the pass
+        // is taken as answered by it, and brings no second stream.
+        until("the first pass's last read") { ship.scried.any { it == "notes/v0/notebooks" } }
+        delay(300)
         ship.holdDelete = 10_000
         val before = streams()
         val t0 = System.currentTimeMillis()
