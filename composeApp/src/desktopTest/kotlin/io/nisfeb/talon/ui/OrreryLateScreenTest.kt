@@ -4,6 +4,10 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.runtime.collectAsState
@@ -91,6 +95,26 @@ class OrreryLateScreenTest {
         onAllNodesWithText("Not high")[0].performClick()
         onNodeWithText("Check in for DL 2627").performClick()
         assertEquals(listOf("a1 done", "a1 snooze", "a1 high=false", "open a1"), did.toList())
+    }
+
+    @Test
+    fun `a late card and a waiting card are the same neutral, with an edge and a word`() = list(listOf(
+        action("l1", "Renew passport"),
+        action("a1", "Check in for DL 2627", status = "proposed", due = now + 86_400_000, payload = "{}"),
+    )) {
+        waitUntil(timeoutMillis = 5_000) { shows("Late · 1") }
+        fun px(tag: String, dx: Int): Int {
+            val img = onNodeWithTag(tag, useUnmergedTree = true).captureToImage()
+            return img.toPixelMap()[dx, img.height / 2].toArgb()
+        }
+        val cs = io.nisfeb.talon.ui.theme.talonColors(false)
+        val neutral = cs.surfaceVariant.toArgb()
+        // Past the 3dp edge, inside the card's padding.
+        assertEquals(neutral, px("card-late", 40), "late card is surfaceVariant")
+        assertEquals(neutral, px("card-waiting", 40), "waiting card is surfaceVariant")
+        assertEquals(io.nisfeb.talon.ui.theme.edgeInkOn(cs.error, cs.surface).toArgb(), px("edge-late", 1))
+        assertEquals(io.nisfeb.talon.ui.theme.edgeInkOn(io.nisfeb.talon.ui.theme.WaitingAmber, cs.surface).toArgb(), px("edge-waiting", 1))
+        assertTrue(shows("Late · 1") && shows("Waiting for you"))
     }
 
     @Test

@@ -685,6 +685,34 @@ class AppShellTest {
         assertTrue(showing("Check in for DL 2627"), "still listed, to be done")
     }
 
+    @Test
+    fun `orrery's actions are neutral cards with a late edge, and Done still answers the ship`() = app(
+        ai = orreryOn,
+        setup = {
+            orrery(110)
+            val before = answerApi
+            val due = kotlin.time.Instant.fromEpochMilliseconds(System.currentTimeMillis() - 2 * 3_600_000).toString()
+            answerApi = { method, path, body ->
+                if (path == "/apps/orrery/api/actions" && method == "GET") {
+                    """[{"id":"a1","kind":"task","title":"Check in for DL 2627","payload":{"priority":"high"},"due":"$due","status":"approved"},
+                        {"id":"m1","kind":"message","title":"Tell Theo the fleece arrived","payload":{"via":"chat","to":"~nec","to_name":"Theo Park","text":"it came"},"status":"proposed","by":"generator"}]"""
+                } else before(method, path, body)
+            }
+        },
+    ) { ship ->
+        // The proposed one puts "1 unread" on the nav item's description.
+        waitUntil(timeoutMillis = 10_000) { present("Orrery, 1 unread") }
+        onNodeWithContentDescription("Orrery, 1 unread").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("Late · 1") && showing("Waiting for you · 1") }
+        onNodeWithTag("edge-late", useUnmergedTree = true).assertExists()
+        onNodeWithTag("edge-waiting", useUnmergedTree = true).assertExists()
+        assertTrue(showing("Message to Theo Park") && showing("2 h") && !showing("generator"))
+        onNodeWithText("Done").performClick()
+        waitUntil(timeoutMillis = 10_000) { !showing("Late ·") }
+        waitUntil(timeoutMillis = 10_000) { ship.api.any { it.startsWith("POST /apps/orrery/api/actions/a1 ") } }
+        assertEquals(listOf("POST /apps/orrery/api/actions/a1 {\"status\":\"done\"}"), ship.api.filter { it.startsWith("POST /apps/orrery/api/actions/a1 ") })
+    }
+
     // Done takes back the nag: the app's own slot, and on iOS the ship's
     // push under its tag, which the system shows as it came.
     @Test

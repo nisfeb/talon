@@ -33,6 +33,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.filled.Refresh
 import io.nisfeb.talon.ui.theme.InkedSurface
 import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.theme.lateEdge
+import io.nisfeb.talon.ui.theme.waitingEdge
+import io.nisfeb.talon.orrery.actionCaption
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.launch
 import kotlin.time.Instant
 import io.nisfeb.talon.orrery.OrreryText
@@ -185,22 +196,9 @@ private fun Body(
         if (late.isNotEmpty()) {
             item(key = "late-head") { Heading("Late · ${late.size}", accent = true, color = MaterialTheme.colorScheme.error) }
             items(late, key = { "l-" + it.id }) { a ->
-                InkedSurface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                ) {
+                ActionCard(MaterialTheme.lateEdge, "late", "l-" + a.id) {
                     Column(Modifier.clickable { onOpen(a) }.padding(12.dp)) {
-                        Text(
-                            a.title.ifBlank { a.kind },
-                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        Text(
-                            io.nisfeb.talon.orrery.lateLine(a, now, TimeZone.currentSystemDefault(), twentyFourHour),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
+                        CardText(a, actionCaption(a, now, TimeZone.currentSystemDefault(), twentyFourHour))
                         @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             // One the ship carries out is approved in its window:
@@ -222,23 +220,10 @@ private fun Body(
             )
         }
         items(waiting, key = { "w-" + it.id }) { a ->
-            InkedSurface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            ) {
+            ActionCard(MaterialTheme.waitingEdge, "waiting", "w-" + a.id) {
                 Column(Modifier.clickable { onOpen(a) }.padding(12.dp)) {
                     if (marks && a.high) HighBadge()
-                    Text(
-                        a.title.ifBlank { a.kind },
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    Text(
-                        detail(a, twentyFourHour),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                    )
+                    CardText(a, actionCaption(a, now, TimeZone.currentSystemDefault(), twentyFourHour))
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { onDecide(a, "approved", "") }) { Text("Approve") }
                         // Reject asks why, in a tap: a reason teaches the
@@ -275,7 +260,7 @@ private fun Body(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        detail(a, twentyFourHour),
+                        actionCaption(a, if (marks) now else 0L, TimeZone.currentSystemDefault(), twentyFourHour),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     )
@@ -298,7 +283,7 @@ private fun Body(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        detail(a, twentyFourHour),
+                        actionCaption(a, if (marks) now else 0L, TimeZone.currentSystemDefault(), twentyFourHour),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     )
@@ -322,7 +307,7 @@ private fun Body(
                         color = MaterialTheme.colorScheme.error,
                     )
                     Text(
-                        detail(a, twentyFourHour),
+                        actionCaption(a, if (marks) now else 0L, TimeZone.currentSystemDefault(), twentyFourHour),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     )
@@ -353,15 +338,35 @@ private fun HighBadge() {
     )
 }
 
-/** Kind, who proposed it, and when it is due, in one quiet line. */
-private fun detail(a: OrreryAction, twentyFourHour: Boolean): String {
-    // In the owner's own zone: the UTC date read a
-    // day late for anything due in the evening west of Greenwich.
-    val due = a.due?.let { OrreryText.dueText(it, TimeZone.currentSystemDefault(), twentyFourHour) }
-    return listOfNotNull(
-        a.kind,
-        a.status.takeIf { it != "proposed" },
-        a.by.takeIf { it.isNotBlank() }?.let { "from $it" },
-        due?.let { "due $it" },
-    ).joinToString(" · ")
+/**
+ * One proposal as a card: the same neutral for late and waiting, with a
+ * thin [edge] on its left. The words "Late" and "Waiting for you" are in
+ * the heading above it, so colour is never the only signal.
+ */
+@Composable
+private fun ActionCard(edge: Color, name: String, key: String, content: @Composable () -> Unit) {
+    InkedSurface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("card-$name"),
+    ) {
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            Box(Modifier.width(3.dp).fillMaxHeight().background(edge).testTag("edge-$name"))
+            Box(Modifier.weight(1f)) { content() }
+        }
+    }
+}
+
+@Composable
+private fun CardText(a: OrreryAction, caption: String) {
+    Text(
+        a.title.ifBlank { a.kind },
+        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    if (caption.isNotBlank()) Text(
+        caption,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

@@ -101,10 +101,9 @@ fun OrreryActionDialog(
             // The buttons stay outside it, always in reach.
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    // "The analyst", as the notification says: the
-                    // assistant is the one you talk to, and did not.
-                    action.kind + " proposed by " + action.by.ifBlank { "the analyst" } +
-                        (action.due?.let { io.nisfeb.talon.orrery.OrreryText.dueText(it, kotlinx.datetime.TimeZone.currentSystemDefault(), twentyFourHour) }?.let { ", due $it" } ?: ""),
+                    // The same caption the card on the Actions page has.
+                    io.nisfeb.talon.orrery.actionCaption(action, io.nisfeb.talon.util.nowMs(), kotlinx.datetime.TimeZone.currentSystemDefault(), twentyFourHour)
+                        .ifBlank { "Proposed" },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
