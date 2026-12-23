@@ -256,4 +256,46 @@ class GroupAdminListScreenTest {
         waitUntil(timeoutMillis = 3_000) { shows("1 request") }
         assertTrue(failed != null, "the refusal reaches the caller")
     }
+    private fun pendingOf(flag: String) =
+        repoUnderTest!!.adminGroupsFlow.value!!.first { it.flag == flag }.pendingShips
+
+    private fun withRequestsInTwoGroups(ship: FakeShip) {
+        withRequest(ship)
+        ship.scries["groups/v2/groups/~nec/book-club"] =
+            """{"meta":{"title":"Book Club","description":"","image":"#223344","cover":""},"admins":["admin"],"seats":{"~zod":{"roles":["admin"]}},""" +
+                """"admissions":{"privacy":"private","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{"~nec":{"requestedAt":0,"story":[]}}}}"""
+    }
+
+    private fun ComposeUiTest.requestCards() = onAllNodesWithText("1 request", substring = true).fetchSemanticsNodes().size
+
+    @Test
+    fun `resolving a request in one group leaves the same ship's request in another`() = admin(prepare = { withRequestsInTwoGroups(this) }) { ship ->
+        waitUntil(timeoutMillis = 5_000) { requestCards() == 2 }
+        runBlocking { repoUnderTest!!.approveRequest("~zod/garden", "~nec") }
+        assertTrue(pendingOf("~zod/garden").isEmpty())
+        assertEquals(setOf("~nec"), pendingOf("~nec/book-club"), "the other group still has its request")
+        waitUntil(timeoutMillis = 3_000) { requestCards() == 1 }
+    }
+
+    @Test
+    fun `a refused resolve in one group does not touch the same ship in another`() =
+        admin(prepare = { withRequestsInTwoGroups(this); refuse = { if (it.app == "groups") "not allowed" else null } }) { ship ->
+            waitUntil(timeoutMillis = 5_000) { requestCards() == 2 }
+            ship.holdPoke = 800
+            val run = Thread { runCatching { runBlocking { repoUnderTest!!.denyRequest("~zod/garden", "~nec") } } }.also { it.start() }
+            waitUntil(timeoutMillis = 3_000) { pendingOf("~zod/garden").isEmpty() }
+            assertEquals(setOf("~nec"), pendingOf("~nec/book-club"), "the other group is not emptied while it waits")
+            run.join()
+            assertEquals(setOf("~nec"), pendingOf("~zod/garden"))
+            assertEquals(setOf("~nec"), pendingOf("~nec/book-club"))
+        }
+
+    @Test
+    fun `a refusal for a request that was not listed adds nothing`() =
+        admin(prepare = { withRequest(this); refuse = { if (it.app == "groups") "not allowed" else null } }) { _ ->
+            showing("1 request")
+            val failed = runCatching { runBlocking { repoUnderTest!!.approveRequest("~zod/garden", "~bus") } }.exceptionOrNull()
+            assertTrue(failed != null, "the refusal reaches the caller")
+            assertEquals(setOf("~nec"), pendingOf("~zod/garden"), "no phantom request for a ship that was never listed")
+        }
 }
