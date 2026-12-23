@@ -21,6 +21,20 @@ val sharedOkHttp: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(0, TimeUnit.SECONDS)
     .writeTimeout(15, TimeUnit.SECONDS)
+    .addInterceptor { chain ->
+        val req = chain.request()
+        val resolved = resolveUserAgent(req.header("User-Agent"))
+        chain.proceed(req.newBuilder().header("User-Agent", resolved).build())
+    }
+    .build()
+
+/**
+ * OkHttp client for Coil image fetches: shares [sharedOkHttp]'s connection
+ * pool, dispatcher, and [DEFAULT_USER_AGENT] interceptor, with a bounded
+ * read timeout so a stalled image host cannot hang a load slot forever.
+ */
+fun newImageOkHttpClient(): OkHttpClient = sharedOkHttp.newBuilder()
+    .readTimeout(15, TimeUnit.SECONDS)
     .build()
 
 /**
