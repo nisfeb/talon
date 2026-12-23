@@ -1979,20 +1979,11 @@ fun TalonApp(
         val shipNicknamesMap = app.shipProfiles.nicknames.collectAsState().value
         val railOrder by app.uiSettings.railItemOrder.collectAsState()
         val railVisible by app.uiSettings.railVisibility.collectAsState()
-        val mailUnread by mailRepo.inboxUnreadBadge.collectAsState()
-        val assistantNews by assistantSession.news.collectAsState()
-        // The desktop rail's dots, as far as this host has them.
-        val threadsUnread by remember(app.db) { app.db.followedThreads().streamAnyUnread() }.collectAsState(initial = false)
-        val noticesUnread by remember(app.db) { app.db.notices().unreadCount() }.collectAsState(initial = 0)
-        val drawerBadges = remember(orreryActions, mailUnread, assistantNews, threadsUnread, noticesUnread) {
-            io.nisfeb.talon.ui.MenuBadges(
-                threadsUnread = threadsUnread,
-                notices = noticesUnread,
-                actions = orreryActions.count { it.status == "proposed" },
-                mail = mailUnread,
-                assistantNews = assistantNews,
-            ).byItem()
-        }
+        val drawerBadges = io.nisfeb.talon.ui.rememberMenuBadges(
+            db = app.db, repo = app.repo, ship = loggedInShip, menuSeen = app.menuSeen,
+            mail = mailRepo.inboxUnreadBadge, shares = calendarRepo.shares,
+            assistantNews = assistantSession.news, actions = orreryActions,
+        ).byItem()
 
         io.nisfeb.talon.ui.TalonDrawer(
             drawer = { close ->
@@ -2015,6 +2006,7 @@ fun TalonApp(
                             // and the render's `when` keeps showing
                             // whichever was opened earliest.
                             closeSections()
+                            io.nisfeb.talon.ui.markSectionSeen(item, app.menuSeen, app.repo)
                             when (item) {
                                 io.nisfeb.talon.ui.RailItem.Home -> homeOpen = true
                                 // Already where it goes.

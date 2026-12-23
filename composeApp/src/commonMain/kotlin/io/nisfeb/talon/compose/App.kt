@@ -67,11 +67,9 @@ import io.nisfeb.talon.ui.DraftStore
 import io.nisfeb.talon.ui.InMemoryUiSettings
 import io.nisfeb.talon.ui.DesktopShell
 import io.nisfeb.talon.ui.ExpandedThreshold
-import io.nisfeb.talon.ui.MenuBadges
 import io.nisfeb.talon.ui.PlatformBackHandler
 import io.nisfeb.talon.ui.RailItem
 import io.nisfeb.talon.ui.RailTab
-import io.nisfeb.talon.ui.invitesSnapshot
 import io.nisfeb.talon.ui.isAssistantSupported
 import io.nisfeb.talon.ui.isVisible
 import io.nisfeb.talon.ui.RightPaneContent
@@ -3759,59 +3757,11 @@ fun App(
                                 RailItem.entries.toSet()
                             }
                         }
-                        // Per-ship freshness for rail badges. Mirrors the
-                        // computations DmListScreen does for its kebab pip;
-                        // we read the same flows here so the rail can paint
-                        // a dot on Statuses / TodaysBrief / Invites without
-                        // threading every data source down through DmListScreen.
-                        // Two `collectAsState` subscriptions on the same Room
-                        // queries is the trade-off — cheap, and lets each
-                        // call site stay self-contained.
-                        val menuSeenState by menuSeen.state.collectAsState()
-                        // Cross-device status-seen marker (see DmListScreen).
-                        val railStatusesSeenFlow = remember(repo) {
-                            repo.settingsSync?.statusesSeenMs
-                                ?: kotlinx.coroutines.flow.MutableStateFlow(0L)
-                        }
-                        val railSyncedStatusesSeenMs by railStatusesSeenFlow.collectAsState()
-                        val railPendingInvites = repo.invitesFlow.collectAsState().value
-                            ?: emptyList()
-                        val railStatusFeed by remember(db) {
-                            db.contacts().streamStatusFeed()
-                        }.collectAsState(initial = emptyList())
-                        val railInvitesSnapshot = remember(railPendingInvites) {
-                            invitesSnapshot(railPendingInvites.map { it.flag })
-                        }
-                        val railEffectiveStatusesSeenMs =
-                            maxOf(menuSeenState.lastSeenStatusesMs, railSyncedStatusesSeenMs)
-                        val calendarShares by calendarRepo.shares.collectAsState()
-                        val mailUnread by mailRepo.inboxUnreadBadge.collectAsState()
-                        val assistantNews by assistantSession.news.collectAsState()
-                        val threadsUnread by remember(db) { db.followedThreads().streamAnyUnread() }.collectAsState(initial = false)
-                        val noticesUnread by remember(db) { db.notices().unreadCount() }.collectAsState(initial = 0)
-                        val menuBadges = remember(
-                            railStatusFeed, railPendingInvites,
-                            railInvitesSnapshot, menuSeenState, railEffectiveStatusesSeenMs, ship, calendarShares,
-                            orreryActions, mailUnread, assistantNews, threadsUnread, noticesUnread,
-                        ) {
-                            MenuBadges(
-                                threadsUnread = threadsUnread,
-                                notices = noticesUnread,
-                                mail = mailUnread,
-                                assistantNews = assistantNews,
-                                // A proposal is a question, and a question
-                                // nobody sees is the same as no question.
-                                actions = orreryActions.count { it.status == "proposed" },
-                                calendarOffers = calendarShares?.offers.orEmpty().size,
-                                statusesFresh = railStatusFeed.any { c ->
-                                    (c.statusUpdatedMs ?: 0L) > railEffectiveStatusesSeenMs &&
-                                        !c.status.isNullOrBlank() &&
-                                        c.ship != ship
-                                },
-                                // Until they are looked at, as the dot always was.
-                                invites = if (railInvitesSnapshot != menuSeenState.lastSeenInvitesSnapshot) railPendingInvites.size else 0,
-                            )
-                        }
+                        val menuBadges = io.nisfeb.talon.ui.rememberMenuBadges(
+                            db = db, repo = repo, ship = ship, menuSeen = menuSeen,
+                            mail = mailRepo.inboxUnreadBadge, shares = calendarRepo.shares,
+                            assistantNews = assistantSession.news, actions = orreryActions,
+                        )
                         val onRailItemClicked: (RailItem) -> Unit = { item -> sections.leave {
                             // Leaving the assistant: it renders in the shell
                             // content with the rail still visible, so clicking
@@ -3825,23 +3775,7 @@ fun App(
                             // registry made, so a new section cannot be left
                             // out of this and stick.
                             sections.closeAll()
-                            // Clear the rail badge for items that show
-                            // freshness signals — rail clicks were missing
-                            // the markXSeen calls the kebab paths in
-                            // DmListScreen already had, so the dot lingered
-                            // until the user opened the kebab.
-                            when (item) {
-                                RailItem.Statuses -> {
-                                    val now = nowMs()
-                                    menuSeen.markStatusesSeenAt(now)
-                                    repo.pushScope.launch {
-                                        runCatching { repo.settingsSync?.pushStatusesSeen(now) }
-                                    }
-                                }
-                                RailItem.Invites ->
-                                    menuSeen.markInvitesSeen(railInvitesSnapshot)
-                                else -> Unit
-                            }
+                            io.nisfeb.talon.ui.markSectionSeen(item, menuSeen, repo)
                             // Leaving Mail closes the thread it was showing.
                             if (item != RailItem.Mail) {
                                 openMailThread = null
