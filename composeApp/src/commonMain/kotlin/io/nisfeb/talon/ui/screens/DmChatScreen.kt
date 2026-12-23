@@ -1017,15 +1017,19 @@ fun DmChatScreen(
             val toProfile = whom.startsWith("~") && !guarded
             if (whom.startsWith("~")) {
                 // Read from the row, not the contact map: the map ignores a status change.
-                val theirContact by remember(whom) { db.contacts().streamOne(whom) }.collectAsState(initial = null)
-                io.nisfeb.talon.ui.ChatHeaderIdentity(
-                    whom = whom,
-                    contactMap = contactMap,
-                    guarded = guarded,
-                    status = theirContact?.status,
-                    onOpenProfile = if (toProfile) ({ onAvatarTap(whom) }) else null,
-                    modifier = Modifier.weight(1f),
-                )
+                // Keyed, so a switch to another chat starts with no status
+                // rather than the last chat's until the row comes.
+                androidx.compose.runtime.key(whom) {
+                    val theirContact by remember { db.contacts().streamOne(whom) }.collectAsState(initial = null)
+                    io.nisfeb.talon.ui.ChatHeaderIdentity(
+                        whom = whom,
+                        contactMap = contactMap,
+                        guarded = guarded,
+                        status = theirContact?.status,
+                        onOpenProfile = if (toProfile) ({ onAvatarTap(whom) }) else null,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             } else Text(
                 contactMap.conversationLabel(whom),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
