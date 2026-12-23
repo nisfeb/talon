@@ -1608,6 +1608,8 @@ class AppShellTest {
 
         // A new event on the local calendar: no Meet offered, and an email refused.
         onNodeWithContentDescription("New event").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Time zone, reminders, guests") }
+        onNodeWithText("Time zone, reminders, guests").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Video call") }
         assertTrue(!showing("Google Meet") && !showing("Keep the current link"))
         field("Name").performTextInput("Tea")
