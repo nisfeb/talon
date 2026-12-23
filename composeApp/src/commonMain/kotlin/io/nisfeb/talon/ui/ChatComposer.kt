@@ -1505,18 +1505,6 @@ fun ChatComposer(
 
         val showLeftStickerButton = !hideComposerButtons && stickerRepo != null && installedPacks.isNotEmpty()
         val onPicture = LocalChatLook.current.image != null
-        val pillShape = RoundedCornerShape(26.dp)
-        val pillColor = if (onPicture) {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        }
-        val pillBorderColor = when {
-            fieldFocused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            onPicture -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-        }
-
         // Single Telegram-style rounded pill housing:
         // [Stickers (if installed)] [Message input] [Paste/StopDictation?] [Attach paperclip] [(Mic ↔ Send circle)]
         Box(
@@ -1524,22 +1512,10 @@ fun ChatComposer(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clip(pillShape)
-                    .background(pillColor, pillShape)
-                    .border(1.dp, pillBorderColor, pillShape)
-                    .padding(
-                        start = if (showLeftStickerButton) 4.dp else 16.dp,
-                        end = 2.dp,
-                        top = 2.dp,
-                        bottom = 2.dp,
-                    ),
-                // Buttons stay pinned to the bottom line as the text field grows.
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ComposerPill(
+                focused = fieldFocused,
+                onPicture = onPicture,
+                start = if (showLeftStickerButton) 4.dp else 16.dp,
             ) {
                 if (showLeftStickerButton) {
                     io.nisfeb.talon.ui.IconButton(
@@ -1571,26 +1547,11 @@ fun ChatComposer(
                     visualTransformation = composerLook,
                     maxLines = 6,
                     decorationBox = { innerTextField ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = PILL_ACTION_TOUCH)
-                                .padding(horizontal = 4.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (state.draft.text.isEmpty()) {
-                                // Match textStyle (bodyMedium) exactly so empty and typed heights
-                                // never jump across font scales (ComposerHeightTest).
-                                Text(
-                                    text = placeholder,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            innerTextField()
-                        }
+                        ComposerField(
+                            showPlaceholder = state.draft.text.isEmpty(),
+                            placeholder = placeholder,
+                            innerTextField = innerTextField,
+                        )
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -1911,41 +1872,16 @@ fun ChatComposer(
                             }
                         }
                         FarRightAction.Send -> {
-                            val circleBg = if (sendable) {
-                                sendAccent
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                            }
-                            val iconTint = if (sendable) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                            }
-                            io.nisfeb.talon.ui.IconButton(
-                                tip = if (isEditing) "Save edit" else "Send",
+                            // A tick, not a paper plane. Editing and sending are
+                            // different acts and the button is the only thing that
+                            // says which one is about to happen.
+                            ComposerSendDisc(
+                                sendable = sendable,
+                                label = if (isEditing) "Save edit" else "Send",
                                 onClick = { doSend() },
-                                enabled = sendable,
-                                modifier = Modifier.size(PILL_ACTION_TOUCH),
-                            ) {
-                                // 48 dp touch target around the 40 dp circular accent disc.
-                                Box(
-                                    modifier = Modifier
-                                        .size(PILL_ACTION)
-                                        .clip(CircleShape)
-                                        .background(circleBg),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    // A tick, not a paper plane. Editing and sending are
-                                    // different acts and the button is the only thing that
-                                    // says which one is about to happen.
-                                    Icon(
-                                        if (isEditing) Icons.Filled.Check else Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = if (isEditing) "Save edit" else "Send",
-                                        modifier = Modifier.size(20.dp),
-                                        tint = iconTint,
-                                    )
-                                }
-                            }
+                                icon = if (isEditing) Icons.Filled.Check else Icons.AutoMirrored.Filled.Send,
+                                accent = sendAccent,
+                            )
                         }
                     }
                 }
@@ -1957,12 +1893,6 @@ fun ChatComposer(
 private enum class FarRightAction { VoiceMic, DictateMic, Send }
 
 private val EMPTY_STICKER_PACKS = kotlinx.coroutines.flow.MutableStateFlow<List<io.nisfeb.talon.data.StickerPackEntity>>(emptyList())
-
-/** Visual diameter of the icon buttons and circular accent disc inside the composer pill. */
-private val PILL_ACTION = 40.dp
-
-/** Touch target size for the far-right Send / Mic button. */
-private val PILL_ACTION_TOUCH = 48.dp
 
 /** Peeled-corner rounded-square smiley sticker icon matching Telegram's composer entry bar. */
 internal val StickerIcon: ImageVector by lazy {

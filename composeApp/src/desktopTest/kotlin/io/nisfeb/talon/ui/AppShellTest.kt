@@ -3749,7 +3749,7 @@ class AppShellTest {
 
                 // Tapping the ActiveVoiceBar reopens Assistant while keeping voice active.
                 onNodeWithText("Voice: Listening…").performClick()
-                waitUntil(timeoutMillis = 10_000) { showing("Ask or tell your assistant…") }
+                waitUntil(timeoutMillis = 10_000) { showing("Ask or tell") }
                 assertEquals(DictationState.Listening, dictation.state.value)
 
                 // Navigate back to Home and stop via "End voice" on ActiveVoiceBar.
@@ -3758,6 +3758,42 @@ class AppShellTest {
                 onNodeWithText("End voice").performClick()
                 waitUntil(timeoutMillis = 10_000) { !showing("End voice") && dictation.state.value == DictationState.Idle }
                 assertTrue(present("Talk to Archie"), "Home Talk tooltip/description should return to Talk to Archie after stopping")
+            }
+        }
+    }
+
+    @Test
+    fun `the assistant answers through the chat composer's pill`() {
+        withMockModelServer(answer = "Sunny all week.") { baseUrl, asked ->
+            val ai = assistantAi(baseUrl)
+            val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+                .apply { setRailVisibility(RailItem.Assistant, true) }
+            app(
+                ai = ai,
+                ui = ui,
+                createSettingsSync = { db -> io.nisfeb.talon.urbit.SettingsSyncImpl(db = db, aiSettings = ai) },
+            ) { ship ->
+                waitUntil(timeoutMillis = 10_000) { present("Assistant") }
+                onNodeWithContentDescription("Assistant").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Ask or tell") }
+                onNodeWithTag("composer-pill").assertExists()
+                onNode(hasSetTextAction()).performTextInput("check the forecast")
+                onNodeWithContentDescription("Send").performClick()
+                waitUntil(timeoutMillis = 15_000) { showing("Sunny all week.") }
+                assertTrue(asked.any { "check the forecast" in it }, "the model got the question: $asked")
+                waitUntil(timeoutMillis = 10_000) { showing("check the forecast") }
+
+                val before = ship.pokesTo("settings").count { "del-bucket" in it.json.toString() }
+                onNodeWithContentDescription("More").performClick()
+                onNodeWithText("Clear all conversations").performClick()
+                onNodeWithText("Delete").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("No conversations yet.") }
+                // Both of the assistant's buckets, once.
+                waitUntil(timeoutMillis = 10_000) {
+                    ship.pokesTo("settings").count { "del-bucket" in it.json.toString() } - before == 2
+                }
+                Thread.sleep(300)
+                assertEquals(2, ship.pokesTo("settings").count { "del-bucket" in it.json.toString() } - before)
             }
         }
     }
