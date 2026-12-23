@@ -650,8 +650,10 @@ class HomeScreenTest {
 
     // A past event above the line, one to come below it, a task due on a
     // day under both. Inside today's UTC day, as the tests below it.
-    private val mixedRows = """{"id":"e1","cal":"default","meta":{"name":"Standup"},"l":${now - 30 * 60_000},"r":${now - 20 * 60_000}},
-        {"id":"e2","cal":"default","meta":{"name":"Seed swap"},"l":${now + 20 * 60_000},"r":${now + 40 * 60_000}}"""
+    // Held inside it near midnight too, where 20 minutes on is tomorrow.
+    private val dayEnd = todayUtc + 86_400_000L
+    private val mixedRows = """{"id":"e1","cal":"default","meta":{"name":"Standup"},"l":${maxOf(now - 30 * 60_000, todayUtc)},"r":${maxOf(now - 20 * 60_000, todayUtc + 1_000)}},
+        {"id":"e2","cal":"default","meta":{"name":"Seed swap"},"l":${minOf(now + 20 * 60_000, dayEnd - 120_000)},"r":${minOf(now + 40 * 60_000, dayEnd - 60_000)}}"""
 
     @Test
     fun `Today shows events and tasks in one list with the time line between`() = home(calendar = calendar(rows = mixedRows)) {
