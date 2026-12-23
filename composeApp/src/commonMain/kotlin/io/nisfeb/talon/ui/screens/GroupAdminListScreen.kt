@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -97,12 +98,6 @@ fun GroupAdminListScreen(
             }
         }
         HorizontalDivider()
-        // Starting a group, said in words: the + above was the only way in.
-        io.nisfeb.talon.ui.Button(
-            enabled = !creating,
-            onClick = { newGroupOpen = true },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        ) { Text("Start a group") }
         when {
             loading -> Row(
                 modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -111,25 +106,41 @@ fun GroupAdminListScreen(
 
             // Full-screen error only when the cache has nothing to show;
             // a failed refresh over a populated list becomes a banner.
-            error != null && groups.isEmpty() -> Column(Modifier.padding(vertical = 16.dp)) {
-                io.nisfeb.talon.ui.ProblemLine(io.nisfeb.talon.util.problemOf("Couldn't load groups", error!!))
-                TextButton(onClick = { scope.launch { refresh(force = true) } }, modifier = Modifier.padding(start = 8.dp)) { Text("Try again") }
-            }
-
-            groups.isEmpty() -> Text(
-                "You don't run any groups yet. Start one above.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(24.dp),
+            error != null && groups.isEmpty() -> io.nisfeb.talon.ui.ErrorCard(
+                io.nisfeb.talon.util.problemOf("Couldn't load groups", error!!),
+                Modifier.padding(16.dp),
+                onRetry = { scope.launch { refresh(force = true) } },
             )
 
+            // The one add, when there is nothing else: the + above is it otherwise.
+            groups.isEmpty() -> Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "You don't run any groups yet. Start one",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                io.nisfeb.talon.ui.Button(enabled = !creating, onClick = { newGroupOpen = true }) { Text("Start a group") }
+            }
+
             else -> Column {
-                error?.let { io.nisfeb.talon.ui.ProblemLine(io.nisfeb.talon.util.problemOf("Couldn't refresh", it)) }
+                Text(
+                    "Groups you run. What needs an answer is at the top.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                error?.let {
+                    io.nisfeb.talon.ui.ErrorCard(
+                        io.nisfeb.talon.util.problemOf("Couldn't refresh", it),
+                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        onRetry = { scope.launch { refresh(force = true) } },
+                    )
+                }
                 LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
-                items(items = groups, key = { it.flag }) { g ->
+                items(items = io.nisfeb.talon.urbit.waitingFirst(groups), key = { it.flag }) { g ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -153,9 +164,18 @@ fun GroupAdminListScreen(
                                 ),
                             )
                             Text(
-                                "${g.members.size} member${if (g.members.size == 1) "" else "s"}",
+                                io.nisfeb.talon.urbit.moderationLine(g) + " · ${g.members.size} member${if (g.members.size == 1) "" else "s"}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (g.pendingShips.isNotEmpty()) {
+                            io.nisfeb.talon.ui.NavBadgeMark(io.nisfeb.talon.ui.NavBadge(g.pendingShips.size))
+                        } else {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }

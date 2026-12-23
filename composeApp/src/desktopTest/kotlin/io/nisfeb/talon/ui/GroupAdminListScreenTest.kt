@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -41,6 +42,8 @@ class GroupAdminListScreenTest {
     private fun group(title: String, members: String) =
         """{"meta":{"title":"$title","description":"","image":"#223344","cover":""},"admins":["admin"],"seats":{$members},"admissions":{"privacy":"private"}}"""
 
+    private var repoUnderTest: TlonChatRepo? = null
+
     private fun admin(prepare: FakeShip.() -> Unit = {}, block: ComposeUiTest.(FakeShip) -> Unit) {
         val tmp = createTempDirectory(prefix = "talon-adminlist-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
@@ -52,6 +55,7 @@ class GroupAdminListScreenTest {
             scries["groups/v2/groups/~bus/elsewhere"] = group("Elsewhere", """"~zod":{"roles":[]},"~bus":{"roles":["admin"]}""")
         }.apply(prepare)
         val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod") }
+        repoUnderTest = repo
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         ship.channel.events().launchIn(scope)
         try {
@@ -81,7 +85,9 @@ class GroupAdminListScreenTest {
 
     @Test
     fun `with nothing to run, it says so`() = admin(prepare = { scries["groups/v2/groups"] = "{}" }) {
-        showing("You don't run any groups yet. Start one above.")
+        showing("You don't run any groups yet. Start one")
+        assertEquals(1, onAllNodesWithText("Start a group").fetchSemanticsNodes().size)
+        assertTrue(onAllNodesWithContentDescription("New group").fetchSemanticsNodes().isNotEmpty(), "the plus stays in the bar")
     }
 
     // A group that could not be read was left out, so a group we run
@@ -91,7 +97,7 @@ class GroupAdminListScreenTest {
         admin(prepare = { scries.remove("groups/v2/groups/~nec/book-club") }) {
             showing("Couldn't load groups")
             assertTrue(shows("~nec/book-club could not be read"))
-            assertTrue(!shows("You don't run any groups yet. Start one above."))
+            assertTrue(!shows("You don't run any groups yet"))
         }
 
     @Test
@@ -181,8 +187,73 @@ class GroupAdminListScreenTest {
     }
 
     @Test
-    fun `the Start a group button opens the same new-group form as the plus`() = admin {
-        onNodeWithText("Start a group").performClick()
+    fun `the one add opens the new-group form`() = admin {
+        showing("The Garden")
+        onNodeWithContentDescription("New group").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("New group") && shows("Title") }
+    }
+
+    private fun withRequest(ship: FakeShip) {
+        ship.scries["groups/v2/groups/~zod/garden"] =
+            """{"meta":{"title":"The Garden","description":"","image":"#223344","cover":""},"admins":["admin"],"seats":{"~zod":{"roles":[]}},""" +
+                """"admissions":{"privacy":"private","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{"~nec":{"requestedAt":0,"story":[]}}}}"""
+    }
+
+    @Test
+    fun `a group with requests leads, says how many, and the rest say nothing is waiting`() = admin(prepare = { withRequest(this) }) {
+        showing("1 request")
+        val garden = onNodeWithText("The Garden").fetchSemanticsNode().boundsInRoot.top
+        val book = onNodeWithText("Book Club").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(garden < book, "the group with a request is first")
+        assertTrue(shows("Nothing waiting"))
+        assertTrue(shows("Groups you run. What needs an answer is at the top."))
+    }
+
+    @Test
+    fun `there is one way to add a group`() = admin {
+        showing("The Garden")
+        assertEquals(1, onAllNodesWithContentDescription("New group").fetchSemanticsNodes().size)
+        assertTrue(onAllNodesWithText("Start a group").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `a list the ship will not give is an error card, with Details and the one Try again`() = admin(prepare = { scries.remove("groups/v2/groups") }) {
+        showing("Couldn't load groups: your Groundwire node does not have that.")
+        assertTrue(!shows("HTTP 404") && !shows("scry groups"))
+        onNodeWithText("Details").performClick()
+        assertTrue(shows("scry groups/v2/groups: HTTP 404"))
+        assertEquals(1, onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `a refresh that fails over a list keeps the list and shows the card above it`() = admin { ship ->
+        showing("The Garden")
+        ship.scries.remove("groups/v2/groups")
+        onNodeWithContentDescription("Refresh").performClick()
+        showing("Couldn't refresh")
+        assertTrue(shows("The Garden") && shows("Details"))
+    }
+
+    @Test
+    fun `approving takes the request off the list at once`() = admin(prepare = { withRequest(this) }) { ship ->
+        showing("1 request")
+        ship.holdPoke = 800
+        val run = Thread { runCatching { runBlocking { repoUnderTest!!.approveRequest("~zod/garden", "~nec") } } }.also { it.start() }
+        waitUntil(timeoutMillis = 3_000) { !shows("1 request") }
+        assertTrue(ship.pokesTo("groups").isEmpty(), "gone before the ship answered")
+        run.join()
+        assertTrue(shows("Nothing waiting") && !shows("1 request"))
+    }
+
+    @Test
+    fun `a refusal puts the request back`() = admin(prepare = { withRequest(this); refuse = { if (it.app == "groups") "not allowed" else null } }) { ship ->
+        showing("1 request")
+        ship.holdPoke = 800
+        var failed: Throwable? = null
+        val run = Thread { failed = runCatching { runBlocking { repoUnderTest!!.denyRequest("~zod/garden", "~nec") } }.exceptionOrNull() }.also { it.start() }
+        waitUntil(timeoutMillis = 3_000) { !shows("1 request") }
+        run.join()
+        waitUntil(timeoutMillis = 3_000) { shows("1 request") }
+        assertTrue(failed != null, "the refusal reaches the caller")
     }
 }
