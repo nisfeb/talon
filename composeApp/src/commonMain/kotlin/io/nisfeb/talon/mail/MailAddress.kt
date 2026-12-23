@@ -30,3 +30,18 @@ fun parseRecipients(raw: String): Pair<List<String>, List<String>> {
     }
     return good to bad
 }
+
+/**
+ * What a To field holds as it is typed in. Splits [raw] at its last
+ * separator (space, comma, newline, tab). The head goes through
+ * [parseRecipients]: the ships it reads are the first value. What stays in
+ * the field is the second: whatever in the head did not parse, then the
+ * unfinished tail after the separator.
+ */
+fun settleRecipients(raw: String): Pair<List<String>, String> {
+    val cut = raw.lastIndexOfAny(charArrayOf(',', ' ', '\n', '\t'))
+    if (cut < 0) return emptyList<String>() to raw
+    val (good, bad) = parseRecipients(raw.substring(0, cut))
+    val tail = raw.substring(cut + 1)
+    return good to if (bad.isEmpty()) tail else bad.joinToString(" ") + " " + tail
+}
