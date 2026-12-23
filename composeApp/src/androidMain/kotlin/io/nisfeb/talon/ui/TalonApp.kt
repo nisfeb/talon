@@ -1985,8 +1985,11 @@ fun TalonApp(
             assistantNews = assistantSession.news, actions = orreryActions,
         )
         val canOpen: (RailItem) -> Boolean = { it != RailItem.Assistant || isAssistantSupported }
-        val barItems = remember(railOrder, railVisible) { io.nisfeb.talon.ui.barItems(railOrder, railVisible, canOpen) }
-        val moreItems = remember(railOrder, railVisible) { io.nisfeb.talon.ui.moreItems(railOrder, railVisible, canOpen) }
+        val mailAvailability = mailAvailabilityState.value
+        val orreryAvailability by orreryRepo.availability.collectAsState()
+        val onNode: (RailItem) -> Boolean = { io.nisfeb.talon.ui.onNode(it, mailAvailability, orreryAvailability) }
+        val barItems = remember(railOrder, railVisible, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.barItems(railOrder, railVisible, onNode, canOpen) }
+        val moreItems = remember(railOrder, railVisible, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.moreItems(railOrder, railVisible, onNode, canOpen) }
         // Put the current section and chat down before opening another:
         // left to pile up, the render's `when` keeps showing whichever
         // comes first in it. Unsaved edits ask first.

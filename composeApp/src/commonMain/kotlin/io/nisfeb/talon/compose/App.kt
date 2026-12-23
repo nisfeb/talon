@@ -2826,8 +2826,10 @@ fun App(
                     val railItemOrder by uiSettings.railItemOrder.collectAsState()
                     val canOpen: (RailItem) -> Boolean = { item -> item != RailItem.Assistant || isAssistantSupported }
                     val sidebarItems = remember(railVisibility, railItemOrder) { io.nisfeb.talon.ui.sidebarItems(railItemOrder, railVisibility, canOpen) }
-                    val barItems = remember(railVisibility, railItemOrder) { io.nisfeb.talon.ui.barItems(railItemOrder, railVisibility, canOpen) }
-                    val moreItems = remember(railVisibility, railItemOrder) { io.nisfeb.talon.ui.moreItems(railItemOrder, railVisibility, canOpen) }
+                    val orreryAvailability by orreryRepo.availability.collectAsState()
+                    val onNode: (RailItem) -> Boolean = { io.nisfeb.talon.ui.onNode(it, mailAvailability, orreryAvailability) }
+                    val barItems = remember(railVisibility, railItemOrder, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.barItems(railItemOrder, railVisibility, onNode, canOpen) }
+                    val moreItems = remember(railVisibility, railItemOrder, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.moreItems(railItemOrder, railVisibility, onNode, canOpen) }
                     // The list's overflow menu, beside the sidebar: only what the owner hid from it.
                     val kebabItems = remember(sidebarItems) {
                         RailItem.entries.toSet() - sidebarItems.toSet() - setOf(RailItem.Settings, RailItem.Profile)
@@ -2974,7 +2976,7 @@ fun App(
                             )
                         },
                     ) {
-                    CompositionLocalProvider(LocalNavRoot provides (place.root && (expanded || place.item in barItems))) {
+                    CompositionLocalProvider(LocalNavRoot provides (place.root && if (expanded) place.item !in kebabItems else place.item in barItems)) {
                     when {
                     shareLoginQrOpen -> io.nisfeb.talon.ui.screens.LoginQrShareScreen(
                         onBack = { shareLoginQrOpen = false },
@@ -4189,7 +4191,7 @@ fun App(
                                     // What a mail cannot carry, the ship's own
                                     // storage can: the same upload chat images take.
                                     val upload: suspend (ByteArray, String, String) -> String = { bytes, mime, name -> repo.uploadImage(bytes, mime, name) }
-                                    if (expanded) {
+                                    if (expanded && RailItem.Mail !in kebabItems) {
                                         io.nisfeb.talon.ui.screens.MailWorkspace(
                                             repo = mailRepo,
                                             contacts = callContacts,
@@ -4201,7 +4203,7 @@ fun App(
                                             upload = upload,
                                         )
                                     } else {
-                                        // No rail on screen: the bare workspace
+                                        // Not on a sidebar: the bare workspace
                                         // had no menu button and no way back,
                                         // and ran under the clock on an iPhone.
                                         io.nisfeb.talon.ui.screens.MailScreen(
@@ -4227,8 +4229,7 @@ fun App(
                                     io.nisfeb.talon.ui.screens.CalendarScreen(
                                         repo = calendarRepo,
                                         twentyFourHour = homeTwentyFourHour,
-                                        // No rail on screen, as for Mail: a way back to the chats.
-                                        onBack = if (expanded) null else { { uiSettings.setActiveRailTab(RailTab.Chats) } },
+                                        onBack = { uiSettings.setActiveRailTab(RailTab.Chats) },
                                         onOpenWebSettings = onOpenCalendarPage,
                                         db = db, chat = repo, mail = mailRepo, ourShip = ship,
                                         tasksOnly = activeRailTab == RailTab.Tasks,
@@ -4255,7 +4256,7 @@ fun App(
                                         session = assistantSession,
                                         scheduler = loopScheduler,
                                         onRunLoop = runLoopNow,
-                                        onBack = if (expanded) null else ({ showAssistant = false; assistantListen = false }),
+                                        onBack = { showAssistant = false; assistantListen = false },
                                         // Rail is showing → force the two-pane
                                         // layout so the 64dp rail can't trip the
                                         // stacked/hamburger fallback.

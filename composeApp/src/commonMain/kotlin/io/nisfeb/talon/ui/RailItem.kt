@@ -1,5 +1,8 @@
 package io.nisfeb.talon.ui
 
+import io.nisfeb.talon.mail.MailAvailability
+import io.nisfeb.talon.orrery.OrreryAvailability
+
 /**
  * Every clickable entry on the desktop rail. Superset of [RailTab]:
  * pane-tab items (Chats / Statuses / Bookmarks / Activity) still swap
@@ -102,12 +105,26 @@ fun sidebarItems(
     canOpen: (RailItem) -> Boolean = { true },
 ): List<RailItem> = enabledRailItems(order, visibility, canOpen) - FIXED
 
-/** The phone's bottom bar: the first four of those. */
+/**
+ * False for a section whose app the node answered it does not have. Not
+ * yet asked, no answer and signed out all keep the section where it is.
+ */
+fun onNode(item: RailItem, mail: MailAvailability, orrery: OrreryAvailability): Boolean = when (item) {
+    RailItem.Mail -> mail != MailAvailability.NO_GRUBBERY && mail != MailAvailability.NOT_FETCHED
+    RailItem.Actions -> orrery != OrreryAvailability.MISSING
+    else -> true
+}
+
+/**
+ * The phone's bottom bar: the first four of those the node has the app
+ * for ([onNode]). The rest wait behind More, which can still install them.
+ */
 fun barItems(
     order: List<RailItem>,
     visibility: Map<RailItem, Boolean>,
+    onNode: (RailItem) -> Boolean = { true },
     canOpen: (RailItem) -> Boolean = { true },
-): List<RailItem> = sidebarItems(order, visibility, canOpen).take(BAR_ITEMS)
+): List<RailItem> = sidebarItems(order, visibility, canOpen).filter(onNode).take(BAR_ITEMS)
 
 /**
  * What the bar has no room for, behind More. Moderation is always one of
@@ -117,9 +134,11 @@ fun barItems(
 fun moreItems(
     order: List<RailItem>,
     visibility: Map<RailItem, Boolean>,
+    onNode: (RailItem) -> Boolean = { true },
     canOpen: (RailItem) -> Boolean = { true },
 ): List<RailItem> =
-    sidebarItems(order, visibility + (RailItem.Administration to true), canOpen) - barItems(order, visibility, canOpen).toSet()
+    sidebarItems(order, visibility + (RailItem.Administration to true), canOpen) -
+        barItems(order, visibility, onNode, canOpen).toSet()
 
 /**
  * Project a sparse `rail_item_prefs` row stream into the dense

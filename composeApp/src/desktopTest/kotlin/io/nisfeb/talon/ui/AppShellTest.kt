@@ -288,6 +288,30 @@ class AppShellTest {
         home()
     }
 
+    // Off the sidebar by default, so the sidebar cannot be the way back.
+    @Test
+    fun `a section opened from the list's More menu has its own way back`() = app(
+        ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { it == RailItem.Chats }),
+    ) {
+        for ((item, marker) in listOf(
+            "Moderation" to "Moderation",
+            "Orrery" to "Orrery isn't enabled yet",
+            "Assistant" to "Set up AI to use Assistant",
+            "Home" to "Set a location",
+            "Mail" to "Mail runs in Grubbery",
+            "Calendar" to "The Today widget on the home page can install it.",
+        )) {
+            onNodeWithContentDescription("More").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            waitUntil(timeoutMillis = 20_000) { showing("People & sidebar") }
+            onNodeWithText(item).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            waitUntil(timeoutMillis = 5_000) { showing(marker) && !showing("People & sidebar") }
+            assertTrue(present("Back"), "$item needs a way back: it is not on the sidebar")
+            onNodeWithContentDescription("Back").performClick()
+            home()
+            waitUntil(timeoutMillis = 5_000) { !showing(marker) }
+        }
+    }
+
     @Test
     fun `what is not on the menu keeps the sidebar and its own way back`() = app {
         onNodeWithContentDescription("New message").performClick()
@@ -310,14 +334,46 @@ class AppShellTest {
     private fun ComposeUiTest.barShown() =
         onAllNodes(hasText("More") and isSelectable()).fetchSemanticsNodes().isNotEmpty()
 
+    private fun ComposeUiTest.onBar(text: String) =
+        onAllNodes(hasText(text) and isSelectable()).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun `on a node without Mail the bar moves the next place up, and More still offers Mail`() = app(width = 600.dp) {
+        waitUntil(timeoutMillis = 10_000) { barShown() && onBar("Tasks") }
+        assertTrue(!onBar("Mail"))
+        tap("More")
+        waitUntil(timeoutMillis = 5_000) { showing("Edit menu") }
+        tap("Mail")
+        waitUntil(timeoutMillis = 5_000) { showing("Mail runs in Grubbery") && !showing("Edit menu") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { present("New message") }
+    }
+
+    @Test
+    fun `a node that does not answer for Mail keeps its place on the bar`() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        app(width = 600.dp, setup = {
+            externalHttp = { req ->
+                if (!req.url.encodedPath.startsWith("/apps/auspex")) null
+                else respond("", io.ktor.http.HttpStatusCode.BadGateway).also { asked.incrementAndGet() }
+            }
+        }) {
+            waitUntil(timeoutMillis = 10_000) { asked.get() > 0 }
+            Thread.sleep(1_000)
+            waitForIdle()
+            assertTrue(onBar("Mail") && !onBar("Tasks"), "no answer is not an absent app")
+            tap("Mail")
+            waitUntil(timeoutMillis = 5_000) { !present("New message") }
+            assertTrue(!present("Back"), "the bar is the way out of Mail")
+        }
+    }
+
     @Test
     fun `a phone switches its first four places from the bar, and the rest from More`() = app(width = 600.dp) {
         waitUntil(timeoutMillis = 5_000) { barShown() }
-        tap("Mail")
-        waitUntil(timeoutMillis = 5_000) { showing("Mail runs in Grubbery") }
-        assertTrue(!present("Back") && barShown(), "the bar is the way out of Mail")
         tap("Calendar")
         waitUntil(timeoutMillis = 5_000) { showing("The Today widget on the home page can install it.") }
+        assertTrue(!present("Back") && barShown(), "the bar is the way out of the calendar")
         tap("Home")
         waitUntil(timeoutMillis = 5_000) { showing("Set a location") }
         tap("Chats")

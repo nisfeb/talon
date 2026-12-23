@@ -1,5 +1,8 @@
 package io.nisfeb.talon.ui
 
+import io.nisfeb.talon.mail.MailAvailability
+import io.nisfeb.talon.orrery.OrreryAvailability
+import io.nisfeb.talon.ui.RailItem.Actions
 import io.nisfeb.talon.ui.RailItem.Administration
 import io.nisfeb.talon.ui.RailItem.Calendar
 import io.nisfeb.talon.ui.RailItem.Chats
@@ -66,6 +69,24 @@ class NavItemsTest {
     @Test
     fun `More leaves out what cannot be opened`() =
         assertTrue(RailItem.Assistant !in moreItems(order, all) { it != RailItem.Assistant })
+
+    @Test
+    fun `Mail the node does not have gives its place to the next one, and waits in More`() {
+        val onNode = { item: RailItem -> onNode(item, MailAvailability.NO_GRUBBERY, OrreryAvailability.UNKNOWN) }
+        assertEquals(listOf(Home, Chats, Calendar, Tasks), barItems(order, all, onNode = onNode))
+        assertTrue(Mail in moreItems(order, all, onNode = onNode), "still a way to install it")
+    }
+
+    @Test
+    fun `only a node that answered without the app moves it`() {
+        val mail = MailAvailability.entries.filter { !onNode(Mail, it, OrreryAvailability.MISSING) }
+        assertEquals(listOf(MailAvailability.NO_GRUBBERY, MailAvailability.NOT_FETCHED), mail)
+        val orrery = OrreryAvailability.entries.filter { !onNode(Actions, MailAvailability.NO_GRUBBERY, it) }
+        assertEquals(listOf(OrreryAvailability.MISSING), orrery)
+        for (item in order - Mail - Actions) {
+            assertTrue(onNode(item, MailAvailability.NO_GRUBBERY, OrreryAvailability.MISSING), "$item")
+        }
+    }
 
     @Test
     fun `the sidebar keeps the owner's order`() {
