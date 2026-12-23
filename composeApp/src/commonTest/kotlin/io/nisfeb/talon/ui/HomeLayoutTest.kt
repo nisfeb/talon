@@ -437,4 +437,33 @@ class NeedsWidgetArrivalTest {
         assertEquals(1, HomeWidget(HomeWidgetKind.ASSISTANT, span = 1).sane().span, "a square widget may be one column")
         assertEquals(HOME_SPAN_RANGE.first, HomeWidget(HomeWidgetKind.MAIL, span = 1).sane().span, "the others keep their floor")
     }
+
+    @Test
+    fun `the default page is pinned, every widget's place and size`() {
+        val d = HomeLayout.DEFAULT
+        assertEquals(HOME_LAYOUT_VERSION, d.version)
+        fun w(k: HomeWidgetKind) = d[k].let { listOf(it.visible, it.col, it.row, it.span, it.rows, it.count) }
+        assertEquals(listOf(true, 0, 0, 6, 14, 5), w(HomeWidgetKind.CALENDAR))
+        assertEquals(listOf(true, 6, 0, 6, 7, 5), w(HomeWidgetKind.NEEDS))
+        assertEquals(listOf(true, 6, 7, 6, 6, 5), w(HomeWidgetKind.MESSAGES))
+        assertEquals(listOf(true, 6, 13, 6, 5, 5), w(HomeWidgetKind.MAIL))
+        assertEquals(listOf(true, 0, 14, 6, 4, 5), w(HomeWidgetKind.CLOCK))
+        assertEquals(listOf(true, 0, 18, 3, 3, 5), w(HomeWidgetKind.ASSISTANT))
+        assertEquals(listOf(false, 6, 18, 6, 4, 5), w(HomeWidgetKind.STATUS))
+        assertEquals(HomeWidgetKind.entries.size, d.widgets.size)
+    }
+
+    @Test
+    fun `a saved page without the assistant gets it below what is shown, not below what is hidden`() {
+        val saved = HomeLayout(listOf(
+            HomeWidget(HomeWidgetKind.CLOCK, col = 0, row = 0, span = 6, rows = 5),
+            HomeWidget(HomeWidgetKind.MAIL, visible = false, col = 0, row = 5, span = 6, rows = 18),
+        )).complete()
+        val tile = saved[HomeWidgetKind.ASSISTANT]
+        assertTrue(tile.visible)
+        assertEquals(5, tile.row, "under the clock, the lowest shown widget")
+        assertEquals(HOME_COLUMNS - 3, tile.col)
+        assertEquals(3, tile.span)
+        assertEquals(3, tile.rows)
+    }
 }

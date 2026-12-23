@@ -250,6 +250,42 @@ class AppShellTest {
         assertEquals(talonColors(false).surface, card, "this test means the light theme")
     }
 
+    @Test
+    fun `the Unread tab's total is the sidebar's Chats badge, with a muted chat, a blocked one and a group`() = app(
+        seed = {
+            groups().upsertGroups(listOf(io.nisfeb.talon.data.GroupEntity("~bus/crew", "The Crew", null)))
+            groups().upsertChannelGroups(listOf("general", "random").map { io.nisfeb.talon.data.ChannelGroupEntity("chat/~bus/$it", "~bus/crew", title = it) })
+            suspend fun say(whom: String, author: String, at: Long, unread: Int) {
+                messages().upsert(MessageEntity(whom, "$at", author, at, """[{"inline":["hello"]}]""", "/chat"))
+                unreads().upsert(io.nisfeb.talon.data.UnreadEntity(whom, count = unread, notifyCount = 0, recencyMs = at))
+            }
+            say("~nec", "~nec", 90_000, 2)
+            // Muted: its own notifications are off, its unread still counts.
+            say("~wes", "~wes", 91_000, 3)
+            notifyPrefs().upsert(io.nisfeb.talon.data.NotifyPreferenceEntity("~wes", io.nisfeb.talon.data.NotifyLevel.NONE))
+            // Blocked: the author is on the ship's blocked list.
+            say("~dev", "~dev", 92_000, 4)
+            say("chat/~bus/general", "~bus", 93_000, 5)
+            say("chat/~bus/random", "~bus", 94_000, 6)
+        },
+        setup = { scries["chat/blocked"] = """["~dev"]""" },
+    ) {
+        waitUntil(timeoutMillis = 20_000) { showing("New in ") }
+        val said = Regex("(\\d+) unread")
+        fun androidx.compose.ui.semantics.SemanticsNode.cd() =
+            if (androidx.compose.ui.semantics.SemanticsProperties.ContentDescription in config) config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription] else emptyList()
+        fun numbers(node: androidx.compose.ui.semantics.SemanticsNode) =
+            (node.cd() +
+                node.children.flatMap { it.cd() })
+                .mapNotNull { said.find(it)?.groupValues?.get(1)?.toInt() }
+        val chip = onAllNodes(androidx.compose.ui.test.hasText("Unread") and androidx.compose.ui.test.hasClickAction())
+            .fetchSemanticsNodes().flatMap(::numbers)
+        val side = onAllNodes(androidx.compose.ui.test.hasContentDescription("Chats, ", substring = true))
+            .fetchSemanticsNodes().flatMap(::numbers)
+        assertEquals(listOf(20), chip.distinct(), "the Unread tab counts every unread chat")
+        assertEquals(listOf(20), side.distinct(), "the sidebar's Chats badge says the same")
+    }
+
     /** The node of [item] on the sidebar: its label, or its icon where only icons show. */
     private fun ComposeUiTest.chosen(item: String) =
         onAllNodes(androidx.compose.ui.test.hasContentDescription(item, substring = true) and isSelected())
@@ -742,6 +778,20 @@ class AppShellTest {
         openOrreryCounted()
         waitUntil(timeoutMillis = 10_000) { showing("Tell Theo the fleece arrived") }
         assertTrue(!showing("Work day, Saturday"), "gone from the Actions page too")
+    }
+
+    @Test
+    fun `Approve and Reject on Home each send their own status, and nothing else is answered`() = app(ai = orreryOn, setup = { suggestions() }) { ship ->
+        suggestionsOnHome()
+        onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+        onNodeWithContentDescription("Reject Work day, Saturday").performClick()
+        waitUntil(timeoutMillis = 10_000) { ship.answers("a1").isNotEmpty() && ship.answers("a2").isNotEmpty() }
+        val posts = ship.requests.filter { "POST" in it && "/apps/orrery/api/actions/" in it }
+        assertEquals(1, posts.count { "/actions/a1" in it }, posts.toString())
+        assertEquals(1, posts.count { "/actions/a2" in it }, posts.toString())
+        assertEquals(listOf("POST /apps/orrery/api/actions/a1 {\"status\":\"approved\"}"), ship.answers("a1"))
+        assertEquals(listOf("POST /apps/orrery/api/actions/a2 {\"status\":\"dismissed\"}"), ship.answers("a2"))
+        assertEquals(2, posts.size, "no other write: $posts")
     }
 
     @Test

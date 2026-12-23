@@ -113,6 +113,36 @@ class CalendarAgendaTest {
         assertEquals(listOf("e5 past", "t18 late", "NOW", "e20"), shape(p))
     }
 
+    @Test fun `an event comes before a task at the same instant`() {
+        val p = plan(listOf(row("e", at(9.0), at(10.0))), listOf(task("t", at(9.0))), nowAt = 8.0)
+        assertEquals(listOf("NOW", "e", "t"), shape(p))
+    }
+
+    @Test fun `a line starting exactly now is above the line for now`() {
+        val p = plan(listOf(row("e", at(9.0), at(10.0))), listOf(task("t", at(9.0))), nowAt = 9.0)
+        assertEquals(listOf("e", "t", "NOW"), shape(p))
+    }
+
+    @Test fun `the whole day runs from its first millisecond to the last before midnight`() {
+        // A task due on the dot of midnight is a date, so the start of the day is tried with events.
+        val events = listOf(
+            row("ends-at-start", at(-1.0), at(0.0)), row("ends-after-start", at(-1.0), at(0.0) + 1),
+            row("starts-last", at(24.0) - 1, at(25.0)), row("starts-midnight", at(24.0), at(25.0)),
+        )
+        val tasks = listOf(task("last", at(24.0) - 1), task("midnight", at(24.0)), task("early", at(0.0) + 1), task("before", at(0.0) - 1))
+        val timed = shape(plan(events, tasks, nowAt = 12.0)).filter { it != "NOW" }.map { it.substringBefore(' ') }
+        assertEquals(listOf("ends-after-start", "early", "starts-last", "last"), timed)
+    }
+
+    @Test fun `a window includes a task due right now, and leaves out one due as it ends`() {
+        val nowAt = 9.0
+        val tasks = listOf(
+            task("past", at(nowAt) - 1), task("now", at(nowAt)), task("edge", at(nowAt + 3.0) - 1), task("end", at(nowAt + 3.0)),
+        )
+        val timed = shape(plan(emptyList(), tasks, nowAt, range = CalendarRange.NEXT_3_HOURS)).filter { it != "NOW" }.map { it.substringBefore(' ') }
+        assertEquals(listOf("now", "edge"), timed)
+    }
+
     @Test fun `with nothing started yet the line is first, with everything over it is last`() {
         val events = listOf(row("a", at(9.0), at(10.0)), row("b", at(11.0), at(12.0)))
         assertEquals(listOf("NOW", "a", "b"), shape(plan(events, emptyList(), nowAt = 6.0)))
