@@ -12,8 +12,13 @@ import androidx.compose.ui.graphics.luminance
 
 // Brand palette — see DESIGN.md for the full rationale. Do not hardcode
 // these hexes in composables; always go through MaterialTheme.colorScheme.
+internal val BrandAmber = Color(0xFFF59E0B)
+
+/** [BrandAmber] as text on a light page, where the amber itself is 2.1:1. */
+internal val BrandAmberInk = Color(0xFFB45309)
+
 private val LightColors = lightColorScheme(
-    primary              = Color(0xFFF59E0B),
+    primary              = BrandAmber,
     onPrimary            = Color(0xFF1C1917),
     primaryContainer     = Color(0xFFFEF3C7),
     onPrimaryContainer   = Color(0xFF78350F),
@@ -66,7 +71,9 @@ private val LightColors = lightColorScheme(
 private val DarkColors = darkColorScheme(
     primary              = Color(0xFFFBBF24),
     onPrimary            = Color(0xFF1C1917),
-    primaryContainer     = Color(0xFF78350F),
+    // selectedTint() over the surface. It was a burnt brown that belonged
+    // to nothing else on the screen.
+    primaryContainer     = Color(0xFF372C25),
     onPrimaryContainer   = Color(0xFFFEF3C7),
 
     secondary            = Color(0xFFA5B4FC),
@@ -148,6 +155,7 @@ fun TalonTheme(
         // The extras a theme may set that Material has no role for.
         val selection = customTheme?.selectionColor()
         val provided = listOfNotNull(
+            LocalAccentInk provides androidx.compose.runtime.remember(effective) { effective.accentInk() },
             LocalLinkColor provides customTheme?.linkColor(),
             io.nisfeb.talon.ui.LocalBubbleColors provides (customTheme?.bubbleColors() ?: io.nisfeb.talon.ui.BubbleColors()),
             io.nisfeb.talon.ui.LocalBadgeColor provides customTheme?.badgeColor(),

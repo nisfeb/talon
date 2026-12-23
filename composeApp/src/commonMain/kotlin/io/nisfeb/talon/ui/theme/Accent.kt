@@ -1,0 +1,51 @@
+package io.nisfeb.talon.ui.theme
+
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import io.nisfeb.talon.ui.contrast
+
+// The accent as a fill (`colorScheme.primary`) is the main action on a
+// screen. As text or an icon it has to read, and the brand's amber on
+// white is 2.1:1, so words take the ink below. AccentTextGuardTest keeps
+// app code on it.
+
+private const val READS = 4.5f
+
+/**
+ * [accent] as text on [first] and [others]: itself where it is 4.5:1 or
+ * better on all of them, else the nearest darker shade that is, else the
+ * nearest lighter. Where nothing reads on them all (a theme with a dark
+ * page and a light surface), [first] alone decides.
+ */
+fun accentInkOn(accent: Color, first: Color, others: List<Color> = emptyList()): Color {
+    val shades = sequence {
+        yield(accent)
+        if (accent == BrandAmber) yield(BrandAmberInk)
+        for (toward in listOf(Color.Black, Color.White)) {
+            for (step in 1..50) yield(lerp(accent, toward, step / 50f))
+        }
+    }
+    fun reads(ink: Color, on: Color) = contrast(ink, on) >= READS
+    return shades.firstOrNull { ink -> reads(ink, first) && others.all { reads(ink, it) } }
+        // Black or white reads on any one colour, so this always finds one.
+        ?: shades.first { reads(it, first) }
+}
+
+/** What is selected is filled with this: a wash of the accent, opaque, with an outline in the ink. */
+fun ColorScheme.selectedTint(): Color = primary.copy(alpha = 0.13f).compositeOver(surface)
+
+/** The accent as text and icons, on the page, a surface or what is selected. */
+fun ColorScheme.accentInk(): Color = accentInkOn(primary, surface, listOf(background, surfaceVariant, selectedTint()))
+
+/** [ColorScheme.accentInk], worked out once by [TalonTheme]. */
+internal val LocalAccentInk = androidx.compose.runtime.staticCompositionLocalOf<Color?> { null }
+
+val MaterialTheme.accentInk: Color
+    @Composable get() = LocalAccentInk.current ?: colorScheme.accentInk()
+
+val MaterialTheme.selectedTint: Color
+    @Composable get() = colorScheme.selectedTint()

@@ -65,7 +65,7 @@ fun bubbleFill(kind: BubbleKind): Color {
     }
 }
 
-private fun contrast(a: Color, b: Color): Float {
+internal fun contrast(a: Color, b: Color): Float {
     val (hi, lo) = a.luminance().let { la -> b.luminance().let { lb -> if (la > lb) la to lb else lb to la } }
     return (hi + 0.05f) / (lo + 0.05f)
 }
