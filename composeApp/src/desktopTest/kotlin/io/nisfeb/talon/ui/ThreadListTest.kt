@@ -546,6 +546,22 @@ class ThreadListTest {
     }
 
     @Test
+    fun `a thread's reaction row is the same row, on one line, and the React heading is gone`() = thread(whom = nest, parentId = "170141184506", seed = {
+        messages().upsert(post("170141184506", "~bus", "the question", 1_000))
+        messages().upsert(MessageEntity(nest, "170141184507", "~nec", 2_000, """[{"inline":["their answer"]}]""", "/chat", parentId = "170141184506"))
+    }) { _, _ ->
+        menuOf("their answer")
+        val six = io.nisfeb.talon.ui.ReactionPalette.picker.take(6).map { io.nisfeb.talon.ui.ReactionPalette.display(it.first) }
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithContentDescription("Browse emojis").fetchSemanticsNodes().isNotEmpty() }
+        val boxes = six.map { g -> onAllNodesWithText(g).fetchSemanticsNodes().last().boundsInWindow } +
+            onAllNodesWithContentDescription("Browse emojis")[0].fetchSemanticsNode().boundsInWindow
+        val mid = boxes.map { it.center.y }
+        assertTrue(mid.all { kotlin.math.abs(it - mid[0]) <= 1f }, "one line: $mid")
+        assertEquals(boxes.map { it.left }.sorted(), boxes.map { it.left }, "browse last")
+        assertTrue(onAllNodesWithText("React").fetchSemanticsNodes().isEmpty(), "no heading of its own")
+    }
+
+    @Test
     fun `a reply the ship has not taken offers no reaction or edit`() = thread(whom = nest, parentId = "170141184506", seed = {
         messages().upsert(post("170141184506", "~bus", "the question", 1_000))
         messages().upsert(MessageEntity(nest, "local_170141184599", "~zod", 2_000, """[{"inline":["still going"]}]""", "/chat", parentId = "170141184506", status = "failed"))

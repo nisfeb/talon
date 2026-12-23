@@ -1080,48 +1080,7 @@ private fun ThreadActionMenu(
             bookmark = null, rest = emptyList(),
             report = report, delete = delete,
         ),
-        header = if (canReact) ({
-            // Suggested row blends the user's most-used reactions with
-            // the default palette — same blend DmChatScreen uses, so
-            // the thread sheet feels consistent with the chat sheet.
-            val suggested = rememberSuggestedReactions(db, 8)
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "React",
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 4.dp),
-                )
-                io.nisfeb.talon.ui.IconButton(tip = "Browse emojis", onClick = onBrowseEmoji,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        Icons.Filled.Search,
-                        contentDescription = "Browse emojis",
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(horizontal = 4.dp),
-            ) {
-                suggested.forEach { code ->
-                    val glyph = ReactionPalette.display(code)
-                    Text(
-                        glyph,
-                        fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onPickReaction(code) }
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-            }
-        }) else null,
+        header = if (canReact) ({ QuickReactions(db, onPickReaction, onBrowseEmoji) }) else null,
     )
 }
 

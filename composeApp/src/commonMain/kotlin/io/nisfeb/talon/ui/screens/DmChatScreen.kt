@@ -2891,42 +2891,7 @@ private fun MessageActionMenu(
             rest = listOfNotNull(follow, pin, event, task, publish),
             report = report, delete = delete,
         ),
-        header = if (onShip) ({
-            // Usage-ranked reactions first, then the palette, so the
-            // row is always 8 wide even before the user has reacted
-            // much.
-            val suggested = rememberSuggestedReactions(db, 8)
-
-            // One line of reactions, the emoji browser at its end: the
-            // "React" heading over them took a row of its own.
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 2.dp),
-            ) {
-                suggested.forEach { code ->
-                    val glyph = ReactionPalette.display(code)
-                    Text(
-                        glyph,
-                        fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onPickReaction(code) }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
-                }
-                io.nisfeb.talon.ui.IconButton(tip = "Browse emojis", onClick = onBrowseEmoji,
-                    modifier = Modifier.size(28.dp),
-                ) {
-                    Icon(
-                        Icons.Filled.Search,
-                        contentDescription = "Browse emojis",
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }) else null,
+        header = if (onShip) ({ QuickReactions(db, onPickReaction, onBrowseEmoji) }) else null,
     )
 }
 

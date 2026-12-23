@@ -787,6 +787,58 @@ class DmChatScreenTest {
         waitUntil(timeoutMillis = 20_000) { shown("Report") }
     }
 
+    // ─── the desktop menu's reaction row (proposal 6) ─────────────
+
+    private val firstSix get() = io.nisfeb.talon.ui.ReactionPalette.picker.take(6).map { io.nisfeb.talon.ui.ReactionPalette.display(it.first) }
+
+    @Test
+    fun `the reaction row is on one line, with the browse button last`() = chat(seed = {
+        messages().upsert(msg("~bus/170141184506", "~bus", "react to me", 1_000))
+    }) { _, _ ->
+        menuOf("react to me")
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithContentDescription("Browse emojis").fetchSemanticsNodes().isNotEmpty() }
+        val boxes = firstSix.map { g -> assertTrue(shown(g), "$g missing"); boundsOf(g) } +
+            onNodeWithContentDescription("Browse emojis").fetchSemanticsNode().boundsInWindow
+        assertEquals(7, boxes.size)
+        val mid = boxes.map { it.center.y }
+        assertTrue(mid.all { kotlin.math.abs(it - mid[0]) <= 1f }, "one line: $mid")
+        assertEquals(boxes.map { it.left }.sorted(), boxes.map { it.left }, "left to right, browse last")
+        val menu = onNodeWithText("Copy text").fetchSemanticsNode().boundsInWindow
+        assertTrue(boxes.all { it.left >= menu.left - 8f && it.right <= menu.right + 8f }, "inside the menu: $boxes vs $menu")
+    }
+
+    @Test
+    fun `a tap on a reaction sends it and closes the menu`() = chat(seed = {
+        messages().upsert(msg("~bus/170141184506", "~bus", "react to me", 1_000))
+    }) { ship, _ ->
+        menuOf("react to me")
+        onAllNodesWithText(firstSix[0])[0].performClick()
+        waitUntil(timeoutMillis = 20_000) { ship.pokesTo("chat").isNotEmpty() }
+        val react = ship.pokesTo("chat").single().json.toString()
+        assertTrue("add-react" in react && "~bus/170.141.184.506" in react, react)
+        waitUntil(timeoutMillis = 20_000) { !shown("Copy text") }
+    }
+
+    @Test
+    fun `with a used reaction the row leads with it, and the palette fills the rest`() = chat(seed = {
+        messages().upsert(msg("~bus/170141184506", "~bus", "react to me", 1_000))
+        reactionUsage().upsert("🦊", 3, 1_000)
+    }) { _, _ ->
+        menuOf("react to me")
+        waitUntil(timeoutMillis = 20_000) { shown("🦊") }
+        assertTrue(boundsOf("🦊").left < boundsOf(firstSix[0]).left, "the owner's own leads")
+        assertTrue(!shown(firstSix[5]), "six in all: the palette's sixth gave way")
+    }
+
+    @Test
+    fun `a message the ship has not taken has no reaction row`() = chat(seed = {
+        messages().upsert(MessageEntity("~bus", "local_170141184599", "~zod", 2_000, """[{"inline":["still going"]}]""", "/chat", status = "failed"))
+    }) { _, _ ->
+        menuOf("still going")
+        waitUntil(timeoutMillis = 20_000) { shown("Delete") }
+        assertTrue(onAllNodesWithContentDescription("Browse emojis").fetchSemanticsNodes().isEmpty())
+    }
+
     // ─── a phone's menu, at the finger ────────────────────────────
 
     // "the emojis are too far away from the tap point at the top and some
