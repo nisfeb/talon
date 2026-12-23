@@ -71,7 +71,6 @@ import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
 import io.nisfeb.talon.ui.TimeInput
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -1483,19 +1482,27 @@ private fun EventEditor(
     // Keyed on it: a refusal that comes back before a frame reopens this
     // editor without it ever leaving the screen, and the why was lost.
     var problem by remember(failed) { mutableStateOf(failed) }
-    val time = rememberTimePickerState(initialHour = initial.minuteOfDay / 60, initialMinute = initial.minuteOfDay % 60, is24Hour = twentyFourHour)
     val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
     // A tap outside closes it only while nothing has changed: a slip of
     // the thumb lost a half-written event. Cancel always closes it.
-    val untouched = d == initial && zoneText == initial.zone.orEmpty() &&
-        time.hour * 60 + time.minute == initial.minuteOfDay
+    val untouched = d == initial && zoneText == initial.zone.orEmpty()
+    // Zone, reminders, guests and a call are folded away until they are set.
+    // An event that has any of them, or a refusal about them, opens it.
+    val hasMore = d.zone != null || zoneText.isNotBlank() || (d.cat != EventCat.TODO && !d.alarms.isNullOrEmpty()) ||
+        d.guests?.isNotBlank() == true || (d.cat == EventCat.TIMED && d.call != null && d.call != VideoCall.NONE) ||
+        (d.cat != EventCat.TODO && (!guestText(d.otherMeta).isNullOrBlank() || callOf(d.otherMeta) != VideoCall.NONE))
+    var more by remember { mutableStateOf(existing && hasMore) }
+    LaunchedEffect(problem) {
+        val said = problem
+        if (said != null && ("zone" in said || "uest" in said || "Meet" in said)) more = true
+    }
 
     TalonDialog(
         onDismissRequest = { if (untouched) onDismiss() },
         title = if (d.cat == EventCat.TODO) (if (existing) "Edit task" else "New task") else if (existing) "Edit event" else "New event",
         confirm = DialogAction("Save") {
-                val ready = d.copy(minuteOfDay = time.hour * 60 + time.minute, cal = if (keepsCalendar) initial.cal else d.cal)
+                val ready = d.copy(cal = if (keepsCalendar) initial.cal else d.cal)
                 problem = when {
                     ready.name.isBlank() -> "A name is needed."
                     ready.repeats && ready.rawKind == null && ready.repeat == Repeat.WEEKLY && ready.weekdays.isEmpty() -> "Pick the weekdays."
@@ -1573,35 +1580,25 @@ private fun EventEditor(
                     }
                 }
                 if (d.cat == EventCat.TIMED) {
-                    TimeInput(state = time)
-                    OutlinedTextField(
-                        value = d.durMin.toString(), onValueChange = { v -> v.toIntOrNull()?.let { d = d.copy(durMin = it) } },
-                        label = { Text("Minutes") }, singleLine = true,
-                    )
+                    // Starts moves Ends with it, keeping the length. Ends sets the
+                    // length. Nothing else changes it, so an event of 50 hours
+                    // edited by name only is sent with the same length.
+                    val endDays = io.nisfeb.talon.calendar.endDayOffset(d.minuteOfDay, d.durMin)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        io.nisfeb.talon.ui.ClockTimeButton(d.minuteOfDay, { d = d.copy(minuteOfDay = it) }, label = "Starts", twentyFourHour = twentyFourHour, typed = true)
+                        io.nisfeb.talon.ui.ClockTimeButton(
+                            io.nisfeb.talon.calendar.endMinute(d.minuteOfDay, d.durMin),
+                            { d = d.copy(durMin = io.nisfeb.talon.calendar.durationFor(d.minuteOfDay, it)) },
+                            label = "Ends", twentyFourHour = twentyFourHour, typed = true,
+                        )
+                        if (endDays > 0) Text(if (endDays == 1) "next day" else "$endDays days on", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 if (d.cat == EventCat.ALLDAY) {
                     OutlinedTextField(
                         value = d.spanDays.toString(), onValueChange = { v -> v.toIntOrNull()?.let { d = d.copy(spanDays = it) } },
                         label = { Text("Days") }, singleLine = true,
                     )
-                }
-                if (d.cat == EventCat.TIMED) {
-                    // The zone the times are in: the calendar's unless named.
-                    OutlinedTextField(
-                        value = zoneText,
-                        onValueChange = { zoneText = it; d = d.copy(zone = it.trim().takeIf { z -> z.isNotEmpty() && z in zones }) },
-                        label = { Text("Zone") }, placeholder = { Text("the calendar's own") }, singleLine = true,
-                        isError = zoneText.isNotBlank() && zoneText.trim() !in zones,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    val q = zoneText.trim()
-                    if (q.length >= 2 && q !in zones) {
-                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            zones.filter { it.contains(q, ignoreCase = true) }.take(3).forEach { z ->
-                                FilterChip(selected = false, onClick = { zoneText = z; d = d.copy(zone = z) }, label = { Text(z) })
-                            }
-                        }
-                    }
                 }
                 if (d.cat == EventCat.TIMED || d.cat == EventCat.ALLDAY) if (d.rawKind != null) {
                     Text(
@@ -1660,6 +1657,35 @@ private fun EventEditor(
                         }
                     }
                 }
+                OutlinedTextField(value = d.location, onValueChange = { d = d.copy(location = it) }, label = { Text("Place") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                val moreSummary = listOfNotNull(
+                    (d.zone ?: zoneText.trim().takeIf { it.isNotEmpty() })?.let { "Zone $it" },
+                    d.alarms?.takeIf { d.cat != EventCat.TODO && it.isNotEmpty() }?.let { a ->
+                        if (a.size == 1) "Reminder " + io.nisfeb.talon.calendar.alarmLabel(a[0], zone, twentyFourHour, untimed = d.cat != EventCat.TIMED)
+                        else "${a.size} reminders"
+                    },
+                    (d.guests ?: guestText(d.otherMeta)).takeIf { !it.isNullOrBlank() }?.let { "Guests" },
+                    (d.call ?: callOf(d.otherMeta)).takeIf { d.cat == EventCat.TIMED && it != VideoCall.NONE }?.let { "Video call" },
+                ).joinToString(", ").ifEmpty { null }
+                io.nisfeb.talon.ui.MoreRow("Time zone, reminders, guests", moreSummary, more, { more = !more }) {
+                if (d.cat == EventCat.TIMED) {
+                    // The zone the times are in: the calendar's unless named.
+                    OutlinedTextField(
+                        value = zoneText,
+                        onValueChange = { zoneText = it; d = d.copy(zone = it.trim().takeIf { z -> z.isNotEmpty() && z in zones }) },
+                        label = { Text("Zone") }, placeholder = { Text("the calendar's own") }, singleLine = true,
+                        isError = zoneText.isNotBlank() && zoneText.trim() !in zones,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val q = zoneText.trim()
+                    if (q.length >= 2 && q !in zones) {
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            zones.filter { it.contains(q, ignoreCase = true) }.take(3).forEach { z ->
+                                FilterChip(selected = false, onClick = { zoneText = z; d = d.copy(zone = z) }, label = { Text(z) })
+                            }
+                        }
+                    }
+                }
                 // Reminders, where the calendar keeps them. A task's are
                 // kept as they are and not shown: they are relative to a
                 // start a task does not have.
@@ -1690,7 +1716,6 @@ private fun EventEditor(
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                OutlinedTextField(value = d.location, onValueChange = { d = d.copy(location = it) }, label = { Text("Place") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 // Guests and a video call, as the calendar's page has them;
                 // not on a copy of another ship's event, whose host keeps them.
                 val google = calendars.firstOrNull { it.id == d.cal }?.kind == "google"
@@ -1719,6 +1744,7 @@ private fun EventEditor(
                             FilterChip(selected = shown == c, onClick = { d = d.copy(call = c) }, label = { Text(c.label) })
                         }
                     }
+                }
                 }
                 OutlinedTextField(value = d.note, onValueChange = { d = d.copy(note = it) }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                 var tagText by remember { mutableStateOf(d.tags.joinToString(", ")) }

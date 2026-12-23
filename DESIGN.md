@@ -180,6 +180,8 @@ Every dialog is a `TalonDialog`, never a direct `AlertDialog(`. Its buttons run,
 
 A form's fields are never wider than `FORM_MAX_WIDTH` (640dp) and share one column, so they are equal within a form. A form's scroll area fills the window, so its scrollbar stays at the window's edge, and `FormColumn` centres the 640dp column in it.
 
+A timed event is asked for by `Starts` and `Ends`, not by a length in minutes. Moving Starts moves Ends with it and keeps the length. Only Ends changes the length, so an event edited by name alone is sent with the length it had. An end before the start means the next day. Time zone, reminders, guests and a video call sit in one `MoreRow` that is folded for a new event and open for one that has any of them. See `EventTimes.kt`.
+
 ## How to extend
 
 1. **Needing a new semantic color?** Add it to both `LightColors` and

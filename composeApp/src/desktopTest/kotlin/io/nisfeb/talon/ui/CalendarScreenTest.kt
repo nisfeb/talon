@@ -631,7 +631,12 @@ class CalendarScreenTest {
         // day the series began.
         assertTrue(shows(io.nisfeb.talon.util.formatDate(kotlinx.datetime.LocalDate(lessonDay.year, lessonDay.monthValue, lessonDay.dayOfMonth))), "opens on today's lesson")
         if (scope != null) onNodeWithText(scope).performScrollTo().performClick()
+        // Starts is a button that opens the clock, which takes the hour typed.
+        onNode(hasText("Starts", substring = true)).performScrollTo().performClick()
+        waitForIdle()
         onNode(hasSetTextAction() and hasText("16")).performTextReplacement(hour)
+        onNodeWithText("OK").performClick()
+        waitForIdle()
         onAllNodesWithText("Save")[0].performClick()
     }
     private fun wallMs(d: java.time.LocalDate, h: Int) = d.atTime(h, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
@@ -721,6 +726,7 @@ class CalendarScreenTest {
             onNodeWithText("Close").performClick()
             newEvent()
             field("Name").performTextInput("Lunch with Bus")
+            unfold() // the reminders are folded away now
             chip("+ 30 min before")
             assertTrue(onAllNodesWithContentDescription("Remove 30 min before").fetchSemanticsNodes().size == 1)
             save()
@@ -957,10 +963,39 @@ class CalendarScreenTest {
     fun `a zone the calendar does not know is refused`() = calendar {
         newEvent()
         field("Name").performTextInput("Call with Nec")
+        unfold() // the zone is folded away now
         field("Zone").performScrollTo().performTextInput("Mars/Olympus")
         save()
         waitUntil(timeoutMillis = 5_000) { shows("That zone is not one the calendar knows.") }
         assertTrue(writes.isEmpty())
+    }
+
+    @Test
+    fun `a zone that is refused opens the fold, folded or not`() = calendar {
+        newEvent()
+        field("Name").performTextInput("Call with Nec")
+        unfold()
+        field("Zone").performScrollTo().performTextInput("Mars/Olympus")
+        onNodeWithContentDescription("Fold Time zone, reminders, guests").performScrollTo().performClick()
+        save()
+        waitUntil(timeoutMillis = 5_000) { shows("That zone is not one the calendar knows.") }
+        assertTrue(onAllNodes(hasSetTextAction() and hasText("Zone")).fetchSemanticsNodes().isNotEmpty(), "the zone is shown again")
+    }
+
+    @Test
+    fun `a new event shows Starts and Ends, and no Minutes`() = calendar {
+        newEvent()
+        assertTrue(onAllNodesWithText("Starts", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(onAllNodesWithText("Ends", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(onAllNodesWithText("Minutes").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `zone and reminders are folded until opened, and the fold says what is set`() = calendar {
+        newEvent()
+        assertTrue(onAllNodes(hasSetTextAction() and hasText("Zone")).fetchSemanticsNodes().isEmpty(), "folded")
+        unfold()
+        assertTrue(onAllNodes(hasSetTextAction() and hasText("Zone")).fetchSemanticsNodes().isNotEmpty(), "unfolded")
     }
 
     @Test
@@ -1338,5 +1373,11 @@ class CalendarScreenTest {
         onAllNodesWithText("Add").let { it[it.fetchSemanticsNodes().size - 1] }.performScrollTo().performClick()
         val body = wrote("add-calendar")
         assertTrue("\"id\":\"family-2\"" in body && "\"name\":\"Family\"" in body, body)
+    }
+
+    /** Opens the fold that holds the zone, reminders and guests. */
+    private fun ComposeUiTest.unfold() {
+        onNodeWithText("Time zone, reminders, guests").performScrollTo().performClick()
+        waitForIdle()
     }
 }
