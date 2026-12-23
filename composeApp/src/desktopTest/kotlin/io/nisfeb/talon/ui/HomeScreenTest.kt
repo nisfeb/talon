@@ -233,6 +233,38 @@ class HomeScreenTest {
         assertTrue(today.left < 70f * density.density, "Today starts at the page's left edge: ${today.left}")
     }
 
+    // Seven chats wait on the owner. Chat is switched off so only the
+    // Needs panel can show their names.
+    private val seven = listOf("~bus", "~nec", "~wes", "~dev", "~tul", "~wel", "~ten")
+    private val sevenWaiting: suspend AppDatabase.() -> Unit = {
+        seven.forEachIndexed { i, w ->
+            messages().upsert(msg(w, w, "hello", 1_000L + i))
+            unreads().upsert(UnreadEntity(w, count = 1, notifyCount = 0, recencyMs = 1_000L + i))
+        }
+    }
+    private fun needsCount(n: Int) = HomeLayout.DEFAULT.copy(
+        widgets = HomeLayout.DEFAULT.widgets.map {
+            when (it.kind) {
+                HomeWidgetKind.NEEDS -> it.copy(count = n)
+                HomeWidgetKind.MESSAGES -> it.copy(visible = false)
+                else -> it
+            }
+        },
+    )
+
+    private fun ComposeUiTest.waiting() = seven.count { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test
+    fun `the Needs panel shows as many rows as its count says and no more`() {
+        for (n in listOf(3, 5)) {
+            home(seed = sevenWaiting, layout = needsCount(n)) {
+                waitUntil(timeoutMillis = 5_000) { waiting() > 0 }
+                waitForIdle()
+                assertEquals(n, waiting(), "a count of $n")
+            }
+        }
+    }
+
     @Test
     fun `a page arranged before this change opens as it was`() = home(layout = HomeLayoutCodec.decode(oldDefault)) {
         val dial = top("Set a location")
@@ -574,6 +606,15 @@ class HomeScreenTest {
         val milk = onNodeWithText("Buy milk").fetchSemanticsNode().boundsInRoot.top
         assertTrue(standup < nowLine && nowLine < swap, "the line sits between: $standup $nowLine $swap")
         assertTrue(swap < milk, "a task due on a day is below the events: $swap $milk")
+    }
+
+    @Test
+    fun `a task due at a time shows once on Today`() = home(
+        calendar = calendar(taskDueMs = minOf(now + 30 * 60_000L, todayUtc + 86_400_000L - 31 * 60_000L)),
+    ) {
+        waitUntil(timeoutMillis = 5_000) { shows("Buy milk") }
+        waitForIdle()
+        assertEquals(1, onAllNodesWithText("Buy milk").fetchSemanticsNodes().size, "one line, not one timed and one undated")
     }
 
     @Test
