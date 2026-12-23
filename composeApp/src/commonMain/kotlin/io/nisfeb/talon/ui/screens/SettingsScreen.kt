@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import io.nisfeb.talon.ui.Button
@@ -324,17 +325,6 @@ fun SettingsScreen(
             }
             }
             if (safeTab == SettingsPage.Appearance) {
-            SettingsHeading("Theme")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemePreference.Mode.values().forEach { mode ->
-                    FilterChip(
-                        selected = themeMode == mode,
-                        onClick = { themePreference.setMode(mode) },
-                        label = { Text(mode.label()) },
-                    )
-                }
-            }
-
             // ── Density ─────────────────────────────────────────────
             // ── Custom themes ───────────────────────────────────────
             val themeSettings by uiSettings.themeSettings.collectAsState()
@@ -342,22 +332,26 @@ fun SettingsScreen(
                 mutableStateOf<io.nisfeb.talon.ui.theme.CustomTheme?>(null)
             }
             val darkNow = MaterialTheme.colorScheme.background.luminance() < 0.5f
-            SettingsHeading("Custom themes")
-            Text(
-                "Pick your own colors. Saved themes sync to your Groundwire node with " +
-                    "your other settings, so they follow you to every device.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
+            SettingsHeading("Theme")
+            SettingsHint("Your themes sync to all your devices.")
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
-                    selected = themeSettings.activeId == null,
-                    onClick = { uiSettings.setThemeSettings(themeSettings.copy(activeId = null)) },
-                    label = { Text("Built-in") },
-                )
+                // A custom theme is on when one is active; else the mode is.
+                ThemePreference.Mode.values().forEach { mode ->
+                    FilterChip(
+                        selected = themeSettings.activeId == null && themeMode == mode,
+                        onClick = {
+                            themePreference.setMode(mode)
+                            if (themeSettings.activeId != null) {
+                                uiSettings.setThemeSettings(themeSettings.copy(activeId = null))
+                            }
+                        },
+                        label = { Text(mode.label()) },
+                    )
+                }
                 themeSettings.themes.forEach { t ->
                     FilterChip(
                         selected = themeSettings.activeId == t.id,
@@ -365,15 +359,20 @@ fun SettingsScreen(
                         label = { Text(t.name) },
                     )
                 }
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        themeDraft = io.nisfeb.talon.ui.theme.CustomTheme.blank(
+                            dark = darkNow,
+                            id = kotlin.random.Random.nextLong().toString(36).trimStart('-'),
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    label = { Text("New theme") },
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                io.nisfeb.talon.ui.OutlinedButton(onClick = {
-                    themeDraft = io.nisfeb.talon.ui.theme.CustomTheme.blank(
-                        dark = darkNow,
-                        id = kotlin.random.Random.nextLong().toString(36).trimStart('-'),
-                    )
-                }) { Text("New theme") }
-                themeSettings.active?.let { t ->
+            themeSettings.active?.let { t ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     io.nisfeb.talon.ui.OutlinedButton(onClick = { themeDraft = t }) { Text("Edit") }
                     var deletingTheme by remember { mutableStateOf(false) }
                     TextButton(onClick = { deletingTheme = true }) { Text("Delete") }

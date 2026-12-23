@@ -371,6 +371,83 @@ class SettingsScreenTest {
 
     // ─── Appearance: own themes and accent ─────────────────────────
 
+    private fun withDusk(active: Boolean) = ui.setThemeSettings(
+        io.nisfeb.talon.ui.theme.ThemeSettings(
+            listOf(io.nisfeb.talon.ui.theme.CustomTheme.blank(dark = true, id = "a1").copy(name = "Dusk")),
+            activeId = "a1".takeIf { active },
+        ),
+    )
+
+    /** Whether the theme row's chip of that name is the chosen one (the first, above the font's own System). */
+    private fun ComposeUiTest.chosen(label: String) =
+        onAllNodesWithText(label).onFirst().fetchSemanticsNode().config
+            .getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Selected) == true
+
+    @Test
+    fun `the theme row holds System, Light, Dark and every custom theme together`() {
+        withDusk(active = false)
+        settings {
+            val tops = listOf("System", "Light", "Dark", "Dusk", "New theme").map {
+                onAllNodesWithText(it).onFirst().getBoundsInRoot().top
+            }
+            assertEquals(1, tops.toSet().size, "one row: $tops")
+            assertFalse(shows("Built-in"))
+            assertFalse(shows("Custom themes"))
+            assertTrue(chosen("System"), "the mode is the chosen one while no custom theme is")
+        }
+    }
+
+    @Test
+    fun `choosing Dark while a custom theme is active turns the custom theme off`() {
+        withDusk(active = true)
+        settings {
+            assertTrue(chosen("Dusk"), "Dusk is chosen")
+            assertFalse(chosen("System"), "and System is not")
+            tap("Dark")
+            assertEquals(null, ui.themeSettings.value.activeId)
+            assertEquals(ThemePreference.Mode.Dark, theme.mode.value)
+            assertTrue(chosen("Dark"), "Dark is chosen")
+            assertFalse(chosen("Dusk"), "Dusk is not")
+            assertEquals(listOf("Dusk"), ui.themeSettings.value.themes.map { it.name }, "the theme is kept")
+        }
+    }
+
+    @Test
+    fun `choosing a custom theme sets it and leaves the mode`() {
+        withDusk(active = false)
+        theme.setMode(ThemePreference.Mode.Light)
+        settings {
+            tap("Dusk")
+            assertEquals("a1", ui.themeSettings.value.activeId)
+            assertEquals(ThemePreference.Mode.Light, theme.mode.value)
+            assertTrue(chosen("Dusk") && !chosen("Light"))
+        }
+    }
+
+    @Test
+    fun `Edit and Delete show only for a custom theme`() {
+        withDusk(active = false)
+        settings {
+            assertFalse(onAllNodesWithText("Delete").fetchSemanticsNodes().isNotEmpty())
+            tap("Dusk")
+            assertTrue(shows("Edit") && shows("Delete"))
+            tap("Light")
+            assertFalse(onAllNodesWithText("Delete").fetchSemanticsNodes().isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `deleting the active theme still asks first and keeps the others`() {
+        withDusk(active = true)
+        settings {
+            tap("Delete")
+            assertEquals(1, ui.themeSettings.value.themes.size, "asked first")
+            onAllNodesWithText("Delete").onLast().performClick()
+            waitForIdle()
+            assertTrue(ui.themeSettings.value.themes.isEmpty() && ui.themeSettings.value.activeId == null)
+        }
+    }
+
     @Test
     fun `a new theme saves only when named with good colours, is used, and is deleted`() = settings {
         tap("Appearance")

@@ -293,6 +293,42 @@ class SettingsSyncUiPrefsTest {
         assertTrue("#00FF00" in up && "selection" in up, up)
     }
 
+    // The Appearance row picks a mode or a custom theme. Either way the
+    // same %settings entry goes up, with no key it did not have.
+    @Test
+    fun `choosing a theme pushes the same theme setting as before, with no new key`() = live {
+        val dusk = io.nisfeb.talon.ui.theme.CustomTheme.blank(dark = true, id = "a1").copy(name = "Dusk").explicit()
+        ui.setThemeSettings(io.nisfeb.talon.ui.theme.ThemeSettings(listOf(dusk), activeId = null))
+        watching()
+        ui.setThemeSettings(ui.themeSettings.value.copy(activeId = "a1"))
+        settled { pushed("themes").isNotEmpty() }
+        fun find(e: kotlinx.serialization.json.JsonElement): String? = when (e) {
+            is kotlinx.serialization.json.JsonObject -> e["value"]?.let { (it as? JsonPrimitive)?.content } ?: e.values.firstNotNullOfOrNull(::find)
+            else -> null
+        }
+        fun keysOf(p: String) = Json.parseToJsonElement(find(Json.parseToJsonElement(p))!!).jsonObject.keys
+        assertEquals(setOf("themes", "activeId"), keysOf(pushed("themes").last()))
+        ui.setThemeSettings(ui.themeSettings.value.copy(activeId = null))
+        settled { pushed("themes").size >= 2 }
+        // A null activeId is left out, as it always was.
+        assertEquals(setOf("themes"), keysOf(pushed("themes").last()), "turning it off writes no new key")
+    }
+
+    @Test
+    fun `the ship's echo of a theme choice does not undo it or go back up`() = live {
+        val dusk = io.nisfeb.talon.ui.theme.CustomTheme.blank(dark = true, id = "a1").copy(name = "Dusk").explicit()
+        ui.setThemeSettings(io.nisfeb.talon.ui.theme.ThemeSettings(listOf(dusk), activeId = null))
+        watching()
+        ui.setThemeSettings(ui.themeSettings.value.copy(activeId = "a1"))
+        settled { pushed("themes").isNotEmpty() }
+        val sent = pushed("themes").size
+        val entry = ui.themeSettings.value.toJson()
+        arrives("themes", entry)
+        delay(300)
+        assertEquals("a1", ui.themeSettings.value.activeId)
+        assertEquals(sent, pushed("themes").size, "the echo is not sent again")
+    }
+
     @Test
     fun `an accent arrives whole, and an unknown mode falls back to the profile's`() = live {
         watching()
