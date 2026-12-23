@@ -145,7 +145,19 @@ fun ProfileEditScreen(
     // the rail, the drawer), which goes where the owner was going.
     var pendingLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun askDiscard(leave: (() -> Unit)?) { pendingLeave = leave; confirmDiscard = true }
-    io.nisfeb.talon.ui.PlatformBackHandler(enabled = dirty && !saving) { askDiscard(null) }
+    // The profile opens as a page to read; Edit opens the form.
+    var editing by remember { mutableStateOf(false) }
+    fun backToView() {
+        nickname = loaded[0].orEmpty(); status = loaded[1].orEmpty(); bio = loaded[2].orEmpty()
+        avatarUrl = loaded[3]; color = loaded[4]
+        error = null
+        editing = false
+    }
+    // Back in the form with nothing changed returns to the page; with an
+    // edit it asks, and Discard leaves as before.
+    io.nisfeb.talon.ui.PlatformBackHandler(enabled = editing && !saving) {
+        if (dirty) askDiscard(null) else editing = false
+    }
     DisposableEffect(sections, dirty && !saving) {
         val s = sections
         if (s == null || !dirty || saving) return@DisposableEffect onDispose { }
@@ -157,7 +169,7 @@ fun ProfileEditScreen(
         title = "Discard your changes?",
         text = "What you changed here is not saved.",
         confirm = "Discard",
-        onConfirm = { (pendingLeave ?: onBack)() },
+        onConfirm = { confirmDiscard = false; (pendingLeave ?: onBack)() },
         onDismiss = { confirmDiscard = false },
     )
 
@@ -205,9 +217,11 @@ fun ProfileEditScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            io.nisfeb.talon.ui.NavIcon(onBack = { if (dirty && !saving) askDiscard(null) else onBack() })
+            io.nisfeb.talon.ui.NavIcon(onBack = {
+                if (dirty && !saving) askDiscard(null) else if (editing && !saving) editing = false else onBack()
+            })
             Text(
-                "Edit profile",
+                if (editing) "Edit profile" else "My profile",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 modifier = Modifier.padding(start = 4.dp),
             )
@@ -228,7 +242,12 @@ fun ProfileEditScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     when (section) {
-                        ProfileSection.Profile -> {
+                        ProfileSection.Profile -> if (!editing) {
+                            ProfileView(
+                                ourPatp = ourPatp, nickname = nickname, status = status, bio = bio,
+                                avatarUrl = avatarUrl, color = color, onEdit = { editing = true },
+                            )
+                        } else {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -277,7 +296,14 @@ fun ProfileEditScreen(
                                 ColorSwatchRow(selected = color, onPick = { color = it })
                             }
                             error?.let { io.nisfeb.talon.ui.ProblemLine(it) }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            ) {
+                                TextButton(
+                                    onClick = { if (dirty) askDiscard { backToView() } else backToView() },
+                                    enabled = !saving,
+                                ) { Text("Cancel") }
                                 Button(
                                     onClick = {
                                         saving = true
@@ -403,6 +429,50 @@ fun ProfileEditScreen(
 
     if (signing && signer != null) {
         io.nisfeb.talon.ui.SignVerifyDialog(signer = signer, ourShip = ourPatp, onDismiss = { signing = false })
+    }
+}
+
+/** Your profile as others see it, with Edit. */
+@Composable
+private fun ProfileView(
+    ourPatp: String,
+    nickname: String,
+    status: String,
+    bio: String,
+    avatarUrl: String?,
+    color: String?,
+    onEdit: () -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Avatar(label = nickname.ifBlank { ourPatp }, url = avatarUrl, colorHex = color, size = 96.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                nickname.ifBlank { ourPatp },
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            )
+            if (nickname.isNotBlank()) Text(ourPatp, style = MaterialTheme.typography.bodySmall, color = muted)
+            if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    Text(
+        bio.ifBlank { "Nothing here yet" },
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (bio.isBlank()) muted else MaterialTheme.colorScheme.onSurface,
+    )
+    // A colour that does not parse is left out, not a crash.
+    val swatch = color?.takeIf { it.isNotBlank() }?.let { runCatching { parseSwatch(it) }.getOrNull() }
+    if (swatch != null) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Color", style = MaterialTheme.typography.labelMedium, color = muted)
+            Box(
+                Modifier.size(20.dp).clip(CircleShape).background(swatch)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+            )
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Button(onClick = onEdit) { Text("Edit") }
     }
 }
 

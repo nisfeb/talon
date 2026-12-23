@@ -257,7 +257,7 @@ class AppShellTest {
     @Test
     fun `every section keeps the sidebar, marks its own row, and needs no back arrow`() = app {
         for ((item, marker) in listOf(
-            "My profile" to "Edit profile",
+            "My profile" to "Nothing here yet",
             "Moderation" to "Moderation",
             "Invites" to "No pending invites",
             "Orrery" to "Orrery isn't enabled yet",
@@ -436,6 +436,8 @@ class AppShellTest {
     fun `unsaved profile edits are asked about before the sidebar or the bar leaves them`() {
         for (width in listOf(1000.dp, 600.dp)) app(width = width) {
             if (width == 600.dp) { tap("More"); tap("~zod") } else onNodeWithContentDescription("My profile").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Nothing here yet") }
+            onNodeWithText("Edit").performClick()
             waitUntil(timeoutMillis = 5_000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
             onAllNodes(hasSetTextAction())[0].performTextReplacement("Zoddy")
             fun toChats() = if (width == 600.dp) tap("Chats") else onNodeWithContentDescription("Chats").performClick().let { }
@@ -926,8 +928,8 @@ class AppShellTest {
         messages().upsert(MessageEntity("~bus", "~bus/170141184506", "~bus", 1_000, """[{"inline":["hello there"]}]""", "/chat"))
     }) {
         onNodeWithContentDescription("My profile").performClick()
-        waitUntil(timeoutMillis = 5_000) { showing("Edit profile") }
-        onNodeWithText("Edit profile").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Nothing here yet") }
+        onNodeWithText("Edit").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         onAllNodes(hasSetTextAction())[0].performClick() // typing in the section
         onNodeWithContentDescription("Chats").performClick() // closed by mouse: what had focus is gone
@@ -1064,10 +1066,10 @@ class AppShellTest {
     @Test
     fun `a shortcut works from inside a section, and Escape then leaves for good`() = app {
         onNodeWithContentDescription("My profile").performClick()
-        waitUntil(timeoutMillis = 5_000) { showing("Edit profile") }
+        waitUntil(timeoutMillis = 5_000) { showing("Nothing here yet") }
         press(Key.Comma, ctrl = true)
         waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
-        assertTrue(!showing("Edit profile"), "the profile is put down")
+        assertTrue(!showing("Nothing here yet"), "the profile is put down")
         press(Key.Escape)
         home()
         Thread.sleep(500)
@@ -1080,11 +1082,13 @@ class AppShellTest {
     @Test
     fun `edits in the profile ask before Escape or a shortcut leave them`() = app {
         onNodeWithContentDescription("My profile").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Nothing here yet") }
+        onNodeWithText("Edit").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         onAllNodes(hasSetTextAction())[0].performTextInput("Zod")
         press(Key.Escape)
         waitUntil(timeoutMillis = 5_000) { showing("Discard your changes?") }
-        onNodeWithText("Cancel").performClick()
+        onNode(hasText("Cancel") and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
         waitUntil(timeoutMillis = 5_000) { !showing("Discard your changes?") }
         assertTrue(showing("Edit profile") && showing("Zod"), "still editing, the edit kept")
         press(Key.Comma, ctrl = true)
@@ -1095,15 +1099,26 @@ class AppShellTest {
         assertTrue(!showing("Edit profile"), "where the shortcut was going")
     }
 
+    @Test
+    fun `the sidebar's My profile opens the page to read, and Escape leaves it with no question`() = app {
+        onNodeWithContentDescription("My profile").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Nothing here yet") }
+        assertTrue(onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty(), "no form until Edit")
+        assertTrue(onAllNodes(hasText("Edit")).fetchSemanticsNodes().isNotEmpty(), "Edit is offered")
+        press(Key.Escape)
+        home()
+        assertTrue(!showing("Nothing here yet") && !showing("Discard your changes?"))
+    }
+
     // A tapped calendar reminder (iOS) set the calendar's flag under the
     // section open at the time: nothing showed, and back seemed dead.
     @Test
     fun `a tapped calendar reminder opens the calendar over an open section`() = app {
         onNodeWithContentDescription("My profile").performClick()
-        waitUntil(timeoutMillis = 5_000) { showing("Edit profile") }
+        waitUntil(timeoutMillis = 5_000) { showing("Nothing here yet") }
         io.nisfeb.talon.notify.OpenNoticeRequests.request(io.nisfeb.talon.calendar.CALENDAR_PUSH_PREFIX + "nowhere")
         waitUntil(timeoutMillis = 5_000) { showing("The Today widget on the home page can install it.") }
-        assertTrue(!showing("Edit profile"))
+        assertTrue(!showing("Nothing here yet"))
         press(Key.Escape)
         home()
     }
@@ -2215,7 +2230,7 @@ class AppShellTest {
         val ui = InMemoryUiSettings().apply { setKeybinds(mapOf("open:Settings" to null, "open:Contacts" to null, "open:Profile" to KeyCombo("P", alt = true))) }
         app(ui = ui) {
             onAllNodes(androidx.compose.ui.test.isRoot())[0].performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.P) } }
-            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Edit profile").fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Nothing here yet").fetchSemanticsNodes().isNotEmpty() }
         }
     }
 
@@ -2657,10 +2672,10 @@ class AppShellTest {
     @Test
     fun `the evening push opens the review over an open section, and it can be left`() = app(ai = orreryOn, setup = evening()) {
         onNodeWithContentDescription("My profile").performClick()
-        waitUntil(timeoutMillis = 5_000) { showing("Edit profile") }
+        waitUntil(timeoutMillis = 5_000) { showing("Nothing here yet") }
         io.nisfeb.talon.notify.OpenNoticeRequests.request(io.nisfeb.talon.orrery.EVENING_TAG)
         waitUntil(timeoutMillis = 10_000) { showing("Overdue") && showing("No date") }
-        assertTrue(!showing("Edit profile"))
+        assertTrue(!showing("Nothing here yet"))
         press(Key.Escape)
         home()
         assertTrue(!reviewOpen())

@@ -9,6 +9,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -46,13 +48,14 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class ProfileEditScreenTest {
     private val did = CopyOnWriteArrayList<String>()
+    private val shown = androidx.compose.runtime.mutableStateOf(true)
 
     private val zodKeys = object : AzimuthRpc {
         override suspend fun fingerprint(ship: String) = Result.failure<AzimuthRpc.Answer>(IllegalStateException("unused"))
         override suspend fun keys(ship: String) = Result.success<AzimuthRpc.Keys?>(AzimuthRpc.Keys(auth = "0xauthkey", crypt = "0xcryptkey", suite = 1))
     }
 
-    private fun profile(keys: AzimuthRpc = AzimuthRpc.None, prepare: FakeShip.() -> Unit = {}, block: ComposeUiTest.(FakeShip) -> Unit) {
+    private fun profile(keys: AzimuthRpc = AzimuthRpc.None, edit: Boolean = true, prepare: FakeShip.() -> Unit = {}, block: ComposeUiTest.(FakeShip) -> Unit) {
         val tmp = createTempDirectory(prefix = "talon-profile-edit-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
@@ -71,11 +74,16 @@ class ProfileEditScreenTest {
                         },
                     ) {
                         TalonTheme(darkTheme = false) {
-                            ProfileEditScreen(db = db, repo = repo, ourPatp = "~zod", onBack = { did += "back" }, keys = keys)
+                            if (shown.value) ProfileEditScreen(db = db, repo = repo, ourPatp = "~zod", onBack = { did += "back" }, keys = keys)
                         }
                     }
                 }
-                waitUntil(timeoutMillis = 5_000) { fieldText("Nickname") == "Zod" }
+                // The page opens to read; most tests here want the form.
+                waitUntil(timeoutMillis = 5_000) { shows("runs the place") }
+                if (edit) {
+                    onNodeWithText("Edit").performClick()
+                    waitUntil(timeoutMillis = 5_000) { fieldText("Nickname") == "Zod" }
+                }
                 block(ship)
             }
         } finally {
@@ -93,6 +101,70 @@ class ProfileEditScreenTest {
     private fun ComposeUiTest.shows(text: String) = onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     @Test
+    fun `it opens on the profile, not on a form`() = profile(edit = false) {
+        assertTrue(onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+        assertTrue(shows("Zod") && shows("around") && shows("runs the place"))
+        assertTrue(onAllNodes(hasText("Edit")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(shows("My profile") && !shows("Edit profile"))
+    }
+
+    @Test
+    fun `Edit opens the form with what is kept, and Cancel returns to the page`() = profile(edit = false) {
+        onNodeWithText("Edit").performClick()
+        waitUntil(timeoutMillis = 5_000) { fieldText("Nickname") == "Zod" }
+        assertEquals("around" to "runs the place", fieldText("Status") to fieldText("Bio"))
+        assertTrue(shows("Edit profile"))
+        onNodeWithText("Cancel").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("My profile") }
+        assertTrue(onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+        assertTrue("back" !in did)
+    }
+
+    @Test
+    fun `Cancel with a change asks first, and Discard returns to the page with what was kept`() = profile(edit = false) {
+        onNodeWithText("Edit").performClick()
+        waitUntil(timeoutMillis = 5_000) { fieldText("Nickname") == "Zod" }
+        onNode(hasSetTextAction() and hasText("Nickname")).performTextReplacement("Zed")
+        onNodeWithText("Cancel").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Discard your changes?") }
+        onNodeWithText("Discard").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("My profile") }
+        assertTrue(onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+        assertTrue(shows("Zod") && !shows("Zed"))
+        assertTrue("back" !in did)
+    }
+
+    @Test
+    fun `Back in the form with no change returns to the page, and from the page leaves`() = profile {
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("My profile") }
+        assertTrue("back" !in did)
+        onNodeWithContentDescription("Back").performClick()
+        assertTrue("back" in did)
+    }
+
+    @Test
+    fun `a profile with nothing in it shows the address and says so`() {
+        val tmp = createTempDirectory(prefix = "talon-profile-empty-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        val ship = FakeShip("~zod")
+        val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod") }
+        try {
+            runComposeUiTest {
+                setContent { TalonTheme(darkTheme = false) { ProfileEditScreen(db = db, repo = repo, ourPatp = "~zod", onBack = {}) } }
+                waitUntil(timeoutMillis = 5_000) { shows("Nothing here yet") }
+                assertTrue(shows("~zod"))
+                assertTrue(onAllNodes(hasText("Edit")).fetchSemanticsNodes().isNotEmpty())
+            }
+        } finally {
+            runBlocking { repo.stopAndJoinForTest() }
+            io.nisfeb.talon.urbit.closeAfter(db)
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `the form starts from what is kept, and Save sends the edits and leaves`() = profile { ship ->
         assertEquals("around" to "runs the place", fieldText("Status") to fieldText("Bio"))
         onNode(hasSetTextAction() and hasText("Nickname")).performTextReplacement("Zed")
@@ -102,11 +174,22 @@ class ProfileEditScreenTest {
     }
 
     @Test
-    fun `a save the ship refuses says so and stays`() = profile(prepare = { refuse = { if (it.app == "contacts") "not now" else null } }) {
+    fun `a save the ship refuses says so and stays in the form`() = profile(prepare = { refuse = { if (it.app == "contacts") "not now" else null } }) {
         onNode(hasSetTextAction() and hasText("Nickname")).performTextReplacement("Zed")
         onNodeWithText("Save").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Couldn't save your profile", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("back" !in did)
+        assertTrue(fieldText("Nickname") == "Zed", "still in the form, the edit kept")
+    }
+
+    @Test
+    fun `a save in flight finishes when the screen is left`() = profile(prepare = { holdPoke = 1_500 }) { ship ->
+        onNode(hasSetTextAction() and hasText("Nickname")).performTextReplacement("Zed")
+        onNodeWithText("Save").performScrollTo().performClick()
+        // The screen goes away while the ship holds the poke.
+        shown.value = false
+        waitForIdle()
+        waitUntil(timeoutMillis = 10_000) { ship.pokesTo("contacts").any { "Zed" in it.json.toString() } }
     }
 
     @Test
@@ -138,14 +221,16 @@ class ProfileEditScreenTest {
     // Back left with whatever was typed, unsaved and unsaid.
     @Test
     fun `leaving with an edit unsaved asks first, and without one does not`() = profile {
+        onNodeWithContentDescription("Back").performClick() // the form, no edit: to the page
         onNodeWithContentDescription("Back").performClick()
         assertTrue("back" in did, "nothing changed: straight out")
         did.clear()
+        onNodeWithText("Edit").performClick()
         onNode(hasSetTextAction() and hasText("Nickname")).performTextReplacement("Zed")
         onNodeWithContentDescription("Back").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Discard your changes?") }
         assertTrue("back" !in did)
-        onNodeWithText("Cancel").performClick()
+        onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         onNodeWithContentDescription("Back").performClick()
         onNodeWithText("Discard").performClick()
         assertTrue("back" in did)
