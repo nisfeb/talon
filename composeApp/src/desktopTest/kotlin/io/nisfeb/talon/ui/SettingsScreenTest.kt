@@ -13,6 +13,16 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.screens.SettingsPage
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.withKeyDown
@@ -261,6 +271,55 @@ class SettingsScreenTest {
         assertTrue(onAllNodes(androidx.compose.ui.test.hasText("AI") and androidx.compose.ui.test.isSelected()).fetchSemanticsNodes().isNotEmpty(), "the AI row is the chosen one")
         assertFalse(shows("Power features"))
         assertFalse(shows("Custom themes"))
+    }
+
+    // ─── One rhythm: heading, gap and width ────────────────────────
+
+    /** Opens each page of the rail in turn, with its name. */
+    private fun ComposeUiTest.eachPage(block: (SettingsPage) -> Unit) {
+        for (page in SettingsPage.entries) {
+            val rail = onAllNodesWithText(page.label).fetchSemanticsNodes()
+            if (rail.isEmpty()) continue
+            onAllNodesWithText(page.label).onFirst().performClick()
+            waitForIdle()
+            block(page)
+        }
+    }
+
+    @Test
+    fun `every page's content is at most 640dp wide at 1280dp`() = settings {
+        eachPage { page ->
+            val b = onNodeWithTag("SettingsBody").getBoundsInRoot()
+            val w = b.right - b.left
+            assertTrue(w <= 640.dp, "$page is $w wide")
+        }
+    }
+
+    @Test
+    fun `every heading on every page is one weight and one size`() = settings {
+        val seen = mutableSetOf<Pair<Any?, Any?>>()
+        var headings = 0
+        eachPage { page ->
+            val nodes = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).fetchSemanticsNodes()
+            for (n in nodes) {
+                val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+                val style = results.firstOrNull()?.layoutInput?.style ?: continue
+                seen += style.fontWeight to style.fontSize
+                headings++
+            }
+        }
+        assertTrue(headings >= 8, "the pages have headings, found $headings")
+        assertEquals(1, seen.size, "one heading style, got $seen")
+    }
+
+    @Test
+    fun `the page is called Your node, and Urbit is not a page name`() = settings {
+        assertTrue(shows("Your node"))
+        assertTrue(onAllNodesWithText("Urbit").fetchSemanticsNodes().isEmpty())
+        tap("Your node")
+        assertFalse(shows("Your Groundwire is an instance of"))
+        assertTrue(shows("From here you sign in on your other devices"))
     }
 
     @Test

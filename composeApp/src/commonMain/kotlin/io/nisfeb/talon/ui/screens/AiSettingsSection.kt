@@ -163,7 +163,6 @@ fun AiSettingsSection(
     }
 
     // ── Features ───────────────────────────────────────────────
-    Spacer(Modifier.height(12.dp))
     HorizontalDivider()
     Heading("Features")
     // Why a feature that is on does nothing yet, in one line, or null.
@@ -246,7 +245,7 @@ fun OrrerySettingsSection(
     } else {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Groundwire Assistant", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                SettingsHeading("Groundwire Assistant")
                 Quiet(if (busy) "Turning it off." else "On, for all your devices.")
             }
             Switch(
@@ -288,13 +287,11 @@ fun OrrerySettingsSection(
     }
     if (!on) return
 
-    Spacer(Modifier.height(12.dp))
     HorizontalDivider()
     if (orrery == null) Quiet("Sign in to a Groundwire node to set Orrery up.")
     if (orrery != null) ReadingRow(orrery, orreryHere, spend[AiFeature.OrreryTriage.name])
     if (orrery != null && orreryHere) EveningReminderRow(orrery)
     if (orrery != null && orreryHere) PauseProactiveRow(orrery, twentyFourHour)
-    Spacer(Modifier.height(12.dp))
     HorizontalDivider()
     // Until the owner flips it here, the decision model is what this device had.
     DecisionRow(profile, profile.jev ?: decide.on, spend[AiSpend.JEV]) { v -> edit { it.copy(jev = v) } }
@@ -315,10 +312,9 @@ private fun EveningReminderRow(orrery: OrreryRepo) {
     var problem by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { orrery.reviewAt().onSuccess { at = it }.onFailure { problem = "Your Groundwire node did not say when it reminds you." } }
-    Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Evening review reminder", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+            SettingsHeading("Evening review reminder")
             Quiet(
                 when {
                     at == null && problem != null -> ""
@@ -376,9 +372,8 @@ private fun PauseProactiveRow(orrery: OrreryRepo, twentyFourHour: Boolean) {
     val pauseLine = remember(pause, clock, twentyFourHour) {
         io.nisfeb.talon.orrery.pauseStatusLine(pause, clock, kotlinx.datetime.TimeZone.currentSystemDefault(), twentyFourHour = twentyFourHour)
     }
-    Spacer(Modifier.height(12.dp))
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Pause Orrery", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+        SettingsHeading("Pause Orrery")
         val statusText = when {
             pauseLine != null -> "$pauseLine. Briefs, nudges, evening review and generator passes are held; passive readers stay on."
             pause != null -> "Active. Pause for 2 or 8 hours to hold briefs, nudges, evening review and generator passes; resumes automatically."
@@ -461,7 +456,7 @@ private fun OrreryAbout(folded: Boolean) {
 
 @Composable
 private fun Heading(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(top = 4.dp))
+    SettingsHeading(text)
 }
 
 @Composable
@@ -1162,7 +1157,7 @@ private fun plural(n: Int, one: String) = "$n $one" + if (n == 1) "" else "s"
 private fun StartWithArmillary(onStart: () -> Unit) {
     androidx.compose.material3.Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Turn on AI", style = MaterialTheme.typography.titleSmall)
+            SettingsHeading("Turn on AI")
             Text(
                 pitchFeatures(isAssistantSupported, isQuickDictationSupported, isCallRecordingSupported) + ", paid as you go from a few dollars. " +
                     "Armillary buys the models for you through your own Groundwire node: no accounts to make and no keys " +
@@ -1366,7 +1361,6 @@ private fun MoreOrreryRow(orrery: OrreryRepo, inApp: Boolean) {
     val shipUrl = io.nisfeb.talon.ui.LocalShipUrl.current
     // In the app, signed in: the browser asked for the access key.
     val open = if (shipUrl != null) io.nisfeb.talon.ui.rememberShipPage(shipUrl, page, "Orrery", inApp) else ({ runCatching { uri.openUri(page) }; Unit })
-    Spacer(Modifier.height(12.dp))
     HorizontalDivider()
     Row(Modifier.fillMaxWidth().clickable { open() }, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {

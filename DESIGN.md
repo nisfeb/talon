@@ -168,6 +168,10 @@ A calendar with no colour of its own (blank, or anything but `#rrggbb`) takes `p
 
 Cells 96dp wide or more name the day's events (one line each, a 3dp bar in the entry's colour, as many as the cell's height allows up to four, the rest counted as "+N"). Narrower cells draw one 5dp dot for each event, up to six. Today is a filled number (`primary` circle, `onPrimary` digits, said as "Today" to a screen reader), never a filled cell, and the selected day takes `selectedLook`. Month and Week are a `ViewSwitch`: both always on screen, the chosen one drawn as everything selected is, on its own line under the filter chips on a phone and in the bar beside Today on a desktop. See `MonthCell.kt`.
 
+## Settings rhythm
+
+A Settings page has one heading, `SettingsHeading` (titleSmall, SemiBold, not the accent: a heading is not a link), and one caption under it, `SettingsHint`. Blocks are spaced by `SettingsGap` (16dp), which the page's column applies between its children, so a page does not set a `Spacer` of its own. The column reads no wider than `SettingsMaxWidth` (640dp). `SettingsRhythmGuardTest` fails the build for a hand-styled heading or a literal spacer in Settings code. The page that was "Urbit" is "Your node".
+
 ## How to extend
 
 1. **Needing a new semantic color?** Add it to both `LightColors` and
