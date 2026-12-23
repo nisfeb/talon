@@ -1,5 +1,10 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -73,6 +78,17 @@ class GroupAdminListScreenTest {
 
     private fun ComposeUiTest.shows(text: String) = onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
     private fun ComposeUiTest.showing(text: String) = waitUntil(timeoutMillis = 5_000) { shows(text) }
+
+    @Test
+    fun `the groups sit together in one card, as wide as its rows`() = admin {
+        showing("The Garden")
+        val card = onNodeWithTag("admin-groups").fetchSemanticsNode().boundsInRoot
+        val root = onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue(card.left > root.left && card.right < root.right, "inset from the page")
+        assertTrue(card.bottom < root.bottom, "no taller than its groups")
+        val px = onNodeWithTag("admin-groups").captureToImage().toPixelMap()
+        assertEquals(io.nisfeb.talon.ui.theme.talonColors(false).surfaceVariant.toArgb(), px[px.width / 2, 6].toArgb())
+    }
 
     @Test
     fun `the groups we host or administer are listed with their size, and open`() = admin {

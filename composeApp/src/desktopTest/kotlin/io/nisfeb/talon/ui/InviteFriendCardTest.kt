@@ -584,6 +584,23 @@ class InviteFriendCardTest {
         onNodeWithText("Invite someone").assertExists()
     }
 
+    private fun androidx.compose.ui.test.ComposeUiTest.ink(text: String): androidx.compose.ui.graphics.Color {
+        val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(out)
+        return out.single().layoutInput.style.color
+    }
+
+    @Test
+    fun `the card's title is full strength and its links sit in the middle`() = runComposeUiTest {
+        setContent { TalonTheme(darkTheme = true) { InviteFriendCard(ship = "~sampel-palnet") } }
+        assertEquals(io.nisfeb.talon.ui.theme.talonColors(true).onSurface, ink("Invite someone"))
+        val send = onNodeWithText("Send invite").fetchSemanticsNode().boundsInRoot
+        val left = onNodeWithText("Copy link").fetchSemanticsNode().boundsInRoot.left - send.left
+        val right = send.right - onNodeWithText("Show QR").fetchSemanticsNode().boundsInRoot.right
+        assertTrue(kotlin.math.abs(left - right) < 4f, "left $left, right $right")
+    }
+
     @Test
     fun `a ~address opens a chat and sends nothing`() = runComposeUiTest {
         val asked = java.util.concurrent.CopyOnWriteArrayList<io.nisfeb.talon.notify.OpenChatRequests.Request>()

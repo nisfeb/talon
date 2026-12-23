@@ -304,6 +304,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 "Invite someone",
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             )
 
@@ -373,7 +374,8 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
             // Quiet links: the other ways to invite. They wrap, as buttons in
             // one row on a phone squeezed the last to a column of letters.
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val sharing = LocalTextSharer.current !== NoopTextSharer
@@ -662,6 +664,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
             Column(Modifier.padding(vertical = 8.dp)) {
                 Text(
                     "Waiting",
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
@@ -671,7 +674,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                            Text(w.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(w.label, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "${when (w.how) { SentVia.Email -> "Opened in email"; SentVia.TextOpened -> "Opened in messages"; SentVia.Text -> "Sent by text"; SentVia.Link -> "Sent by link" }}, ${sentOn(w.atMs)}",
                                 style = MaterialTheme.typography.labelSmall,

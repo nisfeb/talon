@@ -1,9 +1,10 @@
 package io.nisfeb.talon.ui.screens
 
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -136,11 +137,14 @@ fun GroupAdminListScreen(
                         onRetry = { scope.launch { refresh(force = true) } },
                     )
                 }
-                LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 4.dp),
-            ) {
-                items(items = io.nisfeb.talon.urbit.waitingFirst(groups), key = { it.flag }) { g ->
+                val ordered = io.nisfeb.talon.urbit.waitingFirst(groups)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("admin-groups"),
+                ) {
+                LazyColumn {
+                items(items = ordered, key = { it.flag }) { g ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -159,6 +163,7 @@ fun GroupAdminListScreen(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 g.title ?: g.flag,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -179,7 +184,8 @@ fun GroupAdminListScreen(
                             )
                         }
                     }
-                    HorizontalDivider()
+                    if (g !== ordered.last()) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                }
                 }
                 }
             }
