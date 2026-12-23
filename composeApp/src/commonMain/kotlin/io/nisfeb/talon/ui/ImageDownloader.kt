@@ -2,7 +2,9 @@ package io.nisfeb.talon.ui
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.statement.readRawBytes
+import io.ktor.http.HttpHeaders
 
 /**
  * Save a posted image to the user's local device. Backends differ by
@@ -68,7 +70,9 @@ val LocalImageDownloader = staticCompositionLocalOf<ImageDownloader> { NoopImage
  */
 suspend fun fetchImageBytes(http: io.ktor.client.HttpClient, url: String): Result<ByteArray> =
     io.nisfeb.talon.util.runSuspendCatching {
-        val resp = http.get(url)
+        val resp = http.get(url) {
+            header(HttpHeaders.UserAgent, io.nisfeb.talon.util.DEFAULT_USER_AGENT)
+        }
         if (resp.status.value !in 200..299) error("The server answered ${resp.status.value}.")
         resp.readRawBytes().also { if (it.isEmpty()) error("The image was empty.") }
     }.recoverCatching { throw IllegalStateException(io.nisfeb.talon.util.problemOf("Couldn't download the image", it).line, it) }

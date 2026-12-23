@@ -6,7 +6,13 @@ import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import com.sun.net.httpserver.HttpServer
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
 import io.nisfeb.talon.util.DEFAULT_USER_AGENT
+import io.nisfeb.talon.util.createAppHttpClient
+import io.nisfeb.talon.util.createImageKtorHttpClient
+import io.nisfeb.talon.util.httpEngineFactory
 import io.nisfeb.talon.util.newImageOkHttpClient
 import io.nisfeb.talon.util.sharedOkHttp
 import kotlinx.coroutines.runBlocking
@@ -160,6 +166,28 @@ class ImageUserAgentTest {
             }
 
             assertEquals(listOf("CustomCaller/2.0", DEFAULT_USER_AGENT, DEFAULT_USER_AGENT), received)
+        }
+
+    @Test
+    fun `createAppHttpClient and createImageKtorHttpClient send Groundwire User-Agent and preserve explicit UA`() =
+        withAntiOkHttpImageServer { base, received ->
+            // Do not close clients backed by sharedOkHttp (closing shuts down the shared dispatcher).
+            val appClient = createAppHttpClient()
+            assertEquals(200, appClient.get("$base/ok.png").status.value)
+            assertEquals(
+                200,
+                appClient.get("$base/ok.png") {
+                    header(HttpHeaders.UserAgent, "Talon-UpdateChecker")
+                }.status.value,
+            )
+
+            val imageKtorClient = createImageKtorHttpClient(httpEngineFactory())
+            assertEquals(200, imageKtorClient.get("$base/ok.png").status.value)
+
+            assertEquals(
+                listOf(DEFAULT_USER_AGENT, "Talon-UpdateChecker", DEFAULT_USER_AGENT),
+                received,
+            )
         }
 
     @Test

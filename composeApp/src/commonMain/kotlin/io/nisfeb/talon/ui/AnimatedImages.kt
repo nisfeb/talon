@@ -52,12 +52,11 @@ private val SizeBucketCacheKeyInterceptor = Interceptor { chain ->
 }
 
 /**
- * Registers the platform's network fetcher for Coil. On JVM targets
- * (Android and Desktop), replaces Coil's ServiceLoader default OkHttpClient
- * (which sends `User-Agent: okhttp/x.y.z`, rejected with 403 by some S3/media
- * hosts) with [io.nisfeb.talon.util.newImageOkHttpClient] (stamping
- * [io.nisfeb.talon.util.DEFAULT_USER_AGENT], plus ECH DNS on Android 17+).
- * On iOS, leaves Coil's Darwin/Ktor ServiceLoader default in place.
+ * Registers the platform's network fetcher for Coil so image loads send
+ * [io.nisfeb.talon.util.DEFAULT_USER_AGENT] instead of library defaults
+ * (`okhttp/x.y.z` on JVM or `ktor-client` on iOS), which some S3/media
+ * hosts reject with 403. On Android 17+, this also carries ECH DNS via
+ * [io.nisfeb.talon.util.newImageOkHttpClient].
  */
 expect fun coil3.ComponentRegistry.Builder.addImageNetworkFetcher()
 

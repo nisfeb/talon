@@ -1,6 +1,14 @@
 package io.nisfeb.talon.ui
 
-actual fun coil3.ComponentRegistry.Builder.addImageNetworkFetcher() {
-    // iOS uses coil-network-ktor3 over Darwin (NSURLSession) via ServiceLoader,
-    // which sends the app's native CFNetwork/Darwin User-Agent rather than okhttp/*.
+import coil3.ComponentRegistry
+import coil3.network.ktor3.KtorNetworkFetcherFactory
+import io.ktor.client.engine.darwin.Darwin
+import io.nisfeb.talon.util.createImageKtorHttpClient
+
+actual fun ComponentRegistry.Builder.addImageNetworkFetcher() {
+    add(
+        KtorNetworkFetcherFactory(
+            httpClient = { createImageKtorHttpClient(Darwin) },
+        ),
+    )
 }
