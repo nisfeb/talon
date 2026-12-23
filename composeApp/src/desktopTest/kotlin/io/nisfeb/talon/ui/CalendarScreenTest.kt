@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -489,6 +490,9 @@ class CalendarScreenTest {
         val fmt = java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH)
         val now = java.time.YearMonth.now()
         assertTrue(shows(now.format(fmt)))
+        // Both views are on screen, Month chosen.
+        onNodeWithText("Month").assertIsSelected()
+        onNodeWithText("Week").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
         onNodeWithContentDescription("Next month").performClick()
         waitUntil(timeoutMillis = 5_000) { shows(now.plusMonths(1).format(fmt)) }
         onNodeWithContentDescription("Previous month").performClick()
@@ -496,6 +500,40 @@ class CalendarScreenTest {
         waitUntil(timeoutMillis = 5_000) { shows(now.minusMonths(1).format(fmt)) }
         onAllNodesWithText("Today")[0].performClick()
         waitUntil(timeoutMillis = 5_000) { shows(now.format(fmt)) }
+    }
+
+    @Test
+    fun `Week switches the grid and the arrows then step a week`() = calendar {
+        onNodeWithText("Week").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Next week") || onAllNodesWithContentDescription("Next week").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Week").assertIsSelected()
+        assertTrue(onAllNodesWithContentDescription("Next month").fetchSemanticsNodes().isEmpty())
+        val first = java.time.LocalDate.now()
+        onNodeWithContentDescription("Next week").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(first.plusWeeks(1).dayOfMonth.toString()).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Month").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Next month").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun `the choice survives leaving the screen and coming back`() = calendar { repo ->
+        onNodeWithText("Week").performClick()
+        waitForIdle()
+        assertTrue(repo.weekView.value, "the repo keeps it, so a new screen reads it")
+    }
+
+    @Test
+    fun `on a phone the switch has its own line under the chips, on a desktop it is in the bar`() {
+        calendar(widthDp = 390) {
+            val chips = onNodeWithText("Family").getUnclippedBoundsInRoot()
+            val sw = onNodeWithText("Week").getUnclippedBoundsInRoot()
+            assertTrue(sw.top >= chips.bottom, "under the chips: ${sw.top} vs ${chips.bottom}")
+        }
+        calendar(widthDp = 1280) {
+            val today = onAllNodesWithText("Today")[0].getUnclippedBoundsInRoot()
+            val sw = onNodeWithText("Week").getUnclippedBoundsInRoot()
+            assertTrue(sw.top < 60.dp && today.top < 60.dp, "both in the bar: ${sw.top}, ${today.top}")
+        }
     }
 
     // ─── one event, opened ─────────────────────────────────────────

@@ -164,6 +164,10 @@ using ImageMagick `-filter Lanczos` and the density ratios above.
 
 A calendar with no colour of its own (blank, or anything but `#rrggbb`) takes `primary`, `secondary` and `tertiary` from the theme in turn, in the order the ship lists its colourless calendars, then goes round again. A calendar that has a colour keeps it and uses no slot. An entry's own colour wins over its calendar's. The colour is only drawn, never written to the ship, so it follows the theme. See `rememberCalendarColours`.
 
+### The month
+
+Cells 96dp wide or more name the day's events (one line each, a 3dp bar in the entry's colour, as many as the cell's height allows up to four, the rest counted as "+N"). Narrower cells draw one 5dp dot for each event, up to six. Today is a filled number (`primary` circle, `onPrimary` digits, said as "Today" to a screen reader), never a filled cell, and the selected day takes `selectedLook`. Month and Week are a `ViewSwitch`: both always on screen, the chosen one drawn as everything selected is, on its own line under the filter chips on a phone and in the bar beside Today on a desktop. See `MonthCell.kt`.
+
 ## How to extend
 
 1. **Needing a new semantic color?** Add it to both `LightColors` and

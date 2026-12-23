@@ -602,6 +602,9 @@ fun CalendarScreen(
         year = selected.year; month = selected.month.number
     }
     val title = if (showTasks) "Tasks" else "${MonthNames.ENGLISH_ABBREVIATED.names[month - 1]} $year"
+    val viewSwitch: @Composable (Modifier) -> Unit = { m ->
+        io.nisfeb.talon.ui.ViewSwitch(listOf("Month", "Week"), if (weekView) 1 else 0, { repo.weekView.value = it == 1 }, m)
+    }
     val monthSteps: @Composable () -> Unit = {
         if (!showTasks) {
             io.nisfeb.talon.ui.IconButton(tip = if (weekView) "Previous week" else "Previous month", onClick = { if (weekView) step(-7) else if (month == 1) { month = 12; year -= 1 } else month -= 1 }) {
@@ -611,7 +614,8 @@ fun CalendarScreen(
             io.nisfeb.talon.ui.IconButton(tip = if (weekView) "Next week" else "Next month", onClick = { if (weekView) step(7) else if (month == 12) { month = 1; year += 1 } else month += 1 }) {
                 Icon(Icons.Filled.KeyboardArrowRight, contentDescription = if (weekView) "Next week" else "Next month")
             }
-            TextButton(onClick = { repo.weekView.value = !weekView }) { Text(if (weekView) "Month" else "Week") }
+            // Beside Today on a desktop; a phone gives it a line of its own under the chips.
+            if (!narrow) viewSwitch(Modifier.padding(horizontal = 4.dp))
         }
     }
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -714,6 +718,7 @@ fun CalendarScreen(
                 }
             }
         }
+        if (narrow && !showTasks) viewSwitch(Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
         if (narrow) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, bottom = 2.dp),

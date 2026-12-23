@@ -59,11 +59,14 @@ fun ChoiceButton(
     selected: Boolean,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    shape: Shape = MaterialTheme.shapes.small,
     content: @Composable RowScope.() -> Unit,
 ) = OutlinedButton(
     onClick = onClick,
-    modifier = Modifier.semantics { this.selected = selected },
+    modifier = modifier.semantics { this.selected = selected },
     enabled = enabled,
+    shape = shape,
     colors = if (selected) ButtonDefaults.outlinedButtonColors(
         containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.accentInk,
         // Still the chosen one while it waits.
