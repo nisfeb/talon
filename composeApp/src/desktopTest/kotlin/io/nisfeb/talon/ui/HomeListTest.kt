@@ -1577,4 +1577,106 @@ class HomeListTest {
     fun `the Threads tab keeps its own count`() = home(seed = {}, threadsTab = { androidx.compose.material3.Text("A followed thread") }, threadsUnread = 3) {
         shows("Threads · 3")
     }
+
+    // ---- 5.3: the folder strip starts where it should ----
+
+    private val fourFolders: suspend AppDatabase.() -> Unit = {
+        listOf("Work", "Family", "Friends", "School").forEachIndexed { n, name ->
+            folders().upsert(FolderEntity(id = n + 1L, name = name, sortOrder = n))
+        }
+    }
+
+    // The strip anchors on the first visible chip by key. With no folder yet
+    // that chip is All, so a chip inserted before it is scrolled off the left.
+    @Test
+    fun `Unread arriving late does not scroll the strip`() = home(seed = {}, paneWidth = 240.dp, railShown = true) {
+        shows("All")
+        runBlocking {
+            db.messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
+            db.unreads().upsert(UnreadEntity("~bus", count = 2, notifyCount = 0, recencyMs = 1_000))
+        }
+        shows("Unread")
+        waitForIdle()
+        Thread.sleep(300)
+        waitForIdle()
+        val b = onNodeWithText("Unread").fetchSemanticsNode().boundsInRoot
+        assertTrue(b.left >= 0f, "the Unread chip is whole, not scrolled off to the left: $b")
+    }
+
+    @Test
+    fun `Mentions arriving late does the same`() = home(seed = {}, paneWidth = 240.dp, railShown = true) {
+        shows("All")
+        runBlocking {
+            db.messages().upsert(msg("chat/~bus/talk", "170141184506", "~bus", "hey ~zod look at this", 2_000))
+            db.unreads().upsert(UnreadEntity("chat/~bus/talk", count = 1, notifyCount = 1, recencyMs = 2_000))
+        }
+        shows("Mentions")
+        waitForIdle()
+        Thread.sleep(300)
+        waitForIdle()
+        val b = onNodeWithText("Mentions").fetchSemanticsNode().boundsInRoot
+        assertTrue(b.left >= 0f, "the Mentions chip is whole, not scrolled off to the left: $b")
+    }
+
+    @Test
+    fun `a strip the owner has scrolled stays put when Unread arrives`() = home(seed = fourFolders, paneWidth = 240.dp, railShown = true) {
+        shows("Work")
+        repeat(2) {
+            onRoot().performTouchInput {
+                val y = 70.dp.toPx()
+                swipe(start = Offset(220.dp.toPx(), y), end = Offset(20.dp.toPx(), y))
+            }
+            waitForIdle()
+        }
+        val names = listOf("Work", "Family", "Friends", "School")
+        fun composed() = names.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        val before = composed()
+        assertTrue("Work" !in before, "the owner scrolled the strip: $before")
+        runBlocking {
+            db.messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
+            db.unreads().upsert(UnreadEntity("~bus", count = 2, notifyCount = 0, recencyMs = 1_000))
+        }
+        waitUntil(timeoutMillis = 20_000) { onAllNodes(hasContentDescription("2 unread")).fetchSemanticsNodes().isNotEmpty() || onAllNodesWithText("Unread").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        Thread.sleep(300)
+        waitForIdle()
+        assertEquals(before, composed(), "the strip is where the owner left it")
+    }
+
+    @Test
+    fun `Unread leaving does not strand the strip`() = home(seed = {
+        messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
+        unreads().upsert(UnreadEntity("~bus", count = 2, notifyCount = 0, recencyMs = 1_000))
+    }, paneWidth = 240.dp, railShown = true) {
+        shows("Unread")
+        runBlocking { db.unreads().upsert(UnreadEntity("~bus", count = 0, notifyCount = 0, recencyMs = 1_000)) }
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Unread").fetchSemanticsNodes().isEmpty() }
+        waitForIdle()
+        Thread.sleep(300)
+        waitForIdle()
+        val all = onNodeWithText("All").fetchSemanticsNode().boundsInRoot
+        assertTrue(all.left >= 0f, "All is in view: $all")
+    }
+
+    @Test
+    fun `at 240dp creating a folder still reveals the new chip`() = home(seed = fourFolders, synced = true, paneWidth = 240.dp, railShown = true) {
+        shows("Work")
+        repeat(4) {
+            onRoot().performTouchInput {
+                val y = 70.dp.toPx()
+                swipe(start = Offset(220.dp.toPx(), y), end = Offset(20.dp.toPx(), y))
+            }
+            waitForIdle()
+        }
+        onNodeWithContentDescription("Edit folders").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("+").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("+").performClick()
+        shows("New folder")
+        onNode(hasSetTextAction() and hasText("Name")).performTextInput("Garden")
+        onNodeWithText("Create").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Garden").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        val chip = onNodeWithText("Garden").fetchSemanticsNode().boundsInRoot
+        assertTrue(chip.left >= 0f && chip.right <= 240f * density.density, "the new chip is in view: $chip")
+    }
 }
