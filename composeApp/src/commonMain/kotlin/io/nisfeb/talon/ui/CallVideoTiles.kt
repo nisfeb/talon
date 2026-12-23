@@ -175,6 +175,13 @@ internal fun peopleTileOrder(members: List<PartyMember>, selfShip: String): List
         members.filter { it.ship != selfShip && it.speaking } +
         members.filter { it.ship != selfShip && !it.speaking }
 
+/** What a muted person's tile says, or null for one who is not muted. */
+internal fun muteLabel(member: PartyMember): String? = when {
+    member.mutedByAdmin -> "Muted by an admin"
+    member.muted -> "Muted"
+    else -> null
+}
+
 /** The header's count of who is on a line, and how many listen by link. */
 internal fun headcountLine(people: Int, listening: Int): String =
     (if (people == 1) "1 person" else "$people people") + " on the line" +
@@ -276,10 +283,10 @@ private fun PersonTile(
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (member.muted || member.mutedByAdmin) {
+                if (muteLabel(member) != null) {
                     Icon(
                         TalonIcons.MicOff,
-                        contentDescription = if (member.mutedByAdmin) "Muted by an admin" else "Muted",
+                        contentDescription = null,
                         tint = if (member.mutedByAdmin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp),
                     )
@@ -292,6 +299,22 @@ private fun PersonTile(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            muteLabel(member)?.let { said ->
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp)
+                        .background(MaterialTheme.colorScheme.surface, CircleShape)
+                        .testTag("mute-mark")
+                        .semantics { contentDescription = said },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        TalonIcons.MicOff,
+                        contentDescription = null,
+                        tint = if (member.mutedByAdmin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
             // Drawn over the tile, not as its border, so nothing moves.
             if (member.speaking) {
@@ -386,7 +409,7 @@ internal fun VideoTile(
             if (member.muted || member.mutedByAdmin) {
                 Icon(
                     TalonIcons.MicOff,
-                    contentDescription = "Muted",
+                    contentDescription = muteLabel(member),
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(14.dp),
                 )

@@ -31,4 +31,12 @@ class PeopleTilesShapeTest {
         assertEquals("3 people on the line · 4 listening", headcountLine(3, 4))
         assertEquals("2 people on the line · 1 listening", headcountLine(2, 1))
     }
+
+    @Test
+    fun `a muted person is said to be, and an admin's mute outranks their own`() {
+        assertEquals(null, muteLabel(m("~zod")))
+        assertEquals("Muted", muteLabel(m("~zod").copy(muted = true)))
+        assertEquals("Muted by an admin", muteLabel(m("~zod").copy(mutedByAdmin = true)))
+        assertEquals("Muted by an admin", muteLabel(m("~zod").copy(muted = true, mutedByAdmin = true)))
+    }
 }

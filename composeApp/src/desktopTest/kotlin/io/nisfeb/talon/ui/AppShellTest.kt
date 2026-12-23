@@ -30,6 +30,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.click
@@ -2230,6 +2231,24 @@ class AppShellTest {
         return store
     }
 
+    // Design review 12: a desktop has no scanner (isQrScanSupported is false and the shell
+    // passes none), so first sign-in leads with the fields and offers no scan. The phone's
+    // scan-first order and its identical login request are LoginScreenTest's, where a scan
+    // integration can be handed in: the shell reads the platform flag, which a test cannot set.
+    @Test
+    fun `first sign-in on the desktop shell leads with the fields and offers no scan`() {
+        val empty = io.nisfeb.talon.urbit.DesktopSessionStore(File(createTempDirectory("talon-nosess-").toFile(), "sessions.json"))
+        app(sessions = { empty }, waitForHome = false) {
+            waitUntil(timeoutMillis = 10_000) { showing("Connect") }
+            assertTrue(!showing("Scan a sign-in code"), "no scan button on a desktop")
+            val node = onNodeWithText("Node address").getBoundsInRoot()
+            val code = onNodeWithText("Access code").getBoundsInRoot()
+            val connect = onNodeWithText("Connect").getBoundsInRoot()
+            assertTrue(node.top < code.top && code.top < connect.top, "fields, then Connect")
+            assertTrue(showing("The code that signs you in"), "the access code says what it is")
+        }
+    }
+
     // A5-4: the chat list's Sign out logged out with no push cleanup and
     // landed on the login form, though another ship was saved.
     @Test
@@ -3265,12 +3284,18 @@ class AppShellTest {
         waitForIdle()
         assertEquals(1, pictures().size, "the picture is drawn once, not again under the meeting")
         val meeting = pictures().single().boundsInRoot
-        assertTrue(meeting.height > strip.height, "the meeting's picture is the larger: $meeting, the strip's $strip")
+        assertTrue(meeting.height > MAX_VIDEO_PANE_HEIGHT.value * 0.85f, "the meeting's picture fills the window, with Leave apart under the rest: $meeting, the strip's $strip")
         // Mute, camera, share and leave, and the rest behind More.
         for (control in listOf("Mute", "Camera off", "Share", "Meeting options", "Hang up")) {
             assertTrue(present(control), "the meeting has $control")
         }
         assertTrue(!present("Devices") && !present("Full screen"), "behind More, not beside the others")
+        // Hang up is solid red and sits below the rest, not in their row.
+        val leave = onNodeWithTag("leave-button", useUnmergedTree = true)
+        val disc = leave.captureToImage().toPixelMap()
+        val px = disc[disc.width / 2, 6]
+        assertTrue(px.red > px.green * 2 && px.red > px.blue * 2, "Hang up is red: $px")
+        assertTrue(leave.getBoundsInRoot().top > onNodeWithContentDescription("Meeting options").getBoundsInRoot().bottom, "apart from More")
         onAllNodesWithContentDescription("Hang up")[0].performClick()
         waitUntil(timeoutMillis = 10_000) { hungUp(ship) }
         waitUntil(timeoutMillis = 5_000) { !present("Minimize the call") }

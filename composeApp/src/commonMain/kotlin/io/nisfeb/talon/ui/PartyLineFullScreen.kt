@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -286,12 +287,16 @@ fun PartyLineFullScreen(
                         Icon(Icons.Filled.MoreVert, contentDescription = null, modifier = Modifier.size(26.dp))
                     }
                 }
-
+            }
+            // Leave sits alone beneath the rest, solid red, so it is not
+            // hit by accident and can never wrap in beside Mute.
+            Box(Modifier.fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.Center) {
                 ControlButton(
                     label = if (directCall) "Hang up" else "Leave",
                     onClick = onLeave,
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                    tag = "leave-button",
                 ) {
                     Icon(
                         TalonIcons.CallEnd,
@@ -456,6 +461,8 @@ private fun ControlButton(
     contentColor: Color = if (on) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
     /** What explore-by-touch says, where the word under it is not enough. */
     description: String = label,
+    /** A test tag on the circle, so a test can read its colours. */
+    tag: String? = null,
     icon: @Composable () -> Unit,
 ) {
     // The circle and the word under it are one button: the word used to
@@ -473,7 +480,9 @@ private fun ControlButton(
             border = if (on) selectedOutline() else null,
             // The icon carries no contentDescription; naming the circle
             // names the button on explore-by-touch.
-            modifier = Modifier.size(58.dp).semantics { contentDescription = description },
+            modifier = Modifier.size(58.dp)
+                .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+                .semantics { contentDescription = description },
         ) {
             Box(contentAlignment = Alignment.Center) { icon() }
         }
