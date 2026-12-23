@@ -131,9 +131,10 @@ class CallSpeakerTest {
         }
     }
 
-    // A phone opens a call full screen: its five buttons stay one row at 360 dp.
+    // A phone opens a call full screen: the buttons stay one row at 360 dp, and
+    // Hang up sits alone beneath them.
     @Test
-    fun `the full-screen call's buttons stay one row on a phone`() = runComposeUiTest {
+    fun `the full-screen call's buttons stay one row on a phone, with Hang up beneath`() = runComposeUiTest {
         setContent {
             TalonTheme(darkTheme = false) {
                 androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.width(360.dp)) {
@@ -147,8 +148,9 @@ class CallSpeakerTest {
         }
         waitForIdle()
         fun top(word: String) = onAllNodesWithText(word).fetchSemanticsNodes().single().boundsInRoot.top
-        assertEquals(top("Mute"), top("Hang up"), "Hang up wrapped onto a row of its own")
+        assertTrue(top("Hang up") > top("Mute"), "Hang up sits beneath the row")
         assertEquals(top("Mute"), top("Speaker"))
+        assertEquals(top("Mute"), top("Camera off"), "the row did not wrap")
     }
 
     @Test
