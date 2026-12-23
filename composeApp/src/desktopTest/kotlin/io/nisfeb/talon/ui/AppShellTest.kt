@@ -2204,11 +2204,13 @@ class AppShellTest {
     @Test
     fun `a remove the ship refuses says why and keeps the contact`() = app { ship ->
         addOnContacts("~bus")
-        waitUntil(timeoutMillis = 10_000) { showing("Remove") }
+        waitUntil(timeoutMillis = 10_000) { present("Contact actions for ~bus") }
         ship.refuse = { if (it.app == "contacts") "not now" else null }
-        onNodeWithText("Remove").performClick()
+        // Remove moved into the row's menu.
+        onNodeWithContentDescription("Contact actions for ~bus").performClick()
+        onNodeWithText("Remove from contacts").performClick()
         waitUntil(timeoutMillis = 10_000) { showing("Couldn't remove ~bus: the node refused it (not now).") }
-        assertTrue(showing("Remove"), "still in the book, to try again")
+        assertTrue(present("Contact actions for ~bus"), "still in the book, to try again")
     }
 
     // Leaving Contacts mid-add does not stop it: it runs on the repo's scope.
