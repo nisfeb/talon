@@ -1400,6 +1400,14 @@ fun AssistantScreen(
                         }
                     }
                 }
+                fun typeIntoQuestion(typed: TextFieldValue) {
+                    if (typed.text != questionField.text && dictState.active) {
+                        dictating?.let { d ->
+                            d.edited(typed.text)?.also { dictating = it } ?: cancelDictation()
+                        }
+                    }
+                    questionField = typed
+                }
                 fun applyDictated(d: io.nisfeb.talon.ui.DictationDraft) {
                     dictating = d
                     questionField = TextFieldValue(d.text, TextRange(d.cursor))
@@ -2051,14 +2059,7 @@ fun AssistantScreen(
 
                                 BasicTextField(
                                     value = questionField,
-                                    onValueChange = { typed ->
-                                        if (typed.text != questionField.text && dictState.active) {
-                                            dictating?.let { d ->
-                                                d.edited(typed.text)?.also { dictating = it } ?: cancelDictation()
-                                            }
-                                        }
-                                        questionField = typed
-                                    },
+                                    onValueChange = ::typeIntoQuestion,
                                     enabled = ready && !busy,
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                                         color = if (ready && !busy) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
@@ -2093,10 +2094,10 @@ fun AssistantScreen(
                                                 val cur = questionField
                                                 val st = cur.selection.min
                                                 val en = cur.selection.max
-                                                questionField = TextFieldValue(
+                                                typeIntoQuestion(TextFieldValue(
                                                     cur.text.substring(0, st) + "\n" + cur.text.substring(en),
                                                     TextRange(st + 1),
-                                                )
+                                                ))
                                                 return@onPreviewKeyEvent true
                                             }
                                             if (ready && !busy) submit()

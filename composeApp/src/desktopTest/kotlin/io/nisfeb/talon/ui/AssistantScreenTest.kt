@@ -1231,6 +1231,34 @@ class AssistantScreenTest {
         }
     }
 
+    @Test
+    fun `a Shift+Enter line while dictating is not overwritten by the next words`() {
+        val state = kotlinx.coroutines.flow.MutableStateFlow<DictationState>(DictationState.Idle)
+        var partialCb: ((String) -> Unit)? = null
+        val fake = object : Dictation {
+            override val available = true
+            override val state = state
+            override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
+                partialCb = onPartial
+                state.value = DictationState.Listening
+            }
+            override fun stop() { state.value = DictationState.Working }
+            override fun cancel() { partialCb = null; state.value = DictationState.Idle }
+        }
+        assistant(dictation = fake) {
+            onNode(hasSetTextAction()).performTextInput("Check on ")
+            onNode(androidx.compose.ui.test.hasContentDescription("Speak to your assistant")).performClick()
+            waitForIdle()
+            partialCb?.invoke("flight")
+            waitForIdle()
+            shiftEnter()
+            waitForIdle()
+            partialCb?.invoke("status")
+            waitForIdle()
+            assertEquals("Check on status\n", boxText())
+        }
+    }
+
     private class CapturingVoiceController : VoiceController {
         override val running = kotlinx.coroutines.flow.MutableStateFlow(false)
         override val doing = kotlinx.coroutines.flow.MutableStateFlow(VoiceDoing.Idle)
