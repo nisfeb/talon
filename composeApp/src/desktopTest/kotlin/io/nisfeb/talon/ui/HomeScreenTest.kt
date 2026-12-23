@@ -15,6 +15,7 @@ import io.ktor.client.engine.mock.respond
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.geometry.Offset
@@ -68,8 +69,8 @@ class HomeScreenTest {
         contacts: ContactMap = ContactMap.EMPTY,
         groupsKnown: Boolean = false,
         layout: HomeLayout = HomeLayout.DEFAULT,
-        /** A phone's width, or null for the test window's own. */
-        width: androidx.compose.ui.unit.Dp? = null,
+        /** A page's width, changeable under it, or null for the test window's own. */
+        width: androidx.compose.runtime.MutableState<androidx.compose.ui.unit.Dp>? = null,
         /** Handed the theme's colours, for a test that reads pixels. */
         scheme: (androidx.compose.material3.ColorScheme) -> Unit = {},
         block: ComposeUiTest.(AppDatabase) -> Unit,
@@ -95,7 +96,7 @@ class HomeScreenTest {
                             onTalk = onTalk,
                             backgroundImage = backgroundImage,
                             layout = layout,
-                            modifier = if (width == null) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.width(width),
+                            modifier = if (width == null) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.width(width.value),
                         )
                     }
                 }
@@ -209,7 +210,10 @@ class HomeScreenTest {
         {"kind":"STATUS","visible":false,"count":5,"col":5,"row":9,"span":7,"rows":4}],
         "version":5}"""
 
-    private fun ComposeUiTest.top(text: String) = onAllNodesWithText(text)[0].fetchSemanticsNode().boundsInRoot
+    /** Where the first node reading [text] is, even where the page has scrolled it out of view. */
+    private fun ComposeUiTest.top(text: String) = onAllNodesWithText(text)[0].fetchSemanticsNode().let {
+        androidx.compose.ui.geometry.Rect(it.positionInRoot, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
+    }
 
     @Test
     fun `a page with nothing stored opens on Today and Needs you`() = home {
@@ -229,6 +233,67 @@ class HomeScreenTest {
         assertTrue(dial.top < top("Today").top, "the dial is above Today, as before")
         assertTrue(top("Chat").top < top("Mail").top)
         assertTrue(top("Chat").left > top("Today").left, "Chat sits right of Today, as before")
+    }
+
+    // ─── phones stack every widget ──────────────────────────────────
+
+    private val phone get() = androidx.compose.runtime.mutableStateOf(390.dp)
+
+    @Test
+    fun `at phone width every widget is as wide as the page, in order`() = home(width = phone) {
+        val chat = top("Chat")
+        val needs = top("Needs you")
+        val today = top("Today")
+        assertTrue(today.top < needs.top && needs.top < chat.top && chat.top < top("Mail").top, "Today, Needs you, Chat, Mail down the page")
+        assertEquals(today.left, needs.left, 0.5f)
+        assertEquals(today.left, chat.left, 0.5f)
+        assertEquals(today.left, top("Mail").left, 0.5f)
+        // Page margin 16, panel end padding 6: the button's right edge.
+        val right = top("All chats").right
+        assertEquals(390f * density.density - 22f * density.density, right, 2f * density.density, "the Chat panel runs to the page's right edge")
+    }
+
+    @Test
+    fun `at phone width the heading Today is on one line`() = home(width = phone) {
+        assertEquals(top("Chat").height, top("Today").height, 0.5f, "as tall as another one-line heading")
+    }
+
+    @Test
+    fun `a phone reads the arrangement a desktop made, and writes nothing else`() = home(width = phone) {
+        onAllNodesWithText("Today")[0].performTouchInput { longClick() }
+        waitUntil(timeoutMillis = 5_000) { shows("Done") }
+        onNodeWithContentDescription("Take Today off the home page").performClick()
+        waitUntil(timeoutMillis = 5_000) { layouts.isNotEmpty() }
+        assertEquals(1, layouts.size)
+        val saved = layouts.last()
+        val was = HomeLayout.DEFAULT
+        assertEquals(was.widgets.filter { it.kind != HomeWidgetKind.CALENDAR }, saved.widgets.filter { it.kind != HomeWidgetKind.CALENDAR }, "nothing flattened")
+        assertEquals(was[HomeWidgetKind.CALENDAR].copy(visible = false), saved[HomeWidgetKind.CALENDAR], "only the removal")
+    }
+
+    @Test
+    fun `arranging on a phone offers remove and no grips`() = home(width = phone) {
+        onAllNodesWithText("Today")[0].performTouchInput { longClick() }
+        waitUntil(timeoutMillis = 5_000) { shows("Done") }
+        onNodeWithContentDescription("Take Today off the home page").assertExists()
+        for (grip in listOf("Height of Today", "Width of Today", "Size of Today")) {
+            assertTrue(onAllNodesWithContentDescription(grip).fetchSemanticsNodes().isEmpty(), "$grip is not offered")
+        }
+    }
+
+    @Test
+    fun `a drag cut off by the page going to phone width writes nothing`() {
+        val w = androidx.compose.runtime.mutableStateOf(1000.dp)
+        home(width = w) {
+            arranging()
+            onAllNodesWithText("Mail")[0].performTouchInput { down(center); moveBy(Offset(0f, 150f)) }
+            waitForIdle()
+            val before = layouts.size
+            w.value = 390.dp
+            waitForIdle()
+            assertEquals(before, layouts.size, "the width change writes nothing")
+            assertTrue(onAllNodesWithContentDescription("Height of Mail").fetchSemanticsNodes().isEmpty(), "and the grips go")
+        }
     }
 
     @Test

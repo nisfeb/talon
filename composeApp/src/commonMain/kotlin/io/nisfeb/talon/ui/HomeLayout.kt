@@ -165,6 +165,26 @@ data class HomeWidget(
 fun overlaps(a: HomeWidget, b: HomeWidget): Boolean =
     a.col < b.right && b.col < a.right && a.row < b.bottom && b.row < a.bottom
 
+/** Narrower than this, in dp, the page is one column. */
+const val HOME_STACK_BELOW_DP = 600
+
+/** Whether a page [widthDp] wide stacks its widgets one under another. */
+fun homeStacks(widthDp: Float): Boolean = widthDp < HOME_STACK_BELOW_DP
+
+/**
+ * The shown widgets as a phone draws them: in reading order (row, then
+ * column, then kind), each full width, each starting where the one
+ * before ended. Copies. What is stored is never touched, so a phone
+ * cannot flatten the arrangement a desktop made. A square widget keeps
+ * its square size at the left: the grid draws it as the shorter side.
+ */
+fun stackedOrder(widgets: List<HomeWidget>): List<HomeWidget> {
+    var row = 0
+    return widgets.filter { it.visible }
+        .sortedWith(compareBy({ it.row }, { it.col }, { it.kind }))
+        .map { w -> w.copy(col = 0, span = HOME_COLUMNS, row = row).also { row += w.rows } }
+}
+
 /** More pinned people than this and the widget is just a contact list. */
 const val HOME_PINNED_MAX = 8
 

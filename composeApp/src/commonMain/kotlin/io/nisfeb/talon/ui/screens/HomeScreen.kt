@@ -101,6 +101,8 @@ import io.nisfeb.talon.ui.HomePlace
 import io.nisfeb.talon.ui.HomeWidget
 import io.nisfeb.talon.ui.HomeWidgetKind
 import io.nisfeb.talon.ui.columnPitch
+import io.nisfeb.talon.ui.homeStacks
+import io.nisfeb.talon.ui.stackedOrder
 import io.nisfeb.talon.ui.droppedAt
 import io.nisfeb.talon.ui.keepEdgeGesture
 import io.nisfeb.talon.ui.resizedRows
@@ -267,9 +269,16 @@ fun HomeScreen(
     // on a phone with a notch it ran up under the clock. A parent that
     // has already padded consumes the inset, so this adds nothing there.
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        val placedWidgets = remember(layout) {
-            layout.shown.sortedWith(compareBy({ it.row }, { it.col }))
+        // Under a phone's width the page is one column, in reading order.
+        // Drawn that way only: `real`, below, is the stored widget, so
+        // arranging from here never writes the stacked coordinates.
+        val stacked = homeStacks(maxWidth.value)
+        val placedWidgets = remember(layout, stacked) {
+            if (stacked) stackedOrder(layout.widgets)
+            else layout.shown.sortedWith(compareBy({ it.row }, { it.col }))
         }
+        // A drag cut off by the page narrowing has no overlay left to end it.
+        LaunchedEffect(stacked) { if (stacked) drag = null }
         val guideBand = MaterialTheme.colorScheme.primary.copy(alpha = 0.030f)
         val guideLine = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f)
         // Worked out from the width the page already has rather than
@@ -338,7 +347,7 @@ fun HomeScreen(
                     // widget sits on the same grid rather than in a row
                     // of its own working out.
                     .then(
-                        if (!editing) Modifier else Modifier.drawWithContent {
+                        if (!editing || stacked) Modifier else Modifier.drawWithContent {
                             drawContent()
                             val gap = GRID_GAP.toPx()
                             val colWidth = (size.width - gap * (HOME_COLUMNS - 1)) / HOME_COLUMNS
@@ -363,7 +372,7 @@ fun HomeScreen(
                     ),
             ) { widget ->
                 // The widget as it is drawn, and the widget as it is
-                // stored. On a narrow window they differ: everything is
+                // stored. On a narrow window they differ ([stackedOrder]): everything is
                 // laid out full width in reading order, and editing has
                 // to write to what is stored or a phone would flatten
                 // the arrangement made on a desktop.
@@ -437,6 +446,7 @@ fun HomeScreen(
                     )
 
                     if (editing) {
+                      if (!stacked) {
                         // The move surface sits over the whole widget
                         // and the grips sit over that. Overlapping
                         // siblings hit-test topmost first, so a grip
@@ -479,9 +489,11 @@ fun HomeScreen(
                                     }
                                 },
                         )
+                      }
                         if (!held) {
                             ResizeHandles(
                                 widget = real,
+                                grips = !stacked,
                                 cellWidthPx = colPitch,
                                 onResize = resizeTo,
                                 onRemove = { resizeTo(real.copy(visible = false)) },
@@ -617,6 +629,8 @@ private val HANDLE = 26.dp
 @Composable
 private fun BoxScope.ResizeHandles(
     widget: HomeWidget,
+    /** False on a stacked page, where a size or a place has no meaning: only remove is offered. */
+    grips: Boolean,
     cellWidthPx: Float,
     onResize: (HomeWidget) -> Unit,
     onRemove: () -> Unit,
@@ -651,6 +665,7 @@ private fun BoxScope.ResizeHandles(
     // it holds just the columns that height covers.
     val square = widget.kind.square
     fun squared(rows: Int) = widget.copy(rows = rows, span = squareSpan(rows, rowUnitPx, startCell))
+    if (grips) {
     if (!square) {
         Grip(
             Modifier.align(Alignment.CenterEnd),
@@ -692,6 +707,8 @@ private fun BoxScope.ResizeHandles(
                 ),
             )
         }
+    }
+
     }
 
     // The corner on a Box of its own: on desktop the tip wraps the button
