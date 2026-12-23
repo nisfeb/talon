@@ -95,7 +95,7 @@ fun ErrorCard(
     ) {
         Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().background(if (problem.calm) scheme.outline else scheme.error))
-            Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = if (onRetry == null && details == null) 9.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(
                     TalonIcons.ErrorOutline,
                     contentDescription = null,
