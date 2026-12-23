@@ -733,4 +733,44 @@ class InviteFriendCardTest {
         waitUntil(timeoutMillis = 5_000) { sent.isNotEmpty() }
         assertEquals(listOf(Triple("+15552345678", SmsInviteBillingMode.SelfPay, 7)), sent)
     }
+
+    @Test
+    fun `a sent invite is recorded, once, with how it went`() = runComposeUiTest {
+        val sent = InMemorySentInvites()
+        val signed = MutableStateFlow(false)
+        val service = object : FriendInviteService {
+            override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = signed
+            var refuse = false
+            override suspend fun sendSmsInvite(phoneE164: String, billingMode: SmsInviteBillingMode, expiresDays: Int): SmsInviteResult =
+                if (refuse) SmsInviteResult.Refused(503, "x", "SMS unavailable") else SmsInviteResult.Sent("i", "+1••••••5678", "self_pay", "SENT")
+        }
+        setContent {
+            CompositionLocalProvider(
+                LocalFriendInviteService provides service,
+                LocalSentInvites provides sent,
+                LocalUriHandler provides object : UriHandler { override fun openUri(uri: String) {} },
+            ) { TalonTheme(darkTheme = false) { InviteFriendCard(ship = "~zod") } }
+        }
+        onNodeWithText("Email, phone or ~address").performTextInput("a@b.co")
+        onNodeWithText("Send invite").performClick()
+        waitForIdle()
+        onNodeWithText("Email, phone or ~address").performTextInput("(555) 234-5678")
+        onNodeWithText("Send invite").performClick()
+        waitForIdle()
+        signed.value = true
+        onNodeWithText("Email, phone or ~address").performTextInput("(555) 234-9999")
+        onNodeWithText("Send invite").performClick()
+        waitUntil(timeoutMillis = 5_000) { sent.all.value.size == 3 }
+        assertEquals(listOf(SentVia.Text, SentVia.Text, SentVia.Email), sent.all.value.map { it.how })
+        // A refusal records nothing until Send via device opens.
+        service.refuse = true
+        onNodeWithText("Email, phone or ~address").performTextInput("(555) 234-7777")
+        onNodeWithText("Send invite").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Send via device").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(3, sent.all.value.size)
+        onNodeWithText("Send via device").performClick()
+        waitForIdle()
+        assertEquals(4, sent.all.value.size)
+    }
 }

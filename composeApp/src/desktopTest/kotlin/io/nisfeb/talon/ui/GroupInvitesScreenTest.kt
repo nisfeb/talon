@@ -24,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -64,6 +65,9 @@ class GroupInvitesScreenTest {
         override fun setText(annotatedString: androidx.compose.ui.text.AnnotatedString) { copied += annotatedString.text }
     }
 
+    private val sentInvites = InMemorySentInvites()
+    private val screenShown = androidx.compose.runtime.mutableStateOf(true)
+
     private fun invitesWith(prepare: FakeShip.() -> Unit = {}, block: ComposeUiTest.(FakeShip, TlonChatRepo) -> Unit) {
         val tmp = createTempDirectory(prefix = "talon-invites-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
@@ -79,9 +83,10 @@ class GroupInvitesScreenTest {
                         LocalTextSharer provides sharer,
                         LocalFriendInviteService provides friendInviteService,
                         LocalDeviceContactsImporter provides contactsImporter,
+                        LocalSentInvites provides sentInvites,
                         androidx.compose.ui.platform.LocalClipboardManager provides clipboard,
                     ) {
-                        TalonTheme(darkTheme = false) { GroupInvitesScreen(repo = repo, onBack = {}, ourShip = "~zod", ourName = "Zod") }
+                        TalonTheme(darkTheme = false) { if (screenShown.value) GroupInvitesScreen(repo = repo, onBack = {}, ourShip = "~zod", ourName = "Zod") }
                     }
                 }
                 waitUntil(timeoutMillis = 5_000) { repo.invitesFlow.value != null || shows("Couldn't load invites") }
@@ -226,6 +231,39 @@ class GroupInvitesScreenTest {
         onNodeWithContentDescription("Refresh").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Couldn't refresh") }
         assertTrue(shows("The Garden"), "the invite is still there")
+    }
+
+    @Test
+    fun `Waiting lists what was sent, Resend sends it again, and dismissing removes it`() = invites {
+        assertTrue(!shows("Waiting"), "nothing sent, no Waiting")
+        val at = java.time.LocalDate.of(2026, 12, 20).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        sentInvites.add(SentInvite("phone:+15552223333", "+1 555-222-3333", SentVia.Text, at))
+        waitUntil(timeoutMillis = 5_000) { shows("Waiting") }
+        assertTrue(shows("+1 555-222-3333") && shows("Sent by text, Dec 20"))
+        onNodeWithText("Resend").performClick()
+        waitUntil(timeoutMillis = 5_000) { smsSent.isNotEmpty() }
+        assertEquals(listOf("+15552223333"), smsSent.toList())
+        onNodeWithContentDescription("Dismiss +1 555-222-3333").performClick()
+        waitUntil(timeoutMillis = 5_000) { !shows("Waiting") }
+        assertTrue(sentInvites.all.value.isEmpty())
+    }
+
+    @Test
+    fun `leaving midway, an accept finishes once after the screen is left`() = invitesWith(prepare = { holdPoke = 1_500 }) { ship, repo ->
+        onNodeWithText("Accept").performClick()
+        screenShown.value = false
+        waitForIdle()
+        waitUntil(timeoutMillis = 15_000) { repo.joiningFlow.value.any { it.flag == "~nec/garden" } }
+        assertEquals(1, ship.pokesTo("groups").count { it.mark == "group-join" })
+    }
+
+    @Test
+    fun `leaving midway, a decline finishes once after the screen is left`() = invitesWith(prepare = { holdPoke = 1_500 }) { ship, repo ->
+        onNodeWithText("Decline").performClick()
+        screenShown.value = false
+        waitForIdle()
+        waitUntil(timeoutMillis = 15_000) { repo.invitesFlow.value.orEmpty().none { it.flag == "~nec/garden" } }
+        assertEquals(1, ship.pokesTo("groups").count { it.mark == "invite-decline" })
     }
 
     @Test

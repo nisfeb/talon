@@ -2516,6 +2516,28 @@ class AppShellTest {
         }
     }
 
+    @Test
+    fun `an invite sent is Waiting on Invites after leaving and coming back, and after a new App`() {
+        val drafts = InMemoryDraftStore()
+        val handler = object : androidx.compose.ui.platform.UriHandler { override fun openUri(uri: String) {} }
+        app(drafts = drafts, uriHandler = handler) {
+            onNodeWithContentDescription("Invites").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Invite someone") }
+            assertTrue(!showing("Waiting"))
+            onNodeWithText("Email, phone or ~address").performTextInput("friend@example.com")
+            onNodeWithText("Send invite").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Sent by email") }
+            onAllNodesWithContentDescription("Chats")[0].performClick()
+            home()
+            onNodeWithContentDescription("Invites").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Waiting") && showing("friend@example.com") }
+        }
+        app(drafts = drafts) {
+            onNodeWithContentDescription("Invites").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Waiting") && showing("Sent by email") }
+        }
+    }
+
     // ---- The evening review (orrery 130) ----
 
     private fun dayMs(plusDays: Long) = java.time.LocalDate.now().plusDays(plusDays).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()

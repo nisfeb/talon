@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.launch
+import kotlinx.datetime.toLocalDateTime
 
 /**
  * Inviting a friend to Groundwire:
@@ -127,6 +128,9 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
     val contactsImporter = LocalDeviceContactsImporter.current
     val canImportContacts = isDeviceContactsImportSupported || contactsImporter !== NoopDeviceContactsImporter
     val scope = rememberCoroutineScope()
+    val sent = LocalSentInvites.current
+    val waiting by sent.all.collectAsState()
+    fun record(key: String, label: String, how: SentVia) = sent.add(SentInvite(key, label, how, io.nisfeb.talon.util.nowMs()))
 
     var recipientInput by remember(ship) { mutableStateOf("") }
     var inputError by remember(ship) { mutableStateOf<String?>(null) }
@@ -164,6 +168,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
         val opened = runCatching { uriHandler.openUri(uri) }.isSuccess
         if (opened) {
             invitedRecipients = invitedRecipients + phone.dedupeKey
+            record(phone.dedupeKey, phone.display, SentVia.Text)
             note = "SMS invite opened for ${phone.display}."
             if (clearInputOnSuccess) recipientInput = ""
         } else {
@@ -204,6 +209,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                 val opened = runCatching { uriHandler.openUri(uri) }.isSuccess
                 if (opened) {
                     invitedRecipients = invitedRecipients + recipient.dedupeKey
+                    record(recipient.dedupeKey, recipient.address, SentVia.Email)
                     note = "Email invite opened for ${recipient.address}."
                     if (clearInputOnSuccess) recipientInput = ""
                 } else {
@@ -225,6 +231,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                     when (result) {
                         is SmsInviteResult.Sent -> {
                             invitedRecipients = invitedRecipients + recipient.dedupeKey
+                            record(recipient.dedupeKey, recipient.display, SentVia.Text)
                             note = "SMS invite sent to ${result.phoneMasked} (\"${InfinitumSmsInviteClient.MESSAGE_WAITING_TEXT}\")."
                             if (clearInputOnSuccess) recipientInput = ""
                         }
@@ -286,10 +293,11 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
         sendToRecipient(parsedInput, key = "manual", clearInputOnSuccess = true)
     }
 
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = MaterialTheme.shapes.medium,
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -650,6 +658,57 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
             }
         }
     }
+    if (ship != null && waiting.isNotEmpty()) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(vertical = 8.dp)) {
+                Text(
+                    "Waiting",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                waiting.forEach { w ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                            Text(w.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "Sent by ${if (w.how == SentVia.Email) "email" else if (w.how == SentVia.Text) "text" else "link"}, ${sentOn(w.atMs)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(enabled = sendingKey == null, onClick = {
+                            val value = w.key.substringAfter(':')
+                            val again = when {
+                                w.key.startsWith("email:") -> InviteRecipient.Email(value)
+                                w.key.startsWith("phone:") -> InviteRecipient.Phone(value, w.label)
+                                else -> null
+                            }
+                            if (again != null) sendToRecipient(again, key = "resend:${w.key}", clearInputOnSuccess = false)
+                        }) { Text("Resend") }
+                        IconButton(tip = "Dismiss", onClick = { sent.dismiss(w.key) }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Dismiss ${w.label}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+}
+
+private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/** "Dec 20": the day an invite went out, in the device's own zone. */
+private fun sentOn(atMs: Long): String {
+    val d = kotlin.time.Instant.fromEpochMilliseconds(atMs).toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault())
+    return "${MONTHS[d.monthNumber - 1]} ${d.dayOfMonth}"
 }
 
 private fun recipientDedupeKey(r: InviteRecipient): String = when (r) {
