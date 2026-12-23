@@ -24,15 +24,18 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.People
@@ -85,15 +89,18 @@ object TalonIconSources {
         "CloudSync" to Icons.Filled.CloudSync,
         "ContentCopy" to Icons.Filled.ContentCopy,
         "ContentPaste" to Icons.Filled.ContentPaste,
+        "Description" to Icons.Filled.Description,
         "Download" to Icons.Filled.Download,
         "DragHandle" to Icons.Filled.DragHandle,
         "EmojiEmotions" to Icons.Filled.EmojiEmotions,
         "ErrorOutline" to Icons.Filled.ErrorOutline,
         "ExpandLess" to Icons.Filled.ExpandLess,
         "ExpandMore" to Icons.Filled.ExpandMore,
+        "Folder" to Icons.Filled.Folder,
         "Fullscreen" to Icons.Filled.Fullscreen,
         "FullscreenExit" to Icons.Filled.FullscreenExit,
         "OpenInFull" to Icons.Filled.OpenInFull,
+        "Gif" to Icons.Filled.Gif,
         "Grain" to Icons.Filled.Grain,
         "GroupAdd" to Icons.Filled.GroupAdd,
         "Groups" to Icons.Filled.Groups,
@@ -103,6 +110,7 @@ object TalonIconSources {
         "Link" to Icons.Filled.Link,
         "Mic" to Icons.Filled.Mic,
         "MicOff" to Icons.Filled.MicOff,
+        "MusicNote" to Icons.Filled.MusicNote,
         "NotificationsOff" to Icons.Filled.NotificationsOff,
         "Pause" to Icons.Filled.Pause,
         "People" to Icons.Filled.People,

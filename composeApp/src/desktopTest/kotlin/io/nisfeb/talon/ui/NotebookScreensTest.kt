@@ -106,6 +106,17 @@ class NotebookScreensTest {
     // ─── the channel ──────────────────────────────────────────────
 
     @Test
+    fun `a folder and a note each show a drawn icon with a description`() = channel { _, _ ->
+        showing("Soups")
+        onNodeWithContentDescription("Folder").assertExists()
+        assertTrue(!shows("📁"), "no emoji for the folder")
+        onNodeWithText("Soups").performClick()
+        showing("Pho")
+        onNodeWithContentDescription("Note").assertExists()
+        assertTrue(!shows("📄"), "no emoji for the note")
+    }
+
+    @Test
     fun `folders open into their notes, and back climbs out before leaving`() = channel { _, _ ->
         showing("Soups")
         assertTrue(!shows("Pho"), "the note is inside the folder")

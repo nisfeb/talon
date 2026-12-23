@@ -5,7 +5,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.captureToImage
@@ -174,10 +176,28 @@ class GroupInfoPaneTest {
 
     @Test
     fun `shared media is counted by kind and opens that kind`() = pane(media = listOf("Photo", "Photo", "Link")) { _, _ ->
-        showing("📷")
-        onNodeWithText("📷").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Photos").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Photos").performClick()
         assertEquals(listOf("media ${MediaCategory.Photo}"), opened)
-        assertTrue(shows("🔗") && !shows("🎥"))
+        assertTrue(onAllNodesWithContentDescription("Links").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(onAllNodesWithContentDescription("Videos").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `each kind of shared media is drawn with its own icon and its count`() = pane(
+        media = listOf("Photo", "Photo", "Video", "Gif", "Gif", "Gif", "Voice", "Audio", "File", "File", "Link"),
+    ) { _, _ ->
+        val kinds = listOf("Photos" to "2", "Videos" to "1", "GIFs" to "3", "Voice" to "1", "Audio" to "1", "Files" to "2", "Links" to "1")
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Photos").fetchSemanticsNodes().isNotEmpty() }
+        for ((word, count) in kinds) {
+            onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(androidx.compose.ui.test.hasContentDescription(word))
+            onNodeWithContentDescription(word).assertExists()
+            // The count sits in the same cell as its icon.
+            val icon = onNodeWithContentDescription(word, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val counts = onAllNodesWithText(count).fetchSemanticsNodes().map { it.boundsInRoot }
+            assertTrue(counts.any { it.center.x in icon.left..icon.right && kotlin.math.abs(it.center.y - icon.center.y) < 80f }, "$word shows $count")
+        }
+        assertTrue(!shows("📷") && !shows("🎙"), "no emoji icons")
     }
 
     /** A row further down the lazy list: scrolled to by the list, since it may not be composed yet. */
@@ -311,11 +331,13 @@ class GroupInfoPaneTest {
     @Test
     fun `everything that can be pressed stands out from the pane`() = pane(media = listOf("Photo")) { _, _ ->
         showing("Group members (3)")
-        val controls = listOf("Same as the group", "Mentions only", "Group members (3)", "Invite someone to the group", "Leave group", "📷")
+        val controls = listOf("Same as the group", "Mentions only", "Group members (3)", "Invite someone to the group", "Leave group", "@Photos")
         for (label in controls) {
-            onNode(androidx.compose.ui.test.hasScrollAction()).performScrollToNode(androidx.compose.ui.test.hasText(label, substring = true))
+            onNode(androidx.compose.ui.test.hasScrollAction()).performScrollToNode(
+                if (label.startsWith("@")) androidx.compose.ui.test.hasContentDescription(label.drop(1)) else androidx.compose.ui.test.hasText(label, substring = true),
+            )
             waitForIdle()
-            val node = onAllNodesWithText(label, substring = true)[0]
+            val node = if (label.startsWith("@")) onAllNodesWithContentDescription(label.drop(1))[0] else onAllNodesWithText(label, substring = true)[0]
             val b = node.fetchSemanticsNode().boundsInRoot
             val shot = onRoot().captureToImage().toPixelMap()
             val y = b.center.y.toInt()

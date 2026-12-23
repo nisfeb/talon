@@ -535,21 +535,33 @@ private fun MediaStatsGrid(
     }
 }
 
+/** The one table from a kind of shared media to its icon. */
+internal fun mediaIcon(category: MediaCategory): androidx.compose.ui.graphics.vector.ImageVector = when (category) {
+    MediaCategory.Photo -> TalonIcons.Image
+    MediaCategory.Video -> TalonIcons.Videocam
+    MediaCategory.Gif -> TalonIcons.Gif
+    MediaCategory.Voice -> TalonIcons.Mic
+    MediaCategory.Audio -> TalonIcons.MusicNote
+    MediaCategory.File -> TalonIcons.Description
+    MediaCategory.Link -> TalonIcons.Link
+}
+
+private fun mediaWord(category: MediaCategory): String = when (category) {
+    MediaCategory.Photo -> "Photos"
+    MediaCategory.Video -> "Videos"
+    MediaCategory.Gif -> "GIFs"
+    MediaCategory.Voice -> "Voice"
+    MediaCategory.Audio -> "Audio"
+    MediaCategory.File -> "Files"
+    MediaCategory.Link -> "Links"
+}
+
 @Composable
 private fun StatCell(
     category: MediaCategory,
     count: Int,
     onClick: () -> Unit,
 ) {
-    val emoji = when (category) {
-        MediaCategory.Photo -> "📷"
-        MediaCategory.Video -> "🎥"
-        MediaCategory.Gif -> "🎞"
-        MediaCategory.Voice -> "🎙"
-        MediaCategory.Audio -> "🎵"
-        MediaCategory.File -> "📄"
-        MediaCategory.Link -> "🔗"
-    }
     Box(
         modifier = Modifier
             .size(width = 64.dp, height = 64.dp)
@@ -559,7 +571,12 @@ private fun StatCell(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(count.toString(), style = MaterialTheme.typography.titleMedium)
-            Text(emoji, style = MaterialTheme.typography.titleSmall)
+            Icon(
+                mediaIcon(category),
+                contentDescription = mediaWord(category),
+                modifier = Modifier.size(24.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

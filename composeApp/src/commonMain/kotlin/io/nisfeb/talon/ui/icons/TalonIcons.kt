@@ -592,6 +592,40 @@ object TalonIcons {
         }
     }
 
+    val Description: ImageVector by lazy {
+        materialIcon(name = "Filled.Description") {
+            materialPath() {
+                moveTo(14.0f, 2.0f)
+                lineTo(6.0f, 2.0f)
+                curveToRelative(-1.1f, 0.0f, -1.99f, 0.9f, -1.99f, 2.0f)
+                lineTo(4.0f, 20.0f)
+                curveToRelative(0.0f, 1.1f, 0.89f, 2.0f, 1.99f, 2.0f)
+                lineTo(18.0f, 22.0f)
+                curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                lineTo(20.0f, 8.0f)
+                lineToRelative(-6.0f, -6.0f)
+                close()
+                moveTo(16.0f, 18.0f)
+                lineTo(8.0f, 18.0f)
+                verticalLineToRelative(-2.0f)
+                horizontalLineToRelative(8.0f)
+                verticalLineToRelative(2.0f)
+                close()
+                moveTo(16.0f, 14.0f)
+                lineTo(8.0f, 14.0f)
+                verticalLineToRelative(-2.0f)
+                horizontalLineToRelative(8.0f)
+                verticalLineToRelative(2.0f)
+                close()
+                moveTo(13.0f, 9.0f)
+                lineTo(13.0f, 3.5f)
+                lineTo(18.5f, 9.0f)
+                lineTo(13.0f, 9.0f)
+                close()
+            }
+        }
+    }
+
     val Download: ImageVector by lazy {
         materialIcon(name = "Filled.Download") {
             materialPath() {
@@ -720,6 +754,25 @@ object TalonIcons {
         }
     }
 
+    val Folder: ImageVector by lazy {
+        materialIcon(name = "Filled.Folder") {
+            materialPath() {
+                moveTo(10.0f, 4.0f)
+                horizontalLineTo(4.0f)
+                curveToRelative(-1.1f, 0.0f, -1.99f, 0.9f, -1.99f, 2.0f)
+                lineTo(2.0f, 18.0f)
+                curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                horizontalLineToRelative(16.0f)
+                curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                verticalLineTo(8.0f)
+                curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                horizontalLineToRelative(-8.0f)
+                lineToRelative(-2.0f, -2.0f)
+                close()
+            }
+        }
+    }
+
     val Fullscreen: ImageVector by lazy {
         materialIcon(name = "Filled.Fullscreen") {
             materialPath() {
@@ -811,6 +864,49 @@ object TalonIcons {
                 lineToRelative(8.0f, 0.0f)
                 lineToRelative(-3.29f, -3.29f)
                 lineToRelative(10.0f, -10.0f)
+                close()
+            }
+        }
+    }
+
+    val Gif: ImageVector by lazy {
+        materialIcon(name = "Filled.Gif") {
+            materialPath() {
+                moveTo(11.5f, 9.0f)
+                horizontalLineToRelative(1.5f)
+                verticalLineToRelative(6.0f)
+                horizontalLineToRelative(-1.5f)
+                close()
+            }
+            materialPath() {
+                moveTo(9.0f, 9.0f)
+                horizontalLineTo(6.0f)
+                curveToRelative(-0.6f, 0.0f, -1.0f, 0.5f, -1.0f, 1.0f)
+                verticalLineToRelative(4.0f)
+                curveToRelative(0.0f, 0.5f, 0.4f, 1.0f, 1.0f, 1.0f)
+                horizontalLineToRelative(3.0f)
+                curveToRelative(0.6f, 0.0f, 1.0f, -0.5f, 1.0f, -1.0f)
+                verticalLineToRelative(-2.0f)
+                horizontalLineTo(8.5f)
+                verticalLineToRelative(1.5f)
+                horizontalLineToRelative(-2.0f)
+                verticalLineToRelative(-3.0f)
+                horizontalLineTo(10.0f)
+                verticalLineTo(10.0f)
+                curveTo(10.0f, 9.5f, 9.6f, 9.0f, 9.0f, 9.0f)
+                close()
+            }
+            materialPath() {
+                moveTo(19.0f, 10.5f)
+                lineToRelative(0.0f, -1.5f)
+                lineToRelative(-4.5f, 0.0f)
+                lineToRelative(0.0f, 6.0f)
+                lineToRelative(1.5f, 0.0f)
+                lineToRelative(0.0f, -2.0f)
+                lineToRelative(2.0f, 0.0f)
+                lineToRelative(0.0f, -1.5f)
+                lineToRelative(-2.0f, 0.0f)
+                lineToRelative(0.0f, -1.0f)
                 close()
             }
         }
@@ -1143,6 +1239,24 @@ object TalonIcons {
                 lineTo(19.73f, 21.0f)
                 lineTo(21.0f, 19.73f)
                 lineTo(4.27f, 3.0f)
+                close()
+            }
+        }
+    }
+
+    val MusicNote: ImageVector by lazy {
+        materialIcon(name = "Filled.MusicNote") {
+            materialPath() {
+                moveTo(12.0f, 3.0f)
+                verticalLineToRelative(10.55f)
+                curveToRelative(-0.59f, -0.34f, -1.27f, -0.55f, -2.0f, -0.55f)
+                curveToRelative(-2.21f, 0.0f, -4.0f, 1.79f, -4.0f, 4.0f)
+                reflectiveCurveToRelative(1.79f, 4.0f, 4.0f, 4.0f)
+                reflectiveCurveToRelative(4.0f, -1.79f, 4.0f, -4.0f)
+                verticalLineTo(7.0f)
+                horizontalLineToRelative(4.0f)
+                verticalLineTo(3.0f)
+                horizontalLineToRelative(-6.0f)
                 close()
             }
         }
@@ -1954,15 +2068,18 @@ object TalonIcons {
         "CloudSync" to CloudSync,
         "ContentCopy" to ContentCopy,
         "ContentPaste" to ContentPaste,
+        "Description" to Description,
         "Download" to Download,
         "DragHandle" to DragHandle,
         "EmojiEmotions" to EmojiEmotions,
         "ErrorOutline" to ErrorOutline,
         "ExpandLess" to ExpandLess,
         "ExpandMore" to ExpandMore,
+        "Folder" to Folder,
         "Fullscreen" to Fullscreen,
         "FullscreenExit" to FullscreenExit,
         "OpenInFull" to OpenInFull,
+        "Gif" to Gif,
         "Grain" to Grain,
         "GroupAdd" to GroupAdd,
         "Groups" to Groups,
@@ -1972,6 +2089,7 @@ object TalonIcons {
         "Link" to Link,
         "Mic" to Mic,
         "MicOff" to MicOff,
+        "MusicNote" to MusicNote,
         "NotificationsOff" to NotificationsOff,
         "Pause" to Pause,
         "People" to People,
