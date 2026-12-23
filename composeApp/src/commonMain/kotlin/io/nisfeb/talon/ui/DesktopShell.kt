@@ -50,6 +50,8 @@ fun DesktopShell(
     // Takes the whole area instead of the list and chat, for a screen with
     // panes of its own (the assistant, mail).
     content: (@Composable () -> Unit)? = null,
+    // What the right pane says while no chat is open: per section.
+    empty: @Composable () -> Unit = { EmptyChatPane() },
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -82,6 +84,7 @@ fun DesktopShell(
                         // Every width this branch sees splits: the list
                         // narrows to its minimum rather than folding away.
                         splitFrom = SPLIT_WIDTH,
+                        empty = empty,
                     )
                 }
             }

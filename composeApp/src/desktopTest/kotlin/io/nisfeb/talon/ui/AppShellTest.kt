@@ -729,6 +729,33 @@ class AppShellTest {
         home()
     }
 
+    // The empty pane said "Select a chat to begin" in every section.
+    @Test
+    fun `each list section's empty pane says what that section opens`() {
+        val width = androidx.compose.runtime.mutableStateOf(1000.dp)
+        app(window = { width.value }) {
+            val chat = "Select a chat to begin"
+            onNodeWithContentDescription("Statuses").performClick()
+            waitUntil(timeoutMillis = 20_000) { showing("Pick someone to see their profile") }
+            assertTrue(!showing(chat))
+            onNodeWithContentDescription("Bookmarks").performClick()
+            waitUntil(timeoutMillis = 20_000) { showing("Pick a bookmark to open it in its chat") }
+            assertTrue(!showing(chat) && !showing("Pick someone"))
+            onNodeWithContentDescription("Activity").performClick()
+            waitUntil(timeoutMillis = 20_000) { showing("Pick something to open where it happened") }
+            assertTrue(!showing(chat))
+            onNodeWithContentDescription("Chats").performClick()
+            waitUntil(timeoutMillis = 20_000) { showing(chat) }
+            onNodeWithContentDescription("Bookmarks").performClick()
+            waitUntil(timeoutMillis = 20_000) { showing("Pick a bookmark to open it in its chat") }
+            width.value = 600.dp
+            waitUntil(timeoutMillis = 5_000) { barShown() }
+            width.value = 1000.dp
+            waitUntil(timeoutMillis = 5_000) { !barShown() && showing("Pick a bookmark to open it in its chat") }
+            assertTrue(!showing(chat), "still Bookmarks' line after a narrow window and back")
+        }
+    }
+
     // B1-5 through the shell: a group's activity row opens its page. It
     // read "group/~bus/crew" and did nothing.
     @Test

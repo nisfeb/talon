@@ -4099,6 +4099,7 @@ fun App(
                             onListFractionChange = { uiSettings.setChatPaneListFraction(it) },
                             rightPaneWidth = rightPaneWidthDp.dp,
                             onRightPaneWidthChange = { uiSettings.setRightPaneWidthDp(it.value) },
+                            empty = { io.nisfeb.talon.ui.EmptyChatPane(io.nisfeb.talon.ui.emptyPaneLine(activeRailTab)) },
                             // The assistant takes over the whole area beside the
                             // rail and manages its OWN panes (conversations/jobs
                             // list left, transcript right) — so it gets full

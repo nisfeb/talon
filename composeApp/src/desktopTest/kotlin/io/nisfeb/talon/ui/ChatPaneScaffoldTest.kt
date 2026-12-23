@@ -112,4 +112,16 @@ class ChatPaneScaffoldTest {
         onNodeWithText("LIST").assertExists()
         onNodeWithText("Select a chat to begin").assertExists()
     }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `a wide window with no detail draws the pane it was given`() = runComposeUiTest {
+        setContent {
+            androidx.compose.foundation.layout.Box(Modifier.size(width = 1200.dp, height = 800.dp)) {
+                ChatPaneScaffold(list = { Text("LIST") }, detail = null, empty = { Text("NOTHING HERE") })
+            }
+        }
+        onNodeWithText("NOTHING HERE").assertExists()
+        onNodeWithText("Select a chat to begin").assertDoesNotExist()
+    }
 }
