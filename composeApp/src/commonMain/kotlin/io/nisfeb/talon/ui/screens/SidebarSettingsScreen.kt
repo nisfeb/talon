@@ -217,7 +217,7 @@ private fun sidebarRowState(item: RailItem): SidebarRowState = when (item) {
     RailItem.Activity -> SidebarRowState("Activity", null, false)
     RailItem.Assistant -> SidebarRowState("Assistant", null, false)
     RailItem.Profile -> SidebarRowState("My profile", "Always in the menu", true)
-    RailItem.Administration -> SidebarRowState("Group Moderation", null, false)
+    RailItem.Administration -> SidebarRowState("Moderation", null, false)
     RailItem.Invites -> SidebarRowState("Invites", null, false)
     RailItem.Actions -> SidebarRowState("Orrery", null, false)
     RailItem.Settings -> SidebarRowState("Settings", "Always in the menu", true)

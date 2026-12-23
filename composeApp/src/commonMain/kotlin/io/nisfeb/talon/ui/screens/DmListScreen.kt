@@ -1109,7 +1109,7 @@ fun DmListScreen(
                             }
                             if (RailItem.Administration in kebabItems) {
                                 DropdownMenuItem(
-                                    text = { Text("Group Moderation") },
+                                    text = { Text("Moderation") },
                                     onClick = {
                                         menuOpen = false
                                         onOpenAdministration()

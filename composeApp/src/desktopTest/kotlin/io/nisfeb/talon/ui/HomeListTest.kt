@@ -131,7 +131,7 @@ class HomeListTest {
                             onOpenActivity = { did += "Activity" }, onOpenSettings = { did += "Settings" },
                             onOpenMail = { did += "Mail" }, onOpenCalendar = { did += "Calendar" },
                             onOpenContacts = { did += "Contacts" },
-                            onOpenAdministration = { did += "Group Moderation" }, onOpenInvites = { did += "Invites" },
+                            onOpenAdministration = { did += "Moderation" }, onOpenInvites = { did += "Invites" },
                             onOpenHome = { did += "Home" },
                             activeShip = "~zod", allShips = allShips, shipNicknames = shipNicknames,
                             folderItemOrder = if (recent) io.nisfeb.talon.ui.FolderItemOrder.Recent else io.nisfeb.talon.ui.FolderItemOrder.Manual,
@@ -840,7 +840,7 @@ class HomeListTest {
     @Test
     fun `every place in the More menu opens`() = home(seed = {}, railShown = true) {
         val places = listOf("Home", "My profile", "Mail", "Bookmarks", "Activity", "Calendar",
-            "Group Moderation", "Invites", "Settings")
+            "Moderation", "Invites", "Settings")
         for (place in places) {
             onNodeWithContentDescription("More").performClick()
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(place).fetchSemanticsNodes().isNotEmpty() }

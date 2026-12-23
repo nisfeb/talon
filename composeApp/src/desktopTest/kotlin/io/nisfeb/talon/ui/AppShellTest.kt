@@ -258,7 +258,7 @@ class AppShellTest {
     fun `every section keeps the sidebar, marks its own row, and needs no back arrow`() = app {
         for ((item, marker) in listOf(
             "My profile" to "Edit profile",
-            "Group Moderation" to "Group Moderation",
+            "Moderation" to "Moderation",
             "Invites" to "No pending invites",
             "Orrery" to "Orrery isn't enabled yet",
             "Assistant" to "Set up AI to use Assistant",
@@ -2405,6 +2405,23 @@ class AppShellTest {
         assertTrue(!showing("Threads you follow ("), "beside the chat, the header has them")
     }
 
+    @Test
+    fun `an admin goes from a group's page to its moderation, beside the chat and on a phone`() {
+        for (width in listOf(1200.dp, 600.dp)) app(width = width, seed = channelWithThread, setup = {
+            scries["groups/v2/groups/~bus/crew"] = """{"meta":{"title":"The Crew","description":"","image":"","cover":""},"admins":["admin"],
+                "seats":{"~bus":{"roles":[],"joined":0},"~zod":{"roles":["admin"],"joined":0}},
+                "admissions":{"privacy":"private","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{"~nec":{"requestedAt":0,"story":[]}}}}"""
+        }) {
+            io.nisfeb.talon.notify.OpenChatRequests.request("chat/~bus/general", null)
+            waitUntil(timeoutMillis = 10_000) { showing("lunch plans") && present("Info") }
+            onNodeWithContentDescription("Info").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("This channel") && showing("2 members") }
+            onNode(androidx.compose.ui.test.hasScrollToNodeAction() and androidx.compose.ui.test.hasAnyDescendant(hasText("This channel"))).performScrollToNode(hasText("Moderation"))
+            onNodeWithText("Moderation").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Requests · 1") }
+        }
+    }
+
     // ---- The evening review (orrery 130) ----
 
     private fun dayMs(plusDays: Long) = java.time.LocalDate.now().plusDays(plusDays).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
@@ -3807,7 +3824,7 @@ class AppShellTest {
             for (label in listOf("Chats", "Calendar", "My profile", "Invites", "Settings")) {
                 assertTrue(present(label), "$label should be on the default sidebar")
             }
-            for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Group Moderation", "Orrery", "Assistant")) {
+            for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Moderation", "Orrery", "Assistant")) {
                 assertTrue(!present(label), "$label should be off the default sidebar")
             }
             // Hidden items remain reachable from the More overflow menu (including Tasks).

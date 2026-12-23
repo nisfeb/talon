@@ -144,7 +144,7 @@ internal fun railLabel(item: RailItem): String = when (item) {
     RailItem.Activity -> "Activity"
     RailItem.Assistant -> "Assistant"
     RailItem.Profile -> "My profile"
-    RailItem.Administration -> "Group Moderation"
+    RailItem.Administration -> "Moderation"
     RailItem.Invites -> "Invites"
     RailItem.Actions -> "Orrery"
     RailItem.Settings -> "Settings"

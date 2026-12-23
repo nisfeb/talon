@@ -106,7 +106,7 @@ class SidebarSettingsScreenTest {
                 "$label should start On",
             )
         }
-        for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Assistant", "Group Moderation", "Orrery")) {
+        for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Assistant", "Moderation", "Orrery")) {
             assertEquals(
                 ToggleableState.Off,
                 switchNodeOf(label).fetchSemanticsNode().config[SemanticsProperties.ToggleableState],
