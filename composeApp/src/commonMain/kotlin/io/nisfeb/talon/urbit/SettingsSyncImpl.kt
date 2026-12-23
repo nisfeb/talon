@@ -1226,15 +1226,37 @@ class SettingsSyncImpl(
         )
     }
 
-    override suspend fun createFolder(name: String, sortOrder: Int): Long {
-        val id = db.folders().createFolder(FolderEntity(id = newFolderId(), name = name, sortOrder = sortOrder))
-        pokePutEntry(
-            BUCKET_FOLDERS, id.toString(),
+    private fun folderPut(id: Long, name: String, sortOrder: Int) = "$BUCKET_FOLDERS/$id" to putEntryPayload(
+        BUCKET_FOLDERS, id.toString(),
+        buildJsonObject {
+            put("name", name)
+            put("sortOrder", sortOrder)
+        },
+    )
+
+    private fun memberPut(folderId: Long, whom: String, ordinal: Int, kind: String) =
+        "$BUCKET_FOLDER_MEMBERS/${folderMemberKey(folderId, whom)}" to putEntryPayload(
+            BUCKET_FOLDER_MEMBERS, folderMemberKey(folderId, whom),
             buildJsonObject {
-                put("name", name)
-                put("sortOrder", sortOrder)
+                put("ordinal", ordinal)
+                put("kind", kind)
             },
         )
+
+    private fun entryDel(bucket: String, entry: String) = "$bucket/$entry" to buildJsonObject {
+        put("del-entry", buildJsonObject {
+            put("desk", DESK)
+            put("bucket-key", bucket)
+            put("entry-key", entry)
+        })
+    }
+
+    override suspend fun createFolder(name: String, sortOrder: Int): Long {
+        var id = 0L
+        sendBatch {
+            id = db.folders().createFolder(FolderEntity(id = newFolderId(), name = name, sortOrder = sortOrder))
+            listOf(folderPut(id, name, sortOrder))
+        }
         return id
     }
 
@@ -1245,88 +1267,63 @@ class SettingsSyncImpl(
         kind: String,
     ): Long {
         val resolvedKind = if (io.nisfeb.talon.data.isGroupFlag(whom)) FolderMemberEntity.KIND_GROUP else kind
-        val id = db.folders().createFolder(FolderEntity(id = newFolderId(), name = name, sortOrder = sortOrder))
-        db.folders().addMemberRaw(id, whom, 0, resolvedKind)
-        // Queue BOTH writes to the outbox before awaiting any network poke so
-        // an app kill / ship switch mid-poke cannot lose the member, and an
+        var id = 0L
+        // Both writes are queued to the outbox before any network wait, so an
+        // app kill / ship switch mid-poke cannot lose the member, and an
         // immediate untick replaces the waiting member put rather than racing ahead.
-        sendBatch(
-            listOf(
-                "$BUCKET_FOLDERS/$id" to putEntryPayload(
-                    BUCKET_FOLDERS,
-                    id.toString(),
-                    buildJsonObject {
-                        put("name", name)
-                        put("sortOrder", sortOrder)
-                    },
-                ),
-                "$BUCKET_FOLDER_MEMBERS/${folderMemberKey(id, whom)}" to putEntryPayload(
-                    BUCKET_FOLDER_MEMBERS,
-                    folderMemberKey(id, whom),
-                    buildJsonObject {
-                        put("ordinal", 0)
-                        put("kind", resolvedKind)
-                    },
-                ),
-            ),
-        )
+        sendBatch {
+            id = db.folders().createFolder(FolderEntity(id = newFolderId(), name = name, sortOrder = sortOrder))
+            db.folders().addMemberRaw(id, whom, 0, resolvedKind)
+            listOf(folderPut(id, name, sortOrder), memberPut(id, whom, 0, resolvedKind))
+        }
         return id
     }
 
     override suspend fun renameFolder(id: Long, name: String) {
-        db.folders().rename(id, name)
-        // Send the full folder row so remote devices don't regress
-        // sortOrder to 0 when they apply the put-entry.
-        val sortOrder = db.folders().get(id)?.sortOrder ?: 0
-        pokePutEntry(
-            BUCKET_FOLDERS, id.toString(),
-            buildJsonObject {
-                put("name", name)
-                put("sortOrder", sortOrder)
-            },
-        )
+        sendBatch {
+            db.folders().rename(id, name)
+            // Send the full folder row so remote devices don't regress
+            // sortOrder to 0 when they apply the put-entry.
+            listOf(folderPut(id, name, db.folders().get(id)?.sortOrder ?: 0))
+        }
     }
 
     override suspend fun deleteFolder(id: Long) {
-        val members = db.folders().streamMembers().first().filter { it.folderId == id }
-        db.folders().deleteMembersOf(id)
-        db.folders().delete(id)
-        pokeDelEntry(BUCKET_FOLDERS, id.toString())
-        // %settings has no wildcard del, so each member entry goes by
-        // name. Left behind, they were given to the next folder a new
-        // device made under this id.
-        members.forEach { pokeDelEntry(BUCKET_FOLDER_MEMBERS, folderMemberKey(id, it.whom)) }
+        var hadMembers = false
+        sendBatch {
+            val members = db.folders().streamMembers().first().filter { it.folderId == id }
+            hadMembers = members.isNotEmpty()
+            db.folders().deleteMembersOf(id)
+            db.folders().delete(id)
+            // %settings has no wildcard del, so each member entry goes by
+            // name. Left behind, they were given to the next folder a new
+            // device made under this id.
+            listOf(entryDel(BUCKET_FOLDERS, id.toString())) +
+                members.map { entryDel(BUCKET_FOLDER_MEMBERS, folderMemberKey(id, it.whom)) }
+        }
         markIfEmptied(BUCKET_FOLDERS)
-        if (members.isNotEmpty()) markIfEmptied(BUCKET_FOLDER_MEMBERS)
+        if (hadMembers) markIfEmptied(BUCKET_FOLDER_MEMBERS)
     }
 
-    override suspend fun addFolderMember(folderId: Long, whom: String) {
-        val next = db.folders().maxOrdinalIn(folderId) + 1
-        db.folders().addMemberRaw(folderId, whom, next, FolderMemberEntity.KIND_WHOM)
-        pokePutEntry(
-            BUCKET_FOLDER_MEMBERS, folderMemberKey(folderId, whom),
-            buildJsonObject {
-                put("ordinal", next)
-                put("kind", FolderMemberEntity.KIND_WHOM)
-            },
-        )
-    }
+    override suspend fun addFolderMember(folderId: Long, whom: String) = addMember(folderId, whom, FolderMemberEntity.KIND_WHOM)
 
-    override suspend fun addGroupToFolder(folderId: Long, groupFlag: String) {
-        val next = db.folders().maxOrdinalIn(folderId) + 1
-        db.folders().addMemberRaw(folderId, groupFlag, next, FolderMemberEntity.KIND_GROUP)
-        pokePutEntry(
-            BUCKET_FOLDER_MEMBERS, folderMemberKey(folderId, groupFlag),
-            buildJsonObject {
-                put("ordinal", next)
-                put("kind", FolderMemberEntity.KIND_GROUP)
-            },
-        )
+    override suspend fun addGroupToFolder(folderId: Long, groupFlag: String) =
+        addMember(folderId, groupFlag, FolderMemberEntity.KIND_GROUP)
+
+    private suspend fun addMember(folderId: Long, whom: String, kind: String) {
+        sendBatch {
+            val next = db.folders().maxOrdinalIn(folderId) + 1
+            db.folders().addMemberRaw(folderId, whom, next, kind)
+            afterMemberWrite?.invoke()
+            listOf(memberPut(folderId, whom, next, kind))
+        }
     }
 
     override suspend fun removeFolderMember(folderId: Long, whom: String) {
-        db.folders().removeMember(folderId, whom)
-        pokeDelEntry(BUCKET_FOLDER_MEMBERS, folderMemberKey(folderId, whom))
+        sendBatch {
+            db.folders().removeMember(folderId, whom)
+            listOf(entryDel(BUCKET_FOLDER_MEMBERS, folderMemberKey(folderId, whom)))
+        }
         markIfEmptied(BUCKET_FOLDER_MEMBERS)
     }
 
@@ -1346,20 +1343,15 @@ class SettingsSyncImpl(
     /**
      * Push the current folder's member order to %settings. N pokes for
      * N members — kept off the drag-hot-path so it doesn't stall the
-     * reorder animation.
+     * reorder animation. Read and queued together, so a member removed
+     * meanwhile is not put back after its del.
      */
     override suspend fun pushFolderMembersOrder(folderId: Long) {
-        val members = db.folders().streamMembers().first()
-            .filter { it.folderId == folderId }
-            .sortedBy { it.ordinal }
-        members.forEachIndexed { i, m ->
-            pokePutEntry(
-                BUCKET_FOLDER_MEMBERS, folderMemberKey(folderId, m.whom),
-                buildJsonObject {
-                    put("ordinal", i)
-                    put("kind", m.kind)
-                },
-            )
+        sendBatch {
+            db.folders().streamMembers().first()
+                .filter { it.folderId == folderId }
+                .sortedBy { it.ordinal }
+                .mapIndexed { i, m -> memberPut(folderId, m.whom, i, m.kind) }
         }
     }
 
@@ -1595,11 +1587,12 @@ class SettingsSyncImpl(
         postId: String,
         sortOrder: Int,
     ): Long {
-        val id = db.bookmarkFolders().createFolder(
-            BookmarkFolderEntity(id = newFolderId(), name = name, sortOrder = sortOrder),
-        )
-        db.bookmarkFolders().addMemberRaw(id, whom, postId, 0)
-        sendBatch(
+        var id = 0L
+        sendBatch {
+            id = db.bookmarkFolders().createFolder(
+                BookmarkFolderEntity(id = newFolderId(), name = name, sortOrder = sortOrder),
+            )
+            db.bookmarkFolders().addMemberRaw(id, whom, postId, 0)
             listOf(
                 "$BUCKET_BOOKMARK_FOLDERS/$id" to putEntryPayload(
                     BUCKET_BOOKMARK_FOLDERS,
@@ -1614,8 +1607,8 @@ class SettingsSyncImpl(
                     bookmarkFolderMemberKey(id, whom, postId),
                     buildJsonObject { put("ordinal", 0) },
                 ),
-            ),
-        )
+            )
+        }
         return id
     }
 
@@ -2309,17 +2302,22 @@ class SettingsSyncImpl(
     }
 
     /**
-     * Queue multiple settings writes to the outbox together before any
-     * network wait, then deliver them in order. Used for compound local
-     * actions (creating a folder with an initial member) so an app kill
-     * or follow-up toggle during the first poke cannot drop or reorder
-     * the second write.
+     * Run [local] (a database write that returns the pokes it implies),
+     * queue them to the outbox together before any network wait, then
+     * deliver in order. An app kill or follow-up toggle during the first
+     * poke cannot drop or reorder the rest. Used for the folder writes.
      */
-    private suspend fun sendBatch(writes: List<Pair<String, JsonObject>>) {
-        if (writes.isEmpty()) return
-        for ((slot, payload) in writes) {
-            db.settingsOutbox().keep(SettingsOutboxEntity(slot = slot, payload = payload.toString()))
+    private suspend fun sendBatch(local: suspend () -> List<Pair<String, JsonObject>>) {
+        // The local write and the queueing are one step: a later write that sees
+        // this one in the database queues after it, never before.
+        val writes = localWrites.withLock {
+            local().also { w ->
+                for ((slot, payload) in w) {
+                    db.settingsOutbox().keep(SettingsOutboxEntity(slot = slot, payload = payload.toString()))
+                }
+            }
         }
+        if (writes.isEmpty()) return
         sending.withLock {
             val ch = channel ?: return@withLock
             if (holdingWrites) return@withLock
@@ -2327,6 +2325,12 @@ class SettingsSyncImpl(
         }
         handOff()
     }
+
+    /** Test hook: runs between a member's database write and its queueing. */
+    internal var afterMemberWrite: (suspend () -> Unit)? = null
+
+    /** Held from a database write to the queueing of its pokes ([sendBatch]); never across a send. */
+    private val localWrites = Mutex()
 
     /** Answered: no longer kept, unless a bootstrap began reading the desk since ([bootstrap]). */
     private suspend fun taken(id: Long) {
