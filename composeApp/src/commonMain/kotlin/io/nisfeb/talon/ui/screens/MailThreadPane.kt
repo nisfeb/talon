@@ -727,8 +727,9 @@ private fun MailMessageCard(
             }
             // On every message, so answering one never means selecting it
             // and then going back up to the top of the thread. Not on the
-            // one read in full: the buttons under it already say it.
-            if (onAnswer != null && !full) {
+            // one read in full: the buttons under it already say it. A shut
+            // one draws no buttons, so it keeps its icons.
+            if (onAnswer != null && (!full || shut)) {
                 io.nisfeb.talon.ui.IconButton(tip = "Reply", onClick = { onAnswer(false) }, modifier = Modifier.size(30.dp)) {
                     Icon(TalonIcons.Reply, contentDescription = "Reply", modifier = Modifier.size(18.dp))
                 }

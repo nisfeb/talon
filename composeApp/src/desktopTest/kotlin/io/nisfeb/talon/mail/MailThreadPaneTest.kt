@@ -10,7 +10,6 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.v2.runComposeUiTest
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -367,8 +366,8 @@ class MailThreadPaneTest {
         onAllNodes(hasContentDescription("Reply") or hasText("Reply"))[0].performClick()
         waitUntil(timeoutMillis = 5_000) { intents.isNotEmpty() }
         assertEquals("Re: Plans", intents.last().subject, "the first message answered keeps its own subject")
-        // The button under the message read may be below the fold.
-        onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("Reply"))
+        // The message read is shut (it was read before), so its buttons are
+        // not drawn and its header icons answer for it.
         onAllNodes(hasContentDescription("Reply") or hasText("Reply"))[1].performClick()
         waitUntil(timeoutMillis = 5_000) { intents.size == 2 }
         assertEquals("Re: Plans, now Friday", intents.last().subject)
