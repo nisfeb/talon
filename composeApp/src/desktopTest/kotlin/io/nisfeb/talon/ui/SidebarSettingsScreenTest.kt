@@ -98,15 +98,15 @@ class SidebarSettingsScreenTest {
 
     @Test
     fun `default sidebar switches match minimal new-user defaults`() = sidebar {
-        assertTrue(shows("Always on the sidebar") && shows("On"))
-        for (label in listOf("Calendar", "My profile", "Invites", "Settings")) {
+        assertTrue(shows("Always in the menu") && shows("On"))
+        for (label in listOf("Calendar", "Invites")) {
             assertEquals(
                 ToggleableState.On,
                 switchNodeOf(label).fetchSemanticsNode().config[SemanticsProperties.ToggleableState],
                 "$label should start On",
             )
         }
-        for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Assistant", "Group Moderation", "Orrery")) {
+        for (label in listOf("Home", "Mail", "Tasks", "Statuses", "Bookmarks", "Activity", "Assistant", "Moderation", "Orrery")) {
             assertEquals(
                 ToggleableState.Off,
                 switchNodeOf(label).fetchSemanticsNode().config[SemanticsProperties.ToggleableState],
@@ -115,9 +115,24 @@ class SidebarSettingsScreenTest {
         }
     }
 
+    // The sidebar and the phone's More both keep these: there is nothing to switch.
+    @Test
+    fun `it is Edit menu everywhere, says what a phone's bar holds, and keeps Chats, My profile and Settings on`() = sidebar {
+        assertTrue(shows("Edit menu"))
+        assertTrue(onAllNodesWithText("first four", substring = true).fetchSemanticsNodes().isNotEmpty(), "the bar's four are explained")
+        for (label in listOf("Chats", "My profile", "Settings")) {
+            scrollTo(label)
+            val y = onAllNodesWithText(label)[0].fetchSemanticsNode().boundsInRoot
+            assertTrue(
+                onAllNodes(isToggleable()).fetchSemanticsNodes().none { it.boundsInRoot.center.y in y.top..y.bottom + y.height },
+                "$label has no switch",
+            )
+        }
+    }
+
     @Test
     fun `Chats is always there, enabling a default-off item and hiding a default-on item both persist and poke the ship`() = sidebar { db ->
-        assertTrue(shows("Always on the sidebar") && shows("On"))
+        assertTrue(shows("Always in the menu") && shows("On"))
         switchOf("Mail")
         waitUntil(timeoutMillis = 5_000) {
             runBlocking { db.railItemPrefs().streamAll().first() }.any { it.itemName == "Mail" && it.visible }

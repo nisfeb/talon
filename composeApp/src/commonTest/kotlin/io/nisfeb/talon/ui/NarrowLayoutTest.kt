@@ -71,17 +71,17 @@ class NarrowLayoutTest {
 
     @Test
     fun `the right pane sits beside down to the width that leaves list and chat their minimums`() {
-        assertEquals(956.dp, RIGHT_BESIDE_WIDTH)
-        assertEquals(MIN_RIGHT_PANE_WIDTH, rightPaneBesideWidth(956.dp, 360.dp))
-        assertNull(rightPaneBesideWidth(955.dp, 360.dp))
+        assertEquals(892.dp, RIGHT_BESIDE_WIDTH)
+        assertEquals(MIN_RIGHT_PANE_WIDTH, rightPaneBesideWidth(892.dp, 360.dp))
+        assertNull(rightPaneBesideWidth(891.dp, 360.dp))
         assertNull(rightPaneBesideWidth(ExpandedThreshold, 280.dp))
     }
 
     @Test
     fun `the right pane keeps the owner's width where there is room, and gives it up first`() {
         assertEquals(360.dp, rightPaneBesideWidth(1400.dp, 360.dp))
-        // 1100 leaves 1100 - 64 - 606 - 6 = 424 beside list and chat.
-        assertEquals(424.dp, rightPaneBesideWidth(1100.dp, 600.dp))
+        // 1036 leaves 1036 - 606 - 6 = 424 beside list and chat.
+        assertEquals(424.dp, rightPaneBesideWidth(1036.dp, 600.dp))
         assertEquals(MIN_RIGHT_PANE_WIDTH, rightPaneBesideWidth(1400.dp, 100.dp))
         assertEquals(MAX_RIGHT_PANE_WIDTH, rightPaneBesideWidth(4000.dp, 2000.dp))
     }
@@ -92,8 +92,10 @@ class NarrowLayoutTest {
             val window = w.dp
             for (fraction in listOf(0.2f, 0.3f, 0.5f)) {
                 for (wanted in listOf(280.dp, 360.dp, 900.dp)) {
-                    val right = rightPaneBesideWidth(window, wanted)
-                    val main = window - RAIL_WIDTH - (right?.let { it + HANDLE_WIDTH } ?: 0.dp)
+                    // What the sidebar, icons alone, leaves the panes.
+                    val room = window - RAIL_WIDTH
+                    val right = rightPaneBesideWidth(room, wanted)
+                    val main = room - (right?.let { it + HANDLE_WIDTH } ?: 0.dp)
                     val chat = main - HANDLE_WIDTH - listPaneWidth(main, fraction)
                     assertTrue(chat >= MIN_CHAT_WIDTH, "window $window, fraction $fraction, pane $wanted: chat $chat")
                     assertTrue(listPaneWidth(main, fraction) >= MIN_LIST_WIDTH, "window $window: list")

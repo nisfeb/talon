@@ -292,10 +292,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.chatLabel(), verticalAlignment = Alignment.CenterVertically) {
-                // Home had no way out but the back gesture, which is
-                // the one screen where that matters most: it is where
-                // the menu sends people first.
-                io.nisfeb.talon.ui.NavIcon(onBack = null)
+                io.nisfeb.talon.ui.NavIcon(onBack = onOpenChats)
                 Text(
                     greeting(ourShip, contacts, greetingMinute),
                     style = MaterialTheme.typography.headlineSmall

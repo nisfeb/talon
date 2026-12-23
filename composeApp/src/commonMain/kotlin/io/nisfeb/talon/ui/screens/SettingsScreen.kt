@@ -297,7 +297,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                // It opens a page, as Menu below does: without the arrow
+                // It opens a page, as Edit menu below does: without the arrow
                 // it read as a heading.
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -305,7 +305,6 @@ fun SettingsScreen(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            val drawerNav = io.nisfeb.talon.ui.isDrawerNavigation
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -316,14 +315,11 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        if (drawerNav) "Menu" else "Sidebar",
+                        "Edit menu",
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     Text(
-                        // Named for the thing in front of them rather
-                        // than for the one this setting was built for.
-                        if (drawerNav) "Choose what shows in the menu, and in what order."
-                        else "Choose what shows in the sidebar and its menu, and in what order.",
+                        "Choose what shows in the menu, and in what order.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

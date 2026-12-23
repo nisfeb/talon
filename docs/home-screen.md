@@ -22,4 +22,4 @@ On Android the same dial is a home-screen widget, painted to a bitmap and tickin
 
 ## Navigation around it
 
-On a phone the sections live in a drawer behind the hamburger on the left, with the ship picker on the right. Which items the drawer shows, and in what order, is yours to choose. Settings is pinned, because on a phone it is the only way back to the screen that unhides things. On desktop the sections are a rail, and the thread pane can be resized like the chat list.
+On a phone the first four sections are a bar along the bottom, and the rest are behind More beside them, with your profile, Contacts and Settings. On desktop the same sections are a sidebar. Which sections show, and in what order, is yours to choose under Edit menu. The ship picker is on the right, and the thread pane can be resized like the chat list.

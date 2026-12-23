@@ -55,7 +55,7 @@ internal object IosBackSwipe {
  * right from anywhere else, as a reply swipe starts anywhere on a
  * message. Not within [EDGE_BAND] of the left edge, which is iOS's, so
  * one swipe never starts two backs; and not at the top of the back
- * stack ([BackDepth] none), where the swipe opens the sections drawer.
+ * stack ([BackDepth] none), where there is nowhere to go back to.
  */
 @Composable
 fun IosBackSwipeHost(theme: ThemePreference, content: @Composable () -> Unit) {

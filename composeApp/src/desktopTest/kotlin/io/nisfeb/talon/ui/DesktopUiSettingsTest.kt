@@ -255,6 +255,15 @@ class DesktopUiSettingsTest {
     }
 
     @Test
+    fun `a collapsed sidebar stays collapsed after a restart, and opens again`() {
+        kotlin.test.assertFalse(newStore().sidebarCollapsed.value, "labels to begin with")
+        newStore().setSidebarCollapsed(true)
+        assertTrue(newStore().sidebarCollapsed.value)
+        newStore().setSidebarCollapsed(false)
+        kotlin.test.assertFalse(newStore().sidebarCollapsed.value)
+    }
+
+    @Test
     fun `pane sizes and the font scale are kept within bounds`() {
         newStore().apply {
             setChatPaneListFraction(0.9f)

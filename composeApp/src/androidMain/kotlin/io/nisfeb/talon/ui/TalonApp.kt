@@ -702,7 +702,7 @@ fun TalonApp(
     var searchOpen by searchSection
     // The query a result was opened from is for Search's next draw. Search
     // stays open under that result; closed any other way (back, the
-    // drawer), the query must not fill a later, unrelated search.
+    // bar), the query must not fill a later, unrelated search.
     LaunchedEffect(searchOpen) { if (!searchOpen) io.nisfeb.talon.ui.screens.SearchDraft.query = "" }
     var revealGroupRequest by remember { mutableStateOf<String?>(null) }
     val newDmSection = remember { sections.flag() }
@@ -1979,80 +1979,76 @@ fun TalonApp(
         val shipNicknamesMap = app.shipProfiles.nicknames.collectAsState().value
         val railOrder by app.uiSettings.railItemOrder.collectAsState()
         val railVisible by app.uiSettings.railVisibility.collectAsState()
-        val mailUnread by mailRepo.inboxUnread.collectAsState()
-        val assistantNews by assistantSession.news.collectAsState()
-        // The desktop rail's dots, as far as this host has them.
-        val threadsUnread by remember(app.db) { app.db.followedThreads().streamAnyUnread() }.collectAsState(initial = false)
-        val noticesUnread by remember(app.db) { app.db.notices().unreadCount().map { it > 0 } }.collectAsState(initial = false)
-        val drawerBadges = remember(orreryActions, mailUnread, assistantNews, threadsUnread, noticesUnread) {
-            io.nisfeb.talon.ui.MenuBadges(
-                threadsUnread = threadsUnread,
-                noticesUnread = noticesUnread,
-                actionsWaiting = orreryActions.any { it.status == "proposed" },
-                mailUnread = mailUnread,
-                assistantNews = assistantNews,
-            ).byItem()
+        val menuBadges = io.nisfeb.talon.ui.rememberMenuBadges(
+            db = app.db, repo = app.repo, ship = loggedInShip, menuSeen = app.menuSeen,
+            mail = mailRepo.inboxUnreadBadge, shares = calendarRepo.shares,
+            assistantNews = assistantSession.news, actions = orreryActions,
+        )
+        val canOpen: (RailItem) -> Boolean = { it != RailItem.Assistant || isAssistantSupported }
+        val mailAvailability = mailAvailabilityState.value
+        val orreryAvailability by orreryRepo.availability.collectAsState()
+        val onNode: (RailItem) -> Boolean = { io.nisfeb.talon.ui.onNode(it, mailAvailability, orreryAvailability) }
+        val barItems = remember(railOrder, railVisible, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.barItems(railOrder, railVisible, onNode, canOpen) }
+        val moreItems = remember(railOrder, railVisible, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.moreItems(railOrder, railVisible, onNode, canOpen) }
+        // Put the current section and chat down before opening another:
+        // left to pile up, the render's `when` keeps showing whichever
+        // comes first in it. Unsaved edits ask first.
+        val go: (() -> Unit) -> Unit = { open -> sections.leave { closeSections(); open() } }
+        val onSection: (RailItem) -> Unit = { item ->
+            go {
+                io.nisfeb.talon.ui.markSectionSeen(item, app.menuSeen, app.repo)
+                when (item) {
+                    RailItem.Home -> homeOpen = true
+                    // The list, which is what is left.
+                    RailItem.Chats -> Unit
+                    RailItem.Mail -> mailOpen = true
+                    RailItem.Statuses -> statusFeedOpen = true
+                    RailItem.Bookmarks -> bookmarksOpen = true
+                    RailItem.Calendar -> calendarOpen = true
+                    RailItem.Tasks -> tasksOpen = true
+                    RailItem.Activity -> activityOpen = true
+                    RailItem.Assistant -> assistantOpen = true
+                    RailItem.Profile -> editingProfile = true
+                    RailItem.Administration -> adminListOpen = true
+                    RailItem.Invites -> invitesOpen = true
+                    RailItem.Actions -> actionsOpen = true
+                    RailItem.Settings -> settingsOpen = true
+                }
+            }
         }
+        // Where the owner is, for the bar to mark. In the order of the
+        // `when` that draws it, below (NavPlaceGuardTest).
+        val place = when {
+            shareLoginQrOpen || addingAnotherShip || loggedInShip == null -> NavPlace.FullWindow
+            viewerImageList != null || viewerImageUrl != null -> NavPlace.FullWindow
+            editingProfile -> NavPlace(RailItem.Profile)
+            mailOpen -> NavPlace(RailItem.Mail)
+            statusFeedOpen -> NavPlace(RailItem.Statuses)
+            calendarOpen || tasksOpen -> NavPlace(if (calendarOpen) RailItem.Calendar else RailItem.Tasks)
+            locationsOpen -> NavPlace(null)
+            bookmarksOpen -> NavPlace(RailItem.Bookmarks)
+            contactsOpen -> NavPlace(null)
+            activityOpen -> NavPlace(RailItem.Activity)
+            homeOpen -> NavPlace(RailItem.Home)
+            adminGroupFlag != null -> NavPlace(null)
+            adminListOpen -> NavPlace(RailItem.Administration)
+            invitesOpen -> NavPlace(RailItem.Invites)
+            eveningOpen -> NavPlace(null)
+            // Opened from the evening review, Back returns there.
+            actionsOpen -> NavPlace(RailItem.Actions, root = !returnToEvening)
+            openGroupFlag != null -> NavPlace(null)
+            appsOpen || sidebarSettingsOpen -> NavPlace(RailItem.Settings, root = false)
+            assistantOpen -> NavPlace(RailItem.Assistant)
+            loopsOpen -> NavPlace(RailItem.Settings, root = false)
+            settingsOpen -> NavPlace(RailItem.Settings)
+            // Choosing where to send a share is a step to finish or cancel.
+            pendingShare != null -> NavPlace.FullWindow
+            groupInfoOpenFor != null || openWhom != null -> NavPlace.Chat
+            searchOpen || newDmOpen -> NavPlace(null)
+            else -> NavPlace(RailItem.Chats)
+        }
+        val ownContact by remember(loggedInShip) { app.db.contacts().streamOne(loggedInShip.orEmpty()) }.collectAsState(initial = null)
 
-        io.nisfeb.talon.ui.TalonDrawer(
-            drawer = { close ->
-                io.nisfeb.talon.ui.SectionsDrawer(
-                    order = railOrder,
-                    visibility = railVisible,
-                    // Chats is the root of this host rather than a
-                    // destination, so nothing is ever marked.
-                    active = null,
-                    badges = drawerBadges,
-                    canOpen = { item ->
-                        item != io.nisfeb.talon.ui.RailItem.Assistant || isAssistantSupported
-                    },
-                    onSection = { item ->
-                        close()
-                        // Unsaved edits in the open section ask first.
-                        sections.leave {
-                            // Put the current section down before picking
-                            // the next one up. Without this they accumulate
-                            // and the render's `when` keeps showing
-                            // whichever was opened earliest.
-                            closeSections()
-                            when (item) {
-                                io.nisfeb.talon.ui.RailItem.Home -> homeOpen = true
-                                // Already where it goes.
-                                io.nisfeb.talon.ui.RailItem.Chats -> Unit
-                                io.nisfeb.talon.ui.RailItem.Mail -> mailOpen = true
-                                io.nisfeb.talon.ui.RailItem.Statuses -> statusFeedOpen = true
-                                io.nisfeb.talon.ui.RailItem.Bookmarks -> bookmarksOpen = true
-                                io.nisfeb.talon.ui.RailItem.Calendar -> calendarOpen = true
-                                io.nisfeb.talon.ui.RailItem.Tasks -> tasksOpen = true
-                                io.nisfeb.talon.ui.RailItem.Activity -> activityOpen = true
-                                io.nisfeb.talon.ui.RailItem.Assistant -> assistantOpen = true
-                                io.nisfeb.talon.ui.RailItem.Profile -> editingProfile = true
-                                io.nisfeb.talon.ui.RailItem.Administration -> adminListOpen = true
-                                io.nisfeb.talon.ui.RailItem.Invites -> invitesOpen = true
-                                io.nisfeb.talon.ui.RailItem.Actions -> actionsOpen = true
-                                io.nisfeb.talon.ui.RailItem.Settings -> settingsOpen = true
-                            }
-                        }
-                    },
-                    onEditMenu = {
-                        close()
-                        sections.leave {
-                            closeSections()
-                            // Settings underneath, so Back lands there.
-                            settingsOpen = true
-                            sidebarSettingsOpen = true
-                        }
-                    },
-                    onContacts = {
-                        close()
-                        sections.leave {
-                            closeSections()
-                            contactsOpen = true
-                        }
-                    },
-                )
-            },
-        ) {
         // The ship picker moves to the right-hand side, the logo that
         // opens it having moved there too. Compose has no right-hand
         // drawer, so the drawer is laid out mirrored and its contents
@@ -2172,6 +2168,29 @@ fun TalonApp(
             }
         }
 
+        io.nisfeb.talon.ui.AppFrame(
+            // A tablet gets the phone's menu until it has the panes too.
+            wide = false,
+            bar = place.bar && !io.nisfeb.talon.ui.keyboardUp(),
+            sidebar = {},
+            bottomBar = {
+                io.nisfeb.talon.ui.PhoneMenu(
+                    current = place.item,
+                    barItems = barItems,
+                    moreItems = moreItems,
+                    badges = menuBadges,
+                    profile = io.nisfeb.talon.ui.NavProfile(loggedInShip.orEmpty(), ownContact?.nickname, ownContact?.avatarUrl, ownContact?.color),
+                    onItem = onSection,
+                    onContacts = { go { contactsOpen = true } },
+                    onLocations = if (io.nisfeb.talon.orrery.LocalLiveLocation.current != null) ({ go { locationsOpen = true } }) else null,
+                    // Settings underneath, so Back lands there.
+                    onEditMenu = { go { settingsOpen = true; sidebarSettingsOpen = true } },
+                )
+            },
+        ) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            io.nisfeb.talon.ui.LocalNavRoot provides (place.root && place.item in barItems),
+        ) {
         when {
             shareLoginQrOpen -> io.nisfeb.talon.ui.screens.LoginQrShareScreen(
                 onBack = { shareLoginQrOpen = false },
@@ -3386,6 +3405,8 @@ fun TalonApp(
                 modifier = mod,
             )
         }
+        } // CompositionLocalProvider(LocalNavRoot)
+        } // AppFrame
         } // ModalNavigationDrawer body
 
         // Profile sheet overlay — opened from the status feed, and from
@@ -3428,7 +3449,6 @@ fun TalonApp(
         }
         } // CompositionLocalProvider(Ltr), inside the ship picker
         } // CompositionLocalProvider(Rtl), which puts it on the right
-        } // TalonDrawer, the sections
         } // key(loggedInShip)
     }
     }

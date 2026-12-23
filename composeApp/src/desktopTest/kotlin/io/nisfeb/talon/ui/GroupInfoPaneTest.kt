@@ -51,11 +51,11 @@ class GroupInfoPaneTest {
     private val flag = "~bus/crew"
     private val nest = "chat/~bus/general"
 
-    private fun record(privacy: String) = """{
+    private fun record(privacy: String, requests: String, roles: String) = """{
         "meta":{"title":"The Crew","description":"","image":"","cover":""},
-        "admins":[],
-        "seats":{"~bus":{"roles":[],"joined":0},"~zod":{"roles":[],"joined":0},"~nec":{"roles":[],"joined":0}},
-        "admissions":{"privacy":"$privacy","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{}}}"""
+        "admins":["admin"],
+        "seats":{"~bus":{"roles":[],"joined":0},"~zod":{"roles":[$roles],"joined":0},"~nec":{"roles":[],"joined":0}},
+        "admissions":{"privacy":"$privacy","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{$requests}}}"""
 
     private val opened = mutableListOf<String>()
 
@@ -63,6 +63,9 @@ class GroupInfoPaneTest {
         whom: String = nest,
         groupFlag: String = flag,
         privacy: String = "private",
+        requests: String = "",
+        // Our own roles in the group.
+        roles: String = "",
         media: List<String> = emptyList(),
         // Closes the pane when set false: a write must outlive it.
         shown: androidx.compose.runtime.MutableState<Boolean> = androidx.compose.runtime.mutableStateOf(true),
@@ -71,7 +74,7 @@ class GroupInfoPaneTest {
         val tmp = createTempDirectory(prefix = "talon-info-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
-        val ship = FakeShip("~zod").apply { scries["groups/v2/groups/$groupFlag"] = record(privacy) }
+        val ship = FakeShip("~zod").apply { scries["groups/v2/groups/$groupFlag"] = record(privacy, requests, roles) }
         val sync = SettingsSyncImpl(db = db, aiSettings = FakeAiSettings()).apply { attach(ship.channel) }
         val repo = TlonChatRepo(db, settingsSync = sync).apply { attachForTest(ship.channel, "~zod") }
         runBlocking {
@@ -117,6 +120,29 @@ class GroupInfoPaneTest {
         onNodeWithText("Group members (3)").performClick()
         assertEquals(listOf("members"), opened)
         assertTrue(!shows("Join by code"), "a private group has no join code")
+    }
+
+    @Test
+    fun `an admin moderates the group from its own page`() = pane(roles = "\"admin\"", requests = "\"~nec\":{\"requestedAt\":0,\"story\":[]}") { _, _ ->
+        showing("3 members")
+        row("Moderation")
+        onNodeWithText("1 asking to join").assertExists()
+        onNodeWithText("Moderation").performClick()
+        assertEquals(listOf("members"), opened)
+    }
+
+    @Test
+    fun `the host moderates too, and nobody waiting is not a zero`() = pane(whom = "chat/~zod/general", groupFlag = "~zod/own") { _, _ ->
+        showing("3 members")
+        row("Moderation")
+        assertTrue(!shows("asking to join"))
+    }
+
+    @Test
+    fun `a member is offered no moderation`() = pane { _, _ ->
+        showing("3 members")
+        row("Invite someone to the group")
+        assertTrue(!shows("Moderation"))
     }
 
     @Test

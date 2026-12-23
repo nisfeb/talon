@@ -192,14 +192,14 @@ class MailRepo(
         if (on) treeShown += threadId else treeShown -= threadId
     }
 
-    /** Whether the inbox as last listed holds unread mail: the Mail section's pip. No request of its own. */
-    val inboxUnread: StateFlow<Boolean> = io.nisfeb.talon.util.mapState(pageCache) { pages ->
-        pages[PageKey(MailView.INBOX, null, "")]?.threads?.any { it.unread } == true
+    /** How many the inbox as last listed holds unread, for the menu's Mail. No request of its own. */
+    val inboxUnreadBadge: StateFlow<io.nisfeb.talon.ui.NavBadge?> = io.nisfeb.talon.util.mapState(pageCache) { pages ->
+        inboxUnreadBadge(pages[PageKey(MailView.INBOX, null, "")])
     }
 
     /**
      * The Inbox row's count ([inboxUnreadLabel]), off the same listing as
-     * [inboxUnread]: the poll reads the inbox beside whatever folder is open.
+     * [inboxUnreadBadge]: the poll reads the inbox beside whatever folder is open.
      */
     val inboxUnreadCount: StateFlow<String?> = io.nisfeb.talon.util.mapState(pageCache) { pages ->
         inboxUnreadLabel(pages[PageKey(MailView.INBOX, null, "")])
@@ -1222,9 +1222,13 @@ internal fun InboxPage.archived(view: MailView, threadId: String, archived: Bool
  * ponytail: counts the first page only; ask the ship for an unread total
  * if a count past it ever matters.
  */
-internal fun inboxUnreadLabel(page: InboxPage?): String? {
+internal fun inboxUnreadLabel(page: InboxPage?): String? =
+    inboxUnreadBadge(page)?.let { if (it.more) "${it.count}+" else "${it.count}" }
+
+/** The same count for the menu; null where nothing is unread or the ship has not answered. */
+internal fun inboxUnreadBadge(page: InboxPage?): io.nisfeb.talon.ui.NavBadge? {
     val threads = page?.threads ?: return null
     val n = threads.count { it.unread }
     if (n == 0) return null
-    return if (n == threads.size && threads.size < page.total) "$n+" else "$n"
+    return io.nisfeb.talon.ui.NavBadge(n, more = n == threads.size && threads.size < page.total)
 }

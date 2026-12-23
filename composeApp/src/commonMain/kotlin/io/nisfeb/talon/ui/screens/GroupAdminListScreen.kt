@@ -75,7 +75,7 @@ fun GroupAdminListScreen(
         ) {
             io.nisfeb.talon.ui.NavIcon(onBack = onBack)
             Text(
-                "Group Moderation",
+                "Moderation",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 modifier = Modifier.padding(start = 4.dp).weight(1f),
             )

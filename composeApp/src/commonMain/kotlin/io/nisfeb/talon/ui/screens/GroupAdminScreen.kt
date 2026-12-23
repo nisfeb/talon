@@ -68,7 +68,7 @@ import kotlinx.coroutines.launch
 import io.nisfeb.talon.ui.icons.TalonIcons
 
 /** Whether [me] hosts the group or is one of its admins. */
-private fun mayAdminister(me: String, flag: String, group: AdminGroup): Boolean =
+internal fun mayAdminister(me: String, flag: String, group: AdminGroup): Boolean =
     me.isNotEmpty() && (me == flag.substringBefore('/') || group.members.any { it.ship == me && it.isAdmin })
 
 @OptIn(ExperimentalFoundationApi::class)

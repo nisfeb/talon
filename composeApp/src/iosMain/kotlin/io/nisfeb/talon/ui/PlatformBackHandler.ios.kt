@@ -19,7 +19,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
  * Talon used to draw its own 32dp strip down the edge instead. The
  * outer ~20pt of it went to that recognizer, which had no handler to
  * deliver to, so the swipe did nothing; one that started past the strip
- * went to the content and opened the sections drawer. About half of
+ * went to the content. About half of
  * every back swipe failed one way or the other.
  */
 @Composable

@@ -207,7 +207,7 @@ fun GroupInfoPane(
         group = PaneGroup(flag, channelTitle = mapping.title)
         runCatching { repo.fetchGroupAdmin(flag) }
             .getOrNull()
-            ?.let { group = group.copy(members = it.members.size, ships = it.members.map { m -> m.ship }, public = it.privacy == "public") }
+            ?.let { group = group.copy(members = it.members.size, ships = it.members.map { m -> m.ship }, public = it.privacy == "public", asking = it.pendingShips.size.takeIf { _ -> mayAdminister(repo.ownShip, flag, it) }) }
     }
 
     val groupRowFlow: Flow<io.nisfeb.talon.data.GroupEntity?> =
@@ -378,6 +378,17 @@ fun GroupInfoPane(
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = "Open members",
+                    )
+                }
+            }
+            // The same page as Members, under the name an admin looks for.
+            group.asking?.let { asking ->
+                item {
+                    InfoActionRow(
+                        icon = io.nisfeb.talon.ui.railIcon(io.nisfeb.talon.ui.RailItem.Administration),
+                        label = "Moderation",
+                        detail = asking.takeIf { it > 0 }?.let { "$it asking to join" },
+                        onClick = onOpenMembers,
                     )
                 }
             }
@@ -592,6 +603,8 @@ private data class PaneGroup(
     /** The members' ships, as the same fetch had them. */
     val ships: List<String> = emptyList(),
     val public: Boolean = false,
+    /** How many ask to join, for an admin to answer. Null where we are not one. */
+    val asking: Int? = null,
     val channelTitle: String? = null,
 )
 
