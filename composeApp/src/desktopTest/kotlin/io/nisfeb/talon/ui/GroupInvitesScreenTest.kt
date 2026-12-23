@@ -229,8 +229,16 @@ class GroupInvitesScreenTest {
     }
 
     @Test
+    fun `the field leads the screen under the title`() = invites {
+        val title = onNodeWithText("Invites").fetchSemanticsNode().boundsInRoot.top
+        val field = onNodeWithText("Email, phone or ~address").fetchSemanticsNode().boundsInRoot.top
+        val groups = onNodeWithText("Invites to groups").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(title < field && field < groups, "title $title, field $field, groups $groups")
+    }
+
+    @Test
     fun `one tap hands the whole invite to the share sheet`() = invites {
-        onNodeWithText("Invite a friend").performClick()
+        onNodeWithText("Share link").performClick()
         waitForIdle()
         val m = shared.single()
         assertTrue(m.startsWith("It's Zod.") && "Add me: ~zod" in m && GROUNDWIRE_INSTALL_URL in m, m)
@@ -240,7 +248,7 @@ class GroupInvitesScreenTest {
     fun `with no share sheet the invite is copied, and the owner is told`() {
         shareSheet = false
         invites {
-            onNodeWithText("Invite a friend").performClick()
+            onNodeWithText("Share link").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("Invite copied") }
             assertTrue(shared.isEmpty())
             val m = copied.single()
@@ -256,11 +264,11 @@ class GroupInvitesScreenTest {
             )
         }
         invites {
-            onNodeWithText("Email or phone number").performTextInput("+1 555-222-3333")
-            onNodeWithText("Send SMS invite").performClick()
+            onNodeWithText("Email, phone or ~address").performTextInput("+1 555-222-3333")
+            onNodeWithText("Send invite").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("SMS invite sent to +1••••••3333") }
 
-            onNodeWithText("Import contacts").performClick()
+            onNodeWithContentDescription("Pick a contact").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("Mary Smith") }
             onNodeWithText("Invite").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("SMS invite sent to +1••••••4444") }

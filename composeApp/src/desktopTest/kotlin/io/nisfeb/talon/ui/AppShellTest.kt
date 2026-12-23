@@ -2495,6 +2495,27 @@ class AppShellTest {
         waitUntil(timeoutMillis = 10_000) { ship.scried.count { it == "groups/v2/groups" } > asked }
     }
 
+    @Test
+    fun `an email typed on Invites opens the mail app with the invite, and a ~address opens that chat`() {
+        val opened = java.util.concurrent.CopyOnWriteArrayList<String>()
+        app(
+            seed = busSaid,
+            uriHandler = object : androidx.compose.ui.platform.UriHandler { override fun openUri(uri: String) { opened += uri } },
+        ) { ship ->
+            onNodeWithContentDescription("Invites").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Invite someone") }
+            onNodeWithText("Email, phone or ~address").performTextInput("friend@example.com")
+            onNodeWithText("Send invite").performClick()
+            waitForIdle()
+            assertEquals(listOf(io.nisfeb.talon.ui.inviteMailtoUri("friend@example.com", "~zod", null)), opened.toList())
+            onNodeWithText("Email, phone or ~address").performTextInput("~bus")
+            onNodeWithText("Send invite").performClick()
+            waitUntil(timeoutMillis = 10_000) { busChatShown() }
+            assertEquals(1, opened.size, "a ship's name sends no mail or text")
+            assertTrue(ship.requests.none { "/apps/groups" in it && "invite" in it }, "no group invite was sent")
+        }
+    }
+
     // ---- The evening review (orrery 130) ----
 
     private fun dayMs(plusDays: Long) = java.time.LocalDate.now().plusDays(plusDays).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
@@ -4146,20 +4167,20 @@ class AppShellTest {
                 },
             ) {
                 onNodeWithContentDescription("Invites").performClick()
-                waitUntil(timeoutMillis = 5_000) { showing("Invite a friend to Groundwire") }
+                waitUntil(timeoutMillis = 5_000) { showing("Invite someone") }
 
                 // 1. Signed out: phone invite opens sms: URI directly and does NOT hit portal.infinitum.systems.
-                onNodeWithText("Email or phone number").performTextInput("+1 555-111-2222")
+                onNodeWithText("Email, phone or ~address").performTextInput("+1 555-111-2222")
                 waitForIdle()
                 assertTrue(!showing("via Infinitum SMS"), "must not claim Infinitum SMS before signing in")
-                onNodeWithText("Send SMS invite").performClick()
+                onNodeWithText("Send invite").performClick()
                 waitForIdle()
                 assertEquals(1, openedUris.size)
                 assertTrue(openedUris.single().startsWith("sms:+15551112222?body="), openedUris.single())
                 assertTrue(portalRequests.isEmpty(), "signed-out SMS invite must not hit Infinitum API: $portalRequests")
 
                 // 2. Sign in to Infinitum in-app via the real provider wiring.
-                onNodeWithText("Connect Infinitum SMS").performClick()
+                onNodeWithText("Infinitum SMS").performClick()
                 waitUntil(timeoutMillis = 5_000) { showing("Infinitum email") }
                 onNodeWithText("Infinitum email").performTextInput("owner@example.com")
                 onNodeWithText("Send sign-in link").performClick()
@@ -4181,10 +4202,10 @@ class AppShellTest {
                 )
 
                 // 3. Signed in: phone invite hits POST /api/portal/sms-invites with the stored cookie.
-                onNodeWithText("Email or phone number").performTextInput("+1 555-234-5678")
+                onNodeWithText("Email, phone or ~address").performTextInput("+1 555-234-5678")
                 waitForIdle()
                 assertTrue(showing("via Infinitum SMS"))
-                onNodeWithText("Send SMS invite").performClick()
+                onNodeWithText("Send invite").performClick()
                 waitUntil(timeoutMillis = 5_000) { showing("SMS invite sent to +1••••••5678") }
                 assertEquals("__Host-infinitum_portal=e2e-portal-cookie", capturedSmsCookie)
             }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -191,6 +192,13 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                 inputError = recipient.reason
             }
 
+            // Already on Groundwire: nothing to invite them to, so a chat.
+            is InviteRecipient.Ship -> {
+                io.nisfeb.talon.notify.OpenChatRequests.request(recipient.ship, null)
+                note = "Opened a chat with ${recipient.ship}."
+                if (clearInputOnSuccess) recipientInput = ""
+            }
+
             is InviteRecipient.Email -> {
                 val uri = inviteMailtoUri(recipient.address, ship, name)
                 val opened = runCatching { uriHandler.openUri(uri) }.isSuccess
@@ -285,13 +293,8 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "Invite a friend to Groundwire",
+                "Invite someone",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            )
-            Text(
-                "Enter an email or phone number, share a link, or scan a QR code.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             if (ship != null) {
@@ -301,31 +304,35 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                         recipientInput = it
                         inputError = null
                     },
-                    label = { Text("Email or phone number") },
-                    placeholder = { Text("friend@example.com or +1 555-234-5678") },
+                    label = { Text("Email, phone or ~address") },
+                    placeholder = { Text("Type or pick a contact") },
                     singleLine = true,
                     isError = inputError != null,
                     supportingText = {
+                        val helper = inviteHelper(parsedInput, portalSignedIn)
                         when {
                             inputError != null -> Text(inputError!!, color = MaterialTheme.colorScheme.error)
-                            parsedInput is InviteRecipient.Phone && portalSignedIn -> Text(
-                                "Sends \"${InfinitumSmsInviteClient.MESSAGE_WAITING_TEXT}\" via Infinitum SMS to ${parsedInput.e164}",
-                            )
-                            parsedInput is InviteRecipient.Phone -> Text(
-                                "Opens an SMS invite to ${parsedInput.e164}",
-                            )
-                            parsedInput is InviteRecipient.Email -> Text(
-                                "Opens an email invite to ${parsedInput.address}",
-                            )
+                            helper != null && parsedInput !is InviteRecipient.Invalid -> Text(helper)
                         }
                     },
-                    trailingIcon = if (recipientInput.isNotEmpty()) {
+                    trailingIcon = if (recipientInput.isNotEmpty() || canImportContacts) {
                         {
-                            IconButton(tip = "Clear", onClick = {
-                                recipientInput = ""
-                                inputError = null
-                            }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear recipient")
+                            Row {
+                                if (recipientInput.isNotEmpty()) {
+                                    IconButton(tip = "Clear", onClick = {
+                                        recipientInput = ""
+                                        inputError = null
+                                    }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear recipient")
+                                    }
+                                }
+                                if (canImportContacts) {
+                                    IconButton(tip = "Pick a contact", enabled = !contactsLoading, onClick = {
+                                        if (contactsOpen && importedContacts != null) contactsOpen = false else loadContacts()
+                                    }) {
+                                        Icon(Icons.Filled.Person, contentDescription = "Pick a contact")
+                                    }
+                                }
                             }
                         }
                     } else null,
@@ -336,76 +343,44 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                         .submitOnEnter(enabled = recipientInput.isNotBlank() && sendingKey == null, onSubmit = submitManual),
                 )
 
-                val sendLabel = when (parsedInput) {
-                    is InviteRecipient.Phone -> "Send SMS invite"
-                    is InviteRecipient.Email -> "Send email invite"
-                    else -> "Send invite"
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Button(
+                    enabled = recipientInput.isNotBlank() && sendingKey == null,
+                    onClick = submitManual,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Button(
-                        enabled = recipientInput.isNotBlank() && sendingKey == null,
-                        onClick = submitManual,
-                    ) {
-                        if (sendingKey == "manual") {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp).padding(end = 6.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Text("Sending…")
-                        } else {
-                            Text(sendLabel)
-                        }
-                    }
-                    if (canImportContacts) {
-                        OutlinedButton(
-                            enabled = !contactsLoading,
-                            onClick = {
-                                if (contactsOpen && importedContacts != null) {
-                                    contactsOpen = false
-                                } else {
-                                    loadContacts()
-                                }
-                            },
-                        ) {
-                            Text(if (contactsOpen && importedContacts != null) "Hide contacts" else "Import contacts")
-                        }
+                    if (sendingKey == "manual") {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp).padding(end = 6.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text("Sending…")
+                    } else {
+                        Text("Send invite")
                     }
                 }
             }
 
-            // Wraps: buttons in one row on a phone squeezed the last
-            // to a column of single letters.
+            // Quiet links: the other ways to invite. They wrap, as buttons in
+            // one row on a phone squeezed the last to a column of letters.
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Button(enabled = ship != null, onClick = {
+                val sharing = LocalTextSharer.current !== NoopTextSharer
+                TextButton(enabled = ship != null, onClick = {
                     errorNote = null
                     fallbackPhone = null
                     fallbackClearInput = false
-                    note = invite()
-                }) { Text("Invite a friend") }
+                    note = if (sharing) invite() else {
+                        clipboard.setText(AnnotatedString(groundwireInviteMessage(ship!!, name)))
+                        "Invite copied."
+                    }
+                }) { Text(if (sharing) "Share link" else "Copy link") }
                 if (ship != null) {
-                    OutlinedButton(onClick = {
-                        errorNote = null
-                        fallbackPhone = null
-                        fallbackClearInput = false
-                        clipboard.setText(AnnotatedString(groundwireInviteMessage(ship, name)))
-                        note = "Invite copied."
-                    }) { Text("Copy invite") }
                     TextButton(onClick = { showQr = !showQr }) { Text(if (showQr) "Hide QR" else "Show QR") }
                 }
-            }
-
-            if (ship != null && inviteService.supportsPortalSignIn) {
-                if (portalSignedIn) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
+                if (ship != null && inviteService.supportsPortalSignIn) {
+                    if (portalSignedIn) {
                         Text(
                             "Infinitum SMS connected",
                             style = MaterialTheme.typography.bodySmall,
@@ -419,13 +394,13 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                             portalAuthError = null
                             note = "Signed out of Infinitum SMS."
                         }) { Text("Sign out") }
-                    }
-                } else {
-                    TextButton(onClick = {
-                        portalSignInOpen = !portalSignInOpen
-                        portalAuthError = null
-                    }) {
-                        Text(if (portalSignInOpen) "Hide Infinitum sign-in" else "Connect Infinitum SMS")
+                    } else {
+                        TextButton(onClick = {
+                            portalSignInOpen = !portalSignInOpen
+                            portalAuthError = null
+                        }) {
+                            Text(if (portalSignInOpen) "Hide Infinitum sign-in" else "Infinitum SMS")
+                        }
                     }
                 }
             }

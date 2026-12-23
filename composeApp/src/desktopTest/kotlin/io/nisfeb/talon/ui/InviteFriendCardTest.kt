@@ -9,7 +9,12 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -52,7 +57,7 @@ class InviteFriendCardTest {
             }
         }
         waitForIdle()
-        for (label in listOf("Send invite", "Import contacts", "Invite a friend", "Copy invite", "Show QR", "Connect Infinitum SMS")) {
+        for (label in listOf("Send invite", "Copy link", "Show QR", "Infinitum SMS")) {
             val b = onNodeWithText(label).fetchSemanticsNode().boundsInRoot
             assertTrue(b.width > b.height * 2, "$label is ${b.width} wide and ${b.height} tall")
         }
@@ -67,7 +72,7 @@ class InviteFriendCardTest {
         }
         waitForIdle()
         assertTrue(
-            onAllNodesWithText("Import contacts").fetchSemanticsNodes().isEmpty(),
+            onAllNodesWithContentDescription("Pick a contact").fetchSemanticsNodes().isEmpty(),
             "desktop/unsupported platforms must gate Import contacts instead of faking it",
         )
     }
@@ -87,10 +92,10 @@ class InviteFriendCardTest {
                 }
             }
         }
-        onNodeWithText("Email or phone number").performTextInput("alice@example.com")
+        onNodeWithText("Email, phone or ~address").performTextInput("alice@example.com")
         waitForIdle()
-        assertTrue(onAllNodesWithText("Send email invite").fetchSemanticsNodes().isNotEmpty())
-        onNodeWithText("Send email invite").performClick()
+        assertTrue(onAllNodesWithText("Send invite").fetchSemanticsNodes().isNotEmpty())
+        onNodeWithText("Send invite").performClick()
         waitForIdle()
 
         assertEquals(1, opened.size)
@@ -123,8 +128,8 @@ class InviteFriendCardTest {
                 }
             }
         }
-        onNodeWithText("Email or phone number").performTextInput("alice@example.com")
-        onNodeWithText("Send email invite").performClick()
+        onNodeWithText("Email, phone or ~address").performTextInput("alice@example.com")
+        onNodeWithText("Send invite").performClick()
         waitForIdle()
 
         assertEquals(1, copied.size)
@@ -164,11 +169,11 @@ class InviteFriendCardTest {
                 }
             }
         }
-        onNodeWithText("Email or phone number").performTextInput("(555) 234-5678")
+        onNodeWithText("Email, phone or ~address").performTextInput("(555) 234-5678")
         waitForIdle()
         assertTrue(onAllNodesWithText("via Infinitum SMS", substring = true).fetchSemanticsNodes().isNotEmpty())
-        assertTrue(onAllNodesWithText("Send SMS invite").fetchSemanticsNodes().isNotEmpty())
-        onNodeWithText("Send SMS invite").performClick()
+        assertTrue(onAllNodesWithText("Send invite").fetchSemanticsNodes().isNotEmpty())
+        onNodeWithText("Send invite").performClick()
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithText("SMS invite sent to +1••••••5678", substring = true)
                 .fetchSemanticsNodes()
@@ -208,14 +213,14 @@ class InviteFriendCardTest {
                 }
             }
         }
-        onNodeWithText("Email or phone number").performTextInput("(555) 234-5678")
+        onNodeWithText("Email, phone or ~address").performTextInput("(555) 234-5678")
         waitForIdle()
         assertTrue(
             onAllNodesWithText("via Infinitum SMS", substring = true).fetchSemanticsNodes().isEmpty(),
             "must not promise Infinitum SMS when not signed in",
         )
-        assertTrue(onAllNodesWithText("Opens an SMS invite to +15552345678").fetchSemanticsNodes().isNotEmpty())
-        onNodeWithText("Send SMS invite").performClick()
+        assertTrue(onAllNodesWithText("Opens a text to +15552345678").fetchSemanticsNodes().isNotEmpty())
+        onNodeWithText("Send invite").performClick()
         waitForIdle()
 
         assertEquals(0, apiCalls)
@@ -260,8 +265,8 @@ class InviteFriendCardTest {
                 }
             }
         }
-        onNodeWithText("Email or phone number").performTextInput("+15552345678")
-        onNodeWithText("Send SMS invite").performClick()
+        onNodeWithText("Email, phone or ~address").performTextInput("+15552345678")
+        onNodeWithText("Send invite").performClick()
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithText("Send via device").fetchSemanticsNodes().isNotEmpty()
         }
@@ -307,8 +312,8 @@ class InviteFriendCardTest {
                 }
             }
         }
-        onNodeWithText("Email or phone number").performTextInput("+15552345678")
-        onNodeWithText("Send SMS invite").performClick()
+        onNodeWithText("Email, phone or ~address").performTextInput("+15552345678")
+        onNodeWithText("Send invite").performClick()
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithText("Send via device").fetchSemanticsNodes().isNotEmpty()
         }
@@ -346,7 +351,7 @@ class InviteFriendCardTest {
                 }
             }
         }
-        onNodeWithText("Import contacts").performClick()
+        onNodeWithContentDescription("Pick a contact").performClick()
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithText("Grace Hopper").fetchSemanticsNodes().isNotEmpty()
         }
@@ -394,7 +399,7 @@ class InviteFriendCardTest {
                 }
             }
         }
-        onNodeWithText("Email or phone number").performTextInput("not-valid")
+        onNodeWithText("Email, phone or ~address").performTextInput("not-valid")
         onNodeWithText("Send invite").performClick()
         waitForIdle()
 
@@ -454,7 +459,7 @@ class InviteFriendCardTest {
             }
         }
 
-        onNodeWithText("Import contacts").performClick()
+        onNodeWithContentDescription("Pick a contact").performClick()
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithText("Ada Lovelace").fetchSemanticsNodes().isNotEmpty()
         }
@@ -499,7 +504,7 @@ class InviteFriendCardTest {
             }
         }
 
-        onNodeWithText("Import contacts").performClick()
+        onNodeWithContentDescription("Pick a contact").performClick()
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithText("Contacts access was not granted", substring = true)
                 .fetchSemanticsNodes()
@@ -544,7 +549,7 @@ class InviteFriendCardTest {
                 }
             }
         }
-        onNodeWithText("Import contacts").performClick()
+        onNodeWithContentDescription("Pick a contact").performClick()
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithText("Jane Doe").fetchSemanticsNodes().isNotEmpty()
         }
@@ -559,5 +564,173 @@ class InviteFriendCardTest {
         assertEquals(1, opened.size)
         assertTrue(opened.single().startsWith("sms:+15559876543?body="), opened.single())
         assertTrue(onAllNodesWithText("Invited").fetchSemanticsNodes().isNotEmpty())
+    }
+    private val signedOut = object : FriendInviteService {
+        override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+        override val isSignedIn = MutableStateFlow(false)
+        override val supportsPortalSignIn = true
+        override suspend fun sendSmsInvite(phoneE164: String, billingMode: SmsInviteBillingMode, expiresDays: Int): SmsInviteResult =
+            SmsInviteResult.NeedsPortalSignIn(portalUrl)
+    }
+
+    @Test
+    fun `one field and one button`() = runComposeUiTest {
+        setContent { TalonTheme(darkTheme = false) { InviteFriendCard(ship = "~sampel-palnet") } }
+        assertEquals(1, onAllNodesWithText("Send invite").fetchSemanticsNodes().size)
+        for (gone in listOf("Invite a friend", "Send SMS invite", "Send email invite", "Copy invite")) {
+            assertTrue(onAllNodesWithText(gone).fetchSemanticsNodes().isEmpty(), gone)
+        }
+        assertEquals(1, onAllNodes(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNodes().size)
+        onNodeWithText("Invite someone").assertExists()
+    }
+
+    @Test
+    fun `a ~address opens a chat and sends nothing`() = runComposeUiTest {
+        val asked = java.util.concurrent.CopyOnWriteArrayList<io.nisfeb.talon.notify.OpenChatRequests.Request>()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        scope.launch { io.nisfeb.talon.notify.OpenChatRequests.requests.collect { asked += it } }
+        var uris = 0
+        var sms = 0
+        val service = object : FriendInviteService {
+            override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = MutableStateFlow(true)
+            override suspend fun sendSmsInvite(phoneE164: String, billingMode: SmsInviteBillingMode, expiresDays: Int): SmsInviteResult {
+                sms++
+                return SmsInviteResult.Refused(500, "x", "x")
+            }
+        }
+        setContent {
+            CompositionLocalProvider(
+                LocalFriendInviteService provides service,
+                LocalUriHandler provides object : UriHandler { override fun openUri(uri: String) { uris++ } },
+            ) { TalonTheme(darkTheme = false) { InviteFriendCard(ship = "~zod") } }
+        }
+        onNodeWithText("Email, phone or ~address").performTextInput("~sampel-palnet")
+        waitForIdle()
+        assertTrue(onAllNodesWithText("Opens a chat with ~sampel-palnet").fetchSemanticsNodes().isNotEmpty())
+        onNodeWithText("Send invite").performClick()
+        waitForIdle()
+        scope.cancel()
+        assertEquals(listOf("~sampel-palnet"), asked.map { it.whom })
+        assertEquals(0, uris)
+        assertEquals(0, sms)
+        assertTrue(onAllNodesWithText("~sampel-palnet").fetchSemanticsNodes().isEmpty(), "the field clears")
+    }
+
+    @Test
+    fun `an invalid value says why in the helper and sends nothing`() = runComposeUiTest {
+        var uris = 0
+        setContent {
+            CompositionLocalProvider(LocalUriHandler provides object : UriHandler { override fun openUri(uri: String) { uris++ } }) {
+                TalonTheme(darkTheme = false) { InviteFriendCard(ship = "~zod") }
+            }
+        }
+        onNodeWithText("Email, phone or ~address").performTextInput("zod")
+        onNodeWithText("Send invite").performClick()
+        waitForIdle()
+        assertEquals(0, uris)
+        assertTrue(onAllNodesWithText("Enter an email address or phone number", substring = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun `Send invite waits while a text is going, and a second click sends once`() = runComposeUiTest {
+        val hold = kotlinx.coroutines.CompletableDeferred<SmsInviteResult>()
+        var sends = 0
+        val service = object : FriendInviteService {
+            override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = MutableStateFlow(true)
+            override suspend fun sendSmsInvite(phoneE164: String, billingMode: SmsInviteBillingMode, expiresDays: Int): SmsInviteResult {
+                sends++
+                return hold.await()
+            }
+        }
+        setContent { CompositionLocalProvider(LocalFriendInviteService provides service) { TalonTheme(darkTheme = false) { InviteFriendCard(ship = "~zod") } } }
+        onNodeWithText("Email, phone or ~address").performTextInput("+15552345678")
+        onNodeWithText("Send invite").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Sending…").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Sending…").assertIsNotEnabled()
+        runCatching { onNodeWithText("Sending…").performClick() }
+        hold.complete(SmsInviteResult.Sent("i", "+1••••••5678", "self_pay", "SENT"))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("SMS invite sent", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, sends)
+    }
+
+    @Test
+    fun `the three quiet links are links, and the filled button is one`() = runComposeUiTest {
+        setContent { CompositionLocalProvider(LocalFriendInviteService provides signedOut) { TalonTheme(darkTheme = false) { InviteFriendCard(ship = "~sampel-palnet", name = "Jackson") } } }
+        for (l in listOf("Copy link", "Show QR", "Infinitum SMS")) onNodeWithText(l).assertExists()
+        assertTrue(onAllNodesWithText("Share link").fetchSemanticsNodes().isEmpty(), "no share sheet here")
+    }
+
+    @Test
+    fun `Copy link puts the invite on the clipboard`() = runComposeUiTest {
+        val copied = mutableListOf<String>()
+        val clipboard = object : ClipboardManager {
+            override fun getText(): AnnotatedString? = null
+            override fun setText(annotatedString: AnnotatedString) { copied += annotatedString.text }
+        }
+        setContent { CompositionLocalProvider(LocalClipboardManager provides clipboard) { TalonTheme(darkTheme = false) { InviteFriendCard(ship = "~sampel-palnet", name = "Jackson") } } }
+        onNodeWithText("Copy link").performClick()
+        waitForIdle()
+        assertEquals(listOf(groundwireInviteMessage("~sampel-palnet", "Jackson")), copied)
+    }
+
+    @Test
+    fun `with a share sheet the link reads Share link and hands it the invite, copying when it cannot`() {
+        for (works in listOf(true, false)) runComposeUiTest {
+            val shared = mutableListOf<String>()
+            val copied = mutableListOf<String>()
+            val clipboard = object : ClipboardManager {
+                override fun getText(): AnnotatedString? = null
+                override fun setText(annotatedString: AnnotatedString) { copied += annotatedString.text }
+            }
+            setContent {
+                CompositionLocalProvider(
+                    LocalTextSharer provides TextSharer { t, _ -> if (works) { shared += t; true } else false },
+                    LocalClipboardManager provides clipboard,
+                ) { TalonTheme(darkTheme = false) { InviteFriendCard(ship = "~sampel-palnet") } }
+            }
+            assertTrue(onAllNodesWithText("Copy link").fetchSemanticsNodes().isEmpty())
+            onNodeWithText("Share link").performClick()
+            waitForIdle()
+            val m = groundwireInviteMessage("~sampel-palnet")
+            if (works) assertEquals(listOf(m), shared) else {
+                assertEquals(listOf(m), copied)
+                assertTrue(onAllNodesWithText("Invite copied", substring = true).fetchSemanticsNodes().isNotEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `each path sends exactly what it always sent`() = runComposeUiTest {
+        val opened = mutableListOf<String>()
+        val sent = mutableListOf<Triple<String, SmsInviteBillingMode, Int>>()
+        val signed = MutableStateFlow(false)
+        val service = object : FriendInviteService {
+            override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = signed
+            override suspend fun sendSmsInvite(phoneE164: String, billingMode: SmsInviteBillingMode, expiresDays: Int): SmsInviteResult {
+                sent += Triple(phoneE164, billingMode, expiresDays)
+                return SmsInviteResult.Sent("i", "+1••••••5678", billingMode.wireValue, "SENT")
+            }
+        }
+        setContent {
+            CompositionLocalProvider(
+                LocalFriendInviteService provides service,
+                LocalUriHandler provides object : UriHandler { override fun openUri(uri: String) { opened += uri } },
+            ) { TalonTheme(darkTheme = false) { InviteFriendCard(ship = "~zod", name = "Zod") } }
+        }
+        onNodeWithText("Email, phone or ~address").performTextInput("Alice@Example.com")
+        onNodeWithText("Send invite").performClick()
+        waitForIdle()
+        onNodeWithText("Email, phone or ~address").performTextInput("(555) 234-5678")
+        onNodeWithText("Send invite").performClick()
+        waitForIdle()
+        assertEquals(listOf(inviteMailtoUri("Alice@example.com", "~zod", "Zod"), inviteSmsUri("+15552345678", "~zod", "Zod")), opened)
+        signed.value = true
+        onNodeWithText("Email, phone or ~address").performTextInput("(555) 234-5678")
+        onNodeWithText("Send invite").performClick()
+        waitUntil(timeoutMillis = 5_000) { sent.isNotEmpty() }
+        assertEquals(listOf(Triple("+15552345678", SmsInviteBillingMode.SelfPay, 7)), sent)
     }
 }
