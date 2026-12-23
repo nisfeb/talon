@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.shipHandle
 import io.nisfeb.talon.ui.theme.accentInk
@@ -18,7 +20,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -146,9 +147,15 @@ internal fun EditStatusDialog(
     LaunchedEffect(Unit) { focus.requestFocus() }
     val placeholder = initial.takeIf { it.isNotBlank() }
         ?: "e.g. heads-down on a thing"
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Update status") },
+        title = "Update status",
+        // Disabled on blank so tapping Save on the untouched empty
+        // field can't silently wipe the current status; clearing is
+        // the explicit button beside it instead.
+        confirm = DialogAction("Save", enabled = field.text.isNotBlank()) { onSave(field.text.trim()) },
+        secondary = listOfNotNull(if (initial.isNotBlank()) DialogAction("Clear status") { onSave("") } else null),
+        cancel = DialogAction("Cancel") { onDismiss() },
         text = {
             OutlinedTextField(
                 value = field,
@@ -159,21 +166,6 @@ internal fun EditStatusDialog(
                     .fillMaxWidth()
                     .focusRequester(focus),
             )
-        },
-        confirmButton = {
-            // Disabled on blank so tapping Save on the untouched empty
-            // field can't silently wipe the current status; clearing is
-            // the explicit button below instead.
-            TextButton(
-                enabled = field.text.isNotBlank(),
-                onClick = { onSave(field.text.trim()) },
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            if (initial.isNotBlank()) {
-                TextButton(onClick = { onSave("") }) { Text("Clear status") }
-            }
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }

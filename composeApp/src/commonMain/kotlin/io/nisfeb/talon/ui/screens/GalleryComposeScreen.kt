@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.LaunchedEffect
@@ -26,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.submitOnCmdEnter
 import androidx.compose.material3.Text
-import androidx.compose.material3.AlertDialog
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -305,16 +306,13 @@ fun GalleryComposeScreen(
     }
 
     if (confirmDiscard) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmDiscard = false },
-            title = { Text("Discard this post?") },
+            title = "Discard this post?",
+            confirm = null,
+            danger = DialogAction("Discard") { confirmDiscard = false; onBack() },
+            cancel = DialogAction("Keep editing") { confirmDiscard = false },
             text = { Text("What you've added here will be lost.") },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = { confirmDiscard = false; onBack() }) { Text("Discard") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") }
-            },
         )
     }
 }

@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.LaunchedEffect
@@ -19,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -248,19 +249,16 @@ fun NotebookComposeScreen(
     }
 
     if (confirmDiscard) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmDiscard = false },
-            title = { Text("Discard this draft?") },
-            text = { Text("Your changes will be lost.") },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+            title = "Discard this draft?",
+            confirm = null,
+            danger = DialogAction("Discard") {
                     confirmDiscard = false
                     onBack()
-                }) { Text("Discard") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDiscard = false }) { Text("Keep writing") }
-            },
+                },
+            cancel = DialogAction("Keep writing") { confirmDiscard = false },
+            text = { Text("Your changes will be lost.") },
         )
     }
 }

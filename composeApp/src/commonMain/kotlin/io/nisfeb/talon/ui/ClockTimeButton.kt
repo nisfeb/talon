@@ -1,6 +1,5 @@
 package io.nisfeb.talon.ui
 
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberTimePickerState
@@ -21,11 +20,11 @@ fun ClockTimeButton(minute: Int, onPick: (Int) -> Unit, label: String? = null) {
     TextButton(onClick = { open = true }) { Text(listOfNotNull(label, minuteLabel(minute)).joinToString(" ")) }
     if (open) {
         val state = rememberTimePickerState(initialHour = minute / 60, initialMinute = minute % 60, is24Hour = false)
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { open = false },
+            title = null,
+            confirm = DialogAction("OK") { open = false; onPick(state.hour * 60 + state.minute) },
             text = { TimePicker(state = state) },
-            confirmButton = { TextButton(onClick = { open = false; onPick(state.hour * 60 + state.minute) }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
         )
     }
 }

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,9 +60,11 @@ fun SignVerifyDialog(signer: LatticeSign, ourShip: String, onDismiss: () -> Unit
         outcome = io.nisfeb.talon.util.failureLine(if (signing) "Couldn't sign it" else "Couldn't check it", e)
     }
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (signing) "Sign" else "Check a signature") },
+        title = if (signing) "Sign" else "Check a signature",
+        confirm = DialogAction("Done", enabled = !busy) { onDismiss() },
+        cancel = null,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -205,6 +206,5 @@ fun SignVerifyDialog(signer: LatticeSign, ourShip: String, onDismiss: () -> Unit
                 outcome?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Done") } },
     )
 }

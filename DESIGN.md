@@ -172,6 +172,14 @@ Cells 96dp wide or more name the day's events (one line each, a 3dp bar in the e
 
 A Settings page has one heading, `SettingsHeading` (titleSmall, SemiBold, not the accent: a heading is not a link), and one caption under it, `SettingsHint`. Blocks are spaced by `SettingsGap` (16dp), which the page's column applies between its children, so a page does not set a `Spacer` of its own. The column reads no wider than `SettingsMaxWidth` (640dp). `SettingsRhythmGuardTest` fails the build for a hand-styled heading or a literal spacer in Settings code. The page that was "Urbit" is "Your node".
 
+## Dialogs
+
+Every dialog is a `TalonDialog`, never a direct `AlertDialog(`. Its buttons run, left to right: a red `danger` action at the start, a gap of at least 24dp, `secondary` choices as text, `Cancel` as text, then the one filled main button. A destructive confirm (delete, kick) is the `danger` action with no main button, so the filled button is never red. A row too narrow for its buttons moves a whole button down and never cuts a label. `DialogOrderGuardTest` fails the build for a direct `AlertDialog(` outside its short list of files that wait for their own redesign.
+
+## Forms
+
+A form's fields are never wider than `FORM_MAX_WIDTH` (640dp) and share one column, so they are equal within a form. A form's scroll area fills the window, so its scrollbar stays at the window's edge, and `FormColumn` centres the 640dp column in it.
+
 ## How to extend
 
 1. **Needing a new semantic color?** Add it to both `LightColors` and

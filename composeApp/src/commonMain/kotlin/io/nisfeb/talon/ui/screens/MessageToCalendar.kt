@@ -1,10 +1,11 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.MaterialTheme
@@ -105,9 +106,25 @@ fun MessageToCalendarDialog(
     val untouched = title == initialTitle && note == initialNote && date == firstDate &&
         dated == (kind == FromMessage.Event) && time.hour * 60 + time.minute == startMinute
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = { if (untouched) onDismiss() },
-        title = { Text(if (kind == FromMessage.Event) "New event" else "New task") },
+        title = if (kind == FromMessage.Event) "New event" else "New task",
+        confirm = DialogAction("Add", enabled = title.isNotBlank()) {
+                    onSave(
+                        if (kind == FromMessage.Event) {
+                            EventDraft(name = title.trim(), note = note.trim(), date = date, minuteOfDay = time.hour * 60 + time.minute, durMin = 60)
+                        } else {
+                            EventDraft(
+                                name = title.trim(),
+                                note = note.trim(),
+                                cat = EventCat.TODO,
+                                date = date,
+                                due = date.takeIf { dated },
+                            )
+                        },
+                    )
+                },
+        cancel = DialogAction("Cancel") { onDismiss() },
         text = {
             Column {
                 OutlinedTextField(
@@ -145,27 +162,6 @@ fun MessageToCalendarDialog(
                 }
             }
         },
-        confirmButton = {
-            TextButton(
-                enabled = title.isNotBlank(),
-                onClick = {
-                    onSave(
-                        if (kind == FromMessage.Event) {
-                            EventDraft(name = title.trim(), note = note.trim(), date = date, minuteOfDay = time.hour * 60 + time.minute, durMin = 60)
-                        } else {
-                            EventDraft(
-                                name = title.trim(),
-                                note = note.trim(),
-                                cat = EventCat.TODO,
-                                date = date,
-                                due = date.takeIf { dated },
-                            )
-                        },
-                    )
-                },
-            ) { Text("Add") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 
     if (picking) {

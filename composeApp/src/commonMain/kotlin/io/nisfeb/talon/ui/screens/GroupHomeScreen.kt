@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.util.nowMs
 
 import androidx.compose.foundation.clickable
@@ -22,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import io.nisfeb.talon.ui.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -257,23 +258,11 @@ fun GroupHomeScreen(
     }
 
     if (confirmLeave) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { if (!leaving) confirmLeave = false },
-            title = { Text("Leave $title?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "You'll stop receiving messages from this group's channels. " +
-                            "You can rejoin later if it's public, or ask for a new invite.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    leaveError?.let { io.nisfeb.talon.ui.ProblemLine(it) }
-                }
-            },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(
-                    enabled = !leaving,
-                    onClick = {
+            title = "Leave $title?",
+            confirm = null,
+            danger = DialogAction(if (leaving) "Leaving…" else "Leave", enabled = !leaving) {
                         leaving = true
                         leaveError = null
                         scope.launch {
@@ -289,15 +278,16 @@ fun GroupHomeScreen(
                                 }
                         }
                     },
-                ) {
-                    Text(if (leaving) "Leaving…" else "Leave")
+            cancel = DialogAction("Cancel", enabled = !leaving) { confirmLeave = false },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "You'll stop receiving messages from this group's channels. " +
+                            "You can rejoin later if it's public, or ask for a new invite.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    leaveError?.let { io.nisfeb.talon.ui.ProblemLine(it) }
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !leaving,
-                    onClick = { confirmLeave = false },
-                ) { Text("Cancel") }
             },
         )
     }

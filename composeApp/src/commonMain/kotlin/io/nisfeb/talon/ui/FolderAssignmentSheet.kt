@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -150,9 +149,21 @@ fun FolderAssignmentSheet(
     }
 
     if (confirmLeave && onLeaveGroup != null) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { if (!leaving) { confirmLeave = false; leaveError = null } },
-            title = { Text("Leave $conversationLabel?") },
+            title = "Leave $conversationLabel?",
+            confirm = null,
+            danger = DialogAction(if (leaving) "Leaving…" else "Leave", enabled = !leaving) {
+                    leaving = true
+                    leaveError = null
+                    scope.launch {
+                        runCatching { onLeaveGroup() }
+                            .onSuccess { confirmLeave = false; onDismiss() }
+                            .onFailure { leaveError = io.nisfeb.talon.util.problemOf("Couldn't leave the group", it) }
+                        leaving = false
+                    }
+                },
+            cancel = DialogAction("Cancel", enabled = !leaving) { confirmLeave = false; leaveError = null },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -163,30 +174,20 @@ fun FolderAssignmentSheet(
                     leaveError?.let { ProblemLine(it) }
                 }
             },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(enabled = !leaving, onClick = {
-                    leaving = true
-                    leaveError = null
-                    scope.launch {
-                        runCatching { onLeaveGroup() }
-                            .onSuccess { confirmLeave = false; onDismiss() }
-                            .onFailure { leaveError = io.nisfeb.talon.util.problemOf("Couldn't leave the group", it) }
-                        leaving = false
-                    }
-                }) {
-                    Text(if (leaving) "Leaving…" else "Leave")
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !leaving, onClick = { confirmLeave = false; leaveError = null }) { Text("Cancel") }
-            },
         )
     }
 
     if (creating) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { creating = false },
-            title = { Text("New folder") },
+            title = "New folder",
+            confirm = DialogAction("Create", enabled = newName.isNotBlank()) {
+                        val trimmed = newName.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onCreateNew(trimmed)
+                            creating = false
+                        }
+                    },
             text = {
                 OutlinedTextField(
                     value = newName,
@@ -195,21 +196,6 @@ fun FolderAssignmentSheet(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val trimmed = newName.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onCreateNew(trimmed)
-                            creating = false
-                        }
-                    },
-                    enabled = newName.isNotBlank(),
-                ) { Text("Create") }
-            },
-            dismissButton = {
-                TextButton(onClick = { creating = false }) { Text("Cancel") }
             },
         )
     }

@@ -146,12 +146,13 @@ fun ConfirmDestructive(
     dismiss: String = "Cancel",
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-) = androidx.compose.material3.AlertDialog(
+) = TalonDialog(
     onDismissRequest = onDismiss,
-    title = { androidx.compose.material3.Text(title) },
+    title = title,
+    confirm = null,
+    cancel = DialogAction(dismiss, onClick = onDismiss),
+    danger = DialogAction(confirm) { onDismiss(); onConfirm() },
     text = { androidx.compose.material3.Text(text) },
-    confirmButton = { DestructiveTextButton(onClick = { onDismiss(); onConfirm() }) { androidx.compose.material3.Text(confirm) } },
-    dismissButton = { TextButton(onClick = onDismiss) { androidx.compose.material3.Text(dismiss) } },
 )
 
 /**

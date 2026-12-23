@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.AccentInkOn
 import io.nisfeb.talon.ui.theme.accentInk
@@ -51,7 +53,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.nisfeb.talon.ui.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.AlertDialog
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -2087,33 +2088,10 @@ private fun RelayRegistrationPanel(config: RelayPanelConfig) {
     }
 
     if (codePrompt) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { if (!working) codePrompt = false },
-            title = { Text("Register with relay") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Paste this Groundwire node's access code (+code). The relay logs in once " +
-                            "to derive a session cookie, then forgets the " +
-                            "access code. See the design doc for full security " +
-                            "details.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    OutlinedTextField(
-                        value = code,
-                        onValueChange = { code = it },
-                        label = { Text("Access code") },
-                        singleLine = true,
-                        visualTransformation =
-                            androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !working && code.isNotBlank(),
-                    onClick = {
+            title = "Register with relay",
+            confirm = DialogAction("Register", enabled = !working && code.isNotBlank()) {
                         working = true
                         status = "Registering…"
                         val codeSnapshot = code
@@ -2134,13 +2112,26 @@ private fun RelayRegistrationPanel(config: RelayPanelConfig) {
                             working = false
                         }
                     },
-                ) { Text("Register") }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !working,
-                    onClick = { codePrompt = false; code = "" },
-                ) { Text("Cancel") }
+            cancel = DialogAction("Cancel", enabled = !working) { codePrompt = false; code = "" },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste this Groundwire node's access code (+code). The relay logs in once " +
+                            "to derive a session cookie, then forgets the " +
+                            "access code. See the design doc for full security " +
+                            "details.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it },
+                        label = { Text("Access code") },
+                        singleLine = true,
+                        visualTransformation =
+                            androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             },
         )
     }

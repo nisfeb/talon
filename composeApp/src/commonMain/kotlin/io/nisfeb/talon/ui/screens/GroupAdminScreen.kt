@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.ChoiceButton
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.submitOnEnter
@@ -283,60 +285,42 @@ fun GroupAdminScreen(
         val hostShip = flag.substringBefore('/')
         val isHostRow = m.ship == hostShip
         val hasAdminRole = "admin" in m.sects
-        AlertDialog(
+        // Kick and Ban each ask again in red, so both sit off the main button;
+        // Ban is the one set apart, as the worse of the two.
+        val canModerate = !isHostRow && m.ship != me
+        TalonDialog(
             onDismissRequest = { memberActionTarget = null },
-            title = { Text(contactMap.displayName(m.ship)) },
+            title = contactMap.displayName(m.ship),
+            confirm = if (isHostRow) null else DialogAction(if (hasAdminRole) "Revoke admin" else "Make admin") {
+                val target = m
+                memberActionTarget = null
+                scope.launch {
+                    runCatching {
+                        repo.setMemberRole(flag, target.ship, "admin", add = !hasAdminRole)
+                    }.onSuccess { refresh() }
+                        .onFailure { error = io.nisfeb.talon.util.problemOf("Couldn't change ${io.nisfeb.talon.ui.shipHandle(target.ship)}'s role", it) }
+                }
+            },
+            // The ship always refuses kicking/banning the host,
+            // and kicking yourself is "leave", not admin;
+            // don't offer actions that can only fail.
+            secondary = listOfNotNull(if (canModerate) DialogAction("Kick") { memberActionTarget = null; pendingKick = m.ship } else null),
+            danger = if (canModerate) DialogAction("Ban") { memberActionTarget = null; pendingBan = m.ship } else null,
             text = {
                 Text(
                     // Titles as the group names them; an id where it has none.
                     "Roles: ${if (m.sects.isEmpty()) "(none)" else m.sects.joinToString(", ") { group?.roles?.get(it)?.takeIf(String::isNotBlank) ?: it }}",
                 )
             },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (!isHostRow) {
-                        TextButton(onClick = {
-                            val target = m
-                            memberActionTarget = null
-                            scope.launch {
-                                runCatching {
-                                    repo.setMemberRole(flag, target.ship, "admin", add = !hasAdminRole)
-                                }.onSuccess { refresh() }
-                                    .onFailure { error = io.nisfeb.talon.util.problemOf("Couldn't change ${io.nisfeb.talon.ui.shipHandle(target.ship)}'s role", it) }
-                            }
-                        }) {
-                            Text(if (hasAdminRole) "Revoke admin" else "Make admin")
-                        }
-                    }
-                    // The ship always refuses kicking/banning the host,
-                    // and kicking yourself is "leave", not admin —
-                    // don't offer actions that can only fail.
-                    if (!isHostRow && m.ship != me) {
-                        TextButton(onClick = {
-                            memberActionTarget = null
-                            pendingKick = m.ship
-                        }) { Text("Kick") }
-                    }
-                }
-            },
-            dismissButton = {
-                if (!isHostRow && m.ship != me) {
-                    TextButton(onClick = {
-                        memberActionTarget = null
-                        pendingBan = m.ship
-                    }) { Text("Ban") }
-                }
-            },
         )
     }
 
     pendingKick?.let { ship ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { pendingKick = null },
-            title = { Text("Kick ${io.nisfeb.talon.ui.shipHandle(ship)}?") },
-            text = { Text("They'll be removed from the group but can re-join.") },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+            title = "Kick ${io.nisfeb.talon.ui.shipHandle(ship)}?",
+            confirm = null,
+            danger = DialogAction("Kick") {
                     val s = ship
                     pendingKick = null
                     scope.launch {
@@ -344,26 +328,17 @@ fun GroupAdminScreen(
                             .onSuccess { refresh() }
                             .onFailure { error = io.nisfeb.talon.util.problemOf("Couldn't kick ${io.nisfeb.talon.ui.shipHandle(s)}", it) }
                     }
-                }) { Text("Kick") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingKick = null }) { Text("Cancel") }
-            },
+                },
+            text = { Text("They'll be removed from the group but can re-join.") },
         )
     }
 
     pendingBan?.let { ship ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { pendingBan = null },
-            title = { Text("Ban ${io.nisfeb.talon.ui.shipHandle(ship)}?") },
-            text = {
-                Text(
-                    "They'll be prevented from joining or re-joining. " +
-                        "You can unban them later under Banned, on this screen.",
-                )
-            },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+            title = "Ban ${io.nisfeb.talon.ui.shipHandle(ship)}?",
+            confirm = null,
+            danger = DialogAction("Ban") {
                     val s = ship
                     pendingBan = null
                     scope.launch {
@@ -371,10 +346,12 @@ fun GroupAdminScreen(
                             .onSuccess { refresh() }
                             .onFailure { error = io.nisfeb.talon.util.problemOf("Couldn't ban ${io.nisfeb.talon.ui.shipHandle(s)}", it) }
                     }
-                }) { Text("Ban") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingBan = null }) { Text("Cancel") }
+                },
+            text = {
+                Text(
+                    "They'll be prevented from joining or re-joining. " +
+                        "You can unban them later under Banned, on this screen.",
+                )
             },
         )
     }
@@ -434,9 +411,10 @@ private fun NewChannelDialog(
     var shortName by remember { mutableStateOf("") }
     val named = kind != "notes"
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New channel") },
+        title = "New channel",
+        confirm = DialogAction("Create", enabled = title.trim().isNotEmpty() && !busy && (!named || io.nisfeb.talon.urbit.shortNameProblem(shortName) == null)) { onCreate(kind, title.trim(), description.trim(), if (named) shortName else "") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -493,15 +471,6 @@ private fun NewChannelDialog(
                 }
                 error?.let { io.nisfeb.talon.ui.ProblemLine(it) }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = title.trim().isNotEmpty() && !busy && (!named || io.nisfeb.talon.urbit.shortNameProblem(shortName) == null),
-                onClick = { onCreate(kind, title.trim(), description.trim(), if (named) shortName else "") },
-            ) { Text("Create") }
-        },
-        dismissButton = {
-            TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") }
         },
     )
 }
@@ -1585,9 +1554,11 @@ private fun ChannelSettingsDialog(
             busy = false
         }
     }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text(c.title.ifBlank { "Channel" }) },
+        title = c.title.ifBlank { "Channel" },
+        confirm = DialogAction("Done") { onDismiss() },
+        cancel = null,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -1644,20 +1615,17 @@ private fun ChannelSettingsDialog(
                 note?.let { io.nisfeb.talon.ui.ProblemLine(it) }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
     )
     if (confirmDelete) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete ${c.title.ifBlank { "this channel" }}?") },
-            text = { Text("It leaves the group for every member.") },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+            title = "Delete ${c.title.ifBlank { "this channel" }}?",
+            confirm = null,
+            danger = DialogAction("Delete") {
                     confirmDelete = false
                     act({ repo.deleteChannel(flag, c.nest) }, after = onDismiss)
-                }) { Text("Delete") }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+                },
+            text = { Text("It leaves the group for every member.") },
         )
     }
 }
@@ -1816,9 +1784,11 @@ private fun DisappearingSection(
     }
 
     confirming?.let { seconds ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirming = null },
-            title = { Text("Delete messages in ${group.title?.takeIf { it.isNotBlank() } ?: group.flag} after ${d.label(seconds)}?") },
+            title = "Delete messages in ${group.title?.takeIf { it.isNotBlank() } ?: group.flag} after ${d.label(seconds)}?",
+            confirm = null,
+            danger = DialogAction(if (state?.let { st -> st.nests.any { st.hooks.delayOn(it, group.flag) != null } } == true) "Change" else "Turn on") { confirming = null; set(seconds) },
             text = {
                 Text(
                     "Every message in this group's channels, from every member, is deleted for everyone once it is " +
@@ -1826,12 +1796,6 @@ private fun DisappearingSection(
                         "Members' notifications and their nodes' logs can still hold copies.",
                 )
             },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = { confirming = null; set(seconds) }) {
-                    Text(if (state?.let { st -> st.nests.any { st.hooks.delayOn(it, group.flag) != null } } == true) "Change" else "Turn on")
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },
         )
     }
 }

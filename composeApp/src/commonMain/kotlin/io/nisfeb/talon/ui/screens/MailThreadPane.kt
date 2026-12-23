@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.selectedLook
 import io.nisfeb.talon.ui.UnreadDividerRow
 import androidx.compose.ui.draw.drawBehind
@@ -35,7 +37,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -495,20 +496,17 @@ private fun ThreadActions(
     }
 
     if (confirming) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirming = false },
-            title = { Text("Delete this thread?") },
+            title = "Delete this thread?",
+            confirm = null,
+            danger = DialogAction("Delete") { confirming = false; onDelete() },
+            cancel = DialogAction("Keep") { confirming = false },
             text = {
                 Text(
                     "Every copy on this Groundwire node goes, including any forged one " +
                         "kept as evidence. Nobody else's copy is touched.",
                 )
-            },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = { confirming = false; onDelete() }) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirming = false }) { Text("Keep") }
             },
         )
     }
@@ -538,11 +536,12 @@ private fun MailThreadHeader(
     // thread has show here, a tap away from it.
     var labeling by remember { mutableStateOf(false) }
     if (labeling) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { labeling = false },
-            title = { Text("Labels") },
+            title = "Labels",
+            confirm = DialogAction("Done") { labeling = false },
+            cancel = null,
             text = { MailLabelRow(labels = labels, known = known, onToggle = onLabel) },
-            confirmButton = { TextButton(onClick = { labeling = false }) { Text("Done") } },
         )
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {

@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.foundation.layout.only
@@ -1620,27 +1622,23 @@ fun DmChatScreen(
 
 
     catchUpSummary?.let { summary ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { catchUpSummary = null },
-            title = { Text("Catch me up") },
+            title = "Catch me up",
+            confirm = DialogAction("Got it") { catchUpSummary = null },
+            cancel = null,
             text = { Text(summary, style = MaterialTheme.typography.bodyMedium) },
-            confirmButton = {
-                TextButton(onClick = { catchUpSummary = null }) { Text("Got it") }
-            },
         )
     }
 
     catchUpError?.let { err ->
-        AlertDialog(
+        val canTopUp = onTopUp != null && io.nisfeb.talon.ui.isArmillaryPurchaseSupported && io.nisfeb.talon.ai.isOutOfCredit(err.line)
+        TalonDialog(
             onDismissRequest = { catchUpError = null },
-            title = { Text("Catch me up failed") },
+            title = "Catch me up failed",
+            confirm = if (canTopUp) DialogAction("Top up") { catchUpError = null; onTopUp?.invoke() } else DialogAction("OK") { catchUpError = null },
+            cancel = if (canTopUp) DialogAction("Close") { catchUpError = null } else null,
             text = { io.nisfeb.talon.ui.ProblemLine(err) },
-            confirmButton = {
-                TextButton(onClick = { catchUpError = null }) { Text("OK") }
-            },
-            dismissButton = if (onTopUp != null && io.nisfeb.talon.ui.isArmillaryPurchaseSupported && io.nisfeb.talon.ai.isOutOfCredit(err.line)) ({
-                TextButton(onClick = { catchUpError = null; onTopUp() }) { Text("Top up") }
-            }) else null,
         )
     }
 
@@ -1659,17 +1657,10 @@ fun DmChatScreen(
     }
 
     confirmingReport?.let { target ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmingReport = null },
-            title = { Text("Report message?") },
-            text = {
-                Text(
-                    "Sends this message to the group's admins for review. " +
-                        "They'll see who reported it.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
+            title = "Report message?",
+            confirm = DialogAction("Report") {
                     val toReport = target
                     confirmingReport = null
                     val flag = contactMap.groupOfChannel(whom)
@@ -1686,10 +1677,12 @@ fun DmChatScreen(
                             }
                         }
                     }
-                }) { Text("Report") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmingReport = null }) { Text("Cancel") }
+                },
+            text = {
+                Text(
+                    "Sends this message to the group's admins for review. " +
+                        "They'll see who reported it.",
+                )
             },
         )
     }
@@ -1708,48 +1701,22 @@ fun DmChatScreen(
         var publishing by remember(target.id) { mutableStateOf(false) }
         var resultUrb by remember(target.id) { mutableStateOf<String?>(null) }
         var pubError by remember(target.id) { mutableStateOf<io.nisfeb.talon.util.Problem?>(null) }
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { if (!publishing) publishTarget = null },
-            title = { Text(if (resultUrb != null) "Published to Lattice" else "Publish to Lattice") },
-            text = {
-                val urb = resultUrb
-                if (urb != null) {
-                    Text("Published at\n\n$urb")
-                } else {
-                    androidx.compose.foundation.layout.Column(
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            "Publishes this message and its thread replies as a " +
-                                "note on your own Groundwire node.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            label = { Text("Title") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        pubError?.let { io.nisfeb.talon.ui.ProblemLine(it) }
-                    }
-                }
-            },
-            confirmButton = {
-                val urb = resultUrb
-                if (urb != null) {
-                    TextButton(onClick = {
+            title = if (resultUrb != null) "Published to Lattice" else "Publish to Lattice",
+            confirm = resultUrb?.let { urb ->
+                DialogAction("Add link to message") {
                         val cur = composerState.draft.text
                         composerState.draft = androidx.compose.ui.text.input.TextFieldValue(
                             if (cur.isBlank()) urb else "$cur $urb",
                         )
                         publishTarget = null
-                    }) { Text("Add link to message") }
-                } else {
-                    TextButton(
-                        enabled = !publishing && title.text.isNotBlank() &&
-                            publishShipUrl != null && publishCookie != null,
-                        onClick = {
+                    }
+            } ?: DialogAction(
+                if (publishing) "Publishing…" else "Publish",
+                enabled = !publishing && title.text.isNotBlank() &&
+                    publishShipUrl != null && publishCookie != null,
+            ) {
                             publishing = true
                             pubError = null
                             val ttl = title.text.trim()
@@ -1776,13 +1743,30 @@ fun DmChatScreen(
                                     }
                                 publishing = false
                             }
-                        },
-                    ) { Text(if (publishing) "Publishing…" else "Publish") }
-                }
             },
-            dismissButton = {
-                TextButton(onClick = { if (!publishing) publishTarget = null }) {
-                    Text(if (resultUrb != null) "Done" else "Cancel")
+            cancel = DialogAction(if (resultUrb != null) "Done" else "Cancel") { if (!publishing) publishTarget = null },
+            text = {
+                val urb = resultUrb
+                if (urb != null) {
+                    Text("Published at\n\n$urb")
+                } else {
+                    androidx.compose.foundation.layout.Column(
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Publishes this message and its thread replies as a " +
+                                "note on your own Groundwire node.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            label = { Text("Title") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        pubError?.let { io.nisfeb.talon.ui.ProblemLine(it) }
+                    }
                 }
             },
         )

@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.selectedLook
@@ -2062,32 +2064,20 @@ fun DmListScreen(
             confirmMarkAllRead = false
             confirmMarkFolderRead = null
         }
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = dismiss,
-            title = {
-                Text(
-                    if (markReadFolder != null) "Mark '${markReadFolder.name}' as read?"
-                    else "Mark all chats as read?"
-                )
-            },
+            title = if (markReadFolder != null) "Mark '${markReadFolder.name}' as read?"
+                    else "Mark all chats as read?",
+            confirm = DialogAction("Mark read", enabled = unreadWhoms.isNotEmpty()) {
+                        dismiss()
+                        repo.markAllRead(unreadWhoms)
+                    },
             text = {
                 Text(
                     if (unreadWhoms.isEmpty()) "No unread chats."
                     else "Clears the unread badge on ${unreadWhoms.size} " +
                         if (unreadWhoms.size == 1) "chat." else "chats.",
                 )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = unreadWhoms.isNotEmpty(),
-                    onClick = {
-                        dismiss()
-                        repo.markAllRead(unreadWhoms)
-                    },
-                ) { Text("Mark read") }
-            },
-            dismissButton = {
-                TextButton(onClick = dismiss) { Text("Cancel") }
             },
         )
     }
@@ -2108,22 +2098,18 @@ fun DmListScreen(
     }
 
     confirmDeleteFolder?.let { folder ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmDeleteFolder = null },
-            title = { Text("Delete '${folder.name}'?") },
-            text = { Text("The conversations themselves stay; they just leave this folder.") },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+            title = "Delete '${folder.name}'?",
+            confirm = null,
+            danger = DialogAction("Delete") {
                     repo.pushScope.launch {
                         repo.settingsSync?.deleteFolder(folder.id)
                     }
                     if (selectedFolderId == folder.id) selectedFolderId = null
                     confirmDeleteFolder = null
-                }) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDeleteFolder = null }) { Text("Cancel") }
-            },
+                },
+            text = { Text("The conversations themselves stay; they just leave this folder.") },
         )
     }
 
@@ -2272,9 +2258,11 @@ internal fun ShipSwitcherDrawer(
     // Deleting cannot be undone and the button sits next to one that
     // can, so it asks — and says what goes and what does not.
     confirmForget?.let { ship ->
-        androidx.compose.material3.AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmForget = null },
-            title = { Text("Delete ${io.nisfeb.talon.ui.shipHandle(ship)}'s data?") },
+            title = "Delete ${io.nisfeb.talon.ui.shipHandle(ship)}'s data?",
+            confirm = null,
+            danger = DialogAction("Delete") { confirmForget = null; onForget?.invoke(ship) },
             text = {
                 Text(
                     "Signs out and removes everything stored on this device for " +
@@ -2282,14 +2270,6 @@ internal fun ShipSwitcherDrawer(
                         "Groundwire node itself is touched, and signing in again downloads it " +
                         "afresh.",
                 )
-            },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = { confirmForget = null; onForget?.invoke(ship) }) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmForget = null }) { Text("Cancel") }
             },
         )
     }
@@ -2620,9 +2600,11 @@ private fun FolderRenameDialog(
     onDismiss: () -> Unit,
 ) {
     var name by remember(folder) { mutableStateOf(folder.name) }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit folder") },
+        title = "Edit folder",
+        confirm = DialogAction("Rename", enabled = name.isNotBlank() && name != folder.name) { onRename(name.trim()) },
+        danger = DialogAction("Delete") { onDelete() },
         text = {
             OutlinedTextField(
                 value = name,
@@ -2631,21 +2613,6 @@ private fun FolderRenameDialog(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-        },
-        confirmButton = {
-            Row {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = onDelete) {
-                    Text("Delete")
-                }
-                Spacer(Modifier.width(8.dp))
-                TextButton(
-                    onClick = { onRename(name.trim()) },
-                    enabled = name.isNotBlank() && name != folder.name,
-                ) { Text("Rename") }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }

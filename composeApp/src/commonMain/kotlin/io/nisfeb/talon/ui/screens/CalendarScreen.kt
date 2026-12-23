@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.DatePicker
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.selectedLook
@@ -975,9 +977,11 @@ fun CalendarScreen(
         // handler again: urb:// and talon:// links in the place or the note
         // went to the system instead of to Talon. The app's goes in with it.
         val links = androidx.compose.ui.platform.LocalUriHandler.current
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { viewing = null },
-            title = { Text(r.name.ifBlank { "(untitled)" }) },
+            title = r.name.ifBlank { "(untitled)" },
+            confirm = if (readOnlyHere) null else DialogAction("Edit") { viewing = null; openRow(r) },
+            cancel = DialogAction("Close") { viewing = null },
             text = {
               androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides links) {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1153,15 +1157,6 @@ fun CalendarScreen(
                 }
               }
             },
-            // Filled, like Save in the editor: it is the one thing this
-            // window is for, and it read as another of the eight text
-            // buttons above it.
-            confirmButton = {
-                if (!readOnlyHere) {
-                    Button(onClick = { viewing = null; openRow(r) }) { Text("Edit") }
-                }
-            },
-            dismissButton = { TextButton(onClick = { viewing = null }) { Text("Close") } },
         )
     }
     sharingRow?.let { r ->
@@ -1181,9 +1176,13 @@ fun CalendarScreen(
         // A word name stands for its ship here too; what resolves to nobody stays as typed and is refused below.
         val ships = to.split(',').map { it.trim() }.filter { it.isNotEmpty() }
             .map { io.nisfeb.talon.ui.NameToShip.one(it) ?: io.nisfeb.talon.urbit.normalisePatp(it) }
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { mailingRow = null },
-            title = { Text("Mail the event") },
+            title = "Mail the event",
+            confirm = DialogAction("Send", enabled = ships.isNotEmpty() && ships.all { isValidPatp(it) }) {
+                    mailingRow = null
+                    say("Mailing the invite…", "The mail did not go.") { mailEvent(r, ships) }
+                },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("The invite goes as text with an .ics file any calendar imports.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1191,13 +1190,6 @@ fun CalendarScreen(
                     io.nisfeb.talon.ui.ShipSuggestions(to, onPick = { to = it }, separator = ", ")
                 }
             },
-            confirmButton = {
-                TextButton(enabled = ships.isNotEmpty() && ships.all { isValidPatp(it) }, onClick = {
-                    mailingRow = null
-                    say("Mailing the invite…", "The mail did not go.") { mailEvent(r, ships) }
-                }) { Text("Send") }
-            },
-            dismissButton = { TextButton(onClick = { mailingRow = null }) { Text("Cancel") } },
         )
     }
     editing?.let { (id, draft) ->
@@ -1499,9 +1491,28 @@ private fun EventEditor(
     val untouched = d == initial && zoneText == initial.zone.orEmpty() &&
         time.hour * 60 + time.minute == initial.minuteOfDay
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = { if (untouched) onDismiss() },
-        title = { Text(if (d.cat == EventCat.TODO) (if (existing) "Edit task" else "New task") else if (existing) "Edit event" else "New event") },
+        title = if (d.cat == EventCat.TODO) (if (existing) "Edit task" else "New task") else if (existing) "Edit event" else "New event",
+        confirm = DialogAction("Save") {
+                val ready = d.copy(minuteOfDay = time.hour * 60 + time.minute, cal = if (keepsCalendar) initial.cal else d.cal)
+                problem = when {
+                    ready.name.isBlank() -> "A name is needed."
+                    ready.repeats && ready.rawKind == null && ready.repeat == Repeat.WEEKLY && ready.weekdays.isEmpty() -> "Pick the weekdays."
+                    ready.cat == EventCat.TIMED && zoneText.isNotBlank() && zoneText.trim() !in zones -> "That zone is not one the calendar knows."
+                    (ready.cat == EventCat.TIMED || ready.cat == EventCat.ALLDAY) && ready.guests != null ->
+                        guestsProblem(ready.otherMeta, ready.guests, google = calendars.firstOrNull { it.id == ready.cal }?.kind == "google")
+                    else -> null
+                } ?: when {
+                    ready.cat == EventCat.TIMED && ready.call == VideoCall.MEET && calendars.firstOrNull { it.id == ready.cal }?.kind != "google" ->
+                        "Google Meet needs a calendar linked to Google"
+                    else -> null
+                }
+                if (problem == null) onSave(ready, editScope)
+            },
+        cancel = DialogAction("Cancel") { onDismiss() },
+        secondary = listOfNotNull(if (recurringOccurrence && onSkip != null) DialogAction("Skip this one") { onSkip() } else null),
+        danger = onDelete?.let { del -> DialogAction(if (recurringOccurrence) "Delete series" else "Delete") { del() } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -1778,33 +1789,8 @@ private fun EventEditor(
                     }
                 }
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                if (onDelete != null || onSkip != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (recurringOccurrence && onSkip != null) TextButton(onClick = onSkip) { Text("Skip this one") }
-                        if (onDelete != null) TextButton(onClick = onDelete) { Text(if (recurringOccurrence) "Delete series" else "Delete") }
-                    }
-                }
             }
         },
-        confirmButton = {
-            Button(onClick = {
-                val ready = d.copy(minuteOfDay = time.hour * 60 + time.minute, cal = if (keepsCalendar) initial.cal else d.cal)
-                problem = when {
-                    ready.name.isBlank() -> "A name is needed."
-                    ready.repeats && ready.rawKind == null && ready.repeat == Repeat.WEEKLY && ready.weekdays.isEmpty() -> "Pick the weekdays."
-                    ready.cat == EventCat.TIMED && zoneText.isNotBlank() && zoneText.trim() !in zones -> "That zone is not one the calendar knows."
-                    (ready.cat == EventCat.TIMED || ready.cat == EventCat.ALLDAY) && ready.guests != null ->
-                        guestsProblem(ready.otherMeta, ready.guests, google = calendars.firstOrNull { it.id == ready.cal }?.kind == "google")
-                    else -> null
-                } ?: when {
-                    ready.cat == EventCat.TIMED && ready.call == VideoCall.MEET && calendars.firstOrNull { it.id == ready.cal }?.kind != "google" ->
-                        "Google Meet needs a calendar linked to Google"
-                    else -> null
-                }
-                if (problem == null) onSave(ready, editScope)
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
     if (pickingDate || pickingUntil) {
         val forUntil = pickingUntil
@@ -1882,9 +1868,11 @@ private fun CalendarsDialog(
     // The share whose Revoke was tapped once; a second tap revokes.
     var revoking by remember { mutableStateOf<Pair<String, String>?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Calendars") },
+        title = "Calendars",
+        confirm = DialogAction("Done") { onDismiss() },
+        cancel = null,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 status?.let {
@@ -2098,7 +2086,6 @@ private fun CalendarsDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
     )
 }
 

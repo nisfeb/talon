@@ -114,10 +114,16 @@ fun ReferencedPostDialog(
     }
     val got = outside
     val preview = got?.preview
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("referenced-post"),
-        title = { Text(preview?.placeName() ?: "A post in a group you're not in") },
+        title = preview?.placeName() ?: "A post in a group you're not in",
+        confirm = when {
+            preview != null -> DialogAction("Join group") { onOpenGroup(preview.groupFlag) }
+            got?.said == Said.NoAnswer -> DialogAction("Try again") { outside = null; tries++ }
+            else -> null
+        },
+        cancel = DialogAction("Close") { onDismiss() },
         text = {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
                 when (val said = got?.said) {
@@ -155,12 +161,5 @@ fun ReferencedPostDialog(
                 }
             }
         },
-        confirmButton = {
-            when {
-                preview != null -> TextButton(onClick = { onOpenGroup(preview.groupFlag) }) { Text("Join group") }
-                got?.said == Said.NoAnswer -> TextButton(onClick = { outside = null; tries++ }) { Text("Try again") }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }

@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.AccentInkOn
 import io.nisfeb.talon.ui.theme.InkedSurface
@@ -33,7 +35,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.AlertDialog
 import io.nisfeb.talon.ui.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -524,12 +525,11 @@ fun LoopDetail(
             // definition on the ship (so it vanishes from other devices) —
             // and the button sits right beside Edit. Confirm first.
             if (confirmDelete) {
-                AlertDialog(
+                TalonDialog(
                     onDismissRequest = { confirmDelete = false },
-                    title = { Text("Delete '${loop.name}'?") },
-                    text = { Text("Its run history is removed too.") },
-                    confirmButton = {
-                        io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+                    title = "Delete '${loop.name}'?",
+                    confirm = null,
+                    danger = DialogAction("Delete") {
                             confirmDelete = false
                             scope.launch {
                                 val gid = loop.gid
@@ -539,11 +539,8 @@ fun LoopDetail(
                                 scheduler.reschedule()
                                 onClose()
                             }
-                        }) { Text("Delete") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
-                    },
+                        },
+                    text = { Text("Its run history is removed too.") },
                 )
             }
             HorizontalDivider()
