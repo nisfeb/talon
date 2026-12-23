@@ -52,10 +52,19 @@ private val SizeBucketCacheKeyInterceptor = Interceptor { chain ->
 }
 
 /**
+ * Registers the platform's network fetcher for Coil so image loads send
+ * [io.nisfeb.talon.util.DEFAULT_USER_AGENT] instead of library defaults
+ * (`okhttp/x.y.z` on JVM or `ktor-client` on iOS), which some S3/media
+ * hosts reject with 403. On Android 17+, this also carries ECH DNS via
+ * [io.nisfeb.talon.util.newImageOkHttpClient].
+ */
+expect fun coil3.ComponentRegistry.Builder.addImageNetworkFetcher()
+
+/**
  * The app's image loader: Coil's defaults, with [SizeBucketCacheKeyInterceptor],
- * [animatedImageDecoder], and [staticImageDecoder]. Pass additional components
- * via [extraComponents] — calling `components { ... }` inside [more] replaces
- * Coil's component registry and would drop these decoders.
+ * [animatedImageDecoder], [addImageNetworkFetcher], and [staticImageDecoder].
+ * Pass additional components via [extraComponents] — calling `components { ... }`
+ * inside [more] replaces Coil's component registry and would drop these decoders.
  */
 fun talonImageLoader(
     context: PlatformContext,
@@ -67,6 +76,7 @@ fun talonImageLoader(
             add(SizeBucketCacheKeyInterceptor)
             animatedImageDecoder()?.let { add(it) }
             extraComponents()
+            addImageNetworkFetcher()
             staticImageDecoder()?.let { add(it) }
         }
         .apply(more)

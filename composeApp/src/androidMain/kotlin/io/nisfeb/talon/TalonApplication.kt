@@ -139,18 +139,10 @@ class TalonApplication : Application() {
         // Images off screen leave the memory cache while Talon is in the
         // background (those still drawn stay, held weakly), so a hidden
         // Talon holds less. ponytail: half is a guess; Coil names none.
-        // Images get ECH where Android does it, like ship traffic.
+        // Images get ECH where Android does it and Groundwire's default
+        // User-Agent via addImageNetworkFetcher() inside talonImageLoader.
         coil3.SingletonImageLoader.setSafe { ctx ->
-            // GIFs that move + smooth PNG downscaling: add ECH DNS via extraComponents
-            // so we don't replace talonImageLoader's component registry.
-            io.nisfeb.talon.ui.talonImageLoader(
-                context = ctx,
-                extraComponents = {
-                    io.nisfeb.talon.util.echDnsOrNull()?.let { dns ->
-                        add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { OkHttpClient.Builder().dns(dns).build() }))
-                    }
-                },
-            ) {
+            io.nisfeb.talon.ui.talonImageLoader(context = ctx) {
                 memoryCacheMaxSizePercentWhileInBackground(0.5)
             }
         }
@@ -195,14 +187,12 @@ class TalonApplication : Application() {
                 registerReceiver(receiver, filter)
             }
         }
-        // Cookie-jar-bearing client used by UrbitSession + S3Uploader.
-        // Coil does NOT use this — coil-network-okhttp registers its
-        // own default OkHttpClient via ServiceLoader. That's fine
-        // today because every image URL Talon loads (Tlon avatars,
-        // OG previews, S3 attachments) is public, no urbauth cookie
-        // required. If anyone ever adds a Coil callsite for a
-        // resource behind the ship's cookie wall, that callsite will
-        // need its own ImageLoader configured with this client.
+        // Shared OkHttp client (no cookie jar — UrbitSession installs its own
+        // cookie storage on a derived Ktor client). Coil uses a derived client
+        // (newImageOkHttpClient) with a bounded read timeout and no ship cookies,
+        // which is fine because every image URL Talon loads (Tlon avatars,
+        // OG previews, S3 attachments) is public. Any future Coil callsite for a
+        // resource behind the ship's cookie wall will need an authenticated fetcher.
         http = io.nisfeb.talon.util.sharedOkHttp
         ktorHttp = createAppHttpClient()
         shipDataEraser = io.nisfeb.talon.data.AndroidShipDataEraser(this)
