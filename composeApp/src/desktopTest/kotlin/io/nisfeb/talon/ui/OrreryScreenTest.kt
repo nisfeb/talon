@@ -10,6 +10,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -194,7 +195,8 @@ class OrreryScreenTest {
             onNodeWithText("Coming up").performClick()
             assertTrue(shows("Fencing lesson"), "the kept answer, not Looking…")
             assertTrue(shows("Your Groundwire node did not answer; this is as of"))
-            onNodeWithContentDescription("Refresh").performClick()
+            onNodeWithContentDescription("More").performClick()
+            onNodeWithText("Refresh").performClick()
             assertTrue("refresh" in did)
         }
 
@@ -382,13 +384,54 @@ class OrreryScreenTest {
                     ) { Text("The actions list") }
                 }
             }
-            onNodeWithText("Pause").performClick()
-            onNodeWithText("Pause 2 hours").performClick()
+            onNodeWithContentDescription("More").performClick()
+            onNodeWithText("Pause for 2 hours").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("Paused until") }
             assertTrue("pause:2" in did)
             onNodeWithText("Resume").performClick()
-            waitUntil(timeoutMillis = 5_000) { !shows("Paused until") && shows("Pause") }
+            waitUntil(timeoutMillis = 5_000) { !shows("Paused until") }
+            onNodeWithContentDescription("More").performClick()
+            assertTrue(shows("Pause for 2 hours"), "Pause is offered again once resumed")
             assertTrue("resume" in did)
+        }
+    }
+
+    @Test
+    fun `Pause and Refresh are in the menu, not the header`() = orrery(onPause = { Result.success(io.nisfeb.talon.orrery.PauseState(false, null)) }) {
+        assertTrue(onAllNodesWithText("Pause").fetchSemanticsNodes().isEmpty() && onAllNodesWithContentDescription("Refresh").fetchSemanticsNodes().isEmpty())
+        onNodeWithContentDescription("More").performClick()
+        assertTrue(shows("Refresh") && shows("Pause for 2 hours") && shows("Pause for 8 hours"))
+    }
+
+    @Test
+    fun `Refresh in the menu asks again, once`() = orrery {
+        val before = did.count { it == "actions" }
+        onNodeWithContentDescription("More").performClick()
+        onNodeWithText("Refresh").performClick()
+        waitUntil(timeoutMillis = 5_000) { did.count { it == "actions" } == before + 1 }
+        assertEquals(1, did.count { it == "refresh" })
+        assertEquals(before + 1, did.count { it == "actions" })
+    }
+
+    @Test
+    fun `while paused the menu has no Pause and the banner has Resume`() =
+        orrery(pause = io.nisfeb.talon.orrery.PauseState(false, iso(System.currentTimeMillis() + 2 * hour)), onPause = { Result.failure(IllegalStateException("no")) }, onResume = { Result.failure(IllegalStateException("no")) }) {
+            assertTrue(shows("Paused until") && shows("Resume"))
+            onNodeWithContentDescription("More").performClick()
+            assertTrue(shows("Refresh") && !shows("Pause for"))
+        }
+
+    @Test
+    fun `a pause the ship refuses is an error card, and Try again repeats it`() {
+        val tried = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        orrery(onPause = { h -> tried += h; Result.failure(io.nisfeb.talon.orrery.OrreryError.Refused(409, "pause refused")) }) {
+            onNodeWithContentDescription("More").performClick()
+            onNodeWithText("Pause for 8 hours").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("pause refused") }
+            assertTrue(shows("Details"), "the raw text is behind Details")
+            onNodeWithText("Try again").performClick()
+            waitUntil(timeoutMillis = 5_000) { tried.size == 2 }
+            assertEquals(listOf(8, 8), tried.toList())
         }
     }
 
@@ -457,7 +500,8 @@ class OrreryScreenTest {
             waitUntil(timeoutMillis = 5_000) { shows("Grandparents visit") }
             onNodeWithText("Grandparents visit").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("Prep dossier unavailable") }
-            onNodeWithContentDescription("Refresh").performClick()
+            onNodeWithContentDescription("More").performClick()
+            onNodeWithText("Refresh").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("Pick up keys") }
             assertTrue(!shows("Prep dossier unavailable"))
         }

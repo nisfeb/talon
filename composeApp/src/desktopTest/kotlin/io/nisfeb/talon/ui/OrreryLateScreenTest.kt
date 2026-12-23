@@ -4,6 +4,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.toPixelMap
@@ -92,7 +94,8 @@ class OrreryLateScreenTest {
         assertEquals(1, onAllNodesWithText("Check in for DL 2627").fetchSemanticsNodes().size, "in one place, not twice")
         onAllNodesWithText("Done")[0].performClick()
         onAllNodesWithText("Snooze 1 h")[0].performClick()
-        onAllNodesWithText("Not high")[0].performClick()
+        onAllNodesWithContentDescription("More")[0].performClick()
+        onNodeWithText("Not high").performClick()
         onNodeWithText("Check in for DL 2627").performClick()
         assertEquals(listOf("a1 done", "a1 snooze", "a1 high=false", "open a1"), did.toList())
     }
@@ -118,11 +121,32 @@ class OrreryLateScreenTest {
     }
 
     @Test
+    fun `Not high is on the card's menu`() = list(listOf(action("a1", "Check in for DL 2627", status = "proposed"))) {
+        waitUntil(timeoutMillis = 5_000) { shows("Late · 1") }
+        assertTrue(!shows("Not high"), "not on the face of the card")
+        onNodeWithContentDescription("More").performClick()
+        onNodeWithText("Not high").performClick()
+        assertEquals(listOf("a1 high=false"), did.toList())
+    }
+
+    @Test
+    fun `a late card has two buttons and a menu`() = list(listOf(
+        action("a1", "Check in for DL 2627", status = "proposed"),
+        action("m1", "Tell Bus you are late", status = "proposed", kind = "message", payload = """{"priority":"high","via":"chat","to":"~bus","text":"late"}"""),
+    )) {
+        waitUntil(timeoutMillis = 5_000) { shows("Late · 2") }
+        assertEquals(1, onAllNodesWithText("Done").fetchSemanticsNodes().size, "only the one the app can finish")
+        assertEquals(2, onAllNodesWithText("Snooze 1 h").fetchSemanticsNodes().size)
+        assertEquals(2, onAllNodesWithContentDescription("More").fetchSemanticsNodes().size)
+        assertTrue(!shows("Not high"))
+    }
+
+    @Test
     fun `one the ship carries out has no Done on Late`() = list(listOf(
         action("m1", "Tell Bus you are late", status = "proposed", kind = "message", payload = """{"priority":"high","via":"chat","to":"~bus","text":"late"}"""),
     )) {
         waitUntil(timeoutMillis = 5_000) { shows("Late · 1") }
-        assertTrue(shows("Snooze 1 h") && shows("Not high"))
+        assertTrue(shows("Snooze 1 h") && onAllNodesWithContentDescription("More").fetchSemanticsNodes().size == 1)
         assertTrue(onAllNodesWithText("Done").fetchSemanticsNodes().isEmpty(), "Done would approve it, which sends it")
     }
 
@@ -212,7 +236,9 @@ class OrreryLateScreenTest {
             waitUntil(timeoutMillis = 10_000) { shows("Late · 3") }
             onAllNodesWithText("Snooze 1 h")[0].performClick()
             waitUntil(timeoutMillis = 5_000) { shows("Late · 2") }
-            onAllNodesWithText("Not high")[0].performClick()
+            // The page's own More is first; the first card's follows it.
+            onAllNodesWithContentDescription("More")[1].performClick()
+            onNodeWithText("Not high").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("Late · 1") }
             onNodeWithText("Done").performClick()
             waitUntil(timeoutMillis = 5_000) { !shows("Late ·") }

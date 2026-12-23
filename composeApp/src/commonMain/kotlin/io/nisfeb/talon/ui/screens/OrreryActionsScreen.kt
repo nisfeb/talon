@@ -30,6 +30,7 @@ import io.nisfeb.talon.orrery.high
 import io.nisfeb.talon.orrery.shipCarriesOut
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import io.nisfeb.talon.ui.theme.InkedSurface
 import io.nisfeb.talon.ui.theme.accentInk
@@ -205,7 +206,15 @@ private fun Body(
                             // Done here would send it.
                             if (!a.shipCarriesOut) Button(onClick = { onDecide(a, "done", "") }) { Text("Done") }
                             OutlinedButton(onClick = { onSnooze(a) }) { Text("Snooze 1 h") }
-                            io.nisfeb.talon.ui.TextButton(onClick = { onPriority(a, false) }) { Text("Not high") }
+                            Box {
+                                var more by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                                io.nisfeb.talon.ui.IconButton(tip = "More", onClick = { more = true }) {
+                                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, contentDescription = "More")
+                                }
+                                androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("Not high") }, onClick = { more = false; onPriority(a, false) })
+                                }
+                            }
                         }
                     }
                 }

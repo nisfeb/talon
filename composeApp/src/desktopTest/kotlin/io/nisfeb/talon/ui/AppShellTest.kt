@@ -2880,9 +2880,9 @@ class AppShellTest {
             onNodeWithContentDescription("Back").performClick()
 
             // 5. Quick pause in Orrery (2h) syncs to Settings, and Resume in Settings syncs back to Orrery.
-            waitUntil(timeoutMillis = 10_000) { showing("Pause") }
-            onNodeWithText("Pause").performClick()
-            onNodeWithText("Pause 2 hours").performClick()
+            waitUntil(timeoutMillis = 10_000) { present("More") }
+            onNodeWithContentDescription("More").performClick()
+            onNodeWithText("Pause for 2 hours").performClick()
             waitUntil(timeoutMillis = 10_000) { showing("Paused until") }
             assertTrue(ship.api.any { it == """POST /apps/orrery/api/pause {"hours":2}""" }, "${ship.api}")
 
@@ -2895,7 +2895,9 @@ class AppShellTest {
             waitUntil(timeoutMillis = 10_000) { showing("Active. Pause for 2 or 8 hours") }
 
             openOrrery()
-            waitUntil(timeoutMillis = 10_000) { showing("Pause") && !showing("Paused until") }
+            waitUntil(timeoutMillis = 10_000) { present("More") && !showing("Paused until") }
+            onNodeWithContentDescription("More").performClick()
+            assertTrue(showing("Pause for 2 hours"))
         }
     }
 
@@ -2940,9 +2942,9 @@ class AppShellTest {
             onNodeWithContentDescription("Back").performClick()
 
             // Pause refusal in Orrery shows error sentence and does not fake paused state.
-            waitUntil(timeoutMillis = 10_000) { showing("Pause") }
-            onNodeWithText("Pause").performClick()
-            onNodeWithText("Pause 2 hours").performClick()
+            waitUntil(timeoutMillis = 10_000) { present("More") }
+            onNodeWithContentDescription("More").performClick()
+            onNodeWithText("Pause for 2 hours").performClick()
             waitUntil(timeoutMillis = 10_000) { showing("pause refused") }
             assertTrue(!showing("Paused until"))
 
@@ -2995,7 +2997,10 @@ class AppShellTest {
             Thread.sleep(500)
             waitForIdle()
             assertTrue(ship.api.none { "/prep" in it || "/radar" in it || "/query" in it || "/pause" in it }, "${ship.api}")
-            assertTrue(!showing("Pause"))
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 10_000) { present("More") }
+            onNodeWithContentDescription("More").performClick()
+            assertTrue(showing("Refresh") && !showing("Pause for"), "no Pause item on a 156 ship")
         }
     }
 

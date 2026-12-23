@@ -3,7 +3,7 @@ package io.nisfeb.talon.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -273,7 +273,19 @@ fun OrreryScreen(
     var searchedById by remember { mutableStateOf<Map<String, OrreryItem>>(emptyMap()) }
     var pauseMenu by remember { mutableStateOf(false) }
     var pauseBusy by remember { mutableStateOf(false) }
-    var pauseProblem by remember { mutableStateOf<String?>(null) }
+    var pauseProblem by remember { mutableStateOf<io.nisfeb.talon.util.Problem?>(null) }
+    // The last pause asked for (hours, or null for Resume), for Try again.
+    var lastPause by remember { mutableStateOf<Int?>(null) }
+    fun runPause(hours: Int?) {
+        pauseBusy = true
+        pauseProblem = null
+        lastPause = hours
+        scope.launch {
+            (if (hours == null) onResume?.invoke() else onPause?.invoke(hours))
+                ?.onFailure { pauseProblem = io.nisfeb.talon.orrery.readProblem(it) }
+            pauseBusy = false
+        }
+    }
     val clock by produceState(nowMs()) {
         while (true) { delay(60_000L); value = nowMs() }
     }
@@ -329,41 +341,34 @@ fun OrreryScreen(
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 4.dp).weight(1f),
             )
-            if (stack.isEmpty() && onPause != null && pauseLine == null) {
-                Box {
-                    io.nisfeb.talon.ui.TextButton(enabled = !pauseBusy, onClick = { pauseMenu = true }) {
-                        Text(if (pauseBusy) "Pausing…" else "Pause")
-                    }
-                    DropdownMenu(expanded = pauseMenu, onDismissRequest = { pauseMenu = false }) {
+            if (refreshing) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(12.dp).size(20.dp))
+            } else Box {
+                io.nisfeb.talon.ui.IconButton(tip = "More", onClick = { pauseMenu = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                }
+                DropdownMenu(expanded = pauseMenu, onDismissRequest = { pauseMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Refresh") },
+                        onClick = {
+                            pauseMenu = false
+                            refreshSeq++
+                            scope.launch {
+                                runCatching { onRefreshActions() }
+                                onRefreshPause?.let { runCatching { it() } }
+                            }
+                            onOpen(true)
+                        },
+                    )
+                    if (stack.isEmpty() && onPause != null && pauseLine == null) {
                         for (hours in listOf(2, 8)) {
                             DropdownMenuItem(
-                                text = { Text("Pause $hours hours") },
-                                onClick = {
-                                    pauseMenu = false
-                                    pauseBusy = true
-                                    pauseProblem = null
-                                    scope.launch {
-                                        onPause(hours).onFailure { pauseProblem = io.nisfeb.talon.orrery.readProblemSentence(it) }
-                                        pauseBusy = false
-                                    }
-                                },
+                                text = { Text("Pause for $hours hours") },
+                                enabled = !pauseBusy,
+                                onClick = { pauseMenu = false; runPause(hours) },
                             )
                         }
                     }
-                }
-            }
-            if (refreshing) {
-                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(12.dp).size(20.dp))
-            } else {
-                io.nisfeb.talon.ui.IconButton(tip = "Refresh", onClick = {
-                    refreshSeq++
-                    scope.launch {
-                        runCatching { onRefreshActions() }
-                        onRefreshPause?.let { runCatching { it() } }
-                    }
-                    onOpen(true)
-                }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
                 }
             }
         }
@@ -388,21 +393,14 @@ fun OrreryScreen(
                     if (onResume != null) {
                         io.nisfeb.talon.ui.TextButton(
                             enabled = !pauseBusy,
-                            onClick = {
-                                pauseBusy = true
-                                pauseProblem = null
-                                scope.launch {
-                                    onResume().onFailure { pauseProblem = io.nisfeb.talon.orrery.readProblemSentence(it) }
-                                    pauseBusy = false
-                                }
-                            },
+                            onClick = { runPause(null) },
                         ) { Text(if (pauseBusy) "Resuming…" else "Resume") }
                     }
                 }
             }
         }
         pauseProblem?.let {
-            io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            io.nisfeb.talon.ui.ErrorCard(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), onRetry = { runPause(lastPause) })
         }
         if (stack.isEmpty()) eveningReview?.let { Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { it() } }
         io.nisfeb.talon.ui.AdaptiveTabRow(
