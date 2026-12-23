@@ -60,6 +60,7 @@ class FileUiSettings(
         // Fraction of total width given to the chat-list pane on wide windows.
         val chatPaneListFraction: Float = 0.30f,
         val rightPaneWidthDp: Float = 360f,
+        val sidebarCollapsed: Boolean = false,
         val activeRailTab: String = RailTab.Chats.name,
         val smartSearchPreferred: Boolean = false,
         val homePlace: String = "",
@@ -241,6 +242,9 @@ class FileUiSettings(
 
     private val _rightPaneWidthDp = MutableStateFlow(initial.rightPaneWidthDp.coerceIn(280f, 900f))
     override val rightPaneWidthDp: StateFlow<Float> = _rightPaneWidthDp.asStateFlow()
+
+    private val _sidebarCollapsed = MutableStateFlow(initial.sidebarCollapsed)
+    override val sidebarCollapsed: StateFlow<Boolean> = _sidebarCollapsed.asStateFlow()
 
     private val _activeRailTab = MutableStateFlow(
         railTabOrDefault(initial.activeRailTab),
@@ -437,6 +441,12 @@ class FileUiSettings(
         persistCurrent()
     }
 
+    override fun setSidebarCollapsed(value: Boolean) {
+        if (_sidebarCollapsed.value == value) return
+        _sidebarCollapsed.value = value
+        persistCurrent()
+    }
+
     override fun setActiveRailTab(tab: RailTab) {
         if (_activeRailTab.value == tab) return
         _activeRailTab.value = tab
@@ -524,6 +534,7 @@ class FileUiSettings(
                 folderItemOrder = _folderItemOrder.value.name,
                 chatPaneListFraction = _chatPaneListFraction.value,
                 rightPaneWidthDp = _rightPaneWidthDp.value,
+                sidebarCollapsed = _sidebarCollapsed.value,
                 activeRailTab = _activeRailTab.value.name,
                 smartSearchPreferred = _smartSearchPreferred.value,
                 homePlace = _homePlace.value,

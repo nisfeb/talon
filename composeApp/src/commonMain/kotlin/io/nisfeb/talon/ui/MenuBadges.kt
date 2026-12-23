@@ -67,3 +67,6 @@ data class NavBadge(val count: Int? = null, val more: Boolean = false) {
     val label: String?
         get() = count?.let { if (it > 99) "99+" else if (more) "$it+" else "$it" }
 }
+
+/** [name] with what waits there, for a screen reader: "Chats, 7 unread". Null for nothing. */
+fun NavBadge?.said(name: String): String? = this?.let { "$name, " + (label?.let { n -> "$n unread" } ?: "unread") }

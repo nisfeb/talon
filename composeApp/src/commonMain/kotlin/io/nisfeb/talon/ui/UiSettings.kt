@@ -148,6 +148,13 @@ interface UiSettings {
     fun setRightPaneWidthDp(value: Float)
 
     /**
+     * The wide window's sidebar as icons alone. This device's own, never
+     * synced. The defaults are for Android, which has no sidebar.
+     */
+    val sidebarCollapsed: StateFlow<Boolean> get() = MutableStateFlow(false)
+    fun setSidebarCollapsed(value: Boolean) {}
+
+    /**
      * Which surface the desktop / tablet-landscape rail has selected for
      * the left pane. Default [RailTab.Chats]. Persists per ship across
      * launches alongside the other UI prefs. Mobile (<840dp) ignores
@@ -501,6 +508,10 @@ class InMemoryUiSettings(
     private val _rightPaneWidthDp = MutableStateFlow(360f)
     override val rightPaneWidthDp: StateFlow<Float> = _rightPaneWidthDp.asStateFlow()
     override fun setRightPaneWidthDp(value: Float) { _rightPaneWidthDp.value = value.coerceIn(280f, 900f) }
+
+    private val _sidebarCollapsed = MutableStateFlow(false)
+    override val sidebarCollapsed: StateFlow<Boolean> = _sidebarCollapsed.asStateFlow()
+    override fun setSidebarCollapsed(value: Boolean) { _sidebarCollapsed.value = value }
 
     private val _activeRailTab = MutableStateFlow(initialActiveRailTab)
     override val activeRailTab: StateFlow<RailTab> =

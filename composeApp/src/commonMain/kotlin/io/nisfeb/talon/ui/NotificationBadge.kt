@@ -42,6 +42,18 @@ fun notificationBadgeLabel(count: Int): String = if (count > 99) "99+" else coun
 fun NotificationBadge(count: Int, modifier: Modifier = Modifier) {
     if (count < 1) return
     val label = notificationBadgeLabel(count)
+    // The count once: the text inside is not read again after it.
+    BadgePill(label, modifier.clearAndSetSemantics { contentDescription = "$label unread" })
+}
+
+/** What waits in a section: its count, or a dot. The section's own row says it aloud ([said]). */
+@Composable
+fun NavBadgeMark(badge: NavBadge, modifier: Modifier = Modifier) {
+    badge.label?.let { BadgePill(it, modifier) } ?: NotificationDot(modifier.clearAndSetSemantics {})
+}
+
+@Composable
+private fun BadgePill(label: String, modifier: Modifier) {
     val fill = badgeFill()
     Box(
         contentAlignment = Alignment.Center,
@@ -49,9 +61,7 @@ fun NotificationBadge(count: Int, modifier: Modifier = Modifier) {
             .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(fill)
-            .padding(horizontal = 6.dp)
-            // The count once: the text inside is not read again after it.
-            .clearAndSetSemantics { contentDescription = "$label unread" },
+            .padding(horizontal = 6.dp),
     ) {
         Text(
             label,
