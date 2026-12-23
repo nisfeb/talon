@@ -209,7 +209,7 @@ class OrreryScreenTest {
             onNodeWithText("Coming up").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("isn't set up on this device yet") }
             assertTrue(!shows("could not be read"), "not a failure to read")
-            onNodeWithText("Try again").performClick()
+            onNodeWithText("Set up this device").performClick()
             waitUntil(timeoutMillis = 5_000) { "refresh" in did }
             assertTrue("turned on" in did, did.toString())
         }
@@ -218,8 +218,8 @@ class OrreryScreenTest {
     fun `setting up that fails says why`() =
         orrery(view = null, turnOn = { Result.failure(IllegalStateException("Orrery is not on this ship.")) }) {
             onNodeWithText("Coming up").performClick()
-            onNodeWithText("Try again").performClick()
-            waitUntil(timeoutMillis = 5_000) { shows("Orrery is not on this ship.") }
+            onNodeWithText("Set up this device").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Orrery is not on this ship.") && shows("Details") }
             assertTrue("refresh" !in did)
         }
 

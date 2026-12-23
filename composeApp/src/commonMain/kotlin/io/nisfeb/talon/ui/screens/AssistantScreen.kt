@@ -2565,17 +2565,9 @@ private fun AssistantSetupPrompt(
     onOpenSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val title = if (assistantOff) {
-        "Assistant is turned off"
-    } else {
-        "Set up AI to use Assistant"
-    }
-    val body = if (assistantOff) {
-        "Turn on Assistant in AI settings to ask questions about your chats, mail, calendar, and connected tools."
-    } else {
-        val reason = modelProblem?.takeUnless { it == "No model is set." }?.let { "$it " }.orEmpty()
-        "${reason}Connect Armillary or configure a model in AI settings to start using Assistant."
-    }
+    val title = if (assistantOff) "Assistant is turned off" else "Set up AI to use Assistant"
+    val body = "The Assistant answers questions about your chats, mail and calendar, and does small jobs for you."
+    val problem = if (assistantOff) null else modelProblem?.takeUnless { it == "No model is set." }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -2596,24 +2588,13 @@ private fun AssistantSetupPrompt(
             )
         },
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            Text(
-                body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (onOpenSettings != null) {
-                io.nisfeb.talon.ui.Button(onClick = onOpenSettings) {
-                    Text("Open AI settings")
-                }
-            }
-        }
+        io.nisfeb.talon.ui.NeedsSetup(
+            title = title,
+            whatItDoes = body,
+            buttonLabel = if (assistantOff) "Turn on Assistant" else "Choose a model",
+            onButton = onOpenSettings,
+            problem = problem?.let { io.nisfeb.talon.util.Problem(it) },
+            modifier = Modifier.padding(padding),
+        )
     }
 }

@@ -4065,7 +4065,7 @@ class AppShellTest {
             // Clicking Assistant opens the setup prompt and deep-links to Settings -> AI.
             onNodeWithContentDescription("Assistant").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
-            onNodeWithText("Open AI settings").performClick()
+            onNodeWithText("Choose a model").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Features") }
             press(Key.Escape)
             waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
@@ -4078,7 +4078,7 @@ class AppShellTest {
                 ship.api.none { "/apps/orrery" in it } && ship.requests.none { "/apps/orrery" in it },
                 "off Orrery must not contact the ship: api=${ship.api}, req=${ship.requests}",
             )
-            onNodeWithText("Open Orrery settings").performClick()
+            onNodeWithText("Turn on Orrery").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Enable Groundwire Assistant") }
             press(Key.Escape)
             waitUntil(timeoutMillis = 5_000) { showing("Orrery isn't enabled yet") }
@@ -4094,6 +4094,21 @@ class AppShellTest {
     }
 
     @Test
+    fun `Turn on Orrery lands on the Orrery page of Settings, and back returns`() {
+        val ui = InMemoryUiSettings(initialRailVisibility = mapOf(RailItem.Actions to true))
+        app(ui = ui) { ship ->
+            onNodeWithContentDescription("Orrery").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Orrery isn't enabled yet") }
+            assertTrue(showing("Orrery keeps track of what you owe"), "says what it does")
+            onNodeWithText("Turn on Orrery").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Enable Groundwire Assistant") }
+            press(Key.Escape)
+            waitUntil(timeoutMillis = 5_000) { showing("Turn on Orrery") }
+            assertTrue(ship.api.none { "/apps/orrery" in it }, "off means off: ${ship.api}")
+        }
+    }
+
+    @Test
     fun `Assistant turned off in AI settings shows a turn-on prompt`() {
         val ai = FakeAiSettings(
             io.nisfeb.talon.ai.paidSettings().copy(
@@ -4105,7 +4120,7 @@ class AppShellTest {
         app(ui = ui, ai = ai) {
             onNodeWithContentDescription("Assistant").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Assistant is turned off") }
-            assertTrue(showing("Open AI settings"))
+            assertTrue(showing("Turn on Assistant"))
         }
     }
 
@@ -4124,7 +4139,7 @@ class AppShellTest {
         ) {
             onNodeWithContentDescription("Orrery").performClick()
             waitUntil(timeoutMillis = 10_000) { showing("Orrery isn't installed on your Groundwire node") }
-            onNodeWithText("Open Apps settings").performClick()
+            onNodeWithText("Install Orrery").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Apps") }
         }
     }

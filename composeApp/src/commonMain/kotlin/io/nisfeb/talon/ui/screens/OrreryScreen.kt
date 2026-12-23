@@ -121,8 +121,8 @@ fun OrreryRepoScreen(
             OrrerySetupScreen(
                 onBack = onBack,
                 title = "Orrery isn't enabled yet",
-                body = "Orrery is a private notebook kept on your Groundwire node that tracks actions, upcoming events, and context across your chats, mail, and calendar. Turn it on in Settings to get started.",
-                actionLabel = onOpenSettings?.let { "Open Orrery settings" },
+                body = SETUP_SENTENCE,
+                actionLabel = onOpenSettings?.let { "Turn on Orrery" },
                 onAction = onOpenSettings,
                 modifier = modifier,
             )
@@ -132,8 +132,8 @@ fun OrreryRepoScreen(
             OrrerySetupScreen(
                 onBack = onBack,
                 title = "Orrery isn't installed on your Groundwire node",
-                body = "Install Orrery from Settings → Apps to use it here.",
-                actionLabel = onOpenApps?.let { "Open Apps settings" },
+                body = SETUP_SENTENCE,
+                actionLabel = onOpenApps?.let { "Install Orrery" },
                 onAction = onOpenApps,
                 modifier = modifier,
             )
@@ -143,9 +143,9 @@ fun OrreryRepoScreen(
             OrrerySetupScreen(
                 onBack = onBack,
                 title = "Signed out of your Groundwire node",
-                body = "Sign in to your Groundwire node to use Orrery.",
-                actionLabel = null,
-                onAction = null,
+                body = "$SETUP_SENTENCE Sign in to your node to use it.",
+                actionLabel = onOpenSettings?.let { "Open settings" },
+                onAction = onOpenSettings,
                 modifier = modifier,
             )
             return
@@ -1006,26 +1006,27 @@ private fun SetUpAgain(setUp: suspend () -> Result<Unit>, onDone: () -> Unit) {
 private fun NotOnHere(turnOn: suspend () -> Result<Unit>, onOn: () -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var why by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Orrery isn't set up on this device yet.", style = MaterialTheme.typography.bodyMedium)
-        Text(
-            "Groundwire sets each device up by itself when Orrery is on: the device gets a key of its own, reads Orrery here, and sends Orrery the facts from your calls and contacts' status lines. If that did not happen, try again.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Button(enabled = !busy, onClick = {
+    var why by remember { mutableStateOf<io.nisfeb.talon.util.Problem?>(null) }
+    io.nisfeb.talon.ui.NeedsSetup(
+        title = "Orrery isn't set up on this device yet.",
+        whatItDoes = "$SETUP_SENTENCE This device needs its own key.",
+        buttonLabel = if (busy) "Setting up…" else "Set up this device",
+        buttonEnabled = !busy,
+        onButton = {
             why = null
             busy = true
             scope.launch {
                 // In words, not the request's own text ("HTTP 500: ...").
-                turnOn().onSuccess { onOn() }.onFailure { why = io.nisfeb.talon.orrery.readProblemSentence(it) }
+                turnOn().onSuccess { onOn() }.onFailure { why = io.nisfeb.talon.orrery.readProblem(it) }
                 busy = false
             }
-        }) { Text(if (busy) "Setting up…" else "Try again") }
-        why?.let { io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it)) }
-    }
+        },
+        problem = why,
+    )
 }
+
+/** What Orrery does for the owner, as every screen that needs it set up says it. */
+private const val SETUP_SENTENCE = "Orrery keeps track of what you owe and what is coming up, across your chats, mail and calendar."
 
 /**
  * Shown when the user opens Orrery from the sidebar or menu before it is
@@ -1054,20 +1055,7 @@ private fun OrrerySetupScreen(
             )
         }
         HorizontalDivider()
-        Column(
-            modifier = Modifier.padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (actionLabel != null && onAction != null) {
-                Button(onClick = onAction) { Text(actionLabel) }
-            }
-        }
+        io.nisfeb.talon.ui.NeedsSetup(title, body, actionLabel, onAction)
     }
 }
 
