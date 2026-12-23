@@ -611,6 +611,9 @@ private val DIAL_CHROME = 34.dp
  *  smallest dial a dot and made the next one look twice its size. */
 private const val DIAL_CHROME_SHARE = 0.22f
 
+/** The height of the "no location" hint, two lines of the small label. */
+private val NO_PLACE_HINT = 32.dp
+
 /**
  * How big the dial may be in a clock widget [rows] units tall.
  *
@@ -1152,6 +1155,10 @@ private fun ClockWeatherPanel(
     val sky = remember(nowMsState / 60_000, place, weather) {
         skyFor(nowMsState, place, weather)
     }
+    // Without a place the card says why under the location line, two
+    // lines of it on a phone. The dial gives up that much of its height
+    // so the hint is read whole rather than cut off by the card.
+    val maxDial = if (place == null) (maxDial - NO_PLACE_HINT).coerceAtLeast(0.dp) else maxDial
     Surface(
         color = onChatPicture(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)),
         shape = RoundedCornerShape(10.dp),

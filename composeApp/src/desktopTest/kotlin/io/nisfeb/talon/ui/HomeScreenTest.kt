@@ -273,6 +273,27 @@ class HomeScreenTest {
         assertTrue(top("Chat").left > top("Today").left, "Chat sits right of Today, as before")
     }
 
+    /** Whether the first node reading [text] is drawn whole, not clipped by its card. */
+    private fun ComposeUiTest.whole(text: String): Boolean {
+        val n = onAllNodesWithText(text, substring = true)[0].fetchSemanticsNode()
+        // A line of the small label style is 16dp. Text squeezed by a short card is
+        // measured shorter than that, so the size says it as well as the clip.
+        val line = 16f * density.density
+        return n.size.height >= line - 1f && n.boundsInRoot.height >= n.size.height - 1f && n.boundsInRoot.width >= n.size.width - 1f
+    }
+
+    @Test
+    fun `the default Clock card shows the whole location hint at phone width`() = home(width = phone) {
+        assertTrue(whole("Set a location"), "the location line")
+        assertTrue(whole("Without one the dial shows"), "the hint under it")
+    }
+
+    @Test
+    fun `the default Clock card shows the whole location hint on a desktop`() = home {
+        assertTrue(whole("Set a location"), "the location line")
+        assertTrue(whole("Without one the dial shows"), "the hint under it")
+    }
+
     // ─── phones stack every widget ──────────────────────────────────
 
     private val phone get() = androidx.compose.runtime.mutableStateOf(390.dp)
