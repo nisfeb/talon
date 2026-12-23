@@ -2,6 +2,9 @@ package io.nisfeb.talon.ui
 
 import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import io.nisfeb.talon.ui.theme.accentInk
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -161,6 +164,143 @@ internal fun PartyVideoGrid(
                 items(rest, key = { it.ship }) { m ->
                     tile(m, focused = false, onTap = { onFocusVideo(m.ship) }, fill = false, Modifier.height(SMALL_TILE).width(SMALL_TILE * aspectOf(m.ship)))
                 }
+            }
+        }
+    }
+}
+
+/** Self first, then who is speaking, then the rest in the roster's order. */
+internal fun peopleTileOrder(members: List<PartyMember>, selfShip: String): List<PartyMember> =
+    members.filter { it.ship == selfShip } +
+        members.filter { it.ship != selfShip && it.speaking } +
+        members.filter { it.ship != selfShip && !it.speaking }
+
+/** The header's count of who is on a line, and how many listen by link. */
+internal fun headcountLine(people: Int, listening: Int): String =
+    (if (people == 1) "1 person" else "$people people") + " on the line" +
+        if (listening > 0) " · $listening listening" else ""
+
+/**
+ * Everyone on a line with no camera on, as tiles that fill the space:
+ * the avatar large, the name at the bottom, the speaker outlined. A tile
+ * is a [CallPersonRow], so a tap messages them and a long press or right
+ * click lets an admin mute them for everyone. Listeners by link are not
+ * tiles, they stay one line.
+ */
+@Composable
+internal fun PeopleTiles(
+    members: List<PartyMember>,
+    selfShip: String,
+    nameFor: (String) -> String,
+    ops: Boolean,
+    onMessage: ((String) -> Unit)?,
+    onRevokeSpeaking: ((String) -> Unit)?,
+    onRestoreSpeaking: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
+    /** Listeners by link, said as a line under the tiles. */
+    listeners: Int = 0,
+) {
+    // Who spoke last, kept until somebody else does, so the tiles do not
+    // swap places on every pause in speech.
+    var lastSpeaker by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(members) {
+        members.firstOrNull { it.ship != selfShip && it.speaking }?.let { lastSpeaker = it.ship }
+    }
+    val byShip = members.associateBy { it.ship }
+    val ordered = peopleTileOrder(members.map { it.copy(speaking = it.ship == lastSpeaker) }, selfShip)
+        .mapNotNull { byShip[it.ship] }
+    Column(modifier) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val (cols, rows) = galleryShape(ordered.size, maxWidth, maxHeight, TILE_GAP, aspect = 1f)
+            val cellWidth = (maxWidth - TILE_GAP * (cols - 1)) / cols
+            val cellHeight = (maxHeight - TILE_GAP * (rows - 1)) / rows
+            Column(verticalArrangement = Arrangement.spacedBy(TILE_GAP)) {
+                ordered.chunked(cols).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(TILE_GAP)) {
+                        row.forEach { m ->
+                            PersonTile(
+                                member = m,
+                                isSelf = m.ship == selfShip,
+                                nameFor = nameFor,
+                                ops = ops,
+                                onMessage = onMessage,
+                                onRevokeSpeaking = onRevokeSpeaking,
+                                onRestoreSpeaking = onRestoreSpeaking,
+                                modifier = Modifier.size(cellWidth, cellHeight),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (listeners > 0) {
+            Text(
+                if (listeners == 1) "1 listening by link" else "$listeners listening by link",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PersonTile(
+    member: PartyMember,
+    isSelf: Boolean,
+    nameFor: (String) -> String,
+    ops: Boolean,
+    onMessage: ((String) -> Unit)?,
+    onRevokeSpeaking: ((String) -> Unit)?,
+    onRestoreSpeaking: ((String) -> Unit)?,
+    modifier: Modifier,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    CallPersonRow(
+        ship = member.ship,
+        isSelf = isSelf,
+        mutedByAdmin = member.mutedByAdmin,
+        onMessage = onMessage,
+        ops = ops && !isSelf,
+        onRevokeSpeaking = onRevokeSpeaking,
+        onRestoreSpeaking = onRestoreSpeaking,
+        modifier = modifier
+            .testTag("person-tile")
+            .semantics(mergeDescendants = true) {}
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Avatar(label = nameFor(member.ship), url = null, size = minOf(maxWidth, maxHeight).times(0.4f).coerceIn(40.dp, 96.dp))
+            Row(
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (member.muted || member.mutedByAdmin) {
+                    Icon(
+                        TalonIcons.MicOff,
+                        contentDescription = if (member.mutedByAdmin) "Muted by an admin" else "Muted",
+                        tint = if (member.mutedByAdmin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(3.dp))
+                }
+                Text(
+                    nameFor(member.ship) + if (isSelf) " (you)" else "",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // Drawn over the tile, not as its border, so nothing moves.
+            if (member.speaking) {
+                Box(
+                    Modifier.matchParentSize()
+                        .testTag("speaker-outline")
+                        .semantics { contentDescription = "Speaking" }
+                        .border(2.dp, MaterialTheme.accentInk, shape),
+                )
             }
         }
     }

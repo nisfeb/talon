@@ -30,6 +30,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -881,5 +886,107 @@ class PartyLineScreensTest {
         assertTrue(shows("Bus"))
         onNodeWithContentDescription("Hang up").performClick()
         assertEquals(listOf("hang up"), did)
+    }
+
+    // ─── people as tiles (design review, proposal 12) ─────────────
+
+    private fun four(vararg tweak: Pair<String, (PartyMember) -> PartyMember>): PartyState.Live {
+        val s = live(ops = true)
+        val all = s.members + PartyMember(id = "4", ship = "~wet")
+        return s.copy(members = all.map { m -> tweak.firstOrNull { it.first == m.ship }?.second?.invoke(m) ?: m })
+    }
+
+    /** The full screen with video supported and nobody on camera, [state] read live so it can change. */
+    private fun ComposeUiTest.tilesScreen(state: () -> PartyState.Live, widthDp: Int = 400, heightDp: Int = 800, zoom: Float = 1f) {
+        val settings = InMemoryUiSettings().apply { setFontScale(zoom) }
+        setContent {
+            CompositionLocalProvider(*chatDensityLocals(settings)) {
+                TalonTheme(darkTheme = false) {
+                    androidx.compose.foundation.layout.Box(Modifier.size(widthDp.dp, heightDp.dp)) {
+                        PartyLineFullScreen(
+                            state = state(), roomName = "Garden chat", nameFor = { names[it] ?: it }, selfShip = "~zod",
+                            onToggleMute = {}, onLeave = { did += "leave" }, onMinimize = {},
+                            onRevokeSpeaking = { did += "revoke:$it" }, onRestoreSpeaking = { did += "restore:$it" },
+                            onMessage = { did += "message:$it" },
+                            partyVideoSupported = true,
+                        )
+                    }
+                }
+            }
+        }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.personTiles() = onAllNodesWithTag("person-tile").fetchSemanticsNodes()
+
+    @Test
+    fun `with nobody on camera the people fill the screen as tiles`() = runComposeUiTest {
+        tilesScreen({ four() })
+        assertEquals(4, personTiles().size)
+        for (n in listOf("Zod (you)", "Bus", "Nec", "~wet")) {
+            assertTrue(onAllNodes(hasText(n) and hasTestTag("person-tile")).fetchSemanticsNodes().size == 1, "a tile for $n")
+        }
+        assertTrue(shows("4 people on the line · 4 listening"))
+        assertTrue(shows("4 listening by link"), "listeners are a line, not tiles")
+    }
+
+    @Test
+    fun `the speaker's tile is outlined, and only that one`() = runComposeUiTest {
+        var state by mutableStateOf(four())
+        tilesScreen({ state })
+        fun outlined() = onAllNodesWithTag("speaker-outline", useUnmergedTree = true).fetchSemanticsNodes().size
+        assertEquals(1, outlined())
+        onNode(hasText("Bus") and hasTestTag("person-tile")).assertContentDescriptionContains("Speaking")
+        val before = personTiles().map { it.boundsInRoot.size }
+        state = four("~bus" to { it.copy(speaking = false) }, "~wet" to { it.copy(speaking = true) })
+        waitForIdle()
+        assertEquals(1, outlined())
+        onNode(hasText("~wet") and hasTestTag("person-tile")).assertContentDescriptionContains("Speaking")
+        assertEquals(before, personTiles().map { it.boundsInRoot.size }, "no tile changed size")
+    }
+
+    @Test
+    fun `a tap on a tile messages them and a long press lets an admin mute for everyone`() = runComposeUiTest {
+        tilesScreen({ four() })
+        onNode(hasText("Bus") and hasTestTag("person-tile")).performTouchInput { longClick() }
+        waitForIdle()
+        onNodeWithText("Mute for everyone").performClick()
+        onNode(hasText("Nec") and hasTestTag("person-tile")).performClick()
+        waitForIdle()
+        assertEquals(listOf("revoke:~bus", "message:~nec"), did)
+        assertTrue(onAllNodes(hasText("Zod (you)") and hasClickAction()).fetchSemanticsNodes().isEmpty(), "no one to message in ourselves")
+    }
+
+    @Test
+    fun `a camera on brings back the grid and the roster`() = runComposeUiTest {
+        cameras(setOf("~bus"))
+        assertTrue(personTiles().isEmpty())
+        assertTrue(tiles().isNotEmpty())
+        assertTrue(shows("Nec"), "the roster under the grid")
+    }
+
+    @Test
+    fun `at 1_5 text scale and on a phone, no name is cut and no tile is under 96dp`() = runComposeUiTest {
+        tilesScreen({ four() }, widthDp = 360, heightDp = 640, zoom = 1.5f)
+        val d = density.density
+        for (t in personTiles()) assertTrue(t.boundsInRoot.width / d >= 96f && t.boundsInRoot.height / d >= 96f, "tile ${t.boundsInRoot}")
+        for (n in listOf("Zod (you)", "Bus", "Nec", "~wet")) onNode(hasText(n) and hasTestTag("person-tile")).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the opened bar shows its people as tiles when nobody is on camera`() = runComposeUiTest {
+        setContent {
+            TalonTheme(darkTheme = false) {
+                PartyLineBarContent(
+                    state = four(), nameFor = { names[it] ?: it }, selfShip = "~zod",
+                    onMessage = { did += "message:$it" }, partyVideoSupported = true,
+                )
+            }
+        }
+        onNodeWithContentDescription("More call options").performClick()
+        onNodeWithText("Who's on the line").performClick()
+        waitForIdle()
+        assertEquals(4, personTiles().size)
+        assertTrue(shows("4 listening by link"))
     }
 }

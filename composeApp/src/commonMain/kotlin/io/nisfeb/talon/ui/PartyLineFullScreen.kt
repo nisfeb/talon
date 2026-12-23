@@ -357,14 +357,8 @@ fun PartyLineFullScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (!directCall) {
-                        val n = state.members.size
-                        val listening = when (state.listeners) {
-                            0 -> ""
-                            1 -> " · 1 listening"
-                            else -> " · ${state.listeners} listening"
-                        }
                         Text(
-                            "${if (n == 1) "1 person" else "$n people"} on the line$listening",
+                            headcountLine(state.members.size, state.listeners),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -425,6 +419,19 @@ fun PartyLineFullScreen(
                 ) {
                     items(state.members, key = { it.ship }) { participant(it) }
                 }
+            } else if (partyVideoSupported && !directCall) {
+                // Nobody's camera is on: the people are the picture.
+                PeopleTiles(
+                    members = state.members,
+                    selfShip = selfShip,
+                    nameFor = nameFor,
+                    ops = state.ops,
+                    onMessage = onMessage,
+                    onRevokeSpeaking = onRevokeSpeaking,
+                    onRestoreSpeaking = onRestoreSpeaking,
+                    listeners = state.listeners,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
             } else {
                 videoPane?.invoke(gallery)
                 LazyColumn(
