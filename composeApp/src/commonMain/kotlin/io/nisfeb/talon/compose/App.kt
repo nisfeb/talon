@@ -3278,6 +3278,7 @@ fun App(
                         aiSettings = aiSettings,
                         uiSettings = uiSettings,
                         embedder = searchEmbedderClient,
+                        ourPatp = loggedInShip.orEmpty(),
                         onBack = { showSearch = false },
                         // Search closes here when a result opens, so the
                         // query kept for Android's Back must not prefill

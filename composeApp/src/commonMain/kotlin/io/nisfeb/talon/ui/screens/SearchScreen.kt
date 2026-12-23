@@ -98,6 +98,8 @@ fun SearchScreen(
      *  renders substring + people-search only (no smart mode chip, no
      *  index status, no highlights — the previous gated-off shape). */
     embedder: io.nisfeb.talon.ai.SearchEmbedderClient? = null,
+    /** The owner's own ship, never offered as a person to open. */
+    ourPatp: String = "",
     modifier: Modifier = Modifier,
 ) {
     val aiState by aiSettings.state.collectAsState()
@@ -190,6 +192,11 @@ fun SearchScreen(
 
     val contactMap by io.nisfeb.talon.ui.rememberContactMap(db)
 
+    // The blank page's people: read from contacts already kept, none until they load.
+    val allContacts by remember { db.contacts().stream() }.collectAsState(initial = emptyList())
+    val chatPeople = remember(allContacts, activeWhomSet, ourPatp) {
+        io.nisfeb.talon.ui.searchPeople(allContacts, activeWhomSet, own = ourPatp.ifBlank { null })
+    }
 
     // The chip surfaces a per-search-session preference — "for my
     // searches, default to smart-mode (semantic) or substring".
@@ -341,13 +348,20 @@ fun SearchScreen(
         }
         HorizontalDivider()
         val showHighlights = highlightsEnabled && highlights.value.isNotEmpty()
-        if (trimmed.length < 2 && (recents.isNotEmpty() || showHighlights)) {
-            // No query yet: the recent searches to run again, then the
-            // user's highlights. Highlights use the search hit's row.
+        if (trimmed.length < 2) {
+            // No query yet: a line when one letter is typed, the recent
+            // searches to run again, the people already chatted with, then
+            // the user's highlights. Highlights use the search hit's row.
+            val nothingToOffer = recents.isEmpty() && chatPeople.isEmpty() && !showHighlights
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = 8.dp),
             ) {
+                if (trimmed.length == 1) item(key = "__more_letter", contentType = "line") {
+                    BlankLine("One more letter to search messages.")
+                } else if (nothingToOffer) item(key = "__what_finds", contentType = "line") {
+                    BlankLine("Search finds groups, people and messages. Narrow it with from:, in:, since: or has:. Search tips has the rest.")
+                }
                 if (recents.isNotEmpty()) {
                     item(key = "__recent_header", contentType = "header") {
                         SectionHeader("Recent searches")
@@ -358,6 +372,19 @@ fun SearchScreen(
                             onRun = { field = androidx.compose.ui.text.input.TextFieldValue(q, androidx.compose.ui.text.TextRange(q.length)) },
                             onRemove = { uiSettings.setRecentSearches(uiSettings.recentSearches.value - q) },
                         )
+                    }
+                }
+                if (chatPeople.isNotEmpty()) {
+                    item(key = "__people_header", contentType = "header") {
+                        SectionHeader("People")
+                    }
+                    items(items = chatPeople, key = { "blank-person:${it.ship}" }, contentType = { "person" }) { p ->
+                        PersonRow(
+                            contact = p,
+                            hasChatHistory = true,
+                            onClick = { SearchDraft.query = query; onOpenConversation(p.ship) },
+                        )
+                        HorizontalDivider()
                     }
                 }
                 if (showHighlights) {
@@ -377,13 +404,6 @@ fun SearchScreen(
                     }
                 }
             }
-        } else if (trimmed.length < 2) {
-            Text(
-                "Type at least two characters.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp),
-            )
         } else if (smartMode && semanticBusy && results.isEmpty() && people.isEmpty() && groups.isEmpty()) {
             // The semantic query is still embedding — showing "No
             // matches." here would flash a false negative on every
@@ -515,6 +535,16 @@ private fun ResultRow(m: MessageEntity, contactMap: ContactMap, onClick: () -> U
     }
 }
 
+
+@Composable
+private fun BlankLine(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(16.dp),
+    )
+}
 
 @Composable
 private fun SectionHeader(label: String) {

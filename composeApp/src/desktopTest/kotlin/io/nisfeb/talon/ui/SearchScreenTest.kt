@@ -23,6 +23,7 @@ import io.nisfeb.talon.ai.SearchEmbedderClient
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.ContactEntity
 import io.nisfeb.talon.data.GroupEntity
+import io.nisfeb.talon.data.UnreadEntity
 import io.nisfeb.talon.data.MessageEntity
 import io.nisfeb.talon.data.MessageMediaEntity
 import io.nisfeb.talon.ui.screens.SearchScreen
@@ -248,7 +249,7 @@ class SearchScreenTest {
         waitUntil(timeoutMillis = 5_000) { !shows("dinner") }
         assertEquals(listOf("lunch"), ui.recentSearches.value)
         onNodeWithContentDescription("Remove lunch from recent searches").performClick()
-        waitUntil(timeoutMillis = 5_000) { shows("Type at least two characters.") }
+        waitUntil(timeoutMillis = 5_000) { shows("Search finds groups, people and messages") }
     }
 
     @Test
@@ -256,14 +257,80 @@ class SearchScreenTest {
         type("lunch", "lunch at noon")
         type("dinner", "dinner later")
         onNode(hasSetTextAction()).performTextClearance()
-        waitUntil(timeoutMillis = 5_000) { shows("Type at least two characters.") }
+        waitUntil(timeoutMillis = 5_000) { shows("Search finds groups, people and messages") }
         assertEquals(emptyList(), ui.recentSearches.value)
     }
 
     @Test
-    fun `too short asks for more, and nothing found says so`() = search {
-        type("l", "Type at least two characters.")
+    fun `one letter asks for one more, and nothing found says so`() = search {
+        type("l", "One more letter to search messages.")
+        assertTrue(!shows("Type at least two characters."))
         type("zzzz", "No matches.")
+    }
+
+    private fun chattedWith(vararg whoms: String) = runBlocking {
+        for (w in whoms) db.unreads().upsert(UnreadEntity(w, count = 0, notifyCount = 0, recencyMs = now))
+    }
+
+    @Test
+    fun `a blank search shows recent searches, then people, then highlights`() {
+        ui.setRecentSearches(listOf("lunch"))
+        chattedWith("~bus")
+        search(Embedder(meaning = emptyList(), highlights = listOf(noon))) {
+            waitUntil(timeoutMillis = 5_000) { shows("RECENT SEARCHES") && shows("PEOPLE") && shows("HIGHLIGHTS") }
+            assertTrue(!shows("Type at least two characters."))
+            assertTrue(top("RECENT SEARCHES") < top("PEOPLE") && top("PEOPLE") < top("HIGHLIGHTS"))
+            assertTrue(!shows("Lunch Club"), "someone never chatted with is not offered")
+        }
+    }
+
+    @Test
+    fun `with no recents, people show`() {
+        chattedWith("~bus", "~nec")
+        search {
+            waitUntil(timeoutMillis = 5_000) { shows("PEOPLE") && shows("Lunch Club") }
+            assertTrue(!shows("RECENT SEARCHES") && !shows("Search finds groups"))
+        }
+    }
+
+    @Test
+    fun `with nothing at all, one line says what search finds and how to narrow it`() = search {
+        waitUntil(timeoutMillis = 5_000) { shows("Search finds groups, people and messages") }
+        assertTrue(shows("from:") && shows("Search tips"))
+        assertTrue(!shows("PEOPLE") && !shows("RECENT SEARCHES"))
+    }
+
+    @Test
+    fun `one letter shows the same page with its one line`() {
+        ui.setRecentSearches(listOf("lunch"))
+        chattedWith("~bus")
+        search {
+            type("l", "One more letter to search messages.")
+            assertTrue(shows("RECENT SEARCHES") && shows("PEOPLE"))
+        }
+    }
+
+    @Test
+    fun `a person from the blank page opens their chat, and Search keeps what was typed`() {
+        chattedWith("~bus")
+        search {
+            waitUntil(timeoutMillis = 5_000) { shows("PEOPLE") && shows("Bus") }
+            onNode(hasSetTextAction()).performTextInput("l")
+            waitUntil(timeoutMillis = 5_000) { shows("One more letter") }
+            onNodeWithText("Bus").performClick()
+            assertEquals(listOf("dm ~bus"), opened)
+            assertEquals("l", SearchDraft.query)
+        }
+    }
+
+    @Test
+    fun `people from before any contact has loaded give no heading`() {
+        // Chatted with a ship that has no contact row: nothing to show, no empty heading.
+        chattedWith("~unknown-ship")
+        search {
+            waitUntil(timeoutMillis = 5_000) { shows("Search finds groups, people and messages") }
+            assertTrue(!shows("PEOPLE"))
+        }
     }
 
     @Test
