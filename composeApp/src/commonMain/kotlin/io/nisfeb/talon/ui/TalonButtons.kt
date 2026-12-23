@@ -64,9 +64,13 @@ fun ChoiceButton(
     onClick = onClick,
     modifier = Modifier.semantics { this.selected = selected },
     enabled = enabled,
-    colors = if (selected) ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.accentInk)
+    colors = if (selected) ButtonDefaults.outlinedButtonColors(
+        containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.accentInk,
+        // Still the chosen one while it waits.
+        disabledContainerColor = MaterialTheme.selectedTint.copy(alpha = DISABLED_STRENGTH),
+    )
     else ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.accentInk),
-    border = if (selected && enabled) selectedOutline() else ButtonDefaults.outlinedButtonBorder(enabled),
+    border = if (selected) selectedOutline(if (enabled) 1f else DISABLED_STRENGTH) else ButtonDefaults.outlinedButtonBorder(enabled),
     content = content,
 )
 
@@ -77,6 +81,16 @@ fun ChoiceButton(
 @Composable
 fun FloatingActionButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
     androidx.compose.material3.FloatingActionButton(
+        onClick, modifier,
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        content = content,
+    )
+
+/** The smaller one, for a way back rather than a new thing: "Jump to latest". */
+@Composable
+fun SmallFloatingActionButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    androidx.compose.material3.SmallFloatingActionButton(
         onClick, modifier,
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,

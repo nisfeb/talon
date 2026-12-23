@@ -108,7 +108,7 @@ class AccentTextOnScreenTest {
     }
 
     @Test
-    fun `an unread thread's line reads on its own band, in the chat and in the thread list`() {
+    fun `an unread thread's pill and the chip above the chat read on their own bands`() {
         // Amber, and a pale colour a profile could be.
         for (accent in listOf(null, Color(0xFFA7F3D0))) themed(accent, content = {
             Column {

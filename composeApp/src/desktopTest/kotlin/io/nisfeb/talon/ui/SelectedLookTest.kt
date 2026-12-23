@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.ui.theme.TalonTheme
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.theme.selectedTint
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isSelectable
@@ -118,6 +119,71 @@ class SelectedLookTest {
     }) { look ->
         pixels("live").assertSelected(look, "pressable")
         assertTrue(!pixels("p").any(look.ink), "its outline is faded")
+    }
+
+    @Test
+    fun `a disabled choice still shows which one was chosen, faded`() = themed(content = {
+        Column {
+            Box(Modifier.testTag("chosen")) { ChoiceButton(selected = true, onClick = {}, enabled = false) { Text("Chat") } }
+            Box(Modifier.testTag("other")) { ChoiceButton(selected = false, onClick = {}, enabled = false) { Text("Chat") } }
+            Box(Modifier.testTag("live")) { ChoiceButton(selected = true, onClick = {}) { Text("Chat") } }
+        }
+    }) { look ->
+        val (chosen, other, live) = listOf("chosen", "other", "live").map { pixels(it) }
+        fun PixelMap.fill() = this[8, height / 2]
+        fun PixelMap.edge() = (0 until height).map { y -> this[width / 2, y] }.first { !close(it, fill()) && !close(it, this[0, 0]) }
+        assertClose(look.tint, live.fill(), "enabled")
+        assertTrue(!close(chosen.fill(), other.fill()), "the same fill as one not chosen: ${chosen.fill()}")
+        assertTrue(!close(chosen.edge(), other.edge()), "the same outline as one not chosen: ${chosen.edge()}")
+        assertTrue(!chosen.any(look.ink), "no part of it is at full strength")
+    }
+
+    @Test
+    fun `both floating buttons are the solid accent, in light and dark, whatever the accent`() {
+        for (dark in listOf(false, true)) for (accent in listOf(null, Color(0xFF2563EB))) {
+            var primary = Color.Unspecified
+            themed(dark, accent, content = {
+                primary = MaterialTheme.colorScheme.primary
+                Column {
+                    FloatingActionButton(onClick = {}, modifier = Modifier.testTag("big")) {}
+                    SmallFloatingActionButton(onClick = {}, modifier = Modifier.testTag("small")) {}
+                }
+            }) {
+                for (tag in listOf("big", "small")) pixels(tag).let { assertClose(primary, it[it.width / 2, it.height / 2], "$tag dark=$dark accent=$accent") }
+            }
+        }
+    }
+
+    @Test
+    fun `what looks selected is said to be, and the rest says nothing`() = themed(content = {
+        Column {
+            for (chosen in listOf(false, true)) {
+                Box(Modifier.testTag("look$chosen").selectedLook(chosen).size(40.dp))
+                Box(Modifier.testTag("press$chosen").pressable(selected = chosen, onClick = {}).size(40.dp))
+            }
+            for (mine in listOf(false, true)) io.nisfeb.talon.ui.screens.ReactionChip(if (mine) "🔥" else "👀", 2, mine, "", onClick = {})
+        }
+    }) {
+        for (tag in listOf("look", "press")) {
+            onNodeWithTag("${tag}true").assertIsSelected()
+            // "Not selected" would be read out on every row of a list.
+            onNodeWithTag("${tag}false").assert(isSelectable().not())
+        }
+        onNodeWithText("🔥", substring = true).assertIsSelected()
+        onNodeWithText("👀", substring = true).assert(isSelectable().not())
+    }
+
+    @Test
+    fun `my reaction is tinted and outlined, and another's is not`() = everyTheme({
+        Column {
+            for (mine in listOf(false, true)) io.nisfeb.talon.ui.screens.ReactionChip(if (mine) "🔥" else "👀", 2, mine, "", onClick = {})
+        }
+    }) { look, what ->
+        // Along the top: the ends are round, and blended a little.
+        val chip = onNodeWithText("🔥", substring = true).captureToImage().toPixelMap()
+        assertClose(look.ink, chip[chip.width / 2, 0], "mine, $what outline")
+        assertClose(look.tint, chip[chip.width / 2, 2], "mine, $what fill")
+        assertTrue(!onNodeWithText("👀", substring = true).captureToImage().toPixelMap().any(look.ink), "$what: only mine")
     }
 
     @Test

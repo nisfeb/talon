@@ -4,6 +4,7 @@ import io.nisfeb.talon.ui.theme.AccentInkOn
 import io.nisfeb.talon.ui.theme.InkedSurface
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.theme.selectedTint
+import io.nisfeb.talon.ui.saysSelected
 import io.nisfeb.talon.ui.selectedOutline
 import io.nisfeb.talon.ai.asTap
 import io.nisfeb.talon.ai.braveSearch
@@ -2397,7 +2398,7 @@ private fun ConversationRow(
     onDelete: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().clickable { onClick() },
+        modifier = Modifier.fillMaxWidth().saysSelected(selected).clickable { onClick() },
         colors = if (selected) {
             CardDefaults.cardColors(containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.colorScheme.onSurface)
         } else {

@@ -25,6 +25,6 @@ fun Modifier.pressable(
     val colors = MaterialTheme.colorScheme
     // Not surfaceVariant: in the light palette that is 2% off the page,
     // which still read as nothing to press.
-    return selectedLook(selected, shape, rest = colors.surfaceContainerHighest, strength = if (enabled) 1f else 0.5f)
+    return selectedLook(selected, shape, rest = colors.surfaceContainerHighest, strength = if (enabled) 1f else DISABLED_STRENGTH)
         .clickable(enabled = enabled, onClick = onClick)
 }

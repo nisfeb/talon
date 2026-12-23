@@ -3,6 +3,7 @@ import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.AccentInkOn
 import io.nisfeb.talon.ui.theme.InkedSurface
 import io.nisfeb.talon.ui.theme.selectedTint
+import io.nisfeb.talon.ui.saysSelected
 import io.nisfeb.talon.ui.selectedOutline
 import io.nisfeb.talon.util.nowMs
 
@@ -275,7 +276,7 @@ private fun LoopListRow(
         .collectAsState(initial = emptyList())
     val run = latest.firstOrNull()
     Card(
-        Modifier.fillMaxWidth().clickable { onClick() },
+        Modifier.fillMaxWidth().saysSelected(selected).clickable { onClick() },
         colors = if (selected) {
             CardDefaults.cardColors(containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.colorScheme.onSurface)
         } else {

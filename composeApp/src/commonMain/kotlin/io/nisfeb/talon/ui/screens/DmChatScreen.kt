@@ -1448,7 +1448,7 @@ fun DmChatScreen(
         // Jump to the newest message. Only while the user is away from
         // the bottom; a snap, not an animated scroll.
         if (!isPinnedToBottom) {
-            androidx.compose.material3.SmallFloatingActionButton(
+            io.nisfeb.talon.ui.SmallFloatingActionButton(
                 onClick = { scope.launch { listState.scrollToItem(0) } },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
