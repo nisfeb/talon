@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -499,10 +501,9 @@ internal fun SectionNavItem(label: String, selected: Boolean, onClick: () -> Uni
         style = MaterialTheme.typography.labelLarge.copy(
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         ),
-        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        color = if (selected) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+            .selectedLook(selected)
             .selectable(selected = selected, role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     )

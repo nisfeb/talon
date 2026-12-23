@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.selectedLook
 import io.nisfeb.talon.ui.onThisClock
 import androidx.compose.ui.graphics.compositeOver
 import io.nisfeb.talon.ui.theme.LINK_BLUE
@@ -71,7 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.nisfeb.talon.ui.DestructiveTextButton
-import androidx.compose.material3.FilterChip
+import io.nisfeb.talon.ui.FilterChip
 import io.nisfeb.talon.ai.AgentPrompt
 import io.nisfeb.talon.ai.AiSettings
 import io.nisfeb.talon.ai.AiSettingsRepository
@@ -2295,18 +2297,18 @@ private fun SettingsRail(
             Surface(
                 onClick = { onSelect(t) },
                 shape = RoundedCornerShape(10.dp),
-                color = if (on) MaterialTheme.colorScheme.secondaryContainer
-                else androidx.compose.ui.graphics.Color.Transparent,
+                color = androidx.compose.ui.graphics.Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 8.dp)
+                    .selectedLook(on, RoundedCornerShape(10.dp)),
             ) {
                 Text(
                     t.label,
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                     ),
-                    color = if (on) MaterialTheme.colorScheme.onSecondaryContainer
+                    color = if (on) MaterialTheme.accentInk
                     else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 )

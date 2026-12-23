@@ -518,12 +518,10 @@ private fun StickerTabChip(
     onSecondaryAction: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
     Box(
         modifier = Modifier
             .size(36.dp)
-            .clip(MaterialTheme.shapes.small)
-            .background(bg)
+            .selectedLook(selected, MaterialTheme.shapes.small, rest = MaterialTheme.colorScheme.surface)
             .combinedClickableWithSecondary(
                 onClick = onClick,
                 onLongClick = onSecondaryAction,

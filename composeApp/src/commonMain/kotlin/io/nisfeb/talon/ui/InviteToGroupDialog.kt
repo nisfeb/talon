@@ -170,7 +170,7 @@ fun GroupPicker(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .background(if (i == sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                        .selectedLook(i == sel)
                         .clickable { onPick(g) }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 ) {

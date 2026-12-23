@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.draw.clipToBounds
@@ -38,7 +40,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.safeDrawing
@@ -63,7 +65,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
+import io.nisfeb.talon.ui.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -2178,11 +2180,7 @@ internal fun ShipSwitcherDrawer(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else androidx.compose.ui.graphics.Color.Transparent,
-                        )
+                        .selectedLook(selected, RoundedCornerShape(10.dp))
                         .clickable { onPick(ship) }
                         .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2621,15 +2619,12 @@ private fun TabChip(
     onEditClick: (() -> Unit)? = null,
     badgeCount: Int = 0,
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.surfaceVariant
-    val fg = if (selected) MaterialTheme.colorScheme.onPrimary
+    val fg = if (selected) MaterialTheme.accentInk
     else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .clip(MaterialTheme.shapes.small)
-            .background(bg)
+            .selectedLook(selected, MaterialTheme.shapes.small, rest = MaterialTheme.colorScheme.surfaceVariant)
             .combinedClickableWithSecondary(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -2648,10 +2643,6 @@ private fun TabChip(
             modifier = Modifier.widthIn(max = 180.dp),
         )
         if (badgeCount > 0) {
-            // Amber count badge. On an unselected chip the chip bg is
-            // surfaceVariant, so amber primary pops; on a selected
-            // chip the chip bg is already primary — use onPrimary
-            // there so the count stays readable.
             io.nisfeb.talon.ui.NotificationBadge(badgeCount, Modifier.padding(start = 6.dp))
         }
         // Rename pencil — only surfaced on the active, renameable chip
@@ -3006,7 +2997,6 @@ private fun ConversationRow(
     editMode: Boolean = false,
     dragHandleModifier: Modifier? = null,
 ) {
-    val glow = focusGlow(open)
     val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = remember(m.id, m.contentJson) {
         StoryCache.textFor(m.id, m.contentJson)
@@ -3035,7 +3025,7 @@ private fun ConversationRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(glow)
+            .focusGlow(open)
             .then(rowClickModifier)
             .padding(horizontal = 16.dp, vertical = density.listRowVertical),
         verticalAlignment = Alignment.CenterVertically,
@@ -3145,7 +3135,6 @@ private fun MentionPlaceholderRow(
     dragHandleModifier: Modifier? = null,
 ) {
     val title = remember(whom, contactMap) { contactMap.conversationLabel(whom) }
-    val glow = focusGlow(open)
     val timestamp = remember(recencyMs) {
         if (recencyMs > 0L) formatRelative(recencyMs) else ""
     }
@@ -3157,7 +3146,7 @@ private fun MentionPlaceholderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(glow)
+            .focusGlow(open)
             .then(clicks)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3326,7 +3315,6 @@ private fun GroupCard(
     editMode: Boolean,
     dragHandleModifier: Modifier?,
 ) {
-    val glow = focusGlow(!row.expanded && children.any { it.whom == openWhom })
     val news = remember(children, contactMap) { newInLine(children) { contactMap.channelShortName(it) } }
     val clicks = if (editMode && dragHandleModifier != null) dragHandleModifier
     else Modifier.combinedClickableWithSecondary(
@@ -3352,7 +3340,7 @@ private fun GroupCard(
             onMarkRead = { onMarkGroupRead?.invoke(row.flag, children) },
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().background(glow).then(clicks)
+                modifier = Modifier.fillMaxWidth().focusGlow(!row.expanded && children.any { it.whom == openWhom }).then(clicks)
                     .padding(horizontal = 16.dp, vertical = density.listRowVertical),
                 horizontalArrangement = Arrangement.spacedBy(density.listRowSpacing),
             ) {
@@ -3505,18 +3493,15 @@ private fun CardLatest(
 
 
 /**
- * The soft accent behind the row of the conversation open beside the
- * list. It was a flash that faded when a group expand landed on a
- * channel; kept, it says at a glance which one has the focus. It eases
- * in and out as the focus moves.
+ * The row of the conversation open beside the list, selected as
+ * everything else is. It says at a glance which one has the focus, and
+ * eases in and out as the focus moves.
  */
 @Composable
-private fun focusGlow(open: Boolean): Color =
-    animateColorAsState(
-        if (open) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent,
-        animationSpec = tween(durationMillis = 300),
-        label = "focus",
-    ).value
+private fun Modifier.focusGlow(open: Boolean): Modifier {
+    val strength by animateFloatAsState(if (open) 1f else 0f, animationSpec = tween(durationMillis = 300), label = "focus")
+    return selectedLook(selected = strength > 0f, strength = strength)
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -3532,7 +3517,6 @@ private fun GroupChannelRow(
     open: Boolean = false,
 ) {
     val shortName = remember(whom) { contactMap.channelShortName(whom) }
-    val glow = focusGlow(open)
     val authorBlocked = m != null && io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = m?.let {
         remember(it.id, it.contentJson, it.title) {
@@ -3550,7 +3534,7 @@ private fun GroupChannelRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(glow)
+            .focusGlow(open)
             .combinedClickableWithSecondary(
                 onClick = { onClick(whom) },
                 onLongClick = { onLongClick(whom) },

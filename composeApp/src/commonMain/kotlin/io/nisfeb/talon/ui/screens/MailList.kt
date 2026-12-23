@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -519,7 +520,7 @@ private fun MailRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (picked) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+            .selectedLook(picked)
             .combinedClickableWithSecondary(onClick = onClick, onLongClick = onPick)
             .padding(
                 start = if (touch) 8.dp else 4.dp,

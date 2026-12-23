@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.theme.selectedTint
+import io.nisfeb.talon.ui.selectedOutline
 import io.nisfeb.talon.ai.asTap
 import io.nisfeb.talon.ai.braveSearch
 import io.nisfeb.talon.ai.puttingToOwner
@@ -2394,10 +2396,11 @@ private fun ConversationRow(
     Card(
         modifier = Modifier.fillMaxWidth().clickable { onClick() },
         colors = if (selected) {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            CardDefaults.cardColors(containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.colorScheme.onSurface)
         } else {
             CardDefaults.cardColors()
         },
+        border = if (selected) selectedOutline() else null,
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(

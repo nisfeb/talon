@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui
 
+import io.nisfeb.talon.ui.theme.accentInk
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +15,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -76,7 +78,13 @@ fun SectionsDrawer(
                     null
                 },
                 onClick = { onSection(item) },
-                modifier = Modifier.padding(horizontal = 12.dp),
+                modifier = Modifier.padding(horizontal = 12.dp).selectedLook(item == active, MaterialTheme.shapes.small),
+                shape = MaterialTheme.shapes.small,
+                colors = NavigationDrawerItemDefaults.colors(
+                    selectedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    selectedIconColor = MaterialTheme.accentInk,
+                    selectedTextColor = MaterialTheme.accentInk,
+                ),
             )
         }
         if (onEditMenu != null || onContacts != null) {

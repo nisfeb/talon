@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.ChoiceButton
 import io.nisfeb.talon.ui.submitOnEnter
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -454,15 +455,7 @@ private fun NewChannelDialog(
                         "notes" to "Notebook",
                     ).forEach { (k, label) ->
                         val selected = k == kind
-                        OutlinedButton(
-                            onClick = { kind = k },
-                            enabled = !busy,
-                            colors = if (selected)
-                                androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                )
-                            else androidx.compose.material3.ButtonDefaults.outlinedButtonColors(),
-                        ) { Text(label) }
+                        ChoiceButton(selected = selected, onClick = { kind = k }, enabled = !busy) { Text(label) }
                     }
                 }
                 OutlinedTextField(
@@ -1449,16 +1442,7 @@ private fun RoleGate(
     Text(label, style = MaterialTheme.typography.bodyMedium)
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf(true to "Everyone", false to "Only these roles").forEach { (all, text) ->
-            OutlinedButton(
-                onClick = { if (everyone != all) onChange(if (all) null else emptyList()) },
-                colors = if (everyone == all) {
-                    androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    )
-                } else {
-                    androidx.compose.material3.ButtonDefaults.outlinedButtonColors()
-                },
-            ) { Text(text) }
+            ChoiceButton(selected = everyone == all, onClick = { if (everyone != all) onChange(if (all) null else emptyList()) }) { Text(text) }
         }
     }
     if (selected != null) {
@@ -1883,7 +1867,7 @@ private fun CustomDelay(busy: Boolean, onSet: (Long) -> Unit) {
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((name, s) in listOf("minutes" to d.MINUTE, "hours" to d.HOUR, "days" to d.DAY, "weeks" to d.WEEK)) {
-            androidx.compose.material3.FilterChip(selected = unit == s, onClick = { unit = s }, label = { Text(name) })
+            io.nisfeb.talon.ui.FilterChip(selected = unit == s, onClick = { unit = s }, label = { Text(name) })
         }
     }
     if (amount.isNotEmpty() && seconds == null) {

@@ -299,8 +299,8 @@ internal fun ShareLocationDialog(ships: List<String>, title: String, exactFirst:
                         Switch(checked = checkIn, onCheckedChange = { checkIn = it })
                     }
                     if (checkIn && canAutoCheckIn) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        androidx.compose.material3.FilterChip(selected = autoBy, onClick = { autoBy = true; autoChosen = true }, label = { Text("Automatic") })
-                        androidx.compose.material3.FilterChip(selected = !autoBy, onClick = { autoBy = false; autoChosen = true }, label = { Text("Set a time") })
+                        FilterChip(selected = autoBy, onClick = { autoBy = true; autoChosen = true }, label = { Text("Automatic") })
+                        FilterChip(selected = !autoBy, onClick = { autoBy = false; autoChosen = true }, label = { Text("Set a time") })
                     }
                     if (checkIn && canAutoCheckIn && autoBy) Text(
                         "Your Groundwire node works it out from the drive home, with traffic, plus your travel buffer.",

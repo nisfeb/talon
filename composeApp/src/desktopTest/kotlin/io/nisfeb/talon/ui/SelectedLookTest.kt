@@ -1,0 +1,131 @@
+package io.nisfeb.talon.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.theme.TalonTheme
+import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.theme.selectedTint
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** What is selected is one tint and one outline, whatever draws it. */
+@OptIn(ExperimentalTestApi::class)
+class SelectedLookTest {
+    private class Look(var tint: Color = Color.Unspecified, var ink: Color = Color.Unspecified)
+
+    /** Same colour, give or take the rounding of an 8-bit channel. */
+    private fun close(a: Color, b: Color) =
+        abs(a.red - b.red) < 0.012f && abs(a.green - b.green) < 0.012f && abs(a.blue - b.blue) < 0.012f
+
+    private fun assertClose(want: Color, got: Color, what: String) = assertTrue(close(want, got), "$what: wanted $want, got $got")
+
+    private fun ComposeUiTest.pixels(tag: String) = onNodeWithTag(tag, useUnmergedTree = true).captureToImage().toPixelMap()
+
+    private fun PixelMap.any(c: Color) = (0 until width).any { x -> (0 until height).any { y -> close(this[x, y], c) } }
+
+    private fun themed(dark: Boolean = false, accent: Color? = null, content: @Composable () -> Unit, check: ComposeUiTest.(Look) -> Unit) =
+        runComposeUiTest {
+            val look = Look()
+            setContent {
+                TalonTheme(darkTheme = dark, accentOverride = accent) {
+                    look.tint = MaterialTheme.selectedTint
+                    look.ink = MaterialTheme.accentInk
+                    Surface { content() }
+                }
+            }
+            waitForIdle()
+            check(look)
+        }
+
+    /** The tag is on the chip's own surface: 32dp tall, no touch padding around it on desktop. */
+    private fun PixelMap.assertSelected(look: Look, what: String) {
+        assertClose(look.ink, this[0, height / 2], "$what outline")
+        assertClose(look.tint, this[4, height / 2], "$what fill")
+    }
+
+    @Test
+    fun `a chosen chip is a tint with an outline, in light and dark`() {
+        for (dark in listOf(false, true)) themed(dark, content = {
+            FilterChip(selected = true, onClick = {}, label = { Text("Unread") }, modifier = Modifier.testTag("chip"))
+        }) { look ->
+            pixels("chip").assertSelected(look, "dark=$dark")
+            assertTrue(pixels("chip").any(look.ink), "the label is in the ink")
+        }
+    }
+
+    @Test
+    fun `a chosen chip follows a blue profile colour`() = themed(accent = Color(0xFF2563EB), content = {
+        FilterChip(selected = true, onClick = {}, label = { Text("Unread") }, modifier = Modifier.testTag("chip"))
+    }) { look ->
+        val img = pixels("chip")
+        img.assertSelected(look, "blue")
+        val fill = img[4, img.height / 2]
+        assertTrue(fill.blue > fill.red, "a blue tint: $fill")
+    }
+
+    @Test
+    fun `a disabled chosen chip is not full strength`() = themed(content = {
+        FilterChip(selected = true, enabled = false, onClick = {}, label = { Text("Going") }, modifier = Modifier.testTag("chip"))
+        // The same chip enabled, to know the ink would have been found.
+        Column(Modifier.padding(top = 60.dp)) {
+            FilterChip(selected = true, onClick = {}, label = { Text("Going") }, modifier = Modifier.testTag("live"))
+        }
+    }) { look ->
+        assertTrue(pixels("live").any(look.ink))
+        assertTrue(!pixels("chip").any(look.ink), "no part of a disabled chip is in the full ink")
+    }
+
+    @Test
+    fun `a disabled chosen control is not full strength`() = themed(content = {
+        Box(Modifier.testTag("p").pressable(enabled = false, selected = true, onClick = {}).size(60.dp, 30.dp))
+        Box(Modifier.padding(top = 60.dp).testTag("live").pressable(selected = true, onClick = {}).size(60.dp, 30.dp))
+    }) { look ->
+        pixels("live").assertSelected(look, "pressable")
+        assertTrue(!pixels("p").any(look.ink), "its outline is faded")
+    }
+
+    @Test
+    fun `choosing does not move anything`() = themed(content = {
+        Column {
+            for (chosen in listOf(false, true)) {
+                Box(Modifier.testTag("p$chosen").pressable(selected = chosen, onClick = {}).padding(8.dp)) { Text("Mentions") }
+                FilterChip(selected = chosen, onClick = {}, label = { Text("Mentions") }, modifier = Modifier.testTag("c$chosen"))
+            }
+        }
+    }) {
+        for (k in listOf("p", "c")) {
+            val (off, on) = listOf(false, true).map { onNodeWithTag("$k$it").getUnclippedBoundsInRoot() }
+            assertEquals(off.right - off.left, on.right - on.left, "$k width")
+            assertEquals(off.bottom - off.top, on.bottom - on.top, "$k height")
+        }
+    }
+
+    @Test
+    fun `what is not chosen has no tint and no outline`() = themed(content = {
+        Box(Modifier.testTag("rest").selectedLook(selected = false, rest = Color.Red).size(40.dp))
+    }) {
+        val img = pixels("rest")
+        assertClose(Color.Red, img[0, 20], "edge")
+        assertClose(Color.Red, img[20, 20], "fill")
+    }
+}

@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.theme.selectedTint
+import io.nisfeb.talon.ui.selectedOutline
 import io.nisfeb.talon.util.nowMs
 
 import androidx.compose.foundation.clickable
@@ -33,7 +35,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import io.nisfeb.talon.ui.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -272,10 +274,11 @@ private fun LoopListRow(
     Card(
         Modifier.fillMaxWidth().clickable { onClick() },
         colors = if (selected) {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            CardDefaults.cardColors(containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.colorScheme.onSurface)
         } else {
             CardDefaults.cardColors()
         },
+        border = if (selected) selectedOutline() else null,
     ) {
         Row(
             Modifier.padding(12.dp),

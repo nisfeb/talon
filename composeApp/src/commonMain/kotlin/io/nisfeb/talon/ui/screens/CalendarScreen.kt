@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.selectedLook
 import kotlinx.datetime.number
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,8 +57,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
+import io.nisfeb.talon.ui.FilterChip
+import io.nisfeb.talon.ui.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -773,14 +774,7 @@ fun CalendarScreen(
                                 // Beside the day list the grid fills its pane; above it, cells keep their shape.
                                 .then(if (fill) Modifier.fillMaxHeight() else Modifier.aspectRatio(0.9f))
                                 .padding(1.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    when {
-                                        isSel -> MaterialTheme.colorScheme.primaryContainer
-                                        d == today -> MaterialTheme.colorScheme.surfaceVariant
-                                        else -> Color.Transparent
-                                    },
-                                )
+                                .selectedLook(isSel, RoundedCornerShape(6.dp), rest = if (d == today) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
                                 .clickable { selected = d },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -2325,7 +2319,6 @@ private fun TasksView(
             if (!adding && !emptyAddAction) {
                 FloatingActionButton(
                     onClick = onNewTask,
-                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                 ) {
                     Row(
@@ -2436,8 +2429,8 @@ private fun WeekGrid(
                 days.forEach { d ->
                     val isSel = d == selected
                     Column(
-                        Modifier.width(colWidth).clip(RoundedCornerShape(6.dp))
-                            .background(if (isSel) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        Modifier.width(colWidth)
+                            .selectedLook(isSel, RoundedCornerShape(6.dp))
                             .clickable { onSelect(d) }.padding(vertical = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -2507,7 +2500,7 @@ private fun WeekGrid(
                         val laneCount = laneEnds.size.coerceAtLeast(1)
                         Box(
                             Modifier.width(colWidth).height(hourDp * 24)
-                                .background(if (d == selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else Color.Transparent)
+                                .selectedLook(d == selected, androidx.compose.ui.graphics.RectangleShape)
                                 .clickable { onSelect(d) },
                         ) {
                             repeat(24) { h -> HorizontalDivider(Modifier.offset(y = hourDp * h), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)) }

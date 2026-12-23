@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui
 
+import io.nisfeb.talon.ui.theme.talonColors
+import io.nisfeb.talon.ui.theme.selectedTint
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
@@ -201,6 +203,23 @@ class AppShellTest {
         onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun ComposeUiTest.home() = waitUntil(timeoutMillis = 20_000) { present("New message") && present("Chats") }
+
+    @Test
+    fun `a chosen folder tab is a tint, and New message is still solid`() = app {
+        fun fillLeftOf(node: androidx.compose.ui.test.SemanticsNodeInteraction): androidx.compose.ui.graphics.Color {
+            val img = node.captureToImage().toPixelMap()
+            return img[5, img.height / 2]
+        }
+        val solid = fillLeftOf(onNodeWithContentDescription("New message"))
+        val chosen = fillLeftOf(onNodeWithText("All"))
+        val scheme = listOf(false, true).map(::talonColors).singleOrNull { it.primary == solid }
+        assertTrue(scheme != null, "New message is the solid accent, got $solid")
+        val tint = scheme.selectedTint()
+        assertTrue(
+            kotlin.math.abs(tint.red - chosen.red) < 0.012f && kotlin.math.abs(tint.green - chosen.green) < 0.012f && kotlin.math.abs(tint.blue - chosen.blue) < 0.012f,
+            "All is the tint $tint, got $chosen",
+        )
+    }
 
     @Test
     fun `every full-screen section opens from the rail and its Back returns to the list`() = app {

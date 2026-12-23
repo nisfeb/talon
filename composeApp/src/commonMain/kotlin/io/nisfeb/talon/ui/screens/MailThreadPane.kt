@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.selectedLook
 import io.nisfeb.talon.ui.UnreadDividerRow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
@@ -40,7 +41,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import io.nisfeb.talon.ui.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -676,11 +677,6 @@ private fun MailMessageCard(
     fresh: Boolean = false,
 ) {
     val m = node.message
-    val ground = when {
-        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-        onPath -> MaterialTheme.colorScheme.primary.copy(alpha = 0.045f)
-        else -> Color.Transparent
-    }
     // A tap selects the message. On touch that is a clickable, with
     // long-press left for selecting text. With a mouse a clickable over
     // the body swallowed the drag that selects text, so none of a message
@@ -692,7 +688,7 @@ private fun MailMessageCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .background(ground)
+            .selectedLook(selected, rest = if (onPath) MaterialTheme.colorScheme.primary.copy(alpha = 0.045f) else Color.Transparent)
             // New: the accent down its edge, as an unread thread has its dot.
             .drawBehind { if (fresh) drawRect(rule, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)) }
             .then(

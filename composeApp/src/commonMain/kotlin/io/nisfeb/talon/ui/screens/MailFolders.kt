@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -129,18 +131,15 @@ private fun FolderRow(
     count: String? = null,
     onClick: () -> Unit,
 ) {
-    val ground =
-        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent
     val ink =
-        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        if (selected) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurface
     // A thumb needs a 48dp row and text read at arm's length; a mouse does not.
     val touch = io.nisfeb.talon.ui.isTouchPrimary
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 1.dp)
-            .clip(RoundedCornerShape(if (touch) 10.dp else 6.dp))
-            .background(ground)
+            .selectedLook(selected, RoundedCornerShape(if (touch) 10.dp else 6.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = if (touch) 12.dp else 8.dp, vertical = if (touch) 12.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,

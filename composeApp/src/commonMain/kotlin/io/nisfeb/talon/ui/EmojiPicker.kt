@@ -48,15 +48,10 @@ fun EmojiPickerDropdown(
     ) {
         LazyColumn(state = listState, modifier = Modifier.heightIn(max = 220.dp)) {
             itemsIndexed(items = suggestions, key = { _, e -> e.shortcode }) { idx, e ->
-                val rowBg = if (idx == sel) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    Color.Transparent
-                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(rowBg)
+                        .selectedLook(idx == sel)
                         .clickable { onPick(e) }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,

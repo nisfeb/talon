@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.theme.selectedTint
+import io.nisfeb.talon.ui.theme.accentInk
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -193,13 +195,13 @@ private fun TreeNode(
 ) {
     val forged = message.verdict == Verdict.FORGED
     val edge = when {
-        selected -> MaterialTheme.colorScheme.primary
+        selected -> MaterialTheme.accentInk
         forged -> MaterialTheme.colorScheme.error
         onPath -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
         else -> MaterialTheme.colorScheme.outlineVariant
     }
     val ground = when {
-        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+        selected -> MaterialTheme.selectedTint
         onPath -> MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
         else -> MaterialTheme.colorScheme.surface
     }
@@ -208,7 +210,7 @@ private fun TreeNode(
             .size(width, NODE_H)
             .clip(RoundedCornerShape(4.dp))
             .background(ground)
-            .border(if (selected) 2.dp else 1.dp, edge, RoundedCornerShape(4.dp))
+            .border(1.dp, edge, RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.CenterStart,

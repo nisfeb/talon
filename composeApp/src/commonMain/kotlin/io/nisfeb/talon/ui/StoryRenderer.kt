@@ -1089,7 +1089,7 @@ private fun EventReplies(reactions: List<io.nisfeb.talon.data.ReactionEntity>, o
     ) {
         for (reply in EventReply.entries) {
             val n = counts[reply] ?: 0
-            androidx.compose.material3.FilterChip(
+            FilterChip(
                 selected = reply == mine,
                 enabled = onReply != null,
                 onClick = { onReply?.invoke(reply.emoji) },
