@@ -1830,6 +1830,32 @@ class DmChatScreenTest {
     }
 
     @Test
+    fun `switching to another DM never shows the last one's status`() {
+        val host = Host("~bus")
+        chat(
+            seed = {
+                mara()
+                contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~nec", "Nell", null, null)))
+                messages().upsert(MessageEntity("~nec", "~nec/170141184507", "~nec", 1_000, """[{"inline":["hi from nec"]}]""", "/chat"))
+            },
+            host = host,
+        ) { _, _ ->
+            waitUntil(timeoutMillis = 20_000) { inHeader(maraLine) > 0 }
+            mainClock.autoAdvance = false
+            host.whom = "~nec"
+            var settled = 0
+            val deadline = System.currentTimeMillis() + 20_000
+            while (settled < 20 && System.currentTimeMillis() < deadline) {
+                mainClock.advanceTimeByFrame()
+                assertEquals(0, onAllNodesWithText("Potting on", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size, "~bus's status is on ~nec's header")
+                if (inHeader("Nell") > 0) settled++
+                Thread.sleep(10)
+            }
+            assertTrue(settled > 0, "the header came to ~nec")
+        }
+    }
+
+    @Test
     fun `a ship with no name shows its address once`() = chat(seed = {
         messages().upsert(msg("~bus/170141184506", "~bus", "hello there", 1_000))
     }) { _, _ ->
