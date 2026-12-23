@@ -2549,7 +2549,16 @@ class AppShellTest {
             waitUntil(timeoutMillis = 5_000) { showing("This channel") && showing("2 members") }
             onNode(androidx.compose.ui.test.hasScrollToNodeAction() and androidx.compose.ui.test.hasAnyDescendant(hasText("This channel"))).performScrollToNode(hasText("Moderation"))
             onNodeWithText("Moderation").performClick()
+            // The short page: picture, name and about, then rows.
+            waitUntil(timeoutMillis = 5_000) { showing("Change picture") && showing("Requests") }
+            assertTrue(!showing("Requests · 1"), "the list is a tap in")
+            onNodeWithText("Requests").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Requests · 1") }
+            // Back leaves the page for the short page, and the next Back leaves the screen for the group.
+            onAllNodesWithContentDescription("Back").onLast().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Change picture") }
+            onAllNodesWithContentDescription("Back").onLast().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("This channel") }
         }
     }
 

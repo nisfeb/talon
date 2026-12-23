@@ -1,6 +1,10 @@
 package io.nisfeb.talon.ui.screens
 
 import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.PlatformBackHandler
+import io.nisfeb.talon.ui.PicturePickerSheet
+import io.nisfeb.talon.ui.formWidth
+import io.nisfeb.talon.ui.FormColumn
 import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.ChoiceButton
 import io.nisfeb.talon.ui.OutlinedTextField
@@ -32,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -101,6 +106,11 @@ fun GroupAdminScreen(
     var creatingChannel by remember { mutableStateOf(false) }
     var newChannelError by remember { mutableStateOf<io.nisfeb.talon.util.Problem?>(null) }
     var savingMeta by remember { mutableStateOf(false) }
+    // The short page is home; a row opens one page. The draft fields live in
+    // AdminBody, which this switch never leaves, so they survive a page.
+    var page by remember { mutableStateOf<GroupAdminPage?>(null) }
+    // Registered inside the shell's section, so after its own and it wins.
+    PlatformBackHandler(enabled = page != null) { page = null }
 
     // Contact map for nicknames on member rows. Updates live as
     // %contacts events come in.
@@ -128,7 +138,7 @@ fun GroupAdminScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            io.nisfeb.talon.ui.IconButton(tip = "Back", onClick = onBack) {
+            io.nisfeb.talon.ui.IconButton(tip = "Back", onClick = { if (page != null) page = null else onBack() }) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             Text(
@@ -176,6 +186,8 @@ fun GroupAdminScreen(
                 }
                 AdminBody(
                 repo = repo,
+                page = page,
+                onOpen = { page = it },
                     callController = callController,
                     me = me,
                 flag = flag,
@@ -479,6 +491,8 @@ private fun NewChannelDialog(
 @Composable
 private fun AdminBody(
     repo: TlonChatRepo,
+    page: GroupAdminPage?,
+    onOpen: (GroupAdminPage) -> Unit,
     flag: String,
     group: AdminGroup,
     callController: io.nisfeb.talon.call.CallController?,
@@ -504,33 +518,8 @@ private fun AdminBody(
     var image by remember(group.flag) { mutableStateOf(group.image.orEmpty()) }
     var cover by remember(group.flag) { mutableStateOf(group.cover.orEmpty()) }
     var inviteText by remember { mutableStateOf("") }
-    var uploading by remember { mutableStateOf(false) }
-
-    val pickImage = rememberImagePicker()
-
-    fun launchPicker(slot: String) {
-        scope.launch {
-            val picked = runCatching { pickImage() }
-                .onFailure { onReportError(io.nisfeb.talon.util.problemOf("Couldn't read the image", it)) }
-                .getOrNull() ?: return@launch
-            uploading = true
-            runCatching {
-                // Bounds-only decode validates the bytes are a real
-                // image without allocating the full bitmap. Null
-                // means the picker handed us something we can't
-                // decode — bail before uploading.
-                if (decodeImageDimensions(picked.bytes) == null) {
-                    error("not a valid image")
-                }
-                repo.uploadImage(picked.bytes, picked.mimeType, picked.displayName)
-            }.onSuccess { url ->
-                if (slot == "image") image = url else cover = url
-            }.onFailure { e ->
-                onReportError(io.nisfeb.talon.util.problemOf("Couldn't upload the image", e))
-            }
-            uploading = false
-        }
-    }
+    // Which picture the sheet is choosing: "image", "cover" or none.
+    var picking by remember { mutableStateOf<String?>(null) }
 
     // The same test the party-line section already used, hoisted: this
     // screen is reachable from "view members", which everyone can do,
@@ -544,88 +533,66 @@ private fun AdminBody(
         image != group.image.orEmpty() ||
         cover != group.cover.orEmpty()
 
-    Column(
+    FormColumn(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // ───────── Metadata ─────────
+        if (page == null) {
+        // ───────── The short page ─────────
         if (mayAdminister) {
-        SectionHeader("Metadata")
-        OutlinedTextField(
-            value = title,
-            onValueChange = { title = it },
-            label = { Text("Title") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = description,
-            onValueChange = { description = it },
-            label = { Text("Description") },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = image,
-                onValueChange = { image = it },
-                label = { Text("Image URL or #RRGGBB") },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-            )
-            OutlinedButton(
-                enabled = !uploading,
-                onClick = { launchPicker("image") },
-            ) { Text("Upload") }
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = cover,
-                onValueChange = { cover = it },
-                label = { Text("Cover URL or #RRGGBB") },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-            )
-            OutlinedButton(
-                enabled = !uploading,
-                onClick = { launchPicker("cover") },
-            ) { Text("Upload") }
-        }
-        if (uploading) {
             Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.padding(end = 4.dp),
-                    strokeWidth = 2.dp,
-                )
-                Text(
-                    "Uploading…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Avatar(label = title.ifBlank { group.flag }, url = image, colorHex = image.takeIf { it.startsWith("#") }, size = 64.dp)
+                TextButton(onClick = { picking = "image" }) { Text("Change picture") }
+                TextButton(onClick = { picking = "cover" }) { Text("Change cover") }
+            }
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Name") },
+                modifier = Modifier.formWidth(),
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it },
+                label = { Text("About") },
+                modifier = Modifier.formWidth(),
+            )
+            Button(
+                onClick = { onSaveMeta(title, description, image, cover) },
+                enabled = metaDirty && !savingMeta,
+            ) { Text(if (savingMeta) "Saving…" else "Save") }
+        } else {
+            // A member reads the name and about; there is nothing to change.
+            Text(group.title.orEmpty(), style = MaterialTheme.typography.titleMedium)
+            group.description?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Button(
-            onClick = { onSaveMeta(title, description, image, cover) },
-            enabled = metaDirty && !uploading && !savingMeta,
-        ) { Text(if (savingMeta) "Saving…" else "Save") }
-
-        HorizontalDivider()
+        val rows = buildList {
+            if (mayAdminister) add(GroupRowSpec(GroupAdminPage.Channels, "Channels", TalonIcons.Label, channelsSummary(group.channels.map { it.title.ifBlank { it.nest.substringAfterLast('/') } })))
+            add(GroupRowSpec(GroupAdminPage.Members, "Members", TalonIcons.People, membersSummary(group.members.size, (group.invitedTokenByShip.keys + group.directInvitedShips).size)))
+            if (mayAdminister) {
+                add(GroupRowSpec(GroupAdminPage.Invite, "Invite", TalonIcons.PersonAdd, ""))
+                add(GroupRowSpec(GroupAdminPage.Requests, "Requests", TalonIcons.GroupAdd, requestsSummary(group.pendingShips.sorted()), badge = group.pendingShips.size))
+            }
+            if (callController != null && isCallsSupported) add(GroupRowSpec(GroupAdminPage.PartyLine, "Party line", TalonIcons.Mic, ""))
+            if (me.isNotEmpty() && group.flag == flag && me == group.flag.substringBefore('/')) add(GroupRowSpec(GroupAdminPage.Disappearing, "Disappearing messages", TalonIcons.Schedule, ""))
+            if (mayAdminister) add(GroupRowSpec(GroupAdminPage.Banned, "Banned", TalonIcons.VisibilityOff, bannedSummary(group.bannedShips.size)))
+        }
+        GroupRows(rows, onOpen)
         }
 
         // ───────── Channels ─────────
-        if (mayAdminister && group.channels.isNotEmpty()) {
+        if (page == GroupAdminPage.Channels && mayAdminister) {
             SectionHeader("Channels")
+            if (group.channels.isEmpty()) Text("No channels yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             group.channels.forEach { c ->
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { openChannel = c.nest }.padding(vertical = 6.dp),
@@ -650,7 +617,7 @@ private fun AdminBody(
         }
 
         // ───────── Invite ─────────
-        if (mayAdminister) {
+        if (page == GroupAdminPage.Invite && mayAdminister) {
         SectionHeader("Invite")
         val privacyLabel = when (group.privacy) {
             "public" -> "Public — anyone can join. Invites still speed up discovery."
@@ -755,7 +722,7 @@ private fun AdminBody(
 
         // ───────── Outstanding invites ─────────
         val allInvited = (group.invitedTokenByShip.keys + group.directInvitedShips).sorted()
-        if (allInvited.isNotEmpty()) {
+        if (page == GroupAdminPage.Invite && allInvited.isNotEmpty()) {
             SectionHeader("Invited · ${allInvited.size}")
             for (ship in allInvited) {
                 ShipRow(
@@ -772,7 +739,8 @@ private fun AdminBody(
         }
 
         // ───────── Join requests ─────────
-        if (group.pendingShips.isNotEmpty()) {
+        if (page == GroupAdminPage.Requests && mayAdminister) {
+            if (group.pendingShips.isEmpty()) Text("No requests.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SectionHeader("Requests · ${group.pendingShips.size}")
             for (ship in group.pendingShips.sorted()) {
                 ShipRow(
@@ -790,7 +758,8 @@ private fun AdminBody(
         }
 
         // ───────── Banned ─────────
-        if (group.bannedShips.isNotEmpty()) {
+        if (page == GroupAdminPage.Banned && mayAdminister) {
+            if (group.bannedShips.isEmpty()) Text("No one is banned.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             var bannedQuery by remember(group.flag) { mutableStateOf("") }
             val sortedBanned = remember(group.bannedShips) { group.bannedShips.sorted() }
             val filteredBanned = remember(sortedBanned, contactMap, bannedQuery) {
@@ -880,7 +849,7 @@ private fun AdminBody(
         }
 
         // ───────── Party line ─────────
-        if (callController != null && isCallsSupported) {
+        if (page == GroupAdminPage.PartyLine && callController != null && isCallsSupported) {
             PartyLineSection(callController, repo, flag, group, me, contactMap)
             HorizontalDivider()
         }
@@ -890,7 +859,7 @@ private fun AdminBody(
         // hook pokes from no other ship, so it is the host's to set.
         // The group on show must be the one asked for: between one group and
         // the next, the last one's record is still here for a moment.
-        if (me.isNotEmpty() && group.flag == flag && me == group.flag.substringBefore('/')) {
+        if (page == GroupAdminPage.Disappearing && me.isNotEmpty() && group.flag == flag && me == group.flag.substringBefore('/')) {
             DisappearingSection(repo, group, onChanged = onChannelChanged, onReportError = onReportError)
             HorizontalDivider()
         }
@@ -904,6 +873,7 @@ private fun AdminBody(
         // groups crawl. Filtering runs over the full roster before
         // paging, so finding one ship in a 2,000-member group never
         // requires tapping "Show more".
+        if (page == GroupAdminPage.Members) {
         var memberQuery by remember(group.flag) { mutableStateOf("") }
         val filteredMembers = remember(group.members, contactMap, memberQuery) {
             io.nisfeb.talon.ui.filterGroupMembers(group.members, memberQuery, contactMap)
@@ -962,6 +932,51 @@ private fun AdminBody(
                         "Show $remaining more"
                     },
                 )
+            }
+        }
+        }
+    }
+    picking?.let { slot ->
+        PicturePickerSheet(
+            title = if (slot == "image") "Group picture" else "Group cover",
+            current = if (slot == "image") image else cover,
+            upload = { picked ->
+                // A bounds-only decode proves the bytes are a real image before they go up.
+                check(decodeImageDimensions(picked.bytes) != null) { "not a valid image" }
+                repo.uploadImage(picked.bytes, picked.mimeType, picked.displayName)
+            },
+            onPick = { url -> if (slot == "image") image = url else cover = url; picking = null },
+            onDismiss = { picking = null },
+        )
+    }
+}
+
+private class GroupRowSpec(val page: GroupAdminPage, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val summary: String, val badge: Int = 0)
+
+/** One card of rows, each opening a page of group settings. */
+@Composable
+private fun GroupRows(rows: List<GroupRowSpec>, onOpen: (GroupAdminPage) -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            rows.forEach { r ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onOpen(r.page) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Icon(r.icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(r.label, style = MaterialTheme.typography.bodyLarge)
+                        if (r.summary.isNotEmpty()) io.nisfeb.talon.ui.screens.SettingsHint(r.summary)
+                    }
+                    if (r.badge > 0) io.nisfeb.talon.ui.NavBadgeMark(io.nisfeb.talon.ui.NavBadge(r.badge))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
