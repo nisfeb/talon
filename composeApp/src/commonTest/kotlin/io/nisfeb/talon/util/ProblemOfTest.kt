@@ -1,6 +1,7 @@
 package io.nisfeb.talon.util
 
 import io.nisfeb.talon.urbit.PokeNacked
+import io.nisfeb.talon.ui.shownLine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -48,5 +49,46 @@ class ProblemOfTest {
         ).forEach { raw ->
             assertEquals("Couldn't load: something went wrong.", problemOf("Couldn't load", RuntimeException(raw)).line, raw)
         }
+    }
+    @Test
+    fun `a line from a string keeps its words, and the cause goes to the details`() {
+        val p = problemOfLine("Couldn't reach Infinitum", kotlinx.io.IOException("Connect timeout [url=https://x.test/a]"))
+        assertEquals("Couldn't reach Infinitum", p.line)
+        assertTrue("https://x.test/a" in p.details.orEmpty())
+        assertEquals(null, problemOfLine("Couldn't reach Infinitum").details)
+    }
+
+    @Test
+    fun `no line ever carries a path, a status or a class name`() {
+        listOf(
+            "scry groups/v2/groups: HTTP 404",
+            "channel PUT: HTTP 500",
+            "java.net.UnknownHostException: nope",
+            "kotlinx.io.IOException: x",
+        ).forEach { raw ->
+            val p = problemOf("Couldn't load your groups", RuntimeException(raw))
+            assertTrue(raw !in p.line, "${p.line} carries $raw")
+            assertTrue(raw in p.details.orEmpty(), raw)
+        }
+        listOf("java.net.UnknownHostException: nope", "kotlinx.io.IOException: x").forEach { raw ->
+            assertEquals("Couldn't load your groups: something went wrong.", problemOf("Couldn't load your groups", RuntimeException(raw)).line)
+        }
+        assertEquals(
+            "Couldn't load your groups: your Groundwire node does not have that.",
+            problemOf("Couldn't load your groups", RuntimeException("scry groups/v2/groups: HTTP 404")).line,
+        )
+        assertEquals(
+            "Couldn't load your groups: your Groundwire node does not have that.",
+            problemOf("Couldn't load your groups", RuntimeException("scry groups/v2/groups: HTTP 500")).line,
+        )
+    }
+
+    @Test
+    fun `a card never shows two full stops`() {
+        assertEquals("It failed.", Problem("It failed..").shownLine())
+        assertEquals("It failed.", Problem("It failed.").shownLine())
+        assertEquals("It failed", Problem("It failed").shownLine())
+        assertEquals("Trying...", Problem("Trying...").shownLine())
+        assertEquals("It failed.", Problem("It failed. ").shownLine())
     }
 }

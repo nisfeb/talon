@@ -2146,6 +2146,8 @@ class AppShellTest {
         waitUntil(timeoutMillis = 10_000) { showing("Couldn't add ~bus: the node refused it (not now).") }
         assertTrue(ship.pokesTo("contacts").isNotEmpty())
         assertTrue(showing("~bus"), "what was typed is still in the box")
+        assertTrue(!showing("Copy error details"), "the raw text is behind Details")
+        onNodeWithText("Details").performClick()
         assertTrue(showing("Copy error details"))
     }
 
@@ -2476,6 +2478,21 @@ class AppShellTest {
             onNodeWithText("Moderation").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Requests · 1") }
         }
+    }
+
+    @Test
+    fun `a groups list the ship cannot read is an error card with Details, and Try again asks the ship again`() = app(setup = {
+        scries.remove("groups/v2/groups")
+    }) { ship ->
+        onNodeWithContentDescription("Moderation").performClick()
+        val line = "Couldn't load groups: your Groundwire node does not have that."
+        waitUntil(timeoutMillis = 10_000) { showing(line) }
+        assertTrue(!showing("groups/v2/groups") && !showing("HTTP 404"), "the raw path is not on the card")
+        onNodeWithText("Details").performClick()
+        assertTrue(showing("scry groups/v2/groups: HTTP 404"), "Details shows it")
+        val asked = ship.scried.count { it == "groups/v2/groups" }
+        onNodeWithText("Try again").performClick()
+        waitUntil(timeoutMillis = 10_000) { ship.scried.count { it == "groups/v2/groups" } > asked }
     }
 
     // ---- The evening review (orrery 130) ----

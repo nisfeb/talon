@@ -1019,16 +1019,15 @@ fun ChatComposer(
         val slow = repo.shipSlow.collectAsState(initial = null).value
         if (slow != null) {
             Box(Modifier.chatPanel()) {
-                NoteLine(
-                    io.nisfeb.talon.util.shipSlowLine(slow.queued, slow.health),
-                    calm = true,
-                    details = slow.details,
+                ErrorCard(
+                    io.nisfeb.talon.util.Problem(io.nisfeb.talon.util.shipSlowLine(slow.queued, slow.health), slow.details, calm = true),
+                    compact = true,
                 )
             }
         }
         state.sendError?.let { err ->
             Box(Modifier.chatPanel()) {
-                NoteLine(err, calm = state.sendErrorCalm, details = state.sendErrorDetails)
+                ErrorCard(io.nisfeb.talon.util.Problem(err, state.sendErrorDetails, state.sendErrorCalm), compact = true)
             }
         }
         if (slashSuggestions.isNotEmpty() && slashTrigger != null) {
