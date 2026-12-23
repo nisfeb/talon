@@ -145,4 +145,19 @@ class ContactsAndStatusTest {
         // Cleared is deleted: a null value is %contacts' delete.
         assertTrue(sent.size == 2 && "here and there" in sent[0] && "\"status\":null" in sent[1], sent.toString())
     }
+
+    // The status row drew every avatar in the tint its name hashes to, so a
+    // person was one colour in the chat list and another here.
+    @Test
+    fun `a status row's avatar takes the colour the person chose`() {
+        runBlocking {
+            db.contacts().upsert(ContactEntity("~mitlyn-ditrel", "Mittens", null, null, status = "baking", statusUpdatedMs = 10, color = "#2A9D8F"))
+        }
+        feed { _ ->
+            assertEquals(hexColor("#2A9D8F"), avatarTint("MI"))
+            // No colour chosen: the tint the name gives, as before.
+            val plain = colorForLabel("Doppel")
+            assertEquals(plain, avatarTint("DO"))
+        }
+    }
 }

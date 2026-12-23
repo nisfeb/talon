@@ -153,4 +153,11 @@ class ActivityListTest {
         waitForIdle()
         assertTrue(shows("~bus · Mentioned you"), "the feed was not wiped by a failed refresh")
     }
+
+    @Test
+    fun `an activity row's avatar takes the colour its author chose`() = activity {
+        runBlocking { db.contacts().upsert(io.nisfeb.talon.data.ContactEntity("~bus", "Bussy", null, null, color = "#E63946")) }
+        waitUntil(timeoutMillis = 5_000) { shows("Bussy ·") }
+        assertEquals(hexColor("#E63946"), avatarTint("BU"))
+    }
 }

@@ -313,6 +313,7 @@ private fun ActivityRow(
         Avatar(
             label = if (authorBlocked) "?" else (authorLabel ?: item.title),
             url = if (authorBlocked) null else item.author?.let { contactMap.avatar(it) },
+            colorHex = if (authorBlocked) null else item.author?.let { contactMap.shipColor(it) },
             size = 40.dp,
         )
         Column(

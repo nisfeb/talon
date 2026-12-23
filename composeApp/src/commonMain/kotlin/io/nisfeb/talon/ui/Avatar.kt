@@ -120,7 +120,7 @@ private val AVATAR_PALETTE = listOf(
     Color(0xFF8E4FCE),
 )
 
-private fun colorForLabel(label: String): Color {
+internal fun colorForLabel(label: String): Color {
     var hash = 0
     for (c in label) hash = hash * 31 + c.code
     val idx = ((hash % AVATAR_PALETTE.size) + AVATAR_PALETTE.size) % AVATAR_PALETTE.size

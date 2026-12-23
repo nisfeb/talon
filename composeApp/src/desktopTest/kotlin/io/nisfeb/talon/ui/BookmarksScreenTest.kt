@@ -47,7 +47,7 @@ import kotlin.test.assertTrue
 class BookmarksScreenTest {
     private val did = mutableListOf<String>()
 
-    private fun bookmarks(block: ComposeUiTest.(FakeShip, AppDatabase) -> Unit) {
+    private fun bookmarks(blocked: Set<String> = emptySet(), block: ComposeUiTest.(FakeShip, AppDatabase) -> Unit) {
         val tmp = createTempDirectory(prefix = "talon-marks-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
@@ -70,7 +70,11 @@ class BookmarksScreenTest {
             runComposeUiTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
-                        BookmarksScreen(db = db, repo = repo, onOpenConversation = { whom, id -> did += "open $whom $id" }, onBack = {})
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalShipBlocking provides ShipBlocking(kotlinx.coroutines.flow.MutableStateFlow<Set<String>?>(blocked)) { _, _ -> },
+                        ) {
+                            BookmarksScreen(db = db, repo = repo, onOpenConversation = { whom, id -> did += "open $whom $id" }, onBack = {})
+                        }
                     }
                 }
                 waitUntil(timeoutMillis = 5_000) { shows("meeting notes") }
@@ -161,5 +165,31 @@ class BookmarksScreenTest {
         assertEquals(2, runBlocking { db.bookmarks().all() }.size)
         // The ship is told after the rows go: a beat later, not at once.
         settled { sent(ship).any { "del-entry" in it && "bookmark-folders" in it } }
+    }
+
+    // The bookmark's avatar was always the monogram tint of the chat's name.
+    @Test
+    fun `a bookmark's avatar takes the colour of the chat it is from`() = bookmarks { _, db ->
+        runBlocking {
+            db.contacts().upsert(io.nisfeb.talon.data.ContactEntity("~bus", "Bussy", null, null, color = "#E63946"))
+            db.groups().upsertGroups(listOf(
+                io.nisfeb.talon.data.GroupEntity("~bus/crew", "Zebra Crew", "#264653"),
+            ))
+            db.groups().upsertChannelGroups(listOf(
+                io.nisfeb.talon.data.ChannelGroupEntity("chat/~bus/general", "~bus/crew"),
+            ))
+        }
+        settled { shows("Bussy") }
+        assertEquals(hexColor("#E63946"), avatarTint("BU"), "a DM takes the contact's colour")
+        assertEquals(hexColor("#264653"), avatarTint("ZC"), "a channel takes its group's colour")
+    }
+
+    @Test
+    fun `a masked bookmark keeps the neutral tint and not the author's colour`() = bookmarks(blocked = setOf("~bus")) { _, db ->
+        runBlocking {
+            db.contacts().upsert(io.nisfeb.talon.data.ContactEntity("~bus", "Bussy", null, null, color = "#E63946"))
+        }
+        settled { shows("Bussy") }
+        assertEquals(colorForLabel("?"), avatarTint("?"), "the author's colour would unmask them")
     }
 }

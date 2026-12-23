@@ -247,6 +247,8 @@ internal fun BookmarkRow(
             Avatar(
                 label = if (masked) "?" else title,
                 url = if (masked) null else avatar,
+                // The author's colour on a masked row would unmask them.
+                colorHex = if (masked) null else contactMap.conversationColor(b.whom),
                 size = 40.dp,
             )
             Column(

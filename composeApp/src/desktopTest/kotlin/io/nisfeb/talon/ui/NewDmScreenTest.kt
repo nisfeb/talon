@@ -130,4 +130,12 @@ class NewDmScreenTest {
         onNodeWithText("Join group?").assertExists()
         assertEquals(emptyList(), did)
     }
+
+    @Test
+    fun `a contact's avatar takes the colour they chose`() {
+        runBlocking { db.contacts().upsert(ContactEntity("~mitlyn-ditrel", "Mittens", null, null, color = "#2A9D8F")) }
+        newDm {
+            assertEquals(hexColor("#2A9D8F"), avatarTint("MI"))
+        }
+    }
 }

@@ -192,7 +192,7 @@ internal fun StatusRow(c: ContactEntity, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Avatar(label = label, url = c.avatarUrl, size = 40.dp)
+        Avatar(label = label, url = c.avatarUrl, colorHex = c.color, size = 40.dp)
         Column(Modifier.weight(1f)) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
