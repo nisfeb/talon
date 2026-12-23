@@ -139,18 +139,10 @@ class TalonApplication : Application() {
         // Images off screen leave the memory cache while Talon is in the
         // background (those still drawn stay, held weakly), so a hidden
         // Talon holds less. ponytail: half is a guess; Coil names none.
-        // Images get ECH where Android does it, like ship traffic.
+        // Images get ECH where Android does it and Groundwire's default
+        // User-Agent via addImageNetworkFetcher() inside talonImageLoader.
         coil3.SingletonImageLoader.setSafe { ctx ->
-            // GIFs that move + smooth PNG downscaling: add ECH DNS via extraComponents
-            // so we don't replace talonImageLoader's component registry.
-            io.nisfeb.talon.ui.talonImageLoader(
-                context = ctx,
-                extraComponents = {
-                    io.nisfeb.talon.util.echDnsOrNull()?.let { dns ->
-                        add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { OkHttpClient.Builder().dns(dns).build() }))
-                    }
-                },
-            ) {
+            io.nisfeb.talon.ui.talonImageLoader(context = ctx) {
                 memoryCacheMaxSizePercentWhileInBackground(0.5)
             }
         }

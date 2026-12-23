@@ -5,6 +5,20 @@ import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.websocket.WebSockets
 
+/**
+ * Default HTTP `User-Agent` sent when a request does not specify one.
+ * OkHttp's built-in `okhttp/x.y.z` header is rejected with `403 Forbidden`
+ * by anti-bot rules on some S3/media hosts (e.g. `s3.xox.st`).
+ */
+const val DEFAULT_USER_AGENT: String = "Groundwire/1.0"
+
+/**
+ * Returns [existing] when a caller explicitly set a non-blank `User-Agent`,
+ * or [DEFAULT_USER_AGENT] otherwise.
+ */
+fun resolveUserAgent(existing: String?): String =
+    existing?.takeIf { it.isNotBlank() } ?: DEFAULT_USER_AGENT
+
 /** Platform HTTP engine: OkHttp on JVM (Android + desktop), Darwin on iOS. */
 expect fun httpEngineFactory(): HttpClientEngineFactory<*>
 

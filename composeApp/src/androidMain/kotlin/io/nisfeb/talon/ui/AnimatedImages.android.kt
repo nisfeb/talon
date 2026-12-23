@@ -37,6 +37,14 @@ actual fun animatedImageDecoder(): Decoder.Factory? {
  */
 actual fun staticImageDecoder(): Decoder.Factory? = SmoothPngDecoder.Factory()
 
+actual fun coil3.ComponentRegistry.Builder.addImageNetworkFetcher() {
+    add(
+        coil3.network.okhttp.OkHttpNetworkFetcherFactory(
+            callFactory = { io.nisfeb.talon.util.newImageOkHttpClient() },
+        ),
+    )
+}
+
 internal class SmoothPngDecoder(
     private val source: ImageSource,
     private val outW: Int,
