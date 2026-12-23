@@ -26,6 +26,18 @@ class SentInvitesTest {
     }
 
     @Test
+    fun `a dismissed invite stays gone after a reload`() {
+        val files = mutableMapOf<String, String>()
+        fun store() = FileDraftStore({ "~zod" }, { files[it] }, { n, t -> files[n] = t })
+        DraftSentInvites(store(), now = { day }).run {
+            add(sent("a", day))
+            add(sent("b", day))
+            dismiss("a")
+        }
+        assertEquals(listOf("b"), DraftSentInvites(store(), now = { day }).all.value.map { it.key })
+    }
+
+    @Test
     fun `an entry 31 days old is gone after a reload, and a 29 day old one is not`() {
         val files = mutableMapOf<String, String>()
         fun store(ship: String) = FileDraftStore({ ship }, { files[it] }, { n, t -> files[n] = t })

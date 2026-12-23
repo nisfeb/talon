@@ -14,6 +14,12 @@ class PeopleTilesShapeTest {
     }
 
     @Test
+    fun `when we speak we are shown once, first`() {
+        val roster = listOf(m("~bus"), m("~zod", speaking = true), m("~nec", speaking = true))
+        assertEquals(listOf("~zod", "~nec", "~bus"), peopleTileOrder(roster, "~zod").map { it.ship })
+    }
+
+    @Test
     fun `with no speaker it is us, then the roster's order`() {
         val roster = listOf(m("~bus"), m("~zod"), m("~nec"))
         assertEquals(listOf("~zod", "~bus", "~nec"), peopleTileOrder(roster, "~zod").map { it.ship })
