@@ -773,4 +773,21 @@ class InviteFriendCardTest {
         waitForIdle()
         assertEquals(4, sent.all.value.size)
     }
+
+    @Test
+    fun `an error from the portal shows its line, and Details shows the rest`() = runComposeUiTest {
+        val service = object : FriendInviteService {
+            override val portalUrl = "https://portal.infinitum.systems/portal#sms-invites"
+            override val isSignedIn = MutableStateFlow(true)
+            override suspend fun sendSmsInvite(phoneE164: String, billingMode: SmsInviteBillingMode, expiresDays: Int): SmsInviteResult =
+                SmsInviteResult.NetworkError("Connect timeout [url=https://portal.infinitum.systems/x]")
+        }
+        setContent { CompositionLocalProvider(LocalFriendInviteService provides service) { TalonTheme(darkTheme = false) { InviteFriendCard(ship = "~zod") } } }
+        onNodeWithText("Email, phone or ~address").performTextInput("+15552345678")
+        onNodeWithText("Send invite").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Couldn't reach Infinitum SMS invites", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(onAllNodesWithText("portal.infinitum.systems/x", substring = true).fetchSemanticsNodes().isEmpty())
+        onNodeWithText("Details").performClick()
+        assertTrue(onAllNodesWithText("portal.infinitum.systems/x", substring = true).fetchSemanticsNodes().isNotEmpty())
+    }
 }

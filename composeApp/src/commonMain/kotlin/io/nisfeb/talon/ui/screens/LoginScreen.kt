@@ -297,15 +297,7 @@ fun LoginScreen(
             // Recovery notice from App-level state — surfaces when
             // tryRestore failed for a saved ship so the user knows why
             // they're back at login. Self-clears once they sign in.
-            notice?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                )
-            }
+            notice?.let { io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it), Modifier.padding(bottom = 12.dp)) }
 
             // Form card — keeps the inputs visually grouped against
             // the surrounding empty space, and gives the screen a
@@ -443,11 +435,11 @@ fun LoginScreen(
                         }
                     }
                     status?.let {
-                        Text(
+                        if (statusIsError) io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it))
+                        else Text(
                             it,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (statusIsError) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth(),
                         )

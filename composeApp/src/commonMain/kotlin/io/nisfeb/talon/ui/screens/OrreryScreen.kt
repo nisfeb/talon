@@ -402,12 +402,7 @@ fun OrreryScreen(
             }
         }
         pauseProblem?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+            io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
         if (stack.isEmpty()) eveningReview?.let { Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { it() } }
         io.nisfeb.talon.ui.AdaptiveTabRow(
@@ -444,10 +439,11 @@ fun OrreryScreen(
             )
             tab == OrreryTab.ACTIONS -> actionsTab()
             state == null && turnOn != null -> NotOnHere(turnOn) { onOpen(true) }
+            state == null && problem != null -> io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.orrery.readProblem(problem), Modifier.padding(16.dp))
             state == null -> Text(
-                problem?.let { io.nisfeb.talon.orrery.readProblemSentence(it) } ?: "Looking…",
+                "Looking…",
                 style = MaterialTheme.typography.bodySmall,
-                color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),
             )
             tab == OrreryTab.COMING_UP -> ComingUpList(comingUp(items, clock), plan) { stack = listOf(it) }
@@ -797,11 +793,7 @@ private fun ItemPage(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                prepProblem != null -> Text(
-                    "Prep dossier unavailable: $prepProblem.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                prepProblem != null -> io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem("Prep dossier unavailable: $prepProblem."))
                 showingPrep -> PrepDossierCard(
                     prep = prep!!,
                     byId = byId,
@@ -1002,7 +994,7 @@ private fun SetUpAgain(setUp: suspend () -> Result<Unit>, onDone: () -> Unit) {
                 busy = false
             }
         }) { Text(if (busy) "Setting up…" else "Set up this device again") }
-        why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        why?.let { io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it)) }
     }
 }
 
@@ -1033,7 +1025,7 @@ private fun NotOnHere(turnOn: suspend () -> Result<Unit>, onOn: () -> Unit) {
                 busy = false
             }
         }) { Text(if (busy) "Setting up…" else "Try again") }
-        why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        why?.let { io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it)) }
     }
 }
 

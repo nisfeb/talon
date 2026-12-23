@@ -137,6 +137,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
     var sendingKey by remember(ship) { mutableStateOf<String?>(null) }
     var note by remember(ship) { mutableStateOf<String?>(null) }
     var errorNote by remember(ship) { mutableStateOf<String?>(null) }
+    var errorProblem by remember(ship) { mutableStateOf<io.nisfeb.talon.util.Problem?>(null) }
     var fallbackPhone by remember(ship) { mutableStateOf<InviteRecipient.Phone?>(null) }
     var fallbackClearInput by remember(ship) { mutableStateOf(false) }
     var showQr by remember(ship) { mutableStateOf(false) }
@@ -250,7 +251,8 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                         }
 
                         is SmsInviteResult.NetworkError -> {
-                            errorNote = "Couldn't reach Infinitum SMS invites: ${result.message}"
+                            errorNote = "Couldn't reach Infinitum SMS invites"
+                            errorProblem = io.nisfeb.talon.util.Problem(errorNote!!, result.message)
                             fallbackPhone = recipient
                             fallbackClearInput = clearInputOnSuccess
                         }
@@ -419,7 +421,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
 
             errorNote?.let { err ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    ErrorCard(errorProblem?.takeIf { it.line == err } ?: io.nisfeb.talon.util.Problem(err))
                     fallbackPhone?.let { target ->
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -528,9 +530,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                     ) {
                         Text(if (portalAuthBusy == "verify") "Signing in…" else "Sign in")
                     }
-                    portalAuthError?.let { authErr ->
-                        Text(authErr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
+                    portalAuthError?.let { authErr -> ErrorCard(io.nisfeb.talon.util.Problem(authErr)) }
                 }
             }
 
@@ -559,12 +559,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                     }
 
                     contactsError != null -> {
-                        Text(
-                            contactsError!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        TextButton(onClick = { loadContacts() }) { Text("Try again") }
+                        ErrorCard(io.nisfeb.talon.util.Problem(contactsError!!), onRetry = { loadContacts() })
                     }
 
                     importedContacts != null -> {

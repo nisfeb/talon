@@ -1978,11 +1978,7 @@ fun AssistantScreen(
                             )
 
                             if (!ready) {
-                                Text(
-                                    "The assistant needs an active Groundwire node session to run. Sign in and try again.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
+                                io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem("The assistant needs an active Groundwire node session to run. Sign in and try again."))
                             } else {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),

@@ -182,6 +182,9 @@ fun readProblemLine(e: Throwable): String = when {
     else -> io.nisfeb.talon.util.readableReason(e.message)?.let { "Orrery could not be read: $it" } ?: "Orrery could not be read"
 }
 
+/** [readProblemSentence] as a [io.nisfeb.talon.util.Problem]: the words first, the error whole behind Details. */
+fun readProblem(e: Throwable): io.nisfeb.talon.util.Problem = io.nisfeb.talon.util.problemOfLine(readProblemSentence(e), e)
+
 /** [readProblemLine] as a sentence of its own: a reason that ended in a full stop had two. */
 fun readProblemSentence(e: Throwable): String = readProblemLine(e).trimEnd('.') + "."
 

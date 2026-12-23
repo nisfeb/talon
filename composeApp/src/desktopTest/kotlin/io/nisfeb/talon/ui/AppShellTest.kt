@@ -2538,6 +2538,31 @@ class AppShellTest {
         }
     }
 
+    @Test
+    fun `moderation lists the group with a request first, opens it, and approving there empties the list`() = app(setup = {
+        fun record(title: String, requests: String) =
+            """{"meta":{"title":"$title","description":"","image":"#223344","cover":""},"admins":["admin"],"seats":{"~zod":{"roles":["admin"],"joined":0}},""" +
+                """"admissions":{"privacy":"private","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{$requests}}}"""
+        scries["groups/v2/groups"] = """{"~zod/aaa":{},"~zod/slow":{}}"""
+        scries["groups/v2/groups/~zod/aaa"] = record("Alpha Quiet", "")
+        scries["groups/v2/groups/~zod/slow"] = record("Slow Readers", """"~nec":{"requestedAt":0,"story":[]}""")
+    }) { ship ->
+        onNodeWithContentDescription("Moderation").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("1 request") }
+        val first = onNodeWithText("Slow Readers").fetchSemanticsNode().boundsInRoot.top
+        val second = onNodeWithText("Alpha Quiet").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(first < second, "the group with a request leads")
+        onNodeWithText("Slow Readers").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("Requests · 1") }
+        onAllNodesWithText("Accept")[0].performScrollTo().performClick()
+        waitUntil(timeoutMillis = 10_000) { ship.pokesTo("groups").isNotEmpty() }
+        val body = ship.pokesTo("groups").last().json.toString()
+        assertTrue("~nec" in body && "approve" in body, body)
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("Groups you run") && !showing("1 request") }
+        assertTrue(showing("Nothing waiting"))
+    }
+
     // ---- The evening review (orrery 130) ----
 
     private fun dayMs(plusDays: Long) = java.time.LocalDate.now().plusDays(plusDays).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
