@@ -278,27 +278,47 @@ private fun PersonTile(
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Avatar(label = nameFor(member.ship), url = null, size = minOf(maxWidth, maxHeight).times(0.4f).coerceIn(40.dp, 96.dp))
-            Row(
-                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (muteLabel(member) != null) {
-                    Icon(
-                        TalonIcons.MicOff,
-                        contentDescription = null,
-                        tint = if (member.mutedByAdmin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
+            // A short tile (a phone on its side) has no room for the name
+            // under the avatar, so they sit side by side.
+            val tileHeight = maxHeight
+            val short = tileHeight < 90.dp
+            val name: @Composable (Modifier) -> Unit = { mod ->
+                Row(modifier = mod, verticalAlignment = Alignment.CenterVertically) {
+                    if (muteLabel(member) != null) {
+                        Icon(
+                            TalonIcons.MicOff,
+                            contentDescription = null,
+                            tint = if (member.mutedByAdmin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    Text(
+                        nameFor(member.ship) + if (isSelf) " (you)" else "",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.width(3.dp))
                 }
-                Text(
-                    nameFor(member.ship) + if (isSelf) " (you)" else "",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+            }
+            if (short) {
+                Row(Modifier.align(Alignment.CenterStart).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(
+                        label = nameFor(member.ship), url = null,
+                        size = (tileHeight - 16.dp).coerceIn(24.dp, 40.dp),
+                        modifier = Modifier.testTag("person-avatar"),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    name(Modifier.weight(1f, fill = false))
+                }
+            } else {
+                Avatar(
+                    label = nameFor(member.ship), url = null,
+                    size = minOf(maxWidth, maxHeight).times(0.4f).coerceIn(40.dp, 96.dp),
+                    modifier = Modifier.testTag("person-avatar"),
                 )
+                name(Modifier.align(Alignment.BottomStart).padding(8.dp))
             }
             muteLabel(member)?.let { said ->
                 Box(

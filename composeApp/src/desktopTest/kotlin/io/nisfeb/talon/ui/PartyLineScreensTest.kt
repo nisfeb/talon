@@ -28,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.Modifier
@@ -974,6 +975,23 @@ class PartyLineScreensTest {
         val d = density.density
         for (t in personTiles()) assertTrue(t.boundsInRoot.width / d >= 96f && t.boundsInRoot.height / d >= 96f, "tile ${t.boundsInRoot}")
         for (n in listOf("Zod (you)", "Bus", "Nec", "~wet")) onNode(hasText(n) and hasTestTag("person-tile")).assertIsDisplayed()
+    }
+
+    @Test
+    fun `in a short tile the name never prints over the avatar`() = runComposeUiTest {
+        tilesScreen({ four() }, widthDp = 640, heightDp = 360, zoom = 1.5f)
+        val d = density.density
+        val tiles = personTiles()
+        assertTrue(tiles.all { it.boundsInRoot.height / d < 90f }, "the tiles are short: ${tiles.map { it.boundsInRoot.height / d }}")
+        val avatars = onAllNodes(hasTestTag("person-avatar"), useUnmergedTree = true).fetchSemanticsNodes()
+        val names = listOf("Zod (you)", "Bus", "Nec", "~wet").map { n ->
+            onAllNodes(hasText(n), useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        }.flatten()
+        assertEquals(4, avatars.size, "an avatar for each")
+        for (t in tiles) {
+            val a = avatars.single { t.boundsInRoot.contains(it.boundsInRoot.center) }.boundsInRoot
+            for (nm in names.filter { t.boundsInRoot.contains(it.center) }) assertFalse(nm.overlaps(a), "name $nm over avatar $a in ${t.boundsInRoot}")
+        }
     }
 
     @Test
