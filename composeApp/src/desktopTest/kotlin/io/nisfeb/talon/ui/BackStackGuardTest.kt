@@ -44,6 +44,15 @@ class BackStackGuardTest {
         assertTrue("backSwipeCommits(" in host)
     }
 
+    // A phone's Settings page goes back to its list before Settings is left.
+    // The screen's handler is composed inside the shell's section, so it is
+    // registered after the shell's and wins.
+    @Test
+    fun `Settings' own back handler leaves a page for the list before the section is left`() {
+        val screen = read("composeApp/src/commonMain/kotlin/io/nisfeb/talon/ui/screens/SettingsScreen.kt")
+        assertTrue("PlatformBackHandler(enabled = !wide && nav.page != null) { nav.back() }" in screen)
+    }
+
     @Test
     fun `every Android back handler goes through PlatformBackHandler`() {
         // SectionFlagsGuardTest and the order checks below read only those.

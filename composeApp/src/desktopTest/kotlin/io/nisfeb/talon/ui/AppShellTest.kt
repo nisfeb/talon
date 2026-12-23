@@ -437,8 +437,8 @@ class AppShellTest {
             openPlace("Assistant")
             waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
             tap("Open AI settings")
-            waitUntil(timeoutMillis = 5_000) { showing("Enable Groundwire Assistant") }
-            assertTrue(!showing("Custom themes"), "not Appearance, at $w")
+            waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
+            assertTrue(!showing("Density") && !showing("Enable Groundwire Assistant"), "AI, not Appearance or Assistant, at $w")
         }
     }
 
@@ -449,8 +449,34 @@ class AppShellTest {
             waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
             tap("Open Orrery settings")
             waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
-            assertTrue(!showing("Custom themes"), "not Appearance, at $w")
+            assertTrue(!showing("Density"), "not Appearance, at $w")
         }
+    }
+
+    // Settings is not one of the bar's four places, so its list keeps its
+    // arrow (out of Settings) and a page's arrow goes to the list.
+    @Test
+    fun `on a phone Settings opens on its list, a page's arrow goes to it, and the list's leaves`() = app(width = 390.dp) {
+        openPlace("Settings")
+        waitUntil(timeoutMillis = 5_000) { showing("Always on") }
+        tap("Appearance")
+        waitUntil(timeoutMillis = 5_000) { showing("Density") }
+        assertTrue(present("Back"), "a page goes back to the list")
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Always on") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { !showing("Always on") }
+    }
+
+    @Test
+    fun `a deep link opens the page, and Back goes to the list, not out of Settings`() = app(width = 390.dp) {
+        openPlace("Assistant")
+        waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
+        tap("Open AI settings")
+        waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Always on") }
+        assertTrue(!present("New message"), "still in Settings")
     }
 
     @Test
@@ -463,7 +489,7 @@ class AppShellTest {
             openPlace("Chats")
             waitUntil(timeoutMillis = 5_000) { present("New message") }
             openPlace("Settings")
-            waitUntil(timeoutMillis = 5_000) { showing("Custom themes") }
+            waitUntil(timeoutMillis = 5_000) { (if (w < 720.dp) showing("Always on") else showing("Density")) }
             assertTrue(!showing("Turning it on lets:"), "the earlier page is gone, at $w")
         }
     }
@@ -503,8 +529,9 @@ class AppShellTest {
             width.value = 600.dp
             waitUntil(timeoutMillis = 5_000) { barShown() }
             assertTrue(!present("Chats"), "the sidebar gave way to the bar")
-            // The tab chosen inside it, not only the section.
-            assertTrue(onAllNodes(hasText("Notifications") and isSelected()).fetchSemanticsNodes().isNotEmpty(), "still where it was in Settings")
+            // The page chosen inside it, not only the section: a phone's width
+            // shows it under its own arrow to the list, where there is no rail.
+            assertTrue(present("Back") && !showing("Always on"), "still on the page it was on in Settings")
             width.value = 1000.dp
             waitUntil(timeoutMillis = 5_000) { present("Chats") && !barShown() }
             assertTrue(onAllNodes(hasText("Notifications") and isSelected()).fetchSemanticsNodes().isNotEmpty())

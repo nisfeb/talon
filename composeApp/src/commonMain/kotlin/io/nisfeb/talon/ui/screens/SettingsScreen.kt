@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.horizontalScroll
 import io.nisfeb.talon.ui.theme.hex
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -197,6 +198,7 @@ fun SettingsScreen(
     fun saveHomeLayout(next: io.nisfeb.talon.ui.HomeLayout) {
         uiSettings.setHomeLayout(io.nisfeb.talon.ui.HomeLayoutCodec.encode(next))
     }
+    val themeSettingsNow by uiSettings.themeSettings.collectAsState()
     val accentSettings by uiSettings.accentSettings.collectAsState()
     val groupChannelOrder by uiSettings.groupChannelOrder.collectAsState()
     val folderItemOrder by uiSettings.folderItemOrder.collectAsState()
@@ -215,16 +217,10 @@ fun SettingsScreen(
     // replaced when a remote sync changes that same field mid-edit.
     var promptEditorKind by remember { mutableStateOf<AiSettings.PromptKind?>(null) }
 
-    Column(modifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            io.nisfeb.talon.ui.NavIcon(onBack = onBack)
-            SettingsTitle("Settings", Modifier.padding(start = 4.dp))
-        }
-        HorizontalDivider()
-
+    BoxWithConstraints(modifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+    // Below the rail's width Settings is a list, and a page opens under the header.
+    val wide = maxWidth >= 720.dp
+    Column(modifier = Modifier.fillMaxSize()) {
         val visibleTabs = buildList {
             // General holds the pages that open from Settings (apps, the
             // sidebar); Appearance only how things look.
@@ -246,9 +242,58 @@ fun SettingsScreen(
             add(SettingsPage.Experimental)
             add(SettingsPage.About)
         }
-        val nav = remember { SettingsNav(visibleTabs, startOn, wide = true) }
+        val nav = remember { SettingsNav(visibleTabs, startOn, wide = wide) }
         nav.visible = visibleTabs
+        nav.wide = wide
         val safeTab = nav.resolve()
+        // A page opened from the list goes back to the list first. Registered
+        // here, after the shell's handler for the section, so it wins.
+        io.nisfeb.talon.ui.PlatformBackHandler(enabled = !wide && nav.page != null) { nav.back() }
+        val inPage = !wide && nav.page != null
+        val listScroll = rememberScrollState()
+        val reach by uiSettings.reach.collectAsState()
+        val fontSettings by uiSettings.fontSettings.collectAsState()
+        val orreryOn by (orrery?.enabled ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+        val callPolicy by (callController?.policy ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }).collectAsState()
+        val customName = remember(themeSettingsNow) { themeSettingsNow.active?.name }
+        val settingsValues = SettingsValues(
+            themeMode = customName ?: when (themeMode) {
+                ThemePreference.Mode.System -> "System"
+                ThemePreference.Mode.Light -> "Light"
+                ThemePreference.Mode.Dark -> "Dark"
+            },
+            density = density.name.lowercase(),
+            font = when (fontSettings.family) {
+                null -> "system font"
+                io.nisfeb.talon.ui.FontSettings.SERIF -> "serif font"
+                io.nisfeb.talon.ui.FontSettings.MONOSPACE -> "monospace font"
+                else -> "${fontSettings.family} font"
+            },
+            homeWidgets = homeLayout.widgets.size,
+            bubbles = chatBubbles,
+            quietHours = reach.quiet.takeIf { it.on }?.let { quietHoursText(it.fromMin, it.toMin, homeTwentyFourHour) },
+            aiOn = aiState.apiKey.isNotBlank(),
+            orreryOn = orreryOn,
+            callPolicy = callPolicy?.let {
+                if (it.mode == io.nisfeb.talon.call.CallPolicy.Mode.Allow) "Only people you allow" else "Anyone can call"
+            },
+            twentyFourHour = homeTwentyFourHour,
+            ship = relayConfig?.activePatp,
+            experimentalOn = if (powerFeaturesEnabled) 1 else 0,
+            version = io.nisfeb.talon.TalonBuild.versionName,
+            aiProvider = aiState.provider.label.substringBefore(" ("),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Inside Settings a page has its own arrow, to the list.
+            CompositionLocalProvider(io.nisfeb.talon.ui.LocalNavRoot provides (io.nisfeb.talon.ui.LocalNavRoot.current && !inPage)) {
+                io.nisfeb.talon.ui.NavIcon(onBack = if (inPage) ({ nav.back(); Unit }) else onBack)
+            }
+            SettingsTitle(if (inPage) nav.resolve().label else "Settings", Modifier.padding(start = 4.dp))
+        }
+        HorizontalDivider()
 
         @Composable
         fun Body(bodyModifier: Modifier) {
@@ -1035,20 +1080,18 @@ fun SettingsScreen(
             }
         }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            if (maxWidth >= 720.dp) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    SettingsRail(visibleTabs, safeTab) { nav.open(it) }
-                    VerticalDivider()
-                    Body(Modifier.weight(1f).fillMaxHeight())
-                }
-            } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    SettingsTabRow(visibleTabs, safeTab) { nav.open(it) }
-                    Body(Modifier.weight(1f).fillMaxWidth())
-                }
+        if (wide) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                SettingsRail(visibleTabs, safeTab) { nav.open(it) }
+                VerticalDivider()
+                Body(Modifier.weight(1f).fillMaxHeight())
             }
+        } else if (nav.page == null) {
+            SettingsList(visibleTabs, settingsValues, { nav.open(it) }, Modifier.fillMaxSize(), listScroll)
+        } else {
+            Body(Modifier.fillMaxSize())
         }
+    }
     }
 }
 
@@ -2190,22 +2233,6 @@ private fun SettingsRail(
             }
         }
     }
-}
-
-/** Horizontal tabs for narrow layouts (phone portrait): they scroll
- *  while two fit side by side, and are a dropdown below that. */
-@Composable
-private fun SettingsTabRow(
-    tabs: List<SettingsPage>,
-    selected: SettingsPage,
-    onSelect: (SettingsPage) -> Unit,
-) {
-    io.nisfeb.talon.ui.AdaptiveTabRow(
-        labels = tabs.map { it.label },
-        selected = tabs.indexOf(selected).coerceAtLeast(0),
-        onSelect = { onSelect(tabs[it]) },
-        scrollable = true,
-    )
 }
 
 /** A hex field with a swatch; tapping the swatch opens a colour wheel under the row. */

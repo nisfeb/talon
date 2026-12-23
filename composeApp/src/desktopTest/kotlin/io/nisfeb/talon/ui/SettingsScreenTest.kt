@@ -270,7 +270,7 @@ class SettingsScreenTest {
     fun `startOn Ai opens AI`() = settings(startOn = io.nisfeb.talon.ui.screens.SettingsPage.Ai) {
         assertTrue(onAllNodes(androidx.compose.ui.test.hasText("AI") and androidx.compose.ui.test.isSelected()).fetchSemanticsNodes().isNotEmpty(), "the AI row is the chosen one")
         assertFalse(shows("Power features"))
-        assertFalse(shows("Custom themes"))
+        assertFalse(shows("Density"))
     }
 
     // ─── One rhythm: heading, gap and width ────────────────────────
@@ -392,7 +392,6 @@ class SettingsScreenTest {
             }
             assertEquals(1, tops.toSet().size, "one row: $tops")
             assertFalse(shows("Built-in"))
-            assertFalse(shows("Custom themes"))
             assertTrue(chosen("System"), "the mode is the chosen one while no custom theme is")
         }
     }
