@@ -1250,11 +1250,14 @@ class AssistantScreenTest {
             onNode(androidx.compose.ui.test.hasContentDescription("Speak to your assistant")).performClick()
             waitForIdle()
             partialCb?.invoke("flight")
-            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) { boxText() == "Check on flight" }
+            // The button took the focus, so the box needs it back to be typed in.
+            onNode(hasSetTextAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
             shiftEnter()
             waitForIdle()
+            assertEquals("Check on flight\n", boxText())
             partialCb?.invoke("status")
-            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) { boxText() != "Check on flight\n" }
             assertEquals("Check on status\n", boxText())
         }
     }

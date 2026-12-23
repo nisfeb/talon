@@ -237,10 +237,11 @@ class GroupInvitesScreenTest {
     fun `Waiting says an invite handed to a mail or messages app was opened, not sent`() = invites {
         val at = java.time.LocalDate.of(2026, 12, 20).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         sentInvites.add(SentInvite("email:a@b.co", "a@b.co", SentVia.Email, at))
-        sentInvites.add(SentInvite("phone:+15552223333", "+1 555-222-3333", SentVia.TextOpened, at - 1))
+        sentInvites.add(SentInvite("phone:+15552223333", "+1 555-222-3333", SentVia.TextOpened, at + 1))
         waitUntil(timeoutMillis = 5_000) { shows("Waiting") }
-        assertTrue(shows("Opened in email, Dec 20"))
-        assertTrue(shows("Opened in messages, Dec 20"))
+        waitForIdle()
+        assertTrue(shows("Opened in email, Dec 20"), "the mail one")
+        assertTrue(shows("Opened in messages, Dec 20"), "the messages one")
         assertTrue(!shows("Sent by email, Dec 20"))
     }
 
