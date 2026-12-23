@@ -260,6 +260,14 @@ class HomeScreenTest {
     }
 
     @Test
+    fun `at phone width a widget is as tall as what it holds, with no empty rows between`() = home(width = phone, calendar = calendar()) {
+        waitUntil(timeoutMillis = 5_000) { shows("Buy milk") }
+        // Today is 14 rows tall on a desktop, to leave room for the dial. Stacked, it must not keep that height.
+        val gap = top("Needs you").top - top("Buy milk").bottom
+        assertTrue(gap < 80f * density.density, "Needs you follows Today closely, gap was $gap px")
+    }
+
+    @Test
     fun `at phone width the heading Today is on one line`() = home(width = phone) {
         assertEquals(top("Chat").height, top("Today").height, 0.5f, "as tall as another one-line heading")
     }

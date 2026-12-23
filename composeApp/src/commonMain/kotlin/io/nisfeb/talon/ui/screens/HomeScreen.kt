@@ -350,6 +350,7 @@ fun HomeScreen(
             HomeGrid(
                 widgets = placedWidgets,
                 gap = GRID_GAP,
+                stacked = stacked,
                 modifier = Modifier
                     .fillMaxWidth()
                     // One lattice over the whole page now, because every
@@ -395,7 +396,9 @@ fun HomeScreen(
                 }
                 Box(
                     Modifier
-                        .fillMaxSize()
+                        // Stacked, a widget is as tall as what it holds, so the
+                        // page reads as a column of cards, not a column of gaps.
+                        .then(if (stacked) Modifier else Modifier.fillMaxSize())
                         .zIndex(if (held) 1f else 0f)
                         .graphicsLayer {
                             drag?.takeIf { it.kind == widget.kind }?.let {
@@ -529,6 +532,7 @@ fun HomeScreen(
 private fun HomeGrid(
     widgets: List<HomeWidget>,
     gap: androidx.compose.ui.unit.Dp,
+    stacked: Boolean = false,
     modifier: Modifier = Modifier,
     cell: @Composable (HomeWidget) -> Unit,
 ) {
@@ -552,12 +556,23 @@ private fun HomeGrid(
             // A square widget is as wide as it is tall, whatever its
             // columns come to on this window.
             val side = minOf(cellW, cellH)
-            m.measure(
+            if (stacked && !w.kind.square) {
+                m.measure(androidx.compose.ui.unit.Constraints(cellW, cellW, 0, cellH))
+            } else m.measure(
                 androidx.compose.ui.unit.Constraints.fixed(
                     width = if (w.kind.square) side else cellW,
                     height = if (w.kind.square) side else cellH,
                 ),
             )
+        }
+        if (stacked) {
+            // One column, each card under the one before at its own height.
+            // The widget's rows only cap it; they are not space to leave empty.
+            val total = placeables.sumOf { it.height + gapPx }
+            return@Layout layout(width, (total - gapPx).coerceAtLeast(0)) {
+                var y = 0
+                placeables.forEach { p -> p.place(0, y); y += p.height + gapPx }
+            }
         }
         val height = widgets.maxOfOrNull { it.bottom * unitPx } ?: 0
         layout(width, height.coerceAtLeast(0)) {
