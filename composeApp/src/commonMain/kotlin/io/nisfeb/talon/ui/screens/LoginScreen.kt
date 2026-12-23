@@ -436,7 +436,7 @@ fun LoginScreen(
                         if (connecting) {
                             CircularProgressIndicator(
                                 strokeWidth = 2.dp,
-                                color = if (LoginPart.Scan in parts) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary,
+                                color = if (LoginPart.Scan in parts) MaterialTheme.accentInk else MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.size(8.dp))
