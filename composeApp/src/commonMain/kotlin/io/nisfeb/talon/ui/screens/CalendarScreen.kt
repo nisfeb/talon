@@ -86,6 +86,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -110,6 +112,9 @@ import io.nisfeb.talon.calendar.rsvpBody
 import io.nisfeb.talon.calendar.splitBody
 import io.nisfeb.talon.calendar.CalendarRepo
 import io.nisfeb.talon.calendar.CalendarRow
+import io.nisfeb.talon.calendar.CellStyle
+import io.nisfeb.talon.calendar.cellStyle
+import io.nisfeb.talon.calendar.cellSummary
 import io.nisfeb.talon.calendar.CalendarTask
 import io.nisfeb.talon.calendar.Shares
 import io.nisfeb.talon.calendar.SyncConflict
@@ -764,43 +769,88 @@ fun CalendarScreen(
                     )
                 }
             }
+            Column(Modifier.testTag("month-grid").then(if (fill) Modifier.weight(1f) else Modifier)) {
             grid.chunked(7).forEach { week ->
                 Row(Modifier.fillMaxWidth().then(if (fill) Modifier.weight(1f) else Modifier).padding(horizontal = 8.dp)) {
                     week.forEach { d ->
                         val inMonth = d.month.number == month
                         val isSel = d == selected
                         val dayRows = byDay[d].orEmpty()
-                        Column(
+                        BoxWithConstraints(
                             Modifier
                                 .weight(1f)
                                 // Beside the day list the grid fills its pane; above it, cells keep their shape.
                                 .then(if (fill) Modifier.fillMaxHeight() else Modifier.aspectRatio(0.9f))
                                 .padding(1.dp)
-                                .selectedLook(isSel, RoundedCornerShape(6.dp), rest = if (d == today) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                                .testTag("month-cell-$d")
+                                .selectedLook(isSel, RoundedCornerShape(6.dp))
                                 .clickable { selected = d },
-                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(
-                                "${d.day}",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (d == today) FontWeight.SemiBold else FontWeight.Normal,
-                                ),
-                                color = if (inMonth) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                            dayRows.take(3).forEach { r ->
-                                Box(
-                                    Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 1.dp)
-                                        .height(4.dp).clip(RoundedCornerShape(2.dp))
-                                        .background(colourOf(r).copy(alpha = if (r.done) 0.3f else 1f)),
-                                )
-                            }
-                            if (dayRows.size > 3) {
-                                Text("+${dayRows.size - 3}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // Names where there is room to read them, a dot for each event where not.
+                            val style = cellStyle(maxWidth.value)
+                            val names = style == CellStyle.Names
+                            val room = ((maxHeight.value - 24f - 14f) / 16f).toInt()
+                            val summary = cellSummary(style, dayRows, room)
+                            Column(Modifier.fillMaxSize(), horizontalAlignment = if (names) Alignment.Start else Alignment.CenterHorizontally) {
+                                val inkColour = if (inMonth) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                // Today is a filled number, not a filled cell.
+                                if (d == today) {
+                                    Box(
+                                        Modifier.padding(2.dp).testTag("month-today").size(22.dp).clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                            .semantics { stateDescription = "Today" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            "${d.day}",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        "${d.day}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = inkColour,
+                                        modifier = Modifier.padding(horizontal = 6.dp).padding(top = 4.dp, bottom = 2.dp).height(18.dp),
+                                    )
+                                }
+                                if (names) {
+                                    summary.shown.forEach { r ->
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 1.dp).height(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(colourOf(r).copy(alpha = if (r.done) 0.3f else 1f)))
+                                            Text(
+                                                r.name.ifBlank { "(untitled)" },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                color = if (r.done) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(start = 3.dp),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        summary.shown.forEach { r ->
+                                            Box(Modifier.testTag("month-dot").size(5.dp).clip(CircleShape).background(colourOf(r).copy(alpha = if (r.done) 0.3f else 1f)))
+                                        }
+                                    }
+                                }
+                                if (summary.more > 0) {
+                                    Text(
+                                        "+${summary.more}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = if (names) 6.dp else 0.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
             }
         }
         // The selected day's events: under the grid, or beside a month where the window has room.

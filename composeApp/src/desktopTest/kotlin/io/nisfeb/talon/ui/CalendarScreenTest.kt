@@ -2,6 +2,14 @@ package io.nisfeb.talon.ui
 
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -144,6 +152,10 @@ class CalendarScreenTest {
         ready: String = "Dentist",
         /** The app's own link handler, as the shells provide one; the platform's where null. */
         links: androidx.compose.ui.platform.UriHandler? = null,
+        /** The window's size in dp, where a test needs a phone or a wide desktop. */
+        widthDp: Int = 0,
+        heightDp: Int = 900,
+        dark: Boolean = false,
         block: ComposeUiTest.(CalendarRepo) -> Unit,
     ) {
         val scope = CoroutineScope(SupervisorJob())
@@ -152,12 +164,13 @@ class CalendarScreenTest {
         try {
             runComposeUiTest {
                 setContent {
-                    TalonTheme(darkTheme = false) {
+                    TalonTheme(darkTheme = dark) {
                         scheme = androidx.compose.material3.MaterialTheme.colorScheme
                         androidx.compose.runtime.CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalUriHandler provides (links ?: androidx.compose.ui.platform.LocalUriHandler.current),
                         ) {
-                            CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, openPushTag = pushTag, onOpenedPush = { opened += "opened" })
+                            val size = if (widthDp > 0) androidx.compose.ui.Modifier.requiredSize(widthDp.dp, heightDp.dp) else androidx.compose.ui.Modifier
+                            CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, openPushTag = pushTag, onOpenedPush = { opened += "opened" }, modifier = size)
                         }
                     }
                 }
@@ -242,6 +255,93 @@ class CalendarScreenTest {
     fun `nothing is written to the ship for a fallback colour`() = calendar {
         waitForIdle()
         assertTrue(writes.isEmpty(), "no write: $writes")
+    }
+
+    // ─── the month ────────────────────────────────────────────────
+
+    private val todayDate: String get() = java.time.LocalDate.now().toString()
+
+    /** Whether [text] is drawn inside the month's cell for [date], not only in the day list. */
+    private fun ComposeUiTest.inCell(date: String, text: String) =
+        onAllNodes(hasText(text) and hasAnyAncestor(hasTestTag("month-cell-$date")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.inGrid(text: String) =
+        onAllNodes(hasText(text) and hasAnyAncestor(hasTestTag("month-grid")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** A cell that is not selected says nothing of it: a false would be read out on every day. */
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertNotSelected() =
+        assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+
+    /** A day other than today, in the month shown. */
+    private fun otherDay(): java.time.LocalDate = java.time.LocalDate.now().let { if (it.dayOfMonth >= 20) it.minusDays(3) else it.plusDays(3) }
+
+    /** The pixel near a cell's top-right, where no number or name is. */
+    private fun ComposeUiTest.cornerOf(date: java.time.LocalDate): androidx.compose.ui.graphics.Color {
+        val img = onNodeWithTag("month-cell-$date", useUnmergedTree = true).captureToImage().toPixelMap()
+        return img[img.width - 10, 10]
+    }
+
+    @Test
+    fun `a wide month names the day's events`() = calendar(widthDp = 1280) {
+        assertTrue(inCell(todayDate, "Standup"))
+        assertTrue(inCell(todayDate, "Dentist"))
+    }
+
+    @Test
+    fun `a day with more than fit says plus 2`() {
+        moreRows = (1..2).joinToString("") { n -> ",{\"id\":\"x$n\",\"cal\":\"default\",\"meta\":{\"name\":\"Extra $n\"},\"l\":${soon + (3 + n) * HOUR},\"r\":${soon + (4 + n) * HOUR}}" }
+        calendar(widthDp = 1280) {
+            assertTrue(inCell(todayDate, "+2"))
+        }
+    }
+
+    @Test
+    fun `a phone month draws one dot per event and no names`() {
+        moreRows = ",{\"id\":\"x1\",\"cal\":\"default\",\"meta\":{\"name\":\"Extra\"},\"l\":${soon + 4 * HOUR},\"r\":${soon + 5 * HOUR}}"
+        calendar(widthDp = 390) {
+            // Five events today: Dentist, Standup, Board meeting, Fencing lesson, Extra.
+            val dots = onAllNodes(hasTestTag("month-dot") and hasAnyAncestor(hasTestTag("month-cell-$todayDate")), useUnmergedTree = true).fetchSemanticsNodes().size
+            assertEquals(5, dots)
+            assertFalse(inGrid("Standup"))
+            assertFalse(inGrid("Dentist"))
+        }
+    }
+
+    @Test
+    fun `today is a filled number, not a filled cell`() = calendar(widthDp = 390) {
+        val primary = scheme!!.primary
+        // Today starts selected: pick another day so its cell is bare.
+        onNodeWithTag("month-cell-${otherDay()}", useUnmergedTree = true).performClick()
+        waitForIdle()
+        val num = onNodeWithTag("month-today", useUnmergedTree = true).captureToImage().toPixelMap()
+        assertEquals(primary, num[num.width / 2, 2], "the number sits on a primary circle")
+        assertEquals(cornerOf(java.time.LocalDate.now().plusDays(1)), cornerOf(java.time.LocalDate.now()), "today's cell has no fill of its own")
+    }
+
+    @Test
+    fun `the selected day takes selectedLook, and today stays unfilled when it is selected`() = calendar(widthDp = 390) {
+        val other = otherDay()
+        onNodeWithTag("month-cell-$other", useUnmergedTree = true).performClick()
+        waitForIdle()
+        onNodeWithTag("month-cell-$other").assertIsSelected()
+        onNodeWithTag("month-cell-$todayDate").assertNotSelected()
+        assertEquals(cornerOf(other.plusDays(1)), cornerOf(java.time.LocalDate.now()), "unselected, today's cell is bare")
+        // Selecting today leaves its number as it was.
+        onNodeWithTag("month-cell-$todayDate", useUnmergedTree = true).performClick()
+        waitForIdle()
+        onNodeWithTag("month-cell-$todayDate").assertIsSelected()
+        onNodeWithTag("month-today", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun `a selected other day and today are told apart without colour`() = calendar(widthDp = 390) {
+        val other = otherDay()
+        onNodeWithTag("month-cell-$other", useUnmergedTree = true).performClick()
+        waitForIdle()
+        onNodeWithTag("month-today", useUnmergedTree = true)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Today"))
+        onNodeWithTag("month-cell-$other").assertIsSelected()
+        onNodeWithTag("month-cell-$todayDate").assertNotSelected()
     }
 
     // ─── task priority ────────────────────────────────────────────
