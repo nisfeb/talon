@@ -349,6 +349,7 @@ fun LoopDetail(
     // something instead of looking dead.
     var runStartedAt by remember(loop.id) { mutableStateOf<Long?>(null) }
     var confirmDelete by remember(loop.id) { mutableStateOf(false) }
+    var explaining by remember(loop.id) { mutableStateOf(false) }
     val latestRun by remember(loop.id) { db.loopRuns().streamForLoop(loop.id, 1) }
         .collectAsState(initial = emptyList())
     val latestRanAt = latestRun.firstOrNull()?.ranAt
@@ -475,14 +476,11 @@ fun LoopDetail(
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         Text(
-                            "It can read your chats but can't send messages or act on your " +
-                                "Groundwire node. The write grant is per-device and doesn't sync, so a job " +
-                                "authorized on another device arrives read-only here. Enable it " +
-                                "only for prompts you trust — it then acts unattended, with no " +
-                                "confirmation.",
+                            "It can read your chats but cannot send or change anything.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
+                        TextButton(onClick = { explaining = true }) { Text("How this works") }
                         TextButton(onClick = {
                             scope.launch {
                                 // Partial update — a whole-row upsert of the
@@ -523,6 +521,22 @@ fun LoopDetail(
             // Deleting removes the loop, its run history, AND the synced
             // definition on the ship (so it vanishes from other devices) —
             // and the button sits right beside Edit. Confirm first.
+            if (explaining) {
+                AlertDialog(
+                    onDismissRequest = { explaining = false },
+                    title = { Text("How this works") },
+                    text = {
+                        Text(
+                            "It can read your chats but can't send messages or act on your " +
+                                "Groundwire node. The write grant is per-device and doesn't sync, so a job " +
+                                "authorized on another device arrives read-only here. Enable it " +
+                                "only for prompts you trust — it then acts unattended, with no " +
+                                "confirmation.",
+                        )
+                    },
+                    confirmButton = { TextButton(onClick = { explaining = false }) { Text("Close") } },
+                )
+            }
             if (confirmDelete) {
                 AlertDialog(
                     onDismissRequest = { confirmDelete = false },

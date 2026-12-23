@@ -183,6 +183,43 @@ class LoopsScreenTest {
     }
 
     @Test
+    fun `a read-only loop says two short lines and offers How this works`() = loops(seed = { loops().upsert(digest) }) { _ ->
+        tap("Morning digest")
+        shows("Read-only on this device")
+        shows("It can read your chats but cannot send or change anything.")
+        shows("How this works")
+        shows("Authorize writes on this device")
+        assertTrue(gone("The write grant is per-device"), "the long sentence is behind the link")
+    }
+
+    @Test
+    fun `How this works shows the full explanation, and closing it leaves the loop alone`() = loops(seed = { loops().upsert(digest) }) { db ->
+        tap("Morning digest")
+        tap("How this works")
+        shows("The write grant is per-device and doesn't sync")
+        shows("acts unattended, with no confirmation")
+        tap("Close")
+        waitUntil(timeoutMillis = 5_000) { gone("The write grant is per-device") }
+        assertTrue(!runBlocking { db.loops().enabled() }.single().writesAuthorized)
+        assertEquals(0, rescheduled)
+    }
+
+    @Test
+    fun `Authorize writes on this device turns writes on once and keeps a run stamped meanwhile`() = loops(seed = { loops().upsert(digest) }) { db ->
+        tap("Morning digest")
+        shows("Authorize writes on this device")
+        // A run stamped between opening the loop and the tap must survive it.
+        val id = runBlocking { db.loops().enabled() }.single().id
+        runBlocking { db.loops().markRan(id, 777) }
+        tap("Authorize writes on this device")
+        waitUntil(timeoutMillis = 5_000) { runBlocking { db.loops().get(id) }?.writesAuthorized == true }
+        assertEquals(777L, runBlocking { db.loops().get(id) }!!.lastRunAt, "a partial update, not a whole-row upsert")
+        assertEquals(1, rescheduled)
+        shows("Authorized to act on your Groundwire node")
+        assertTrue(gone("How this works"))
+    }
+
+    @Test
     fun `a held call is offered with Allow and Don't and an expired one is not`() {
         val now = io.nisfeb.talon.util.nowMs()
         fun hold(loopId: Long, what: String, at: Long = now) = io.nisfeb.talon.data.LoopHoldEntity(loopId = loopId, tool = "share_calendar", args = "{}", what = what, heldAt = at)
