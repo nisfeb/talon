@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -163,14 +164,14 @@ fun ContactProfileSheet(
                 Text(
                     if (up) "Bot · Online" else "Bot · Offline",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (up) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (up) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             copied?.let {
                 Text(
                     "Copied $it",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.accentInk,
                 )
             }
             // Status and bio are selectable, to copy out of, and a link
@@ -185,7 +186,7 @@ fun ContactProfileSheet(
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.Medium,
                         ),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.accentInk,
                     )
                 } }
             }
@@ -216,7 +217,7 @@ fun ContactProfileSheet(
                             "✓ In your contacts",
                             style = MaterialTheme.typography.bodyMedium
                                 .copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.accentInk,
                             modifier = Modifier.weight(1f),
                         )
                         if (onRemoveContact != null) {

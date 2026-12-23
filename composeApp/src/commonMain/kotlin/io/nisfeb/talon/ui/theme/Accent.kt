@@ -3,6 +3,9 @@ package io.nisfeb.talon.ui.theme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
@@ -42,10 +45,25 @@ fun ColorScheme.selectedTint(): Color = primary.copy(alpha = 0.13f).compositeOve
 fun ColorScheme.accentInk(): Color = accentInkOn(primary, surface, listOf(background, surfaceVariant, selectedTint()))
 
 /** [ColorScheme.accentInk], worked out once by [TalonTheme]. */
-internal val LocalAccentInk = androidx.compose.runtime.staticCompositionLocalOf<Color?> { null }
+internal val LocalAccentInk = staticCompositionLocalOf<Color?> { null }
 
 val MaterialTheme.accentInk: Color
     @Composable get() = LocalAccentInk.current ?: colorScheme.accentInk()
+
+/** The accent's ink on a [ground] that is not the page or a surface: a bubble, a raised card, a tinted band. */
+@Composable
+fun accentInkOnGround(ground: Color): Color {
+    val scheme = MaterialTheme.colorScheme
+    return remember(ground, scheme) {
+        // A menu or dialog opened from here is a surface again.
+        accentInkOn(scheme.primary, ground.compositeOver(scheme.surface), listOf(scheme.surface, scheme.selectedTint()))
+    }
+}
+
+/** [content] drawn on [ground]: its accent words, its buttons' and its fields' take an ink that reads there. */
+@Composable
+fun AccentInkOn(ground: Color, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalAccentInk provides accentInkOnGround(ground), content = content)
 
 val MaterialTheme.selectedTint: Color
     @Composable get() = colorScheme.selectedTint()

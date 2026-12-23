@@ -168,7 +168,7 @@ fun GroupInfoPane(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.size(8.dp))
-                    androidx.compose.material3.OutlinedTextField(
+                    io.nisfeb.talon.ui.OutlinedTextField(
                         value = inviteShip,
                         onValueChange = { inviteShip = it; inviteResult = null },
                         label = { Text("~address, or a word name") },
@@ -609,7 +609,7 @@ private fun PaneHeading(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge.copy(letterSpacing = androidx.compose.ui.unit.TextUnit(0.4f, androidx.compose.ui.unit.TextUnitType.Sp)),
-        color = MaterialTheme.colorScheme.primary,
+        color = MaterialTheme.accentInk,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
     )
 }

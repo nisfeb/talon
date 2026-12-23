@@ -27,7 +27,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.login.QrCodeGenerator
 import io.nisfeb.talon.login.TalonLoginUri
+import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.icons.TalonIcons
 
 /**

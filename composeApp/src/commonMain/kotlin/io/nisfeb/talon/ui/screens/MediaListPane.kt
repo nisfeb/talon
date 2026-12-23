@@ -1,4 +1,5 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.util.formatMonthDay
 import io.nisfeb.talon.util.formatClock
 import io.nisfeb.talon.util.nowMs
@@ -201,7 +202,7 @@ private fun AudioList(
                         Text(
                             "Open in browser",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.accentInk,
                             modifier = Modifier.clickable { uri.openUri(item.url) },
                         )
                     }

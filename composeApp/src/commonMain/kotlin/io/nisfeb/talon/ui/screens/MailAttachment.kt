@@ -29,6 +29,7 @@ import io.nisfeb.talon.mail.Blob
 import io.nisfeb.talon.mail.MailRepo
 import io.nisfeb.talon.ui.LocalImageDownloader
 import io.nisfeb.talon.ui.SaveResult
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -98,7 +99,7 @@ fun MailAttachmentRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = when {
                     invite is Invite.Failed || (invite == null && state is AttachState.Failed) -> MaterialTheme.colorScheme.error
-                    invite is Invite.Added -> MaterialTheme.colorScheme.primary
+                    invite is Invite.Added -> MaterialTheme.accentInk
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 maxLines = 2,

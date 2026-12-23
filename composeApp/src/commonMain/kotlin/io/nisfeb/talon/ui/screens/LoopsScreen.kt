@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.OutlinedTextField
+import io.nisfeb.talon.ui.theme.AccentInkOn
 import io.nisfeb.talon.ui.theme.selectedTint
 import io.nisfeb.talon.ui.selectedOutline
 import io.nisfeb.talon.util.nowMs
@@ -40,7 +42,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import io.nisfeb.talon.ui.Switch
@@ -248,11 +249,13 @@ private fun HeldCall(hold: LoopHoldEntity, onAllow: () -> Unit, onDont: () -> Un
         Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(hold.what, style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onAllow) { Text("Allow") }
-                OutlinedButton(onClick = onDont) { Text("Don't") }
+        AccentInkOn(MaterialTheme.colorScheme.secondaryContainer) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(hold.what, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onAllow) { Text("Allow") }
+                    OutlinedButton(onClick = onDont) { Text("Don't") }
+                }
             }
         }
     }

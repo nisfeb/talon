@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -406,7 +407,7 @@ fun PartyLineBarContent(
                                 Icon(
                                     TalonIcons.VolumeUp,
                                     contentDescription = said,
-                                    tint = if (speaker.on) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                    tint = if (speaker.on) MaterialTheme.accentInk else LocalContentColor.current,
                                 )
                             }
                         }

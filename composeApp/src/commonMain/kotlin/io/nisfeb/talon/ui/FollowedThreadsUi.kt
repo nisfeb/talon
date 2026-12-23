@@ -17,10 +17,13 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.data.FollowedThreadRow
+import io.nisfeb.talon.ui.theme.accentInk
+import io.nisfeb.talon.ui.theme.accentInkOnGround
 import io.nisfeb.talon.util.nowMs
 
 /**
@@ -60,7 +63,7 @@ fun FollowedThreadsList(
                         Text(
                             contactMap.conversationLabel(row.whom),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.accentInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -104,14 +107,15 @@ private fun threadLine(row: FollowedThreadRow, contactMap: ContactMap, now: Long
 /** Above a chat: some of the threads the owner follows in it have new replies. */
 @Composable
 fun FollowedThreadsChip(count: Int, onClick: () -> Unit) {
+    val band = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
     Surface(
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+        color = band,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
         Text(
             if (count == 1) "A thread you follow has new replies" else "$count threads you follow have new replies",
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
+            color = accentInkOnGround(band.compositeOver(MaterialTheme.colorScheme.surfaceVariant)),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }

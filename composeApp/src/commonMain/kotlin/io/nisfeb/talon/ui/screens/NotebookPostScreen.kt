@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.OutlinedTextField
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.util.formatMonthDayYear
 
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +31,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import io.nisfeb.talon.ui.sendOnEnter
@@ -311,7 +312,7 @@ fun NotebookPostScreen(
         ) {
             // Send accent. Theme primary already carries the user's
             // chosen accent (per App.kt's TalonTheme override).
-            val sendAccent = MaterialTheme.colorScheme.primary
+            val sendAccent = MaterialTheme.accentInk
             val canComment = replyText.text.isNotBlank() && !sending && post != null
             val sendComment: () -> Unit = {
                 val text = replyText.text.trim()

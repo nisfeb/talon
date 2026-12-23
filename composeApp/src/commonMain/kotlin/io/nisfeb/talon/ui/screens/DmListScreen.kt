@@ -1,4 +1,5 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.ui.semantics.customActions
@@ -69,7 +70,6 @@ import io.nisfeb.talon.ui.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
@@ -1214,7 +1214,7 @@ fun DmListScreen(
             Text(
                 note,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.accentInk,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
         }
@@ -1367,10 +1367,10 @@ fun DmListScreen(
                         Modifier.fillMaxWidth().clickable(onClick = searchMessages).padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.accentInk)
                         Text(
                             "Search messages for \u201c$filterQuery\u201d",
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.accentInk,
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = 12.dp),
@@ -1472,7 +1472,7 @@ fun DmListScreen(
                     Text(
                         "Noticed",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.accentInk,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
@@ -1494,7 +1494,7 @@ fun DmListScreen(
                     Text(
                         "Requests",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.accentInk,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
@@ -2253,7 +2253,7 @@ internal fun ShipSwitcherDrawer(
                 Icon(
                     imageVector = Icons.Filled.Add,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.accentInk,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.size(12.dp))
@@ -2262,7 +2262,7 @@ internal fun ShipSwitcherDrawer(
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontWeight = FontWeight.Medium,
                     ),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.accentInk,
                 )
             }
             // Signing out lives here, with the ships, not in the chat
@@ -2588,7 +2588,7 @@ private fun FolderTabs(
                 Icon(
                     imageVector = if (editMode) Icons.Filled.Done else Icons.Filled.Edit,
                     contentDescription = if (editMode) "Done editing" else "Edit folders",
-                    tint = if (editMode) MaterialTheme.colorScheme.primary
+                    tint = if (editMode) MaterialTheme.accentInk
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )
@@ -3069,7 +3069,7 @@ private fun ConversationRow(
                 Text(
                     timestamp,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (unread > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (unread > 0) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3078,7 +3078,7 @@ private fun ConversationRow(
                         Text(
                             "Draft: $draftPreview",
                             style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.accentInk,
                             maxLines = density.listPreviewMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -3371,7 +3371,7 @@ private fun GroupCard(
                         Text(
                             news,
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.accentInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -3451,7 +3451,7 @@ private fun CardLatest(
         drafted != null -> Text(
             "Draft in ${contactMap.channelShortName(drafted.first)}: ${drafted.second.replace('\n', ' ').take(160)}",
             style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.accentInk,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -3562,7 +3562,7 @@ private fun GroupChannelRow(
                 Text(
                     "Draft: $draftPreview",
                     style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.accentInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

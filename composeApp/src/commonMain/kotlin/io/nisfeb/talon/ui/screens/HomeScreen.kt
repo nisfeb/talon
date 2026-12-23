@@ -3,6 +3,7 @@ package io.nisfeb.talon.ui.screens
 import io.nisfeb.talon.ui.ChatBackdrop
 import io.nisfeb.talon.ui.chatLabel
 import io.nisfeb.talon.ui.onChatPicture
+import io.nisfeb.talon.ui.theme.accentInk
 import okio.Path.Companion.toPath
 import androidx.compose.runtime.CompositionLocalProvider
 import kotlinx.datetime.number
@@ -307,7 +308,7 @@ fun HomeScreen(
                         Icon(
                             io.nisfeb.talon.ui.icons.ArchieMark,
                             contentDescription = talkLabel,
-                            tint = if (talkActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            tint = if (talkActive) MaterialTheme.colorScheme.error else MaterialTheme.accentInk,
                             modifier = Modifier.size(32.dp),
                         )
                     }
@@ -1160,7 +1161,7 @@ private fun ClockWeatherPanel(
             Text(
                 place?.label ?: "Set a location",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.accentInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -1414,7 +1415,7 @@ private fun CalendarPanel(
                 if (offers > 0) {
                     Text(
                         if (offers == 1) "A calendar was shared with you." else "$offers calendars were shared with you.",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.accentInk,
                         modifier = Modifier.fillMaxWidth().clickable { onOpen?.invoke() }.padding(horizontal = 14.dp, vertical = 4.dp),
                     )
                 }

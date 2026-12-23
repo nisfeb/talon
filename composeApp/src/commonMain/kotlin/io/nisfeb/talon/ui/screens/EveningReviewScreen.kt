@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -55,7 +54,9 @@ import io.nisfeb.talon.orrery.OrreryText
 import io.nisfeb.talon.orrery.PROACTIVE_VERSION
 import io.nisfeb.talon.orrery.displayRef
 import io.nisfeb.talon.orrery.orreryItems
+import io.nisfeb.talon.ui.DatePicker
 import io.nisfeb.talon.ui.TextButton
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import io.nisfeb.talon.util.nowMs
@@ -232,7 +233,7 @@ fun EveningReviewScreen(
                     Text(
                         "Radar",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.accentInk,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                     )
                 }
@@ -433,7 +434,7 @@ private fun RadarRow(title: String, detail: String, onClick: (() -> Unit)?) {
         Text(
             title,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            color = if (onClick != null) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurface,
         )
         if (detail.isNotBlank()) {
             Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

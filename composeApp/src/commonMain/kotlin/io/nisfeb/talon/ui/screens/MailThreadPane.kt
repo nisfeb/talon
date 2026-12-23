@@ -72,6 +72,7 @@ import io.nisfeb.talon.mail.pathTo
 import io.nisfeb.talon.mail.threadTree
 import io.nisfeb.talon.ui.ContactMap
 import io.nisfeb.talon.ui.shortRelativeTime
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.util.nowMs
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -584,7 +585,7 @@ private fun MailThreadHeader(
             var everyone by remember(participants) { mutableStateOf(false) }
             val (shown, more) = io.nisfeb.talon.mail.foldNames(participants, everyone)
             val foldable = io.nisfeb.talon.mail.foldNames(participants, false).second > 0
-            val accent = MaterialTheme.colorScheme.primary
+            val accent = MaterialTheme.accentInk
             Text(
                 androidx.compose.ui.text.buildAnnotatedString {
                     append(shown.joinToString())
@@ -757,7 +758,7 @@ private fun MailMessageCard(
             Text(
                 if (hidden == 1) "1 reply folded" else "$hidden replies folded",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.accentInk,
                 modifier = Modifier.padding(start = 24.dp),
             )
         }

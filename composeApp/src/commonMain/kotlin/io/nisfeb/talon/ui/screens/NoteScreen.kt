@@ -23,8 +23,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.urbit.NotesFlag
 import io.nisfeb.talon.urbit.TlonChatRepo
 import kotlinx.coroutines.launch
@@ -210,7 +211,7 @@ fun NoteScreen(
                         TalonIcons.Public,
                         contentDescription = if (published == true) "Unpublish" else "Publish to web",
                         tint = if (published == true) {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.accentInk
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -233,7 +234,7 @@ fun NoteScreen(
                 Text(
                     "Published — anyone with this link can read it",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.accentInk,
                 )
                 SelectionContainer {
                     Text(

@@ -71,6 +71,7 @@ import io.nisfeb.talon.ui.dmShip
 import io.nisfeb.talon.ui.icons.TalonIcons
 import io.nisfeb.talon.ui.inlineAnnotated
 import io.nisfeb.talon.ui.parseMarkdownBlocks
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.withTalonLinks
 import io.nisfeb.talon.urbit.TalonLink
 import kotlinx.coroutines.delay
@@ -289,14 +290,14 @@ class QuickDictationActivity : ComponentActivity() {
         val talking by QuickDictation.talking.collectAsState()
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (talking) {
-                Icon(io.nisfeb.talon.ui.icons.ArchieMark, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                Icon(io.nisfeb.talon.ui.icons.ArchieMark, contentDescription = null, tint = MaterialTheme.accentInk, modifier = Modifier.size(26.dp))
             } else {
-                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_talon_mark), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_talon_mark), contentDescription = null, tint = MaterialTheme.accentInk, modifier = Modifier.size(20.dp))
             }
             Text(
                 if (talking) io.nisfeb.talon.ui.icons.ASSISTANT_NAME.uppercase() else "DICTATION",
                 style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.accentInk,
             )
             if ((stage is Stage.Approve && stage.unlock) || stage is Stage.Unlock) {
                 Spacer(Modifier.weight(1f))
@@ -387,7 +388,7 @@ class QuickDictationActivity : ComponentActivity() {
                 else -> " "
             },
             style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.accentInk,
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.Center,
         )
@@ -430,7 +431,7 @@ class QuickDictationActivity : ComponentActivity() {
     private fun Answer(text: String, names: Map<String, String>) {
         val blocks = remember(text) { parseMarkdownBlocks(text) }
         val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
-        val link = MaterialTheme.colorScheme.primary
+        val link = MaterialTheme.accentInk
         val big = text.length < 140
         val body = TextStyle(fontSize = if (big) 24.sp else 20.sp, lineHeight = if (big) 32.sp else 28.sp, color = MaterialTheme.colorScheme.onSurface)
         fun inline(t: String) = inlineAnnotated(t, codeBg, link).withTalonLinks(names, link)

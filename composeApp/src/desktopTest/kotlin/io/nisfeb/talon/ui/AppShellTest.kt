@@ -85,6 +85,7 @@ class AppShellTest {
         sessions: ((FakeShip) -> io.nisfeb.talon.urbit.SessionStore)? = null,
         relay: io.nisfeb.talon.notify.RelaySettings = io.nisfeb.talon.notify.InMemoryRelaySettings(),
         drafts: DraftStore = InMemoryDraftStore(),
+        theme: io.nisfeb.talon.ui.theme.ThemePreference = io.nisfeb.talon.ui.theme.InMemoryThemePreference(),
         notifier: io.nisfeb.talon.notify.Notifier = io.nisfeb.talon.notify.NoopNotifier,
         /** How soon the chat list's sync status says something is wrong. */
         sync: io.nisfeb.talon.ui.SyncThresholds = io.nisfeb.talon.ui.SyncThresholds(),
@@ -152,6 +153,7 @@ class AppShellTest {
                             sessionStore = store,
                             installDefaultApps = defaultApps,
                             aiSettings = ai,
+                            themePreference = theme,
                             createDb = { key ->
                                 Room.databaseBuilder<AppDatabase>(File(tmp, "$key.db").absolutePath)
                                     .setDriver(BundledSQLiteDriver())
@@ -219,6 +221,21 @@ class AppShellTest {
             kotlin.math.abs(tint.red - chosen.red) < 0.012f && kotlin.math.abs(tint.green - chosen.green) < 0.012f && kotlin.math.abs(tint.blue - chosen.blue) < 0.012f,
             "All is the tint $tint, got $chosen",
         )
+    }
+
+    @Test
+    fun `an unread group's news line reads on its card`() = app(seed = {
+        groups().upsertGroups(listOf(io.nisfeb.talon.data.GroupEntity("~bus/crew", "The Crew", null)))
+        groups().upsertChannelGroups(listOf("general", "random").map { io.nisfeb.talon.data.ChannelGroupEntity("chat/~bus/$it", "~bus/crew", title = it) })
+        messages().upsert(MessageEntity("chat/~bus/general", "170141184501", "~bus", 99_000, """[{"inline":["hello"]}]""", "/chat"))
+        unreads().upsert(io.nisfeb.talon.data.UnreadEntity("chat/~bus/general", count = 2, notifyCount = 0, recencyMs = 99_000))
+    }, theme = io.nisfeb.talon.ui.theme.InMemoryThemePreference(io.nisfeb.talon.ui.theme.ThemePreference.Mode.Light)) {
+        waitUntil(timeoutMillis = 20_000) { showing("New in general 2") }
+        val news = onNodeWithText("New in general 2", useUnmergedTree = true)
+        val card = news.captureToImage().toPixelMap()[0, 0]
+        val text = news.textColour()
+        assertTrue(contrast(text, card) >= 4.5f, "news $text on $card is ${contrast(text, card)}:1")
+        assertEquals(talonColors(false).surface, card, "this test means the light theme")
     }
 
     @Test

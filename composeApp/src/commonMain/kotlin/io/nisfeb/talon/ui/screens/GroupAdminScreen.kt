@@ -1,6 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
 import io.nisfeb.talon.ui.ChoiceButton
+import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.submitOnEnter
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -38,7 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.ui.Avatar
 import io.nisfeb.talon.ui.ContactMap
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.urbit.AdminChannel
 import io.nisfeb.talon.urbit.AdminGroup
 import io.nisfeb.talon.urbit.AdminMember
@@ -669,7 +670,7 @@ private fun AdminBody(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text("Settings", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text("Settings", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.accentInk)
                 }
             }
             HorizontalDivider()

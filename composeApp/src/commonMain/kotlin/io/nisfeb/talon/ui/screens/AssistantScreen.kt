@@ -1,4 +1,7 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.OutlinedTextField
+import io.nisfeb.talon.ui.theme.AccentInkOn
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.theme.selectedTint
 import io.nisfeb.talon.ui.selectedOutline
 import io.nisfeb.talon.ai.asTap
@@ -70,7 +73,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -1542,7 +1544,7 @@ fun AssistantScreen(
                             Text(
                                 "Inspect",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.accentInk,
                                 maxLines = 1,
                                 softWrap = false,
                             )
@@ -1963,7 +1965,7 @@ fun AssistantScreen(
                                                 if (listening) TalonIcons.Stop else TalonIcons.Mic,
                                                 contentDescription = if (listening) "Stop dictation" else "Speak to your assistant",
                                                 tint = if (listening) MaterialTheme.colorScheme.error
-                                                else if (dictating != null) MaterialTheme.colorScheme.primary
+                                                else if (dictating != null) MaterialTheme.accentInk
                                                 else androidx.compose.material3.LocalContentColor.current,
                                             )
                                         }
@@ -2458,18 +2460,20 @@ private fun ConversationRow(
 @Composable
 private fun ProposalLine(p: Line.Proposals, open: (String) -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (p.items.any { it.kind == "message" }) "Send this?" else "Do this?", style = MaterialTheme.typography.titleSmall)
-            p.items.forEach { io.nisfeb.talon.ui.ProposalCard(it, open) }
-            if (p.reply.isNotBlank()) Text(p.reply, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val outcome = p.outcome
-            if (outcome == null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { p.answer(true) }) { Text("Approve") }
-                    OutlinedButton(onClick = { p.answer(false) }) { Text("Don't") }
+        AccentInkOn(MaterialTheme.colorScheme.surfaceContainerHighest) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (p.items.any { it.kind == "message" }) "Send this?" else "Do this?", style = MaterialTheme.typography.titleSmall)
+                p.items.forEach { io.nisfeb.talon.ui.ProposalCard(it, open) }
+                if (p.reply.isNotBlank()) Text(p.reply, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val outcome = p.outcome
+                if (outcome == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { p.answer(true) }) { Text("Approve") }
+                        OutlinedButton(onClick = { p.answer(false) }) { Text("Don't") }
+                    }
+                } else {
+                    Text(outcome, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.accentInk)
                 }
-            } else {
-                Text(outcome, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -2478,20 +2482,22 @@ private fun ProposalLine(p: Line.Proposals, open: (String) -> Unit) {
 @Composable
 private fun ConfirmCard(summary: String, onAllow: () -> Unit, onAllowAll: (() -> Unit)?, onDeny: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Allow this action?", style = MaterialTheme.typography.titleSmall)
-            Text(summary, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onAllow) { Text("Allow") }
-                onAllowAll?.let { OutlinedButton(onClick = it) { Text("Allow all") } }
-                OutlinedButton(onClick = onDeny) { Text("Deny") }
-            }
-            if (onAllowAll != null) {
-                Text(
-                    "Allow all lets the rest of this answer's calendar adds and edits, and its orrery entries, go ahead. Deletes, messages and mail still ask.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        AccentInkOn(MaterialTheme.colorScheme.surfaceContainerHighest) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Allow this action?", style = MaterialTheme.typography.titleSmall)
+                Text(summary, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onAllow) { Text("Allow") }
+                    onAllowAll?.let { OutlinedButton(onClick = it) { Text("Allow all") } }
+                    OutlinedButton(onClick = onDeny) { Text("Deny") }
+                }
+                if (onAllowAll != null) {
+                    Text(
+                        "Allow all lets the rest of this answer's calendar adds and edits, and its orrery entries, go ahead. Deletes, messages and mail still ask.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

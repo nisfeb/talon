@@ -45,7 +45,7 @@ fun OutlinedButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = MaterialTheme.shapes.small,
-    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
+    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.accentInk),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
@@ -65,7 +65,7 @@ fun ChoiceButton(
     modifier = Modifier.semantics { this.selected = selected },
     enabled = enabled,
     colors = if (selected) ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.accentInk)
-    else ButtonDefaults.outlinedButtonColors(),
+    else ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.accentInk),
     border = if (selected && enabled) selectedOutline() else ButtonDefaults.outlinedButtonBorder(enabled),
     content = content,
 )
@@ -108,7 +108,7 @@ fun TextButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = MaterialTheme.shapes.small,
-    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    colors: ButtonColors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.accentInk),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,

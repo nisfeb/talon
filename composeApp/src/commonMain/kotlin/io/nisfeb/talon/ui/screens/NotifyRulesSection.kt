@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.data.NotifyLevel
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.launch
 
 /**
@@ -68,7 +69,7 @@ internal fun NotifyRulesSection(
                     )
                 }
             }
-            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.accentInk) }
         }
     }
 }

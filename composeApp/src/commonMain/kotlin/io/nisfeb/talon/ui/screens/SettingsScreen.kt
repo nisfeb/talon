@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.OutlinedTextField
+import io.nisfeb.talon.ui.theme.AccentInkOn
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.selectedLook
 import io.nisfeb.talon.ui.onThisClock
@@ -44,7 +46,6 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.material3.OutlinedTextField
 import io.nisfeb.talon.ui.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
@@ -2479,62 +2480,64 @@ private fun CustomThemeEditor(
     onSave: () -> Unit,
 ) {
     androidx.compose.material3.Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = draft.name,
-                onValueChange = { onDraft(draft.copy(name = it)) },
-                label = { Text("Theme name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!draft.dark, { onDraft(draft.copy(dark = false)) }, { Text("Light") })
-                FilterChip(draft.dark, { onDraft(draft.copy(dark = true)) }, { Text("Dark") })
-            }
-            ColorRow("Primary", draft.primary) { onDraft(draft.copy(primary = it)) }
-            ColorRow("Secondary", draft.secondary) { onDraft(draft.copy(secondary = it)) }
-            ColorRow("Tertiary", draft.tertiary) { onDraft(draft.copy(tertiary = it)) }
-            ColorRow("Background", draft.background) { onDraft(draft.copy(background = it)) }
-            ColorRow("Surface", draft.surface) { onDraft(draft.copy(surface = it)) }
-            MoreColors(draft, onDraft)
-            MaterialTheme(colorScheme = io.nisfeb.talon.ui.theme.customScheme(draft)) {
-                androidx.compose.material3.Surface(
-                    color = MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                    shape = RoundedCornerShape(12.dp),
+        AccentInkOn(MaterialTheme.colorScheme.surfaceContainerHighest) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = draft.name,
+                    onValueChange = { onDraft(draft.copy(name = it)) },
+                    label = { Text("Theme name") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Preview", style = MaterialTheme.typography.titleSmall)
-                        androidx.compose.material3.Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            shape = RoundedCornerShape(8.dp),
-                        ) {
-                            Column(Modifier.padding(8.dp)) {
-                                Text("A message on a surface.")
-                                Text(
-                                    "a link, and a ~mention",
-                                    color = draft.linkColor() ?: LINK_BLUE,
-                                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                                )
-                                Text("Sent 2m ago", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(!draft.dark, { onDraft(draft.copy(dark = false)) }, { Text("Light") })
+                    FilterChip(draft.dark, { onDraft(draft.copy(dark = true)) }, { Text("Dark") })
+                }
+                ColorRow("Primary", draft.primary) { onDraft(draft.copy(primary = it)) }
+                ColorRow("Secondary", draft.secondary) { onDraft(draft.copy(secondary = it)) }
+                ColorRow("Tertiary", draft.tertiary) { onDraft(draft.copy(tertiary = it)) }
+                ColorRow("Background", draft.background) { onDraft(draft.copy(background = it)) }
+                ColorRow("Surface", draft.surface) { onDraft(draft.copy(surface = it)) }
+                MoreColors(draft, onDraft)
+                MaterialTheme(colorScheme = io.nisfeb.talon.ui.theme.customScheme(draft)) { AccentInkOn(MaterialTheme.colorScheme.surface) {
+                    androidx.compose.material3.Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Preview", style = MaterialTheme.typography.titleSmall)
+                            androidx.compose.material3.Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Column(Modifier.padding(8.dp)) {
+                                    Text("A message on a surface.")
+                                    Text(
+                                        "a link, and a ~mention",
+                                        color = draft.linkColor() ?: LINK_BLUE,
+                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                    )
+                                    Text("Sent 2m ago", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                io.nisfeb.talon.ui.Button(onClick = {}) { Text("Primary") }
+                                FilterChip(true, {}, { Text("Selected") })
+                                Text("Tertiary", color = MaterialTheme.colorScheme.tertiary)
                             }
                         }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            io.nisfeb.talon.ui.Button(onClick = {}) { Text("Primary") }
-                            FilterChip(true, {}, { Text("Selected") })
-                            Text("Tertiary", color = MaterialTheme.colorScheme.tertiary)
-                        }
                     }
+                } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    io.nisfeb.talon.ui.Button(onClick = onSave, enabled = draft.valid) { Text("Save and use") }
+                    TextButton(onClick = onCancel) { Text("Cancel") }
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                io.nisfeb.talon.ui.Button(onClick = onSave, enabled = draft.valid) { Text("Save and use") }
-                TextButton(onClick = onCancel) { Text("Cancel") }
             }
         }
     }
@@ -2848,7 +2851,7 @@ internal fun ShipNotificationsRow(config: RelayPanelConfig) {
         Icon(
             Icons.Filled.Notifications,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = MaterialTheme.accentInk,
             modifier = Modifier.padding(end = 12.dp),
         )
         Column(Modifier.weight(1f)) {

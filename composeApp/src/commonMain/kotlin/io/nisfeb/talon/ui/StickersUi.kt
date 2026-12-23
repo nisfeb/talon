@@ -45,7 +45,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,6 +75,7 @@ import io.nisfeb.talon.data.StickerEntity
 import io.nisfeb.talon.data.StickerPackEntity
 import io.nisfeb.talon.data.StickerUsageEntity
 import io.nisfeb.talon.ui.icons.TalonIcons
+import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.urbit.CustomStickerDraft
 import io.nisfeb.talon.urbit.LocalStickerRepo
 import io.nisfeb.talon.urbit.MAX_STICKERS_PER_PACK
@@ -813,7 +813,7 @@ internal fun StickerPackPreviewDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 statusLine?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.accentInk)
                 }
                 when {
                     loading -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {

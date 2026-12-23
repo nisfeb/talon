@@ -21,6 +21,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.theme.accentInk
 
 /** Lines of text a post shows before it folds. */
 const val FOLD_LINES = 10
@@ -57,7 +58,7 @@ fun FoldLongPost(id: String, hasMedia: Boolean, content: @Composable () -> Unit)
             Text(
                 if (open) "Show less" else "Show more",
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.accentInk,
                 modifier = Modifier.padding(top = 4.dp).clickable { open = !open },
             )
         }

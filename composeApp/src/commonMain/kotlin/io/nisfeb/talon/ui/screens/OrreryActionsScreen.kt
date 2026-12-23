@@ -32,6 +32,7 @@ import io.nisfeb.talon.orrery.shipCarriesOut
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.filled.Refresh
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.launch
 import kotlin.time.Instant
 import io.nisfeb.talon.orrery.OrreryText
@@ -344,7 +345,7 @@ private fun Heading(text: String, accent: Boolean, color: androidx.compose.ui.gr
     Text(
         text,
         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        color = color ?: if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = color ?: if (accent) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
     )
 }

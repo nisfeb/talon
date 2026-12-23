@@ -26,7 +26,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,8 +48,10 @@ import io.nisfeb.talon.ai.TurnUsage
 import io.nisfeb.talon.ui.Button
 import io.nisfeb.talon.ui.DestructiveTextButton
 import io.nisfeb.talon.ui.IconButton
+import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.TextButton
 import io.nisfeb.talon.ui.icons.TalonIcons
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlin.math.round
 
 /**
@@ -518,7 +519,7 @@ internal fun SlashPromptPicker(
                     Text(
                         "/${prompt.name}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.accentInk,
                         fontFamily = FontFamily.Monospace,
                     )
                     Text(
@@ -578,7 +579,7 @@ internal fun ResourcePicker(
                     Text(
                         res.uri,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.accentInk,
                         fontFamily = FontFamily.Monospace,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

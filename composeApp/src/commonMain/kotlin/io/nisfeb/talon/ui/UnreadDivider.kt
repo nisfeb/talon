@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.theme.accentInk
 
 /**
  * "New" divider rendered above the first unread row in a chat or
@@ -36,7 +37,7 @@ fun UnreadDividerRow() {
         Text(
             "New",
             style = MaterialTheme.typography.labelSmall,
-            color = tint,
+            color = MaterialTheme.accentInk,
             modifier = Modifier.padding(horizontal = 10.dp).chatLabel(),
         )
         HorizontalDivider(modifier = Modifier.weight(1f), color = tint)

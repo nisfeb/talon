@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.theme.accentInk
 
 /**
  * Schematic geometry for a density preset's miniature thumbnail.
@@ -365,7 +366,7 @@ private fun PresetPreviewCard(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (selected) scheme.primary else scheme.onSurface,
+                        color = if (selected) MaterialTheme.accentInk else scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

@@ -1,6 +1,7 @@
 package io.nisfeb.talon.ui.screens
 import io.nisfeb.talon.ui.ChatBackdrop
 import androidx.compose.foundation.border
+import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.util.formatMonthDayClock
 
 import androidx.compose.animation.core.Animatable
@@ -45,7 +46,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable

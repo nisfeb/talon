@@ -204,7 +204,7 @@ fun OrreryActionDialog(
                     }
                 }
                 if (saying == Saying.TELL) {
-                    androidx.compose.material3.OutlinedTextField(
+                    io.nisfeb.talon.ui.OutlinedTextField(
                         value = telling,
                         onValueChange = { telling = it },
                         label = { Text("Note for Orrery") },
@@ -219,7 +219,7 @@ fun OrreryActionDialog(
                     )
                 }
                 if (proposed && action.kind in REFINABLE && saying == Saying.REFINE) {
-                    androidx.compose.material3.OutlinedTextField(
+                    io.nisfeb.talon.ui.OutlinedTextField(
                         value = refinement,
                         onValueChange = { refinement = it },
                         label = { Text("What should change?") },
@@ -236,7 +236,7 @@ fun OrreryActionDialog(
                 }
                 if (saying == Saying.REJECT) {
                     Spacer(Modifier.height(12.dp))
-                    androidx.compose.material3.OutlinedTextField(
+                    io.nisfeb.talon.ui.OutlinedTextField(
                         value = reason,
                         onValueChange = { reason = it },
                         label = { Text("Reason (optional)") },

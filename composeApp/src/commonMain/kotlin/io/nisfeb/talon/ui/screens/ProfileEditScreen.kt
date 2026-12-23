@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.foundation.selection.selectable
@@ -33,7 +34,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
@@ -323,7 +323,7 @@ fun ProfileEditScreen(
                                 Text(
                                     if (patpCopied) "Copied $ourPatp" else ourPatp,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (patpCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    color = if (patpCopied) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }

@@ -17,7 +17,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.theme.accentInk
 import kotlinx.coroutines.launch
 
 /**
@@ -431,7 +431,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
             }
 
             note?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.accentInk)
             }
 
             errorNote?.let { err ->
@@ -503,7 +503,7 @@ fun InviteFriendCard(ship: String?, name: String? = null, modifier: Modifier = M
                         Text(
                             "Sign-in link sent. Paste the link or token from your email below.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.accentInk,
                         )
                     }
                     OutlinedTextField(

@@ -161,7 +161,7 @@ private fun FolderRow(
                 count,
                 style = (if (touch) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium)
                     .copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.accentInk,
             )
         }
     }
