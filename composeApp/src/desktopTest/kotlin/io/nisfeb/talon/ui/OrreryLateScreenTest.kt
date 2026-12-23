@@ -112,9 +112,10 @@ class OrreryLateScreenTest {
         }
         val cs = io.nisfeb.talon.ui.theme.talonColors(false)
         val neutral = cs.surfaceVariant.toArgb()
-        // Past the 3dp edge, inside the card's padding.
-        assertEquals(neutral, px("card-late", 40), "late card is surfaceVariant")
-        assertEquals(neutral, px("card-waiting", 40), "waiting card is surfaceVariant")
+        // Past the 3dp edge and short of the text and buttons, whose place
+        // depends on the machine's fonts.
+        assertEquals(neutral, px("card-late", 8), "late card is surfaceVariant")
+        assertEquals(neutral, px("card-waiting", 8), "waiting card is surfaceVariant")
         assertEquals(io.nisfeb.talon.ui.theme.edgeInkOn(cs.error, cs.surface).toArgb(), px("edge-late", 1))
         assertEquals(io.nisfeb.talon.ui.theme.edgeInkOn(io.nisfeb.talon.ui.theme.WaitingAmber, cs.surface).toArgb(), px("edge-waiting", 1))
         assertTrue(shows("Late · 1") && shows("Waiting for you"))
