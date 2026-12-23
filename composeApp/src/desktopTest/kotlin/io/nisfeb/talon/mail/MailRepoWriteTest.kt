@@ -312,7 +312,7 @@ class MailRepoWriteTest {
             inboxRows.set(listOf(row("0v1", "one"), unread("0v5", "old news"), unread("0v9", "news")))
             until("the new mail's notice") { news.isNotEmpty() }
             assertEquals(listOf("0v9"), news.map { it.threadId }, "only what came since; what was unread at the start is the baseline")
-            assertTrue(r.inboxUnread.value, "the pip")
+            assertEquals(io.nisfeb.talon.ui.NavBadge(2), r.inboxUnreadBadge.value, "the menu's count")
             assertEquals(MailFolder.View(MailView.SENT), r.folder.value, "and the reader stays where they were")
             assertTrue(r.page.value!!.threads.isEmpty(), "the listing on screen is still Sent's")
         }

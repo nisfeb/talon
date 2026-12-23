@@ -3785,10 +3785,10 @@ fun App(
                         val railEffectiveStatusesSeenMs =
                             maxOf(menuSeenState.lastSeenStatusesMs, railSyncedStatusesSeenMs)
                         val calendarShares by calendarRepo.shares.collectAsState()
-                        val mailUnread by mailRepo.inboxUnread.collectAsState()
+                        val mailUnread by mailRepo.inboxUnreadBadge.collectAsState()
                         val assistantNews by assistantSession.news.collectAsState()
                         val threadsUnread by remember(db) { db.followedThreads().streamAnyUnread() }.collectAsState(initial = false)
-                        val noticesUnread by remember(db) { db.notices().unreadCount().map { it > 0 } }.collectAsState(initial = false)
+                        val noticesUnread by remember(db) { db.notices().unreadCount() }.collectAsState(initial = 0)
                         val menuBadges = remember(
                             railStatusFeed, railPendingInvites,
                             railInvitesSnapshot, menuSeenState, railEffectiveStatusesSeenMs, ship, calendarShares,
@@ -3796,20 +3796,20 @@ fun App(
                         ) {
                             MenuBadges(
                                 threadsUnread = threadsUnread,
-                                noticesUnread = noticesUnread,
-                                mailUnread = mailUnread,
+                                notices = noticesUnread,
+                                mail = mailUnread,
                                 assistantNews = assistantNews,
                                 // A proposal is a question, and a question
                                 // nobody sees is the same as no question.
-                                actionsWaiting = orreryActions.any { it.status == "proposed" },
-                                calendarOffers = !calendarShares?.offers.isNullOrEmpty(),
+                                actions = orreryActions.count { it.status == "proposed" },
+                                calendarOffers = calendarShares?.offers.orEmpty().size,
                                 statusesFresh = railStatusFeed.any { c ->
                                     (c.statusUpdatedMs ?: 0L) > railEffectiveStatusesSeenMs &&
                                         !c.status.isNullOrBlank() &&
                                         c.ship != ship
                                 },
-                                invitesPending = railPendingInvites.isNotEmpty() &&
-                                    railInvitesSnapshot != menuSeenState.lastSeenInvitesSnapshot,
+                                // Until they are looked at, as the dot always was.
+                                invites = if (railInvitesSnapshot != menuSeenState.lastSeenInvitesSnapshot) railPendingInvites.size else 0,
                             )
                         }
                         val onRailItemClicked: (RailItem) -> Unit = { item -> sections.leave {

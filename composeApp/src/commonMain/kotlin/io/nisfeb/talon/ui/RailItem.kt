@@ -113,6 +113,38 @@ fun drawerSections(
     (item == RailItem.Settings || visibility.isVisible(item)) && canOpen(item)
 }
 
+/** In a place of their own (More's profile row and last row, the sidebar's foot), whatever the order says. */
+private val FIXED = setOf(RailItem.Settings, RailItem.Profile)
+
+/** How many sections the phone's bar holds beside More. */
+private const val BAR_ITEMS = 4
+
+/** The desktop sidebar's sections, in the owner's order. Settings and the profile sit under them, always. */
+fun sidebarItems(
+    order: List<RailItem>,
+    visibility: Map<RailItem, Boolean>,
+    canOpen: (RailItem) -> Boolean = { true },
+): List<RailItem> = enabledRailItems(order, visibility, canOpen) - FIXED
+
+/** The phone's bottom bar: the first four of those. */
+fun barItems(
+    order: List<RailItem>,
+    visibility: Map<RailItem, Boolean>,
+    canOpen: (RailItem) -> Boolean = { true },
+): List<RailItem> = sidebarItems(order, visibility, canOpen).take(BAR_ITEMS)
+
+/**
+ * What the bar has no room for, behind More. Moderation is always one of
+ * the two: it is off by default, and a phone has no overflow menu to
+ * find a hidden section in.
+ */
+fun moreItems(
+    order: List<RailItem>,
+    visibility: Map<RailItem, Boolean>,
+    canOpen: (RailItem) -> Boolean = { true },
+): List<RailItem> =
+    sidebarItems(order, visibility + (RailItem.Administration to true), canOpen) - barItems(order, visibility, canOpen).toSet()
+
 /**
  * Project a sparse `rail_item_prefs` row stream into the dense
  * `Map<RailItem, Boolean>` shape consumers expect. Pulled out of

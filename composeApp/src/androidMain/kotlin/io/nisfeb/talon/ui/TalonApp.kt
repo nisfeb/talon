@@ -1979,17 +1979,17 @@ fun TalonApp(
         val shipNicknamesMap = app.shipProfiles.nicknames.collectAsState().value
         val railOrder by app.uiSettings.railItemOrder.collectAsState()
         val railVisible by app.uiSettings.railVisibility.collectAsState()
-        val mailUnread by mailRepo.inboxUnread.collectAsState()
+        val mailUnread by mailRepo.inboxUnreadBadge.collectAsState()
         val assistantNews by assistantSession.news.collectAsState()
         // The desktop rail's dots, as far as this host has them.
         val threadsUnread by remember(app.db) { app.db.followedThreads().streamAnyUnread() }.collectAsState(initial = false)
-        val noticesUnread by remember(app.db) { app.db.notices().unreadCount().map { it > 0 } }.collectAsState(initial = false)
+        val noticesUnread by remember(app.db) { app.db.notices().unreadCount() }.collectAsState(initial = 0)
         val drawerBadges = remember(orreryActions, mailUnread, assistantNews, threadsUnread, noticesUnread) {
             io.nisfeb.talon.ui.MenuBadges(
                 threadsUnread = threadsUnread,
-                noticesUnread = noticesUnread,
-                actionsWaiting = orreryActions.any { it.status == "proposed" },
-                mailUnread = mailUnread,
+                notices = noticesUnread,
+                actions = orreryActions.count { it.status == "proposed" },
+                mail = mailUnread,
                 assistantNews = assistantNews,
             ).byItem()
         }
