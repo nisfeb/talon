@@ -97,6 +97,7 @@ class HomeListTest {
         allShips: List<String> = listOf("~zod"),
         shipNicknames: Map<String, String> = emptyMap(),
         paneWidth: Dp? = null,
+        threadsUnread: Int = 0,
         railShown: Boolean = false,
         block: ComposeUiTest.(FakeShip) -> Unit,
     ) {
@@ -136,6 +137,7 @@ class HomeListTest {
                             activeShip = "~zod", allShips = allShips, shipNicknames = shipNicknames,
                             folderItemOrder = if (recent) io.nisfeb.talon.ui.FolderItemOrder.Recent else io.nisfeb.talon.ui.FolderItemOrder.Manual,
                             threadsTab = threadsTab,
+                            threadsUnread = threadsUnread,
                             partyLinesTab = partyLinesTab,
                             modifier = if (paneWidth != null) Modifier.width(paneWidth).fillMaxHeight() else Modifier,
                         )
@@ -356,7 +358,7 @@ class HomeListTest {
         messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
         unreads().upsert(UnreadEntity("~bus", count = 7, notifyCount = 0, recencyMs = 1_000))
     }) {
-        tap("DMs · 7") // the tab carries the count
+        tap("DMs")
         // The bubble says its count once, as "7 unread", not its text again.
         waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("hello?") and hasContentDescription("7 unread")).fetchSemanticsNodes().isNotEmpty() }
     }
@@ -368,7 +370,7 @@ class HomeListTest {
         unreads().upsert(UnreadEntity("~bus", count = 2, notifyCount = 0, recencyMs = 1_000))
         unreads().upsert(UnreadEntity("~nec", count = 0, notifyCount = 0, recencyMs = 2_000))
     }) {
-        tap("DMs · 2")
+        tap("DMs")
         shows("all caught up")
         onAllNodes(hasText("all caught up") and hasContentDescription("unread", substring = true)).assertCountEquals(0)
         tap("Unread", substring = true)
@@ -431,7 +433,7 @@ class HomeListTest {
 
     @Test
     fun `as a card, a group shows its newest words with who said them, and a tap on them unfolds its channels`() = home(seed = garden) {
-        tap("Groups", substring = true) // "Groups · 2": its unread ride the tab
+        tap("Groups")
         shows("The Garden")
         shows("You: I will bring bread", substring = true)
         assertTrue(onAllNodesWithText("· active", substring = true).fetchSemanticsNodes().isEmpty(), "a card, not the head over its channels")
@@ -485,7 +487,7 @@ class HomeListTest {
     // sneagan, 2026-11-06: edge to edge, touching, a fine rule between.
     @Test
     fun `cards run edge to edge and touch, with only a rule between`() = home(seed = { garden(); hall() }) {
-        tap("Groups", substring = true) // "Groups · 2": its unread ride the tab
+        tap("Groups")
         shows("The Garden")
         shows("The Hall")
         val root = onRoot().fetchSemanticsNode().boundsInRoot
@@ -500,7 +502,7 @@ class HomeListTest {
     // sneagan, 2026-11-06: the faces of recent speakers came off the cards.
     @Test
     fun `a card shows no faces of who has been talking`() = home(seed = garden) {
-        tap("Groups", substring = true) // "Groups · 2": its unread ride the tab
+        tap("Groups")
         shows("You: I will bring bread", substring = true)
         val faces = androidx.compose.ui.test.SemanticsMatcher("a face pile") { n ->
             val cd = androidx.compose.ui.semantics.SemanticsProperties.ContentDescription
@@ -524,7 +526,7 @@ class HomeListTest {
     fun `a draft waiting in a channel is on the card`() {
         val drafts = InMemoryDraftStore().apply { save("chat/~bus/general", "bring the cake") }
         home(seed = garden, drafts = drafts) {
-            tap("Groups", substring = true) // "Groups · 2": its unread ride the tab
+            tap("Groups")
             shows("Draft in general: bring the cake", substring = true)
         }
     }
@@ -1400,5 +1402,179 @@ class HomeListTest {
             waitForIdle()
             assertEquals(listOf(quietChan), opened)
         }
+    }
+
+    // ---- Proposal 5: the group card takes the DM row's shape ----
+
+    /** A group of four channels: [unread] on the first, our own words newest. */
+    private fun fourChannels(flag: String, title: String, unread: Int, sentAt: Long = 4 * day): suspend AppDatabase.() -> Unit = {
+        val host = flag.substringBefore('/')
+        val slug = flag.substringAfter('/')
+        groups().upsertGroups(listOf(GroupEntity(flag, title, null)))
+        groups().upsertChannelGroups(listOf("general", "plans", "photos", "books").map {
+            ChannelGroupEntity("chat/$host/$slug-$it", flag, title = it)
+        })
+        messages().upsert(msg("chat/$host/$slug-general", "170141184501", "~nec", "see you at 7", sentAt - day))
+        messages().upsert(msg("chat/$host/$slug-plans", "170141184502", "~zod", "I will bring bread", sentAt))
+        if (unread > 0) unreads().upsert(UnreadEntity("chat/$host/$slug-general", count = unread, notifyCount = 0, recencyMs = sentAt - day))
+    }
+
+    private fun ComposeUiTest.leaf(text: String) = onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    /** The count's badge in the list, not the Unread chip's, which is the lowest of them. */
+    private fun ComposeUiTest.badge(count: Int) =
+        onAllNodes(hasContentDescription("$count unread"), useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.maxByOrNull { it.top }!!
+
+    private val day = 86_400_000L
+    private fun ComposeUiTest.card(title: String) = onNodeWithText(title).fetchSemanticsNode().boundsInRoot
+
+    @Test
+    fun `a group's name has the whole first line, with the time at the right`() = home(seed = fourChannels("~bus/garden", "The Garden", unread = 3)) {
+        tap("Groups")
+        shows("The Garden")
+        val name = leaf("The Garden")
+        val time = leaf(io.nisfeb.talon.util.formatMonthDay(4 * day))
+        val card = card("The Garden")
+        assertTrue(name.right <= time.left, "name $name then time $time")
+        assertEquals(card.right - 16f * density.density, time.right, 1f, "the time ends at the card's content edge")
+        // Nothing but the name and the time shares the name's line.
+        val sameLine = onAllNodes(androidx.compose.ui.test.SemanticsMatcher("text on the name's line") {
+            androidx.compose.ui.semantics.SemanticsProperties.Text in it.config &&
+                (it.boundsInRoot.top + it.boundsInRoot.bottom) / 2f in name.top..name.bottom && it.boundsInRoot.left >= card.left && it.boundsInRoot.right <= card.right
+        }, useUnmergedTree = true).fetchSemanticsNodes().flatMap { n -> n.config[androidx.compose.ui.semantics.SemanticsProperties.Text].map { it.text } }
+        assertEquals(setOf("The Garden", io.nisfeb.talon.util.formatMonthDay(4 * day)), sameLine.toSet(), "line holds $sameLine")
+        assertTrue(onAllNodesWithText("channels", substring = true, useUnmergedTree = true).fetchSemanticsNodes().none {
+            it.boundsInRoot.top in (name.top - 2f)..(name.top + 2f)
+        }, "the channel count is not on the name's line")
+        assertTrue(badge(3).top > name.bottom - 2f, "the badge is below the name's line, not beside it")
+    }
+
+    @Test
+    fun `the unread count sits under the time, in the same column for every card`() = home(seed = {
+        fourChannels("~bus/garden", "The Garden", unread = 3)()
+        fourChannels("~bus/hall", "The Hall", unread = 12, sentAt = 8 * day)()
+        fourChannels("~bus/yard", "The Yard", unread = 0, sentAt = 6 * day)()
+    }) {
+        tap("Groups")
+        shows("The Hall")
+        shows("The Garden")
+        shows("The Yard")
+        val a = badge(3)
+        val b = badge(12)
+        assertEquals(b.right, a.right, 0.5f, "every badge ends in one column")
+        assertEquals(card("The Garden").right - 16f * density.density, a.right, 1f, "and it is the time's column")
+        assertTrue(a.top >= leaf("The Garden").bottom - 2f, "under the name's line")
+        // Each card's time ends where its badge does.
+        val times = onAllNodesWithText(io.nisfeb.talon.util.formatMonthDay(4 * day), useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue(times.isNotEmpty() && times.all { kotlin.math.abs(it.boundsInRoot.right - a.right) <= 1f }, "times share the column")
+    }
+
+    @Test
+    fun `"4 channels" is on the last line, next to what is new`() = home(seed = {
+        fourChannels("~bus/garden", "The Garden", unread = 3)()
+        fourChannels("~bus/yard", "The Yard", unread = 0, sentAt = 6 * day)()
+        groups().upsertGroups(listOf(GroupEntity("~bus/solo", "The Solo", null)))
+        groups().upsertChannelGroups(listOf(ChannelGroupEntity("chat/~bus/solo-one", "~bus/solo", title = "one")))
+        messages().upsert(msg("chat/~bus/solo-one", "170141184509", "~bus", "alone here", 2_000))
+    }) {
+        tap("Groups")
+        shows("The Yard")
+        shows("The Solo")
+        val channels = onAllNodesWithText("4 channels", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        assertEquals(2, channels.size, "one per four-channel card")
+        val news = leaf("New in general 3")
+        val preview = onAllNodesWithText("You: I will bring bread", useUnmergedTree = true).fetchSemanticsNodes()
+            .map { it.boundsInRoot }.filter { it.top < news.top }.maxByOrNull { it.top }!!
+        val garden = channels.minByOrNull { kotlin.math.abs(it.top - news.top) }!!
+        assertEquals(news.top, garden.top, 2f, "next to what is new")
+        assertTrue(news.top >= preview.bottom - 1f, "both below the preview")
+        // The group with nothing new has the count alone, below its preview.
+        val yard = channels.first { it !== garden }
+        assertTrue(yard.top > leaf("The Yard").bottom, "alone on the last line, below the name")
+        assertEquals(2, onAllNodesWithText("You: I will bring bread", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertTrue(onAllNodesWithText("1 channel", substring = true).fetchSemanticsNodes().isEmpty(), "a group of one channel has no such line")
+    }
+
+    @Test
+    fun `the preview no longer ends in the time`() = home(seed = fourChannels("~bus/garden", "The Garden", unread = 0)) {
+        tap("Groups")
+        shows("You: I will bring bread")
+        assertTrue(onAllNodesWithText(" · ", substring = true).fetchSemanticsNodes().isEmpty(), "no time hanging on the preview")
+    }
+
+    @Test
+    fun `at 240dp the name is not squeezed out by the badge and the count`() = home(
+        seed = fourChannels("~bus/garden", "The Riverside Garden Co-operative of Friends", unread = 12),
+        paneWidth = 240.dp,
+    ) {
+        tap("Groups")
+        shows("The Riverside", substring = true)
+        val name = leaf("The Riverside Garden Co-operative of Friends")
+        val time = leaf(io.nisfeb.talon.util.formatMonthDay(4 * day))
+        val card = card("The Riverside Garden Co-operative of Friends")
+        assertTrue(name.width >= 0.4f * card.width, "name $name in card $card")
+        assertTrue(name.right <= time.left)
+        val line = onAllNodesWithText("4 channels", useUnmergedTree = true).fetchSemanticsNodes().single().boundsInRoot
+        val b = badge(12)
+        assertTrue(line.left >= card.left && line.right <= card.right, "the count is inside the card")
+        assertTrue(b.left >= card.left && b.right <= card.right, "the badge is inside the card")
+    }
+
+    @Test
+    fun `at 1280dp with the info pane open the name is whole`() = home(
+        seed = fourChannels("~bus/garden", "The Garden", unread = 12),
+        paneWidth = 340.dp,
+    ) {
+        tap("Groups")
+        shows("The Garden")
+        val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        onNodeWithText("The Garden", useUnmergedTree = true).fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!.invoke(out)
+        assertFalse(out.single().didOverflowWidth, "the name fits whole")
+    }
+
+    @Test
+    fun `a screen reader hears the group, its unread and its channels`() = home(seed = fourChannels("~bus/garden", "The Garden", unread = 12)) {
+        tap("Groups")
+        shows("The Garden")
+        val cfg = onNodeWithText("The Garden").fetchSemanticsNode().config
+        val cd = androidx.compose.ui.semantics.SemanticsProperties.ContentDescription
+        val tx = androidx.compose.ui.semantics.SemanticsProperties.Text
+        val heard = (if (cd in cfg) cfg[cd] else emptyList()) + (if (tx in cfg) cfg[tx].map { it.text } else emptyList())
+        assertEquals(1, heard.count { it == "12 unread" }, "$heard")
+        assertEquals(1, heard.count { it == "4 channels" }, "$heard")
+    }
+
+    // ---- 5.2: channel rows and the tabs ----
+
+    @Test
+    fun `an unfolded channel has its time at the right and its count under it`() = home(seed = fourChannels("~bus/garden", "The Garden", unread = 2)) {
+        tap("Groups")
+        tap("The Garden")
+        shows("general")
+        val time = leaf(io.nisfeb.talon.util.formatMonthDay(3 * day))
+        val count = badge(2)
+        assertEquals(time.right, count.right, 1f, "the count is in the time's column")
+        assertTrue(count.top >= time.bottom - 2f, "under the time")
+        shows("nec: see you at 7", substring = true)
+        assertTrue(onAllNodesWithText(" · ", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty(), "no time in the preview line")
+    }
+
+    @Test
+    fun `the Groups and DMs tabs carry no count, and the Unread tab still does`() = home(seed = {
+        garden()
+        messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
+        unreads().upsert(UnreadEntity("~bus", count = 7, notifyCount = 0, recencyMs = 1_000))
+    }) {
+        shows("Groups")
+        shows("DMs")
+        assertTrue(onAllNodesWithText("Groups · ", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("DMs · ", substring = true).fetchSemanticsNodes().isEmpty())
+        shows("Unread")
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("Unread") and hasContentDescription("9 unread")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun `the Threads tab keeps its own count`() = home(seed = {}, threadsTab = { androidx.compose.material3.Text("A followed thread") }, threadsUnread = 3) {
+        shows("Threads · 3")
     }
 }

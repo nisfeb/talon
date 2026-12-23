@@ -53,6 +53,9 @@ fun newInLine(children: List<HomeRow.GroupChild>, nameOf: (String) -> String): S
         .takeIf { it.isNotEmpty() }
         ?.joinToString(" · ", prefix = "New in ") { "${nameOf(it.whom)} ${it.unread}" }
 
+/** The time at the right of a card's name: its newest message in any channel, null with none. */
+fun cardTime(children: List<HomeRow.GroupChild>): Long? = children.mapNotNull { it.m?.sentMs }.maxOrNull()
+
 fun buildHomeRows(
     allConvs: List<Pair<MessageEntity, Int>>,
     contactMap: ContactMap,
