@@ -22,6 +22,7 @@ deep indigo.
 |---------------|------------|-------------------------------------------------|
 | Amber 500     | `#F59E0B`  | Primary. Talon mark, call-to-action.            |
 | Amber 400     | `#FBBF24`  | Primary on dark backgrounds.                    |
+| Amber 700     | `#B45309`  | Amber as text and icons on light backgrounds.   |
 | Indigo 950    | `#1E1B4B`  | Store-art background, deep secondary container. |
 | Indigo 700    | `#4338CA`  | Secondary. Mentions, quotes, links.             |
 | Emerald 600   | `#059669`  | Tertiary. Success, delivered, online.           |
@@ -46,8 +47,19 @@ See `composeApp/src/commonMain/kotlin/io/nisfeb/talon/ui/theme/Theme.kt`
 for the full `lightColorScheme` / `darkColorScheme` wiring (shared
 across Android and desktop). Role assignments:
 
-- `primary` — send button, selected reaction pill, AI pick, pin indicator,
-  catch-me-up banner, focus ring.
+- `primary` — a fill, never words. The solid accent is the screen's one
+  main action. It is also unread badges, switches, progress, the focus
+  ring and the send button.
+- accent ink (`MaterialTheme.accentInk`) — the accent as text, an icon or
+  an outline: links to more, text buttons, headings, what is selected. It
+  is the accent itself where that is 4.5:1, else the nearest shade that
+  is, so it holds for a profile colour and a custom theme too.
+- selected (`Modifier.selectedLook`, `selectedOutline()`) — an accent tint
+  with an outline and words in the ink. Everything selected looks like
+  this: chips, tabs, rows, days, the rail, preset cards.
+- a coloured band or card (`InkedSurface`, or `AccentInkOn(ground)` where
+  it is not a Surface) — the accent words on it take an ink that reads
+  there. `AccentTextGuardTest` fails the build for the misses it can see.
 - `secondary` — mention tokens, link color, quote accent bar, citation chips.
 - `tertiary` — sync-confirmed checkmarks, voice-message accent, delivery ticks.
 - `surface` — message list background.
