@@ -82,6 +82,7 @@ import androidx.compose.foundation.shape.CircleShape
 import io.nisfeb.talon.calendar.CalendarAvailability
 import io.nisfeb.talon.calendar.CalendarRepo
 import io.nisfeb.talon.calendar.CalendarRow
+import io.nisfeb.talon.calendar.CalendarTask
 import io.nisfeb.talon.calendar.agenda
 import io.nisfeb.talon.calendar.agendaDay
 import io.nisfeb.talon.calendar.agendaHeading
@@ -1415,11 +1416,12 @@ private fun CalendarPanel(
 
             else -> {
                 val zone = zoneFor(zoneId)
-                // Tasks have their own lines below; the window's copy of a
-                // dated one would say the same thing twice.
-                val shown = remember(rows, range, tick, zoneId) { agenda(rows.filter { !it.isTask }, range, tick, zone) }
+                // Tasks are planned below; the window's copy of a dated one
+                // would say the same thing twice.
+                val plan = remember(rows, tasks, range, tick, zoneId) {
+                    io.nisfeb.talon.calendar.todayPlan(rows.filter { !it.isTask }, tasks, range, tick, zone)
+                }
                 val today = Instant.fromEpochMilliseconds(tick).toLocalDateTime(zone).date
-                val due = remember(tasks, range, tick, zoneId) { tasksInRange(tasks, range, tick, zone) }
                 tickError?.let {
                     Text(
                         it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
@@ -1433,13 +1435,12 @@ private fun CalendarPanel(
                         modifier = Modifier.fillMaxWidth().clickable { onOpen?.invoke() }.padding(horizontal = 14.dp, vertical = 4.dp),
                     )
                 }
-                if (shown.isEmpty() && due.isEmpty()) {
+                if (plan.timed.isEmpty() && plan.undated.isEmpty()) {
                     if (offers == 0) Empty(if (range == CalendarRange.NEXT_ONLY) "Nothing coming up." else "Nothing scheduled.")
                 } else {
                     val calColors = calendars.associate { it.id to it.color }
-                    due.forEach { t ->
+                    val taskRow: @Composable (CalendarTask, Boolean) -> Unit = { t, late ->
                         val dueDay = t.dueDate(zone)
-                        val late = t.overdue(tick, zone)
                         Row(
                             Modifier.fillMaxWidth().combinedClickableWithSecondary(onClick = onOpen ?: {}, onLongClick = onLongPress).padding(start = 6.dp, end = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1475,28 +1476,60 @@ private fun CalendarPanel(
                     // event of tomorrow reads as tomorrow's at a glance.
                     // Anything already running counts as today's.
                     var lastDay: LocalDate? = null
-                    shown.forEach { row ->
-                        val starts = row.bounds(zone).first
-                        val day = agendaDay(starts, tick, zone)
-                        if (lastDay != null && day != lastDay) {
-                            HorizontalDivider(
-                                Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            )
+                    plan.timed.forEach { line ->
+                        when (line) {
+                            is io.nisfeb.talon.calendar.TodayLine.Event -> {
+                                val row = line.row
+                                val starts = row.bounds(zone).first
+                                val day = agendaDay(starts, tick, zone)
+                                if (lastDay != null && day != lastDay) {
+                                    HorizontalDivider(
+                                        Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                    )
+                                }
+                                lastDay = day
+                                EventRow(
+                                    row = row,
+                                    whenLabel = whenLabel(row, tick, zone, twentyFourHour),
+                                    colour = calendarHexColor(row.color ?: calColors[row.cal]),
+                                    ongoing = starts <= tick,
+                                    past = line.past,
+                                    onClick = onOpen ?: {},
+                                    onLongPress = onLongPress,
+                                )
+                            }
+                            is io.nisfeb.talon.calendar.TodayLine.Task -> taskRow(line.task, line.late)
+                            io.nisfeb.talon.calendar.TodayLine.Now -> {
+                                val local = Instant.fromEpochMilliseconds(tick).toLocalDateTime(zone)
+                                NowLine(SkyClock.clockLabel(local.hour * 60 + local.minute, twentyFourHour))
+                            }
                         }
-                        lastDay = day
-                        EventRow(
-                            row = row,
-                            whenLabel = whenLabel(row, tick, zone, twentyFourHour),
-                            colour = calendarHexColor(row.color ?: calColors[row.cal]),
-                            ongoing = starts <= tick,
-                            onClick = onOpen ?: {},
-                            onLongPress = onLongPress,
+                    }
+                    if (plan.timed.isNotEmpty() && plan.undated.isNotEmpty()) {
+                        HorizontalDivider(
+                            Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                         )
                     }
+                    plan.undated.forEach { t -> taskRow(t, t.overdue(tick, zone)) }
                 }
             }
         }
+    }
+}
+
+/** The line at the current time in Today's list: the time, then a rule. */
+@Composable
+private fun NowLine(label: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "Now, $label" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.accentInk)
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.accentInk)
     }
 }
 
@@ -1506,6 +1539,8 @@ private fun EventRow(
     whenLabel: String,
     colour: Color?,
     ongoing: Boolean,
+    /** Ended earlier today: drawn quieter, above the line for now. */
+    past: Boolean = false,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -1527,6 +1562,7 @@ private fun EventRow(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontWeight = if (ongoing) FontWeight.SemiBold else FontWeight.Normal,
                 ),
+                color = if (past) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

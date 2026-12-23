@@ -468,6 +468,29 @@ class HomeScreenTest {
         assertEquals(1, calendarOpened)
     }
 
+    // A past event above the line, one to come below it, a task due on a
+    // day under both. Inside today's UTC day, as the tests below it.
+    private val mixedRows = """{"id":"e1","cal":"default","meta":{"name":"Standup"},"l":${now - 30 * 60_000},"r":${now - 20 * 60_000}},
+        {"id":"e2","cal":"default","meta":{"name":"Seed swap"},"l":${now + 20 * 60_000},"r":${now + 40 * 60_000}}"""
+
+    @Test
+    fun `Today shows events and tasks in one list with the time line between`() = home(calendar = calendar(rows = mixedRows)) {
+        waitUntil(timeoutMillis = 5_000) { shows("Standup") && shows("Seed swap") && shows("Buy milk") }
+        val nowLine = onNode(androidx.compose.ui.test.hasContentDescription("Now, ", substring = true)).fetchSemanticsNode().boundsInRoot.top
+        val standup = onNodeWithText("Standup").fetchSemanticsNode().boundsInRoot.top
+        val swap = onNodeWithText("Seed swap").fetchSemanticsNode().boundsInRoot.top
+        val milk = onNodeWithText("Buy milk").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(standup < nowLine && nowLine < swap, "the line sits between: $standup $nowLine $swap")
+        assertTrue(swap < milk, "a task due on a day is below the events: $swap $milk")
+    }
+
+    @Test
+    fun `a past event is still there, and a tap on it opens the calendar`() = home(calendar = calendar(rows = mixedRows)) {
+        waitUntil(timeoutMillis = 5_000) { shows("Standup") }
+        onNodeWithText("Standup").performClick()
+        assertEquals(1, calendarOpened)
+    }
+
     // The calendar's tasks carry a priority (version 25); the home page's
     // today says it as the Tasks view does.
     // A long title ran into its day: "Get Linus ready for Pi…tomorrow".
