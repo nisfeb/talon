@@ -2219,7 +2219,10 @@ private fun AssistantSidebar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!expanded) {
-                    io.nisfeb.talon.ui.NavIcon(onBack = onCloseSidebar, backLabel = "Back to assistant")
+                    // Not out of the assistant, so the bar is no substitute.
+                    androidx.compose.runtime.CompositionLocalProvider(io.nisfeb.talon.ui.LocalNavRoot provides false) {
+                        io.nisfeb.talon.ui.NavIcon(onBack = onCloseSidebar, backLabel = "Back to assistant")
+                    }
                 }
                 Text(
                     "Assistant",

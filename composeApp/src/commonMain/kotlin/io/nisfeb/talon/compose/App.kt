@@ -22,13 +22,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.FocusRequester
@@ -41,6 +45,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -65,6 +70,8 @@ import io.nisfeb.talon.notify.Notifier
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.ui.DraftStore
 import io.nisfeb.talon.ui.InMemoryUiSettings
+import io.nisfeb.talon.ui.LocalNavRoot
+import io.nisfeb.talon.ui.NavPlace
 import io.nisfeb.talon.ui.DesktopShell
 import io.nisfeb.talon.ui.ExpandedThreshold
 import io.nisfeb.talon.ui.PlatformBackHandler
@@ -2290,13 +2297,7 @@ fun App(
             fun runShortcut(action: io.nisfeb.talon.ui.ShortcutAction) {
                 when (action) {
                     io.nisfeb.talon.ui.ShortcutAction.Back -> Unit
-                    // Its handler is in the list view, which is not drawn
-                    // while a section is: put the section down first, or the
-                    // shortcut waited there and fired once the section left.
-                    is io.nisfeb.talon.ui.ShortcutAction.Open -> sections.leave {
-                        sections.closeAll()
-                        railRequest = action.item
-                    }
+                    is io.nisfeb.talon.ui.ShortcutAction.Open -> railRequest = action.item
                     io.nisfeb.talon.ui.ShortcutAction.NewDm -> showNewDmRequest = true
                     io.nisfeb.talon.ui.ShortcutAction.FocusSearch -> focusSearchRequest = true
                     io.nisfeb.talon.ui.ShortcutAction.IncreaseFontSize ->
@@ -2823,6 +2824,177 @@ fun App(
                     // bridge — resolving channel-nest → group-flag is a
                     // suspend DAO call.
                     val rightPaneScope = rememberCoroutineScope()
+                    val activeRailTab by uiSettings.activeRailTab.collectAsState()
+                    val railVisibility by uiSettings.railVisibility.collectAsState()
+                    val railItemOrder by uiSettings.railItemOrder.collectAsState()
+                    val canOpen: (RailItem) -> Boolean = { item -> item != RailItem.Assistant || isAssistantSupported }
+                    val sidebarItems = remember(railVisibility, railItemOrder) { io.nisfeb.talon.ui.sidebarItems(railItemOrder, railVisibility, canOpen) }
+                    val barItems = remember(railVisibility, railItemOrder) { io.nisfeb.talon.ui.barItems(railItemOrder, railVisibility, canOpen) }
+                    val moreItems = remember(railVisibility, railItemOrder) { io.nisfeb.talon.ui.moreItems(railItemOrder, railVisibility, canOpen) }
+                    // The list's overflow menu, beside the sidebar: only what the owner hid from it.
+                    val kebabItems = remember(sidebarItems) {
+                        RailItem.entries.toSet() - sidebarItems.toSet() - setOf(RailItem.Settings, RailItem.Profile)
+                    }
+                    val menuBadges = io.nisfeb.talon.ui.rememberMenuBadges(
+                        db = db, repo = repo, ship = ship, menuSeen = menuSeen,
+                        mail = mailRepo.inboxUnreadBadge, shares = calendarRepo.shares,
+                        assistantNews = assistantSession.news, actions = orreryActions,
+                    )
+                    val onRailItemClicked: (RailItem) -> Unit = { item -> sections.leave {
+                        // Leaving whichever section was open. The render is a `when` over these flags, so it
+                        // shows the first one that is true rather than the
+                        // one most recently asked for: left set, they pile
+                        // up and the earliest keeps winning. Every one the
+                        // registry made, so a new section cannot be left
+                        // out of this and stick.
+                        sections.closeAll()
+                        io.nisfeb.talon.ui.markSectionSeen(item, menuSeen, repo)
+                        // Leaving Mail closes the thread it was showing.
+                        if (item != RailItem.Mail) {
+                            openMailThread = null
+                            mailComposing = null
+                        }
+                        item.toRailTab()?.let { tab ->
+                            // Three of the pane tabs are lists for the left
+                            // column, with no header or insets of their own:
+                            // full-width they ran bare, under the notch.
+                            // Compact opens their screens instead.
+                            val paneOnly = !expanded && item in setOf(
+                                RailItem.Statuses, RailItem.Bookmarks, RailItem.Activity,
+                            )
+                            if (paneOnly) {
+                                when (item) {
+                                    RailItem.Statuses -> showStatusFeed = true
+                                    RailItem.Bookmarks -> showBookmarks = true
+                                    else -> showActivity = true
+                                }
+                            } else {
+                                uiSettings.setActiveRailTab(tab)
+                                // One thing at a time here: a chat left open
+                                // would stay in front of the tab, and picking
+                                // Mail or Home did nothing.
+                                if (!expanded) {
+                                    openChat = null
+                                    openThreadParent = null
+                                    groupInfoOpenFor = null
+                                    groupInfoDrilldown = null
+                                }
+                            }
+                        } ?: when (item) {
+                            RailItem.Assistant -> openAssistantAction()
+                            RailItem.Profile -> showSelfProfile = true
+                            RailItem.Administration -> showGroupAdminList = true
+                            RailItem.Invites -> showInvites = true
+                            RailItem.Actions -> showActions = true
+                            RailItem.Settings -> showSettings = true
+                            // pane tabs handled above; never reaches here
+                            RailItem.Home, RailItem.Chats, RailItem.Mail, RailItem.Calendar, RailItem.Tasks,
+                            RailItem.Statuses, RailItem.Bookmarks, RailItem.Activity -> Unit
+                        }
+                    } }
+                    // An area a shortcut asked for, opened as its rail item
+                    // is. Unconfigured destinations (Assistant, Orrery) open
+                    // to their setup prompt rather than silently doing nothing.
+                    LaunchedEffect(railRequest) {
+                        val item = railRequest ?: return@LaunchedEffect
+                        railRequest = null
+                        if (ship != null) onRailItemClicked(item)
+                    }
+                    // Settings underneath, so Back lands there.
+                    val onEditMenu: () -> Unit = {
+                        sections.leave {
+                            sections.closeAll()
+                            showSettings = true
+                            showSidebarSettings = true
+                        }
+                    }
+                    // Where the owner is, for the menu to mark. In the order of
+                    // the `when` that draws it, below, which shows the first
+                    // open one: keep the two in step.
+                    val inChat = !expanded && !meetingChatShown
+                    val place = when {
+                        shareLoginQrOpen || ship == null -> NavPlace.FullWindow
+                        showApps || showSidebarSettings || showLoops -> NavPlace(RailItem.Settings, root = false)
+                        showSettings -> NavPlace(RailItem.Settings)
+                        showSelfProfile -> NavPlace(RailItem.Profile)
+                        showStatusFeed -> NavPlace(RailItem.Statuses)
+                        showInvites -> NavPlace(RailItem.Invites)
+                        showCalendar -> NavPlace(RailItem.Calendar)
+                        showLocations -> NavPlace(null)
+                        showBookmarks -> NavPlace(RailItem.Bookmarks)
+                        showActivity -> NavPlace(RailItem.Activity)
+                        showSearch || showNewDm || showContacts || showEvening -> NavPlace(null)
+                        // Opened from the evening review, Back returns there.
+                        showActions -> NavPlace(RailItem.Actions, root = !returnToEvening)
+                        openGroupAdminFlag != null -> NavPlace(null)
+                        showGroupAdminList -> NavPlace(RailItem.Administration)
+                        openGroupHomeFlag != null -> NavPlace(null)
+                        viewerImageList != null || viewerImageUrl != null -> NavPlace.FullWindow
+                        groupInfoOpenFor != null && !expanded -> NavPlace.Chat
+                        openThreadParent != null && openChat != null && inChat -> NavPlace.Chat
+                        showAssistant -> NavPlace(RailItem.Assistant)
+                        openChat != null && inChat && activeRailTab !in WHOLE_AREA_TABS -> NavPlace.Chat
+                        else -> NavPlace(RailItem.entries.first { it.toRailTab() == activeRailTab })
+                    }
+                    var moreOpen by remember { mutableStateOf(false) }
+                    val collapsed by uiSettings.sidebarCollapsed.collectAsState()
+                    val navProfile = ownContactsList.firstOrNull { it.ship == ship }.let {
+                        io.nisfeb.talon.ui.NavProfile(ship.orEmpty(), it?.nickname, it?.avatarUrl, it?.color)
+                    }
+                    val inviteFriend = io.nisfeb.talon.ui.rememberInviteFriend(ship, navProfile.name)
+                    var inviteNote by remember { mutableStateOf<String?>(null) }
+                    if (moreOpen && !expanded) io.nisfeb.talon.ui.MoreSheet(
+                        items = moreItems,
+                        badges = menuBadges,
+                        profile = navProfile,
+                        onItem = onRailItemClicked,
+                        onContacts = { leaveAllFor { showContacts = true } },
+                        onLocations = if (io.nisfeb.talon.orrery.LocalLiveLocation.current != null) {
+                            { leaveAllFor { showLocations = true } }
+                        } else null,
+                        onEditMenu = onEditMenu,
+                        onInviteFriend = { inviteNote = inviteFriend() },
+                        onDismiss = { moreOpen = false },
+                    )
+                    val roomForLabels = maxWidth >= io.nisfeb.talon.ui.LABELLED_FROM
+                    io.nisfeb.talon.ui.AppFrame(
+                        wide = expanded && !place.fullWindow,
+                        bar = !expanded && place.bar && !io.nisfeb.talon.ui.keyboardUp(),
+                        sidebar = {
+                            io.nisfeb.talon.ui.Sidebar(
+                                items = sidebarItems,
+                                current = place.item,
+                                badges = menuBadges,
+                                profile = navProfile,
+                                labelled = roomForLabels && !collapsed,
+                                onItem = onRailItemClicked,
+                                onToggle = if (roomForLabels) ({ uiSettings.setSidebarCollapsed(!collapsed) }) else null,
+                                onHide = { item ->
+                                    if (item.isPaneTab && item.toRailTab() == activeRailTab) uiSettings.setActiveRailTab(RailTab.Chats)
+                                    repo.pushScope.launch { runCatching { repo.settingsSync?.setRailItemVisibility(item, false) } }
+                                },
+                                onEditMenu = onEditMenu,
+                                onSwitchShip = { drawerScope.launch { drawerState.open() } },
+                            )
+                        },
+                        bottomBar = {
+                            Column {
+                                inviteNote?.let { note ->
+                                    LaunchedEffect(note) { delay(5_000); inviteNote = null }
+                                    Text(note, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
+                                }
+                                io.nisfeb.talon.ui.BottomBar(
+                                    items = barItems,
+                                    current = place.item,
+                                    badges = menuBadges,
+                                    more = menuBadges.combined(moreItems),
+                                    onItem = onRailItemClicked,
+                                    onMore = { moreOpen = true },
+                                )
+                            }
+                        },
+                    ) {
+                    CompositionLocalProvider(LocalNavRoot provides (place.root && (expanded || place.item in barItems))) {
                     when {
                     shareLoginQrOpen -> io.nisfeb.talon.ui.screens.LoginQrShareScreen(
                         onBack = { shareLoginQrOpen = false },
@@ -3732,105 +3904,6 @@ fun App(
                         }
                         val listFraction by uiSettings.chatPaneListFraction.collectAsState()
                         val rightPaneWidthDp by uiSettings.rightPaneWidthDp.collectAsState()
-                        val activeRailTab by uiSettings.activeRailTab.collectAsState()
-                        val railVisibility by uiSettings.railVisibility.collectAsState()
-                        val railItemOrder by uiSettings.railItemOrder.collectAsState()
-                        val enabledItems: List<RailItem> = remember(
-                            railVisibility, railItemOrder,
-                        ) {
-                            io.nisfeb.talon.ui.enabledRailItems(
-                                order = railItemOrder,
-                                visibility = railVisibility,
-                                canOpen = { item -> item != RailItem.Assistant || isAssistantSupported },
-                            )
-                        }
-                        val kebabItems: Set<RailItem> = remember(expanded, enabledItems) {
-                            if (expanded) {
-                                // Wide: kebab is the overflow tray. Show only items NOT on
-                                // the rail. Chats is always on the rail (and wouldn't make
-                                // sense in the kebab anyway), so the difference is the
-                                // pane-tab + modal items the user has hidden.
-                                RailItem.entries.filter { it !in enabledItems }.toSet()
-                            } else {
-                                // Compact: rail not visible. Kebab shows everything so
-                                // mobile users always reach every destination.
-                                RailItem.entries.toSet()
-                            }
-                        }
-                        val menuBadges = io.nisfeb.talon.ui.rememberMenuBadges(
-                            db = db, repo = repo, ship = ship, menuSeen = menuSeen,
-                            mail = mailRepo.inboxUnreadBadge, shares = calendarRepo.shares,
-                            assistantNews = assistantSession.news, actions = orreryActions,
-                        )
-                        val onRailItemClicked: (RailItem) -> Unit = { item -> sections.leave {
-                            // Leaving the assistant: it renders in the shell
-                            // content with the rail still visible, so clicking
-                            // ANY rail item must close it (the Assistant case
-                            // below re-opens it, so clicking A is a no-op).
-                            // And leaving whichever of the others was open.
-                            // The render is a `when` over these flags, so it
-                            // shows the first one that is true rather than the
-                            // one most recently asked for: left set, they pile
-                            // up and the earliest keeps winning. Every one the
-                            // registry made, so a new section cannot be left
-                            // out of this and stick.
-                            sections.closeAll()
-                            io.nisfeb.talon.ui.markSectionSeen(item, menuSeen, repo)
-                            // Leaving Mail closes the thread it was showing.
-                            if (item != RailItem.Mail) {
-                                openMailThread = null
-                                mailComposing = null
-                            }
-                            item.toRailTab()?.let { tab ->
-                                // Three of the pane tabs are lists that live
-                                // inside the rail's left column: the rail
-                                // supplies their header, and the window its
-                                // insets. With no rail on screen they render
-                                // bare, under the notch, with nothing to tap
-                                // to get back. Compact opens the screen
-                                // instead, which is what the kebab does.
-                                val paneOnly = !expanded && item in setOf(
-                                    RailItem.Statuses, RailItem.Bookmarks, RailItem.Activity,
-                                )
-                                if (paneOnly) {
-                                    when (item) {
-                                        RailItem.Statuses -> showStatusFeed = true
-                                        RailItem.Bookmarks -> showBookmarks = true
-                                        else -> showActivity = true
-                                    }
-                                } else {
-                                    uiSettings.setActiveRailTab(tab)
-                                    // With no rail on screen the tab is the
-                                    // whole of the navigation: a chat left
-                                    // open would stay in front of it, and
-                                    // picking Mail or Home did nothing.
-                                    if (!expanded) {
-                                        openChat = null
-                                        openThreadParent = null
-                                        groupInfoOpenFor = null
-                                        groupInfoDrilldown = null
-                                    }
-                                }
-                            } ?: when (item) {
-                                RailItem.Assistant -> openAssistantAction()
-                                RailItem.Profile -> showSelfProfile = true
-                                RailItem.Administration -> showGroupAdminList = true
-                                RailItem.Invites -> showInvites = true
-                                RailItem.Actions -> showActions = true
-                                RailItem.Settings -> showSettings = true
-                                // pane tabs handled above; never reaches here
-                                RailItem.Home, RailItem.Chats, RailItem.Mail, RailItem.Calendar, RailItem.Tasks,
-                                RailItem.Statuses, RailItem.Bookmarks, RailItem.Activity -> Unit
-                            }
-                        } }
-                        // An area a shortcut asked for, opened as its rail item
-                        // is. Unconfigured destinations (Assistant, Orrery) open
-                        // to their setup prompt rather than silently doing nothing.
-                        LaunchedEffect(railRequest) {
-                            val item = railRequest ?: return@LaunchedEffect
-                            railRequest = null
-                            onRailItemClicked(item)
-                        }
                         val railListSlot: @Composable () -> Unit = {
                             when (activeRailTab) {
                                 // Home takes the whole area; see the content
@@ -4033,76 +4106,17 @@ fun App(
                                 )
                             }
                         }
-                        // iOS reaches its sections through this; desktop has the
-                        // rail, and TalonDrawer is a pass-through there.
-                        io.nisfeb.talon.ui.TalonDrawer(
-                            drawer = { closeDrawer ->
-                                io.nisfeb.talon.ui.SectionsDrawer(
-                                    order = railItemOrder,
-                                    visibility = railVisibility,
-                                    active = activeRailTab?.let {
-                                        runCatching { io.nisfeb.talon.ui.RailItem.valueOf(it.name) }.getOrNull()
-                                    },
-                                    canOpen = { item -> item != RailItem.Assistant || isAssistantSupported },
-                                    badges = menuBadges.byItem(),
-                                    onSection = { item ->
-                                        closeDrawer()
-                                        onRailItemClicked(item)
-                                    },
-                                    onEditMenu = {
-                                        closeDrawer()
-                                        // Settings underneath, so Back lands there.
-                                        onRailItemClicked(io.nisfeb.talon.ui.RailItem.Settings)
-                                        showSidebarSettings = true
-                                    },
-                                    onContacts = {
-                                        closeDrawer()
-                                        leaveAllFor { showContacts = true }
-                                    },
-                                )
-                            },
-                        ) {
                         DesktopShell(
-                            activeRailTab = activeRailTab,
-                            // Assistant is a modal destination that keeps the
-                            // rail — highlight its "A" (and dim the pane-tab)
-                            // while it's open.
-                            activeModalItem = if (showAssistant) RailItem.Assistant else null,
-                            enabledItems = enabledItems,
-                            onItemClicked = onRailItemClicked,
-                            onHideItem = { item ->
-                                if (item != RailItem.Chats) {
-                                    if (item.isPaneTab && item.toRailTab() == activeRailTab) {
-                                        uiSettings.setActiveRailTab(RailTab.Chats)
-                                    }
-                                    repo.pushScope.launch {
-                                        runCatching { repo.settingsSync?.setRailItemVisibility(item, false) }
-                                    }
-                                }
-                            },
-                            onOpenSidebarSettings = {
-                                sections.leave {
-                                    sections.closeAll()
-                                    showSettings = true
-                                    showSidebarSettings = true
-                                }
-                            },
+                            expanded = expanded,
                             list = railListSlot,
                             // The meeting's chat pane holds the chat meanwhile.
-                            detail = detailSlot.takeUnless { meetingChatShown },
+                            detail = detailSlot.takeUnless { meetingChatShown }?.let { chat ->
+                                { CompositionLocalProvider(LocalNavRoot provides false, content = chat) }
+                            },
                             listFraction = listFraction,
                             onListFractionChange = { uiSettings.setChatPaneListFraction(it) },
                             rightPaneWidth = rightPaneWidthDp.dp,
                             onRightPaneWidthChange = { uiSettings.setRightPaneWidthDp(it.value) },
-                            menuBadges = menuBadges,
-                            // Ship switcher at the foot of the rail; the list's
-                            // header drops its copy while the rail shows.
-                            railFooter = {
-                                // The signed-in ship's own mark, coloured as in the switcher.
-                                val open = Modifier.size(32.dp).clickable { drawerScope.launch { drawerState.open() } }
-                                loggedInShip?.let { io.nisfeb.talon.ui.ShipMark(it, size = 32.dp, modifier = open, contentDescription = "Switch node") }
-                                    ?: io.nisfeb.talon.ui.TalonLogo(contentDescription = "Switch node", modifier = open)
-                            },
                             // The assistant takes over the whole area beside the
                             // rail and manages its OWN panes (conversations/jobs
                             // list left, transcript right) — so it gets full
@@ -4290,12 +4304,11 @@ fun App(
                             // A tab that takes the whole area has no chat beside it,
                             // so no thread or info pane either.
                             rightSidebar = rightPaneContent?.takeIf {
-                                !meetingChatShown && !showAssistant && activeRailTab != RailTab.Home &&
-                                    activeRailTab != RailTab.Mail && activeRailTab != RailTab.Calendar &&
-                                    activeRailTab != RailTab.Tasks
+                                !meetingChatShown && !showAssistant && activeRailTab !in WHOLE_AREA_TABS
                             }?.let { content ->
                                 {
                                     val paneMicTrigger = remember(content) { kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+                                    CompositionLocalProvider(LocalNavRoot provides false) {
                                     RightPaneHost(
                                         content = content,
                                         db = db,
@@ -4336,10 +4349,12 @@ fun App(
                                         powerFeaturesEnabled = powerFeaturesEnabled,
                                         hideComposerButtons = hideComposerButtons,
                                     )
+                                    }
                                 }
                             },
                         )
-                        }
+                    }
+                    }
                     }
                     }
                 }
@@ -4410,3 +4425,6 @@ private val voicePreviewPlayer: (@Composable (path: String, sending: Boolean) ->
 /** The group a comet's first login lands in, while [ship] is the ship it was for; null on any other. */
 internal fun landingFor(pending: Pair<String, String>?, ship: String?): String? =
     pending?.takeIf { it.first == ship }?.second
+
+/** The tabs with no list beside a chat: each takes everything beside the sidebar. */
+private val WHOLE_AREA_TABS = setOf(RailTab.Home, RailTab.Mail, RailTab.Calendar, RailTab.Tasks)

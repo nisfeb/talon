@@ -840,7 +840,7 @@ class HomeListTest {
     // ─── the More menu and folders ─────────────────────────────────
 
     @Test
-    fun `every place in the More menu opens`() = home(seed = {}) {
+    fun `every place in the More menu opens`() = home(seed = {}, railShown = true) {
         val places = listOf("Home", "My profile", "Mail", "Bookmarks", "Activity", "Calendar",
             "Group Moderation", "Invites", "Settings")
         for (place in places) {
@@ -853,7 +853,7 @@ class HomeListTest {
     }
 
     @Test
-    fun `statuses, contacts and the sidebar are one entry in the More menu, and sign out is not there`() = home(seed = {}) {
+    fun `statuses, contacts and the sidebar are one entry in the More menu, and sign out is not there`() = home(seed = {}, railShown = true) {
         for (place in listOf("Statuses", "Contacts")) {
             onNodeWithContentDescription("More").performClick()
             assertTrue(onAllNodesWithText("Sign out").fetchSemanticsNodes().isEmpty())

@@ -205,9 +205,7 @@ fun ProfileEditScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            io.nisfeb.talon.ui.IconButton(tip = "Back", onClick = { if (dirty && !saving) askDiscard(null) else onBack() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
+            io.nisfeb.talon.ui.NavIcon(onBack = { if (dirty && !saving) askDiscard(null) else onBack() })
             Text(
                 "Edit profile",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),

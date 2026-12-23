@@ -96,7 +96,9 @@ fun TalonDrawer(
  *
  * Where the hamburger takes the back button's place, going back is the
  * platform's own gesture: Android's system back, iOS's edge swipe.
- * Desktop keeps its arrow, having neither.
+ *
+ * Where the sidebar or the bottom bar is the way out ([LocalNavRoot]),
+ * neither.
  */
 @Composable
 fun NavIcon(
@@ -109,6 +111,7 @@ fun NavIcon(
         open != null -> io.nisfeb.talon.ui.IconButton(tip = "Open the menu", onClick = open) {
             Icon(Icons.Filled.Menu, contentDescription = "Open the menu")
         }
+        LocalNavRoot.current -> Unit
         onBack != null -> io.nisfeb.talon.ui.IconButton(tip = backLabel, onClick = onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backLabel)
         }

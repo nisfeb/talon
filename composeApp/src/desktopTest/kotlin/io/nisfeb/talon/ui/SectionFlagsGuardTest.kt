@@ -23,6 +23,7 @@ class SectionFlagsGuardTest {
 
     /** Not full-screen sections: a sheet, an overlay or a composer inside one. */
     private val notSections = setOf(
+        "moreOpen", // the bottom bar's sheet over a section, closed by its own dismiss
         "calendarPageOpen", // a page inside the calendar section, not a section
         "notebookComposeOpen", // a composer inside a notebook, with its own back
         "galleryComposeOpen", // a composer inside a gallery, with its own back

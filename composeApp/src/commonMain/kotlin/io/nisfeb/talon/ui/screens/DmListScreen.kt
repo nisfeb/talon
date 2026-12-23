@@ -950,7 +950,7 @@ fun DmListScreen(
                     // Desktop only. A phone reaches every section through
                     // the drawer, and two ways to one set of sections is
                     // one way too many.
-                    if (!io.nisfeb.talon.ui.isDrawerNavigation) Box {
+                    if (io.nisfeb.talon.ui.LocalRailShown.current) Box {
                         io.nisfeb.talon.ui.IconButton(tip = "More", onClick = { menuOpen = true }) {
                             Box {
                                 Icon(Icons.Filled.MoreVert, contentDescription = "More")
@@ -1106,7 +1106,7 @@ fun DmListScreen(
                                 )
                                 if (onOpenSidebarSettings != null) {
                                     DropdownMenuItem(
-                                        text = { Text(if (io.nisfeb.talon.ui.isDrawerNavigation) "Edit menu" else "Edit sidebar") },
+                                        text = { Text("Edit menu") },
                                         contentPadding = PaddingValues(start = 32.dp, end = 12.dp),
                                         onClick = {
                                             menuOpen = false
