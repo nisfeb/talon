@@ -82,7 +82,7 @@ class GroundwireLineTest {
         status = HttpStatusCode.InternalServerError
         answer = ""
         line(comet()) {
-            waitUntil(timeoutMillis = 5_000) { !shows("Asking your ship") }
+            waitUntil(timeoutMillis = 5_000) { !shows("Asking your node") }
             assertTrue(!shows("Groundwire") && !shows("Check again"))
         }
     }
