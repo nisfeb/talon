@@ -182,4 +182,16 @@ class GroupHomeScreenTest {
         assertTrue(!shows("members") && !shows("member "), "nothing is said of the count")
         assertTrue(!shows("0 members"))
     }
+
+    // An answer with neither seats nor a fleet is a record without a roster,
+    // not a group of nobody.
+    @Test
+    fun `an answer with no roster in it shows no count, not zero`() = home(
+        record = """{"meta":{"title":"The Crew","description":"Soup people","image":"","cover":""},"admins":[]}""",
+    ) { _, _ ->
+        showing("Soup people")
+        waitForIdle()
+        assertTrue(!shows("0 members"), "no answer is not zero")
+        assertTrue(!shows("members"), "no count at all")
+    }
 }

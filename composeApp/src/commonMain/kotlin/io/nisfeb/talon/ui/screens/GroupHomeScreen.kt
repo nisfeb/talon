@@ -99,7 +99,7 @@ fun GroupHomeScreen(
     var facts by remember(flag) { mutableStateOf<String?>(null) }
     LaunchedEffect(flag) {
         facts = runCatching { repo.fetchGroupAdmin(flag) }.getOrNull()
-            ?.let { io.nisfeb.talon.ui.groupFacts(it.description, it.members.size) }
+            ?.let { io.nisfeb.talon.ui.groupFacts(it.description, it.members.size.takeIf { _ -> it.membersListed }) }
     }
 
     Column(modifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
