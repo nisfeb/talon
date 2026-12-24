@@ -378,6 +378,11 @@ The cause: `LazyRow` keeps the first visible item by key. When `Unread` arrives 
 8. **A stored arrangement is never migrated for this change.** No version bump, no hidden default. Why: the owner's arrangement is theirs, and a bump runs `migrate`. Cost if wrong: an owner who saved the old default through Settings keeps the old order. They can rearrange, or this can ship as an offer later.
 9. **A stale answer problem stays until the next answer.** Home shows `answerProblem` as the Actions page does. Why: it is one source and clears the same way. Cost if wrong: an old refusal can show on Home after the owner has moved on. A clear-on-leave would be a repo change and belongs with Part E's error card.
 10. **The folder strip scrolls to the start only when the owner has not scrolled it.** Why: a drag is the owner's intent, and a late Unread chip is not. Cost if wrong: a strip the owner scrolled may hide a chip that just arrived. The fade at the edge still shows there is more.
+11. **A list card on a phone is as tall as its rows, up to 18 grid rows.** Why: the height is chosen on a desktop, and at phone width it cut off the last line of a suggestion, which held Approve and Reject. Cost if wrong: a longer Home page on a phone.
+12. **List cards scroll inside on a desktop.** Why: the card's size is the owner's there, and rows past its end could not be reached. Cost if wrong: a wheel over a card scrolls the card before the page.
+13. **Unread mail shows a dot, not a number.** Why: the inbox listing says whether a thread is unread and not how much. Cost if wrong: none until the ship sends a count.
+14. **Desktop menu rows have icons, a phone's do not.** Why: this is what the mockups show. Cost if wrong: one shared line to add them to the phone.
+15. **Small differences from the mockups are left.** The Clock card stays a centred dial. The browse button stays a magnifier and not a plus. "New in general 3" keeps its count. Previews follow the density setting, so they may be two lines. A direct message's preview still repeats the sender's name. Needs you has no "Orrery" link, because that card mixes chats, mail and invites. Cost if wrong: each is a small change in one composable.
 
 ## Conflicts to watch
 
