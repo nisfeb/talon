@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
@@ -95,7 +97,7 @@ fun ErrorCard(
     ) {
         Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().background(if (problem.calm) scheme.outline else scheme.error))
-            Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = if (onRetry == null && details == null) 9.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = if (onRetry == null && details == null) 10.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(
                     TalonIcons.ErrorOutline,
                     contentDescription = null,
@@ -103,7 +105,13 @@ fun ErrorCard(
                     modifier = Modifier.size(20.dp),
                 )
                 Column(Modifier.weight(1f)) {
-                    Text(problem.shownLine(), style = MaterialTheme.typography.bodyMedium, color = ink)
+                    // As tall as the icon, so one line sits level with it in any font.
+                    Text(
+                        problem.shownLine(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ink,
+                        modifier = Modifier.heightIn(min = 20.dp).wrapContentHeight(),
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (onRetry != null) TextButton(onRetry) { Text(retryLabel, style = MaterialTheme.typography.labelLarge) }
                         if (details != null) DetailsLink { open = !open }
