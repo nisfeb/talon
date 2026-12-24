@@ -106,13 +106,13 @@ class NotebookScreensTest {
     // ─── the channel ──────────────────────────────────────────────
 
     @Test
-    fun `a folder and a note each show a drawn icon with a description`() = channel { _, _ ->
+    fun `a folder and a note show a drawn icon the row's own words are not repeated over`() = channel { _, _ ->
         showing("Soups")
-        onNodeWithContentDescription("Folder").assertExists()
+        assertTrue(onAllNodesWithContentDescription("Folder").fetchSemanticsNodes().isEmpty(), "the row says Soups")
         assertTrue(!shows("📁"), "no emoji for the folder")
         onNodeWithText("Soups").performClick()
         showing("Pho")
-        onNodeWithContentDescription("Note").assertExists()
+        assertTrue(onAllNodesWithContentDescription("Note").fetchSemanticsNodes().isEmpty(), "the row says Pho")
         assertTrue(!shows("📄"), "no emoji for the note")
     }
 
