@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.icons.TalonIcons
+import androidx.compose.material.icons.filled.Edit
 import io.nisfeb.talon.ui.ChatBackdrop
 import androidx.compose.foundation.border
 import io.nisfeb.talon.ui.OutlinedTextField
@@ -1058,12 +1060,12 @@ private fun ThreadActionMenu(
     onDelete: () -> Unit,
     onReport: () -> Unit,
 ) {
-    val copyText = MenuAct("Copy text", onCopy)
-    val copyMarkdown = MenuAct("Copy as Markdown", onCopyMarkdown)
-    val copyLink = MenuAct("Copy link", onCopyLink).takeIf { canCopyLink }
-    val edit = MenuAct("Edit", onEdit).takeIf { canEdit }
-    val report = MenuAct("Report", onReport, danger = true).takeIf { canReport }
-    val delete = MenuAct(if (mine) "Delete" else "Delete (admin)", onDelete, danger = true).takeIf { canDelete }
+    val copyText = MenuAct("Copy text", TalonIcons.ContentCopy, onCopy)
+    val copyMarkdown = MenuAct("Copy as Markdown", TalonIcons.ContentCopy, onCopyMarkdown)
+    val copyLink = MenuAct("Copy link", TalonIcons.Link, onCopyLink).takeIf { canCopyLink }
+    val edit = MenuAct("Edit", Icons.Filled.Edit, onEdit).takeIf { canEdit }
+    val report = MenuAct("Report", TalonIcons.Flag, onReport, danger = true).takeIf { canReport }
+    val delete = MenuAct(if (mine) "Delete" else "Delete (admin)", Icons.Filled.Delete, onDelete, danger = true).takeIf { canDelete }
     LocalTouchMenuSide.current?.let { side ->
         TouchMenu(
             side,

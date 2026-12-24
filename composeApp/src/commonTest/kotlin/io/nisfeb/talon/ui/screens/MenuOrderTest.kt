@@ -1,12 +1,14 @@
 package io.nisfeb.talon.ui.screens
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** The desktop message menu takes the phone menu's order, with Report and Delete last. */
 class MenuOrderTest {
-    private fun act(label: String, danger: Boolean = false) = MenuAct(label, {}, danger)
+    private fun act(label: String, danger: Boolean = false) = MenuAct(label, Icons.Filled.Star, {}, danger)
 
     private val all = mapOf(
         "reply" to act("Reply in thread"), "quote" to act("Quote"), "edit" to act("Edit"),

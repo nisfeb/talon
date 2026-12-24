@@ -540,6 +540,8 @@ class ThreadListTest {
         assertEquals(tops.sorted(), tops, "the chat's order: $order")
         val rules = onAllNodesWithTag("menuRule").fetchSemanticsNodes().map { it.boundsInWindow.top }.sorted()
         assertEquals(2, rules.size, "a rule before the copies and one before Delete, no others")
+        for (label in order) assertEquals(1, onAllNodes(androidx.compose.ui.test.hasTestTag("menuIcon") and androidx.compose.ui.test.hasAnySibling(androidx.compose.ui.test.hasText(label)), useUnmergedTree = true)
+            .fetchSemanticsNodes().size, "$label has no icon")
         assertTrue(rules[0] > onNodeWithText("Edit").fetchSemanticsNode().boundsInWindow.bottom)
         assertTrue(rules[1] > onNodeWithText("Copy as Markdown").fetchSemanticsNode().boundsInWindow.bottom)
         assertTrue(rules[1] < onNodeWithText("Delete").fetchSemanticsNode().boundsInWindow.top)

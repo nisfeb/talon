@@ -767,6 +767,8 @@ class DmChatScreenTest {
         val tops = order.map { label -> assertTrue(shown(label), "$label missing"); boundsOf(label).top }
         assertEquals(tops.sorted(), tops, "not in the phone's order: $order")
         val rules = onAllNodesWithTag("menuRule").fetchSemanticsNodes().map { it.boundsInWindow.top }.sorted()
+        for (label in order) assertEquals(1, onAllNodes(androidx.compose.ui.test.hasTestTag("menuIcon") and androidx.compose.ui.test.hasAnySibling(androidx.compose.ui.test.hasText(label)), useUnmergedTree = true)
+            .fetchSemanticsNodes().size, "$label has no icon")
         // Reply and Quote | copies | Bookmark and the rest | Report: three rules, and no others.
         assertEquals(3, rules.size, "one rule between sections only")
         assertTrue(rules[0] > boundsOf("Quote").bottom && rules[0] < boundsOf("Copy text").top, "between Quote and Copy text")
@@ -784,6 +786,7 @@ class DmChatScreenTest {
         assertEquals(tops.sorted(), tops, "the phone's order")
         assertFalse(shown("Report"), "Report is a level down")
         assertTrue(onAllNodesWithTag("menuRule").fetchSemanticsNodes().isEmpty(), "the desktop's rules are not on the phone")
+        assertTrue(onAllNodesWithTag("menuIcon", useUnmergedTree = true).fetchSemanticsNodes().isEmpty(), "nor its icons")
         onNodeWithText("More").performClick()
         waitUntil(timeoutMillis = 20_000) { shown("Report") }
     }

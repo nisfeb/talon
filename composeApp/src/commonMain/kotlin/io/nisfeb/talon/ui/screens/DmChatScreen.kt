@@ -1,4 +1,7 @@
 package io.nisfeb.talon.ui.screens
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.foundation.layout.only
@@ -2841,34 +2844,34 @@ private fun MessageActionMenu(
     val onShip = !isLocalOnly(message.id)
     val sending = !onShip && message.status == "pending"
     val canReply = message.parentId == null && onShip
-    val copyText = MenuAct("Copy text", onCopy)
-    val copyMarkdown = MenuAct("Copy as Markdown", onCopyMarkdown)
-    val copyLink = MenuAct("Copy link", onCopyLink).takeIf { onShip }
-    val bookmark = MenuAct(if (isBookmarked) "Remove bookmark" else "Bookmark", onToggleBookmark).takeIf { canBookmark && onShip }
-    val reply = MenuAct("Reply in thread", onReply).takeIf { canReply }
-    val event = onMakeEvent?.let { MenuAct("New event", it) }
-    val task = onMakeTask?.let { MenuAct("New task", it) }
-    val quote = MenuAct("Quote", onQuote).takeIf { canQuote && onShip }
+    val copyText = MenuAct("Copy text", TalonIcons.ContentCopy, onCopy)
+    val copyMarkdown = MenuAct("Copy as Markdown", TalonIcons.ContentCopy, onCopyMarkdown)
+    val copyLink = MenuAct("Copy link", TalonIcons.Link, onCopyLink).takeIf { onShip }
+    val bookmark = MenuAct(if (isBookmarked) "Remove bookmark" else "Bookmark", Icons.Filled.Star, onToggleBookmark).takeIf { canBookmark && onShip }
+    val reply = MenuAct("Reply in thread", TalonIcons.Reply, onReply).takeIf { canReply }
+    val event = onMakeEvent?.let { MenuAct("New event", TalonIcons.CalendarToday, it) }
+    val task = onMakeTask?.let { MenuAct("New task", TalonIcons.Checklist, it) }
+    val quote = MenuAct("Quote", TalonIcons.FormatQuote, onQuote).takeIf { canQuote && onShip }
     // Edit on channel chats only — %chat (DMs + clubs) silently
     // ignores edit pokes. Thread replies have their own Edit
     // affordance in ThreadActionSheet; top-level posts get it here.
-    val edit = MenuAct("Edit", onEdit).takeIf { isMine && isChannel && message.parentId == null && onShip }
-    val follow = followLabel?.takeIf { onShip }?.let { MenuAct(it, onToggleFollow) }
+    val edit = MenuAct("Edit", Icons.Filled.Edit, onEdit).takeIf { isMine && isChannel && message.parentId == null && onShip }
+    val follow = followLabel?.takeIf { onShip }?.let { MenuAct(it, Icons.Filled.Notifications, onToggleFollow) }
     // Pin / Unpin — chat channels only, top-level posts only.
-    val pin = MenuAct(if (isPinned) "Unpin" else "Pin", onTogglePin).takeIf { canPin && onShip }
+    val pin = MenuAct(if (isPinned) "Unpin" else "Pin", TalonIcons.PushPin, onTogglePin).takeIf { canPin && onShip }
     // Report — other people's messages in group channels only:
     // flag-content routes through the group host, so DMs have
     // nowhere to send it, and reporting yourself is noise.
-    val report = MenuAct("Report", onReport, danger = true).takeIf { !isMine && isChannel }
+    val report = MenuAct("Report", TalonIcons.Flag, onReport, danger = true).takeIf { !isMine && isChannel }
     // Publish this message (and its thread replies) as a
     // Lattice note on your own ship. Channel content only.
-    val publish = MenuAct("Publish to Lattice", onPublish).takeIf { isChannel }
+    val publish = MenuAct("Publish to Lattice", TalonIcons.Article, onPublish).takeIf { isChannel }
     // Your own always; other people's only where you can
     // actually moderate. Offering it to everyone and letting
     // the ship refuse was the old behaviour: the row stayed
     // put, nothing said why, and the app had advertised a
     // power the reader did not have.
-    val delete = MenuAct(if (isMine) "Delete" else "Delete (admin)", onDelete, danger = true)
+    val delete = MenuAct(if (isMine) "Delete" else "Delete (admin)", Icons.Filled.Delete, onDelete, danger = true)
         .takeIf { (isMine || (isChannel && canModerate)) && !sending }
 
     LocalTouchMenuSide.current?.let { side ->

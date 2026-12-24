@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -77,8 +78,8 @@ internal enum class TouchMenuSide { Above, Below }
 
 internal sealed interface TouchEntry
 
-/** One of a menu's actions; [danger] draws it in the error colour. */
-internal class MenuAct(val label: String, val onClick: () -> Unit, val danger: Boolean = false) : TouchEntry
+/** One of a menu's actions; [danger] draws it in the error colour. The [icon] is the desktop menu's: the phone's rows are words. */
+internal class MenuAct(val label: String, val icon: ImageVector, val onClick: () -> Unit, val danger: Boolean = false) : TouchEntry
 
 /** Actions a level down, behind one row. */
 internal class MenuGroup(val label: String, val items: List<MenuAct>) : TouchEntry
@@ -285,9 +286,11 @@ internal fun DesktopMenuBody(sections: List<List<MenuAct>>, header: (@Composable
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                     shape = RoundedCornerShape(6.dp),
                 ) {
+                    val colour = if (act.danger) MaterialTheme.colorScheme.error else ink
+                    Icon(act.icon, contentDescription = null, tint = colour, modifier = Modifier.padding(end = 10.dp).size(18.dp).testTag("menuIcon"))
                     Text(
                         act.label,
-                        color = if (act.danger) MaterialTheme.colorScheme.error else ink,
+                        color = colour,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
