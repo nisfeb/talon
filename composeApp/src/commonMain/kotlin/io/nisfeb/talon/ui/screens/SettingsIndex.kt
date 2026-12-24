@@ -21,7 +21,7 @@ val SETTINGS_INDEX: List<SettingsEntry> = listOf(
     SettingsEntry("Always show addresses", SettingsPage.General, listOf("ship names", "patp", "nicknames")),
     SettingsEntry("Word names for planets and moons", SettingsPage.General, listOf("sigil", "names", "pronounce")),
     SettingsEntry("Time format", SettingsPage.General, listOf("12-hour", "24-hour", "clock")),
-    SettingsEntry("Home", SettingsPage.Home, listOf("widgets", "clock and weather", "new", "chat", "mail", "today", "statuses", "clock", "weather", "fahrenheit", "celsius", "layout")),
+    SettingsEntry("Home", SettingsPage.Home, listOf("widgets", "needs you", "clock and weather", "new", "chat", "mail", "today", "statuses", "clock", "weather", "fahrenheit", "celsius", "layout")),
     SettingsEntry("Chat list order", SettingsPage.Chats, listOf("sort", "most recent", "saved order", "host order")),
     SettingsEntry("Messages", SettingsPage.Chats, listOf("bubbles", "rows")),
     SettingsEntry("Hide composer buttons", SettingsPage.Chats, listOf("composer", "attach", "send")),
