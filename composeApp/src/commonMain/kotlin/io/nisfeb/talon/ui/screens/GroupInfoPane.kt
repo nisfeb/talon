@@ -346,7 +346,7 @@ fun GroupInfoPane(
                 PaneHeading(notifyHeading("Notifications for the whole group", off = groupLevel == NotifyLevel.NONE))
             }
             item {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
                     Text(
                         "Channels set to Same as the group follow this.",
                         style = MaterialTheme.typography.bodySmall,
