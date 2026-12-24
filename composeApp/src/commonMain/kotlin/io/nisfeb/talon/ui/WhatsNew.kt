@@ -42,6 +42,8 @@ data class NewItem(
     val title: String,
     val line: String,
     val atMs: Long,
+    /** The action's id, set only on an [NewKind.ACTION] row: what Approve and Reject answer. */
+    val answerId: String? = null,
 )
 
 /** One open orrery action, as much of it as this needs; [due] as the owner reads it. */
@@ -129,8 +131,10 @@ fun whatsNew(
             title = it.title,
             // The due in words: the row's time is when a thing happened,
             // and read so, due tomorrow said "just now".
-            line = it.kind + " proposed by " + it.by.ifBlank { "the analyst" } + (it.due?.let { d -> ", due $d" } ?: ""),
+            // Never who filed it: that is plumbing ("generator").
+            line = it.kind.replaceFirstChar { c -> c.uppercase() } + ", suggested by Orrery" + (it.due?.let { d -> ", due $d" } ?: ""),
             atMs = 0L,
+            answerId = it.id,
         )
     }
 

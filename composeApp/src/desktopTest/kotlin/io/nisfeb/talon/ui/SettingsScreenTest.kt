@@ -563,6 +563,15 @@ class SettingsScreenTest {
         }
     }
 
+    @Test
+    fun `the Home list in Settings names the widget Needs you`() {
+        homeWith(HomeWidget(HomeWidgetKind.NEEDS), HomeWidget(HomeWidgetKind.MESSAGES))
+        settings {
+            tap("Home")
+            assertTrue(shows("Needs you"), "the row is named as Home names it")
+        }
+    }
+
     // The hour sat under Home's dial, while chats, search and the calendar
     // each kept a clock of their own.
     @Test

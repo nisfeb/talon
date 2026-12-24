@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -24,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import io.nisfeb.talon.ui.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -37,12 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -74,8 +78,8 @@ internal enum class TouchMenuSide { Above, Below }
 
 internal sealed interface TouchEntry
 
-/** One of a menu's actions; [danger] draws it in the error colour. */
-internal class MenuAct(val label: String, val onClick: () -> Unit, val danger: Boolean = false) : TouchEntry
+/** One of a menu's actions; [danger] draws it in the error colour. The [icon] is the desktop menu's: the phone's rows are words. */
+internal class MenuAct(val label: String, val icon: ImageVector, val onClick: () -> Unit, val danger: Boolean = false) : TouchEntry
 
 /** Actions a level down, behind one row. */
 internal class MenuGroup(val label: String, val items: List<MenuAct>) : TouchEntry
@@ -235,6 +239,64 @@ private fun TouchRow(
             modifier = Modifier.weight(1f),
         )
         trail?.invoke()
+    }
+}
+
+/**
+ * The desktop menu's sections, in the phone menu's order: reply, quote
+ * and edit; the copies; bookmark and the rest; then Report and Delete,
+ * last. An empty section is dropped, so no two rules sit side by side.
+ */
+internal fun desktopMenuSections(
+    reply: MenuAct?, quote: MenuAct?, edit: MenuAct?,
+    copies: List<MenuAct>,
+    bookmark: MenuAct?,
+    rest: List<MenuAct>,
+    report: MenuAct?, delete: MenuAct?,
+): List<List<MenuAct>> = listOf(
+    listOfNotNull(reply, quote, edit),
+    copies,
+    listOfNotNull(bookmark) + rest,
+    listOfNotNull(report, delete),
+).filter { it.isNotEmpty() }
+
+/**
+ * The desktop dropdown: [header] (the reaction row, or nothing) over the
+ * sections, a rule tagged "menuRule" between each. Danger actions use the
+ * error colour. The chat and the thread both draw it.
+ */
+@Composable
+internal fun DesktopMenuBody(sections: List<List<MenuAct>>, header: (@Composable () -> Unit)?) {
+    // The menu's own ink, not the button's.
+    val ink = LocalContentColor.current
+    Column(
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        if (header != null) {
+            header()
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+        }
+        sections.forEachIndexed { i, section ->
+            if (i > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp).testTag("menuRule"))
+            section.forEach { act ->
+                TextButton(
+                    onClick = act.onClick,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 30.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    shape = RoundedCornerShape(6.dp),
+                ) {
+                    val colour = if (act.danger) MaterialTheme.colorScheme.error else ink
+                    Icon(act.icon, contentDescription = null, tint = colour, modifier = Modifier.padding(end = 10.dp).size(18.dp).testTag("menuIcon"))
+                    Text(
+                        act.label,
+                        color = colour,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -348,6 +348,21 @@ class SettingsSyncBootstrapTest {
     }
 
     @Test
+    fun `unticking a group added during a held poke ends with its del on the ship`() = live {
+        val flag = "~darduc-mitfen/v12s6q7e"
+        val id = sync.createFolder("Talon", 0)
+        ship.holdPoke = 500L
+        val addJob = launch(Dispatchers.IO) { sync.addGroupToFolder(id, flag) }
+        settled { db.folders().streamMembers().first().any { it.whom == flag } }
+        val removeJob = launch(Dispatchers.IO) { sync.removeGroupFromFolder(id, flag) }
+        addJob.join()
+        removeJob.join()
+        assertTrue(db.folders().streamMembers().first().none { it.folderId == id })
+        val pokes = sent().filter { "\"entry-key\":\"$id:$flag\"" in it }
+        assertTrue(pokes.isNotEmpty() && "del-entry" in pokes.last(), pokes.toString())
+    }
+
+    @Test
     fun `our own echoed folder-member pokes do not overwrite a second local drag, while peer reorders apply`() = live {
         val id = sync.createFolder("Talon", 0)
         val a = "~darduc-mitfen/v12s6q7e"

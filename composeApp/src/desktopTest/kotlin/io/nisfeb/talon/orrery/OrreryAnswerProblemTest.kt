@@ -57,6 +57,7 @@ class OrreryAnswerProblemTest {
             withTimeout(5_000) { while (repo.answerProblem.value == null) delay(20) }
             val refused = repo.answerProblem.value!!
             assertTrue(refused.startsWith("Orrery did not take that answer") && "already answered" in refused, refused)
+            assertEquals(refused, repo.answerRefused.value, "Home shows a refused answer")
             repo.probe()
             assertEquals(refused, repo.answerProblem.value, "a probe is not an answer")
 

@@ -88,6 +88,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -597,12 +598,6 @@ fun DmListScreen(
             HomeTab.PartyLines -> emptyList()
             HomeTab.Threads -> emptyList()
         }
-    }
-    val groupsUnread = remember(homeRows) {
-        homeRows.filterIsInstance<HomeRow.GroupHead>().sumOf { it.totalUnread }
-    }
-    val dmsUnread = remember(homeRows) {
-        homeRows.filterIsInstance<HomeRow.Flat>().sumOf { it.unread }
     }
 
     // Unread view rows — flat list of whoms with unread > 0, most recent
@@ -1236,8 +1231,8 @@ fun DmListScreen(
             io.nisfeb.talon.ui.AdaptiveTabRow(
                 labels = homeTabs.map { t ->
                     when (t) {
-                        HomeTab.Groups -> if (groupsUnread > 0) "Groups · $groupsUnread" else "Groups"
-                        HomeTab.Dms -> if (dmsUnread > 0) "DMs · $dmsUnread" else "DMs"
+                        HomeTab.Groups -> "Groups"
+                        HomeTab.Dms -> "DMs"
                         HomeTab.PartyLines -> "Party lines"
                         HomeTab.Threads -> if (threadsUnread > 0) "Threads · $threadsUnread" else "Threads"
                     }
@@ -2414,6 +2409,24 @@ private fun FolderTabs(
             }
         }
     }
+    // Unread and Mentions come and go as the list fills. A chip inserted
+    // before the one the strip is anchored on would sit off the left edge
+    // ("ead"), so the strip goes back to its start, unless the owner has
+    // dragged it by hand. The first run is skipped: it is not a change, and
+    // the hoisted state may hold where the owner left it.
+    var draggedByHand by remember { mutableStateOf(false) }
+    LaunchedEffect(rowState) {
+        rowState.interactionSource.interactions.collect {
+            if (it is androidx.compose.foundation.interaction.DragInteraction.Start) draggedByHand = true
+        }
+    }
+    var specialsSeen by remember { mutableStateOf(showUnread to showMentions) }
+    LaunchedEffect(showUnread, showMentions) {
+        if (specialsSeen != (showUnread to showMentions)) {
+            specialsSeen = showUnread to showMentions
+            if (!draggedByHand) rowState.scrollToItem(0)
+        }
+    }
     // Reveal the new-folder + chip when entering edit mode at the right
     // end of a scrollable strip.
     LaunchedEffect(editMode) {
@@ -3273,7 +3286,10 @@ private fun GroupCard(
                     Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(if (density.mode == io.nisfeb.talon.ui.Density.Compact) 2.dp else 4.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // The name has the whole first line, with the time at the
+                    // right as a DM has it. The count sits under the time, and
+                    // "N channels" is on the last line next to what is new.
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             row.title,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -3281,18 +3297,42 @@ private fun GroupCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (row.totalUnread > 0) io.nisfeb.talon.ui.NotificationBadge(row.totalUnread)
-                        if (children.size > 1) ChannelsToggle(children.size, row.expanded)
+                        cardTime(children)?.let { ms ->
+                            Text(
+                                remember(ms) { formatRelative(ms) },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (row.totalUnread > 0) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    CardLatest(children, contactMap, ourShip, draftOf, headsKnown, density.listPreviewMaxLines)
-                    if (news != null) {
-                        Text(
-                            news,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.accentInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) {
+                            CardLatest(children, contactMap, ourShip, draftOf, headsKnown, density.listPreviewMaxLines)
+                        }
+                        if (row.totalUnread > 0) io.nisfeb.talon.ui.NotificationBadge(row.totalUnread, Modifier.padding(top = 2.dp))
+                    }
+                    if (news != null || children.size > 1) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (news != null) {
+                                Text(
+                                    news,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.accentInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (children.size > 1) {
+                                    Text(
+                                        "\u00B7",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.clearAndSetSemantics {},
+                                    )
+                                }
+                            }
+                            if (children.size > 1) ChannelsToggle(children.size, row.expanded)
+                        }
                     }
                 }
                 if (editMode && dragHandleModifier != null) {
@@ -3377,7 +3417,7 @@ private fun CardLatest(
             val newestBlocked = io.nisfeb.talon.ui.isBlockedAuthor(newest.author)
             if (newestBlocked) {
                 Text(
-                    listOf(io.nisfeb.talon.ui.BLOCKED_PREVIEW, formatRelative(newest.sentMs)).joinToString(" · "),
+                    io.nisfeb.talon.ui.BLOCKED_PREVIEW,
                     style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = maxLines,
@@ -3389,8 +3429,7 @@ private fun CardLatest(
                     StoryCache.previewFor(newest).take(200).replace('\n', ' ')
                 }
                 Text(
-                    listOf(if (words.isBlank()) "$who posted" else "$who: $words", formatRelative(newest.sentMs))
-                        .joinToString(" · ").applyEmojiSpans(),
+                    (if (words.isBlank()) "$who posted" else "$who: $words").applyEmojiSpans(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = maxLines,
@@ -3467,45 +3506,58 @@ private fun GroupChannelRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(density.listRowSpacing),
     ) {
+        // As the card above it: name and time, then the words with the
+        // count under the time.
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                shortName,
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontWeight = if (unread > 0) FontWeight.SemiBold else FontWeight.Normal,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!draftPreview.isNullOrEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    "Draft: $draftPreview",
-                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
-                    color = MaterialTheme.accentInk,
+                    shortName,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = if (unread > 0) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-            } else if (timestamp != null) {
-                // Blank preview (image-only post) drops its slot rather
-                // than leaving a dangling separator.
-                val line = if (authorBlocked) {
-                    listOf(io.nisfeb.talon.ui.BLOCKED_PREVIEW, timestamp).joinToString(" · ")
-                } else {
-                    listOfNotNull(authorLabel, timestamp, preview?.takeIf { it.isNotBlank() })
-                        .joinToString(" · ")
+                if (timestamp != null) {
+                    Text(
+                        timestamp,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (unread > 0) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                Text(
-                    line.applyEmojiSpans(),
-                    style = MaterialTheme.typography.labelSmall.let {
-                        if (authorBlocked) it.copy(fontStyle = FontStyle.Italic) else it
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
-        }
-        if (unread > 0) {
-            io.nisfeb.talon.ui.NotificationBadge(unread)
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    if (!draftPreview.isNullOrEmpty()) {
+                        Text(
+                            "Draft: $draftPreview",
+                            style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                            color = MaterialTheme.accentInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else if (timestamp != null) {
+                        // Blank preview (image-only post) drops its slot rather
+                        // than leaving a dangling separator.
+                        val line = if (authorBlocked) {
+                            io.nisfeb.talon.ui.BLOCKED_PREVIEW
+                        } else {
+                            listOfNotNull(authorLabel, preview?.takeIf { it.isNotBlank() }).joinToString(": ")
+                        }
+                        Text(
+                            line.applyEmojiSpans(),
+                            style = MaterialTheme.typography.labelSmall.let {
+                                if (authorBlocked) it.copy(fontStyle = FontStyle.Italic) else it
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (unread > 0) io.nisfeb.talon.ui.NotificationBadge(unread, Modifier.padding(top = 2.dp))
+            }
         }
     }
 }
