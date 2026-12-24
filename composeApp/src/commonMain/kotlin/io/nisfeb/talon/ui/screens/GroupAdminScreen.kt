@@ -54,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -575,6 +576,24 @@ private fun AdminBody(
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        // Says nothing until the ship has answered: no answer is not off.
+        val partyLine = callController?.let { c ->
+            val wire by c.wire.collectAsState()
+            val hosted by c.rooms.collectAsState()
+            val invited by c.invites.collectAsState()
+            val key = io.nisfeb.talon.call.PartyLineHost.roomForGroup(flag)?.let { "${it.first}/${it.second}" }
+            when {
+                key != null && (key in hosted || key in invited) -> "On, everyone can join"
+                wire == 0 -> ""
+                else -> "Off"
+            }
+        }.orEmpty()
+        val hosts = me.isNotEmpty() && group.flag == flag && me == group.flag.substringBefore('/')
+        val disappearing by produceState("", group, hosts) {
+            if (hosts) value = runCatching { repo.disappearingState(group) }.getOrNull()?.let { s ->
+                disappearingSummary(s.nests.map { s.hooks.delayOn(it, flag) }, s.nests.any { s.hooks.unfinished(it, flag) })
+            }.orEmpty()
+        }
         val rows = buildList {
             if (mayAdminister) add(GroupRowSpec(GroupAdminPage.Channels, "Channels", TalonIcons.Label, channelsSummary(group.channels.map { it.title.ifBlank { it.nest.substringAfterLast('/') } })))
             add(GroupRowSpec(GroupAdminPage.Members, "Members", TalonIcons.People, membersSummary(group.members.size, (group.invitedTokenByShip.keys + group.directInvitedShips).size)))
@@ -582,8 +601,8 @@ private fun AdminBody(
                 add(GroupRowSpec(GroupAdminPage.Invite, "Invite", TalonIcons.PersonAdd, ""))
                 add(GroupRowSpec(GroupAdminPage.Requests, "Requests", TalonIcons.GroupAdd, requestsSummary(group.pendingShips.sorted()), badge = group.pendingShips.size))
             }
-            if (callController != null && isCallsSupported) add(GroupRowSpec(GroupAdminPage.PartyLine, "Party line", TalonIcons.Mic, ""))
-            if (me.isNotEmpty() && group.flag == flag && me == group.flag.substringBefore('/')) add(GroupRowSpec(GroupAdminPage.Disappearing, "Disappearing messages", TalonIcons.Schedule, ""))
+            if (callController != null && isCallsSupported) add(GroupRowSpec(GroupAdminPage.PartyLine, "Party line", TalonIcons.Mic, partyLine))
+            if (hosts) add(GroupRowSpec(GroupAdminPage.Disappearing, "Disappearing messages", TalonIcons.Schedule, disappearing))
             if (mayAdminister) add(GroupRowSpec(GroupAdminPage.Banned, "Banned", TalonIcons.VisibilityOff, bannedSummary(group.bannedShips.size)))
         }
         GroupRows(rows, onOpen)

@@ -25,3 +25,11 @@ fun requestsSummary(ships: List<String>): String = when (ships.size) {
 
 /** "1 person" or "3 people"; "None" for none. */
 fun bannedSummary(n: Int): String = if (n <= 0) "None" else plural(n, "person", "people")
+
+/** How a group's channels stand. Half on is never shown as off: it may still be deleting. */
+fun disappearingSummary(delays: List<Long?>, unfinished: Boolean): String = when {
+    delays.isEmpty() -> ""
+    unfinished -> "Only partly set up"
+    delays.distinct().size > 1 -> "Differs by channel"
+    else -> delays[0]?.let { "After ${io.nisfeb.talon.urbit.Disappearing.label(it)}" } ?: "Off"
+}

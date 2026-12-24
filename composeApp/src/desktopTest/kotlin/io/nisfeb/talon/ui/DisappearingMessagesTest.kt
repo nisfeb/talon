@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotSelected
@@ -131,6 +132,8 @@ class DisappearingMessagesTest {
         hooksOnShip: Boolean = true,
         /** The ship's hooks before the screen reads them. */
         prepare: Hooks.() -> Unit = {},
+        /** False to stay on the short page, where the row says how it stands. */
+        open: Boolean = true,
         block: ComposeUiTest.(FakeShip, Hooks) -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-disappear-").toFile()
@@ -151,7 +154,7 @@ class DisappearingMessagesTest {
                 }
                 waitUntil(timeoutMillis = 5_000) { shows("The Garden") }
                 // The setting is a page behind a row. Only the host is offered the row.
-                if (me == "~zod") openPage()
+                if (me == "~zod" && open) openPage()
                 block(ship, hooks)
             }
         } finally {
@@ -556,5 +559,24 @@ class DisappearingMessagesTest {
         val bytes = runBlocking { Disappearing.source() }.encodeToByteArray()
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         assertEquals("ec815b833681875f43c64f6ab3da6522bc1d786ad3d2ff535aa6e8b5ea70abf7", hash)
+    }
+
+    @Test
+    fun `the row says how it stands, and again after a change on its page`() = host(open = false) { _, _ ->
+        waitUntil(timeoutMillis = 5_000) { shows("Off") }
+        openPage()
+        waitUntil(timeoutMillis = 5_000) { !shows("Reading…") }
+        choose("1 week")
+        waitUntil(timeoutMillis = 5_000) { shows("Delete messages in The Garden after 1 week?") }
+        onNodeWithText("Turn on").performClick()
+        waitUntil(timeoutMillis = 10_000) { shows("1 week") && !shows("Delete messages in") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 10_000) { shows("After 1 week") }
+    }
+
+    @Test
+    fun `the row claims nothing when the ship does not say`() = host(hooksOnShip = false, open = false) { _, _ ->
+        waitForIdle()
+        assertTrue(!shows("Off") && !shows("After"), "no answer is not off")
     }
 }

@@ -814,5 +814,22 @@ class GroupAdminScreenTest {
             assertTrue("\"~zzbot-badguy\"" in unbanPoke, unbanPoke)
         }
     }
-}
 
+    @Test
+    fun `New channel has a Cancel that sends nothing`() = admin { ship ->
+        onNodeWithContentDescription("New channel").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Description (optional)") }
+        onNodeWithText("Cancel").performClick()
+        waitUntil(timeoutMillis = 5_000) { !shows("Description (optional)") }
+        assertTrue(ship.pokesTo("channels").isEmpty())
+    }
+
+    @Test
+    fun `the Party line row says whether it is on`() {
+        admin(rooms = line()) { waitUntil(timeoutMillis = 5_000) { shows("On, everyone can join") } }
+        admin(rooms = "[]") {
+            waitUntil(timeoutMillis = 5_000) { shows("Off") }
+            assertTrue(!shows("On, everyone can join"))
+        }
+    }
+}

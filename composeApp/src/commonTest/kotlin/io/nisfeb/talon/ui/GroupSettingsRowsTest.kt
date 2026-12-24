@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui
 
+import io.nisfeb.talon.ui.screens.disappearingSummary
 import io.nisfeb.talon.ui.screens.bannedSummary
 import io.nisfeb.talon.ui.screens.channelsSummary
 import io.nisfeb.talon.ui.screens.membersSummary
@@ -36,5 +37,18 @@ class GroupSettingsRowsTest {
         assertEquals("None", bannedSummary(0))
         assertEquals("1 person", bannedSummary(1))
         assertEquals("2 people", bannedSummary(2))
+    }
+
+    @Test
+    fun `an empty group says 0 people`() = assertEquals("0 people", membersSummary(0, 0))
+
+    @Test
+    fun `disappearing says off, after how long, or that it is not one thing`() {
+        assertEquals("", disappearingSummary(emptyList(), unfinished = false), "no channel of ours, nothing to say")
+        assertEquals("Off", disappearingSummary(listOf(null, null), unfinished = false))
+        assertEquals("After 1 week", disappearingSummary(listOf(604_800L, 604_800L), unfinished = false))
+        assertEquals("Differs by channel", disappearingSummary(listOf(604_800L, null), unfinished = false))
+        // Half on is never shown as off: it may still be deleting.
+        assertEquals("Only partly set up", disappearingSummary(listOf(null, null), unfinished = true))
     }
 }
