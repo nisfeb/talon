@@ -1667,7 +1667,12 @@ private fun EventEditor(
                     (d.guests ?: guestText(d.otherMeta)).takeIf { !it.isNullOrBlank() }?.let { "Guests" },
                     (d.call ?: callOf(d.otherMeta)).takeIf { d.cat == EventCat.TIMED && it != VideoCall.NONE }?.let { "Video call" },
                 ).joinToString(", ").ifEmpty { null }
-                io.nisfeb.talon.ui.MoreRow("Time zone, reminders, guests", moreSummary, more, { more = !more }) {
+                val ownEvent = !isCopy(d.otherMeta)
+                // The fold is drawn only when one of its parts applies to this kind.
+                val hasMore = d.cat == EventCat.TIMED ||
+                    (d.alarms != null && d.cat != EventCat.TODO) ||
+                    (meetings && ownEvent && d.cat == EventCat.ALLDAY)
+                if (hasMore) io.nisfeb.talon.ui.MoreRow("Time zone, reminders, guests", moreSummary, more, { more = !more }) {
                 if (d.cat == EventCat.TIMED) {
                     // The zone the times are in: the calendar's unless named.
                     OutlinedTextField(
@@ -1719,7 +1724,6 @@ private fun EventEditor(
                 // Guests and a video call, as the calendar's page has them;
                 // not on a copy of another ship's event, whose host keeps them.
                 val google = calendars.firstOrNull { it.id == d.cal }?.kind == "google"
-                val ownEvent = !isCopy(d.otherMeta)
                 if (meetings && ownEvent && (d.cat == EventCat.TIMED || d.cat == EventCat.ALLDAY)) {
                     val guests = d.guests ?: guestText(d.otherMeta)
                     OutlinedTextField(

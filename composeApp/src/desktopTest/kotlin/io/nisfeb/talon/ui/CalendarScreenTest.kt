@@ -1030,6 +1030,21 @@ class CalendarScreenTest {
         assertTrue(sentMatching("todo"), writes.toString())
     }
 
+    // A task has no zone, no reminders and no guests: its fold would open
+    // to nothing, so the row is not drawn.
+    @Test
+    fun `a task and a yearly date have no empty fold of zone, reminders and guests`() = calendar {
+        newEvent()
+        assertTrue(shows("Time zone, reminders, guests"), "a timed event keeps it")
+        chip("Task")
+        waitUntil(timeoutMillis = 5_000) { !shows("Time zone, reminders, guests") }
+        chip("A date each year")
+        waitForIdle()
+        assertTrue(!shows("Time zone, reminders, guests"), "a yearly date has nothing to fold")
+        chip("At a time")
+        waitUntil(timeoutMillis = 5_000) { shows("Time zone, reminders, guests") }
+    }
+
     // The inline row is gone, the form is the one way in.
     @Test
     fun `one control makes a new event, on a phone and on a desktop`() {
