@@ -83,6 +83,8 @@ class CalendarScreenTest {
     @Volatile private var tasksJson = """[{"id":"t1","cal":"default","cat":"todo","meta":{"name":"Buy milk"}}]"""
     /** The calendar's own zone, as config.json gives it. */
     @Volatile private var calendarZone = "UTC"
+    /** How long the Standup lasts, in minutes. */
+    @Volatile private var standupMin = 15
     /** Rows the window has besides the four below, each led by a comma. */
     @Volatile private var moreRows = ""
 
@@ -123,7 +125,7 @@ class CalendarScreenTest {
             )
             path.endsWith("/event.json") && req.url.parameters["id"] == "f1" -> json(lessonJson)
             path.endsWith("/event.json") -> json(
-                """{"id":"s1","cal":"default","cat":"timed","kind":"daily","start_ms":${soon + HOUR},"dur_min":15,"args":{"at":600},"zone":"none","meta":{"name":"Standup"}${alarms("""[{"kind":"offset","from":"end","after":true,"s":0,"desc":"wrap up"}]""")}}""",
+                """{"id":"s1","cal":"default","cat":"timed","kind":"daily","start_ms":${soon + HOUR},"dur_min":$standupMin,"args":{"at":600},"zone":"none","meta":{"name":"Standup"}${alarms("""[{"kind":"offset","from":"end","after":true,"s":0,"desc":"wrap up"}]""")}}""",
             )
             path.endsWith("/events.json") -> json(tasksJson)
             path.endsWith("/calendars.json") -> json(calendarsJson)
@@ -620,6 +622,62 @@ class CalendarScreenTest {
         assertTrue("add-event" in added && Regex("kind.{0,6}once").containsMatchIn(added), added)
         // Added first: skipping first lost the occurrence when the add was refused.
         assertTrue(writes.indexOfFirst { "Standup, moved" in it.second } < writes.indexOfFirst { "skip-event" in it.second })
+    }
+
+    /** The clock hour the editor's [label] button says. */
+    private fun ComposeUiTest.hourOf(label: String) = Regex("$label (\\d\\d):").find(
+        onNode(hasText(label, substring = true)).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString { it.text },
+    )!!.groupValues[1].toInt()
+
+    private fun ComposeUiTest.setHour(label: String, hour: Int) {
+        val was = hourOf(label).toString().padStart(2, '0')
+        onNode(hasText(label, substring = true)).performScrollTo().performClick()
+        waitForIdle()
+        onNode(hasSetTextAction() and hasText(was)).performTextReplacement(hour.toString().padStart(2, '0'))
+        onNodeWithText("OK").performClick()
+        waitForIdle()
+    }
+
+    private fun sentMinutes(body: String) = Regex("dur_min\\D{1,6}(\\d+)").find(body)!!.groupValues[1].toInt()
+
+    // An event of 50 hours whose end was moved by an hour was saved as one
+    // of 3: the days it ran for were dropped (review of 1.8.69-rc1).
+    @Test
+    fun `a new end time on an event of days keeps its days`() {
+        standupMin = 50 * 60
+        calendar {
+            open("Standup")
+            onNodeWithText("Edit").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("2 days on") || shows("3 days on") }
+            val was = hourOf("Ends")
+            val to = if (was == 0) 1 else was - 1
+            setHour("Ends", to)
+            onAllNodesWithText("Save")[0].performClick()
+            assertEquals((50 + to - was) * 60, sentMinutes(wrote("dur_min")))
+        }
+    }
+
+    // Nothing in the editor could make an event longer than a day.
+    @Test
+    fun `the end's day is picked, on a phone too`() = calendar(widthDp = 360, heightDp = 740) {
+        newEvent()
+        field("Name").performTextInput("Retreat")
+        // A fixed start: the next hour's event ends tomorrow late in the evening.
+        setHour("Starts", 9)
+        assertTrue(shows("Same day"))
+        onNodeWithText("Same day").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Switch to text input mode").performClick()
+        waitForIdle()
+        // The calendar's zone is UTC, whatever this machine's.
+        val day = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2)
+        onNode(hasSetTextAction() and hasText("Date", substring = true)).performTextReplacement("%02d%02d%04d".format(day.monthValue, day.dayOfMonth, day.year))
+        waitForIdle()
+        onNodeWithText("OK").performClick()
+        waitForIdle()
+        assertTrue(shows("2 days on"))
+        save()
+        assertEquals(49 * 60, sentMinutes(wrote("Retreat")))
     }
 
     /** Opens the lesson's editor on today's occurrence and sets its hour. */
