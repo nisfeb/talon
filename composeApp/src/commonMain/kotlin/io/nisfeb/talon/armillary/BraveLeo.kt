@@ -39,20 +39,20 @@ sealed interface LeoSetup {
 fun leoSetup(inf: Inference, leaseDisabled: Boolean, model: String?, known: List<ModelInfo> = emptyList()): LeoSetup {
     if (inf.mode != "lease") return LeoSetup.Cannot(
         if (leaseDisabled) {
-            "Your balance is empty, so your ship's lease is switched off. Leo works again once there is credit on the account."
+            "Your balance is empty, so your node's lease is switched off. Leo works again once there is credit on the account."
         } else {
             "Leo streams its answers, and the vendor's ship does not pass a stream on. Leo needs a lease, a key " +
-                "straight to the model provider, and your ship holds none from this vendor."
+                "straight to the model provider, and your node holds none from this vendor."
         },
     )
     val base = inf.baseUrl.trim().trimEnd('/')
     // Brave refuses a plain http address that is not on this machine.
     if (!base.startsWith("https://")) {
-        return LeoSetup.Cannot("Brave takes only an https address, and your ship's model provider is at ${base.ifBlank { "no address" }}.")
+        return LeoSetup.Cannot("Brave takes only an https address, and your node's model provider is at ${base.ifBlank { "no address" }}.")
     }
-    if (inf.key.isBlank()) return LeoSetup.Cannot("Your ship holds no key yet.")
+    if (inf.key.isBlank()) return LeoSetup.Cannot("Your node holds no key yet.")
     val pick = model?.takeIf { it in inf.models } ?: inf.models.firstOrNull()
-        ?: return LeoSetup.Cannot("Your ship lists no models yet.")
+        ?: return LeoSetup.Cannot("Your node lists no models yet.")
     return LeoSetup.Ready(
         label = "$pick (Armillary)",
         model = pick,

@@ -205,12 +205,12 @@ class LoopRunner(
                 runs.insert(
                     LoopRunEntity(
                         loopId = loop.id, ranAt = stamp, ok = false,
-                        output = "Skipped: couldn't reach your ship to coordinate " +
+                        output = "Skipped: couldn't reach your node to coordinate " +
                             "this write-authorized job. It will try again next interval.",
                     ),
                 )
                 runs.pruneForLoop(loop.id, RUN_HISTORY_KEEP)
-                notify(loop.id, "Loop: ${loop.name}", "Skipped — couldn't reach your ship")
+                notify(loop.id, "Loop: ${loop.name}", "Skipped — couldn't reach your node")
                 continue
             }
             // Only one running device should perform a scheduled WRITE fire.
