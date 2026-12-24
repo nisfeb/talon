@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 /** A failure is one card: the line in words, the raw text only behind Details. */
 @OptIn(ExperimentalTestApi::class)
 class ErrorCardTest {
-    private val line = "Could not load your groups: your Groundwire node did not answer."
+    private val line = "Could not load your groups: your node did not answer."
     private val raw = "IOException: Connect timeout [url=https://ship.test/x]"
 
     @Test

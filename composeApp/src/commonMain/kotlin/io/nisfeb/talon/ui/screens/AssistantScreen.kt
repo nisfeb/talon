@@ -756,7 +756,7 @@ fun AssistantScreen(
         quick: (suspend (List<io.nisfeb.talon.ai.DictationFlow.Earlier>) -> String?)? = null,
     ) {
         val loop = agentLoop ?: run {
-            onFinished?.invoke(io.nisfeb.talon.ui.VoiceTurnOutcome.Error("Assistant needs an active Groundwire node session."))
+            onFinished?.invoke(io.nisfeb.talon.ui.VoiceTurnOutcome.Error("Assistant needs an active node session."))
             return
         }
         val attached = if (asked == null) {
@@ -1211,7 +1211,7 @@ fun AssistantScreen(
             AlertDialog(
                 onDismissRequest = { confirmClear = false },
                 title = { Text("Delete all conversations?") },
-                text = { Text("This also removes them from your Groundwire node.") },
+                text = { Text("This also removes them from your node.") },
                 confirmButton = {
                     io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
                         confirmClear = false
@@ -1969,7 +1969,7 @@ fun AssistantScreen(
                             }
 
                             if (!ready) {
-                                io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem("The assistant needs an active Groundwire node session to run. Sign in and try again."))
+                                io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem("The assistant needs an active node session to run. Sign in and try again."))
                             } else if (!busy) {
                                 // Voice and Brief me are a daily action, so they stay on show.
                                 Row(

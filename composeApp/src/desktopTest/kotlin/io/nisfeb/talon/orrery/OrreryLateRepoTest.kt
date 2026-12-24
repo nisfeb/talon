@@ -234,7 +234,7 @@ class OrreryLateRepoTest {
             down = true
             repo.mark("a1", snoozeMinutes = SNOOZE_MINUTES)
             withTimeout(5_000) { while (repo.answerProblem.value == null) delay(20) }
-            assertEquals("Snooze did not go through: your Groundwire node did not answer. Try it again.", repo.answerProblem.value)
+            assertEquals("Snooze did not go through: your node did not answer. Try it again.", repo.answerProblem.value)
             assertNull(repo.answerRefused.value, "a failed snooze is not a refused answer, so Home's Needs you does not show it")
             assertEquals(listOf("a1"), repo.late())
             down = false

@@ -62,7 +62,7 @@ class NotificationSetupDialogTest {
     }
 
     @Test
-    fun `a relay that says no says why, and the prompt stays`() = prompt("c", Enrollment.Refused("The relay could not sign in to your ship.")) {
+    fun `a relay that says no says why, and the prompt stays`() = prompt("c", Enrollment.Refused("The relay could not sign in to your node.")) {
         onNodeWithText("Turn on").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("could not sign in") }
         assertTrue(shows("Turn on") && "done" !in did)

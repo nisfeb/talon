@@ -17,7 +17,7 @@ class ProblemOfTest {
     fun `a slow ship is said calmly, a refusal as one, and either keeps the error whole`() {
         val slow = problemOf("Couldn't save", kotlinx.io.IOException("Request timeout has expired [url=https://ship.test/~/channel/1]"))
         assertTrue(slow.calm)
-        assertEquals("Couldn't save: your Groundwire node is slow or out of reach. Try again when it's back.", slow.line)
+        assertEquals("Couldn't save: your node is slow or out of reach. Try again when it's back.", slow.line)
         assertTrue("url=https://ship.test" in slow.details.orEmpty())
 
         val refused = problemOf("Couldn't join", PokeNacked("groups", "group-join", "banned"))
@@ -33,14 +33,14 @@ class ProblemOfTest {
             failureLine("The install did not finish", IllegalStateException("Install is taking a while. Try again shortly.")))
         assertEquals("The install did not finish.",
             failureLine("The install did not finish", RuntimeException("java.lang.IllegalStateException: boom")))
-        assertEquals("The install did not finish: your Groundwire node is slow or out of reach. Try again when it's back.",
+        assertEquals("The install did not finish: your node is slow or out of reach. Try again when it's back.",
             failureLine("The install did not finish", kotlinx.io.IOException("Connect timeout has expired [url=https://ship.test/x]")))
     }
 
     @Test
     fun `a sentence is said, a dump is not`() {
-        assertEquals("Couldn't load: Your Groundwire node's list of groups could not be read.",
-            problemOf("Couldn't load", IllegalStateException("Your Groundwire node's list of groups could not be read.")).line)
+        assertEquals("Couldn't load: Your node's list of groups could not be read.",
+            problemOf("Couldn't load", IllegalStateException("Your node's list of groups could not be read.")).line)
         listOf(
             "Client request(GET https://ship.test/x) invalid: 500",
             "HTTP 502 <html><body>Bad Gateway</body></html>",
@@ -74,11 +74,11 @@ class ProblemOfTest {
             assertEquals("Couldn't load your groups: something went wrong.", problemOf("Couldn't load your groups", RuntimeException(raw)).line)
         }
         assertEquals(
-            "Couldn't load your groups: your Groundwire node does not have that.",
+            "Couldn't load your groups: your node does not have that.",
             problemOf("Couldn't load your groups", RuntimeException("scry groups/v2/groups: HTTP 404")).line,
         )
         assertEquals(
-            "Couldn't load your groups: your Groundwire node does not have that.",
+            "Couldn't load your groups: your node does not have that.",
             problemOf("Couldn't load your groups", RuntimeException("scry groups/v2/groups: HTTP 500")).line,
         )
     }

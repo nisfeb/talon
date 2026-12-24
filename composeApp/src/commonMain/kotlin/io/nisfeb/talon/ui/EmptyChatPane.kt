@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
  * concept; we don't need a tutorial.
  */
 @Composable
-fun EmptyChatPane(modifier: Modifier = Modifier) {
+fun EmptyChatPane(line: String = emptyPaneLine(RailTab.Chats), modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -32,7 +32,7 @@ fun EmptyChatPane(modifier: Modifier = Modifier) {
     ) {
         TalonLogo(contentDescription = null, modifier = Modifier.size(64.dp))
         Text(
-            text = "Select a chat to begin",
+            text = line,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 16.dp),

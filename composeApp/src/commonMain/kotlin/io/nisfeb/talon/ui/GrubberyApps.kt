@@ -90,15 +90,15 @@ internal fun sanitizeAppError(state: AppState, error: String?): String? {
     val isNoReason = trimmed.equals("no reason given", ignoreCase = true)
     return when (state) {
         AppState.MISSING, AppState.NEEDS_APPROVAL -> if (isNoReason) null else trimmed
-        AppState.SIGNED_OUT -> if (isNoReason || trimmed.equals("Signed out of your Groundwire node.", ignoreCase = true)) null else trimmed
+        AppState.SIGNED_OUT -> if (isNoReason || trimmed.equals("Signed out of your node.", ignoreCase = true)) null else trimmed
         AppState.UNKNOWN, AppState.WORKING, AppState.OFF ->
-            if (isNoReason) "Your Groundwire node returned an error without details." else trimmed
+            if (isNoReason) "Your node returned an error without details." else trimmed
     }
 }
 
 private fun unknownDetail(error: String?, checking: Boolean): String = when {
-    checking -> "Checking your Groundwire node…"
-    error != null -> "Could not check this app on your Groundwire node."
+    checking -> "Checking your node…"
+    error != null -> "Could not check this app on your node."
     else -> "Not asked yet."
 }
 
@@ -106,7 +106,7 @@ private fun needsApprovalRow(name: String, error: String?): AppRow =
     AppRow(
         name = name,
         state = AppState.NEEDS_APPROVAL,
-        detail = "Installed on your Groundwire node, waiting for permissions approval.",
+        detail = "Installed on your node, waiting for permissions approval.",
         install = null,
         error = sanitizeAppError(AppState.NEEDS_APPROVAL, error),
     )
@@ -127,7 +127,7 @@ fun mailRow(
         if (pendingApproval) needsApprovalRow("Mail", error)
         else AppRow("Mail", AppState.MISSING, "Grubbery is here, but not its Mail yet. Groundwire can fetch it.", AppInstall.GRUBBERY, sanitizeAppError(AppState.MISSING, error))
     MailAvailability.SIGNED_OUT ->
-        AppRow("Mail", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
+        AppRow("Mail", AppState.SIGNED_OUT, "Signed out of your node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
     MailAvailability.UNKNOWN -> {
         val clean = sanitizeAppError(AppState.UNKNOWN, error)
         AppRow("Mail", AppState.UNKNOWN, unknownDetail(clean, checking), null, clean)
@@ -148,7 +148,7 @@ fun calendarRow(
     CalendarAvailability.PRESENT ->
         AppRow("Calendar", AppState.WORKING, "Answering on this node.", null, sanitizeAppError(AppState.WORKING, error))
     CalendarAvailability.SIGNED_OUT ->
-        AppRow("Calendar", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
+        AppRow("Calendar", AppState.SIGNED_OUT, "Signed out of your node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
     CalendarAvailability.UNKNOWN -> {
         val clean = sanitizeAppError(AppState.UNKNOWN, error)
         AppRow("Calendar", AppState.UNKNOWN, unknownDetail(clean, checking), null, clean)
@@ -213,7 +213,7 @@ fun orreryRow(
         if (pendingApproval) needsApprovalRow("Orrery", error)
         else AppRow("Orrery", AppState.MISSING, "Not on this node. Groundwire can add it to your Grubbery shell.", AppInstall.ORRERY, sanitizeAppError(AppState.MISSING, error))
     io.nisfeb.talon.orrery.OrreryAvailability.SIGNED_OUT ->
-        AppRow("Orrery", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
+        AppRow("Orrery", AppState.SIGNED_OUT, "Signed out of your node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
     io.nisfeb.talon.orrery.OrreryAvailability.UNKNOWN -> {
         val clean = sanitizeAppError(AppState.UNKNOWN, error)
         AppRow("Orrery", AppState.UNKNOWN, unknownDetail(clean, checking), null, clean)
@@ -240,7 +240,7 @@ fun armillaryRow(
         if (pendingApproval) needsApprovalRow("Armillary", error)
         else AppRow("Armillary", AppState.MISSING, "Not on this node. Groundwire can add it to your Grubbery shell.", AppInstall.ARMILLARY, sanitizeAppError(AppState.MISSING, error))
     io.nisfeb.talon.armillary.ArmillaryAvailability.SIGNED_OUT ->
-        AppRow("Armillary", AppState.SIGNED_OUT, "Signed out of your Groundwire node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
+        AppRow("Armillary", AppState.SIGNED_OUT, "Signed out of your node.", null, sanitizeAppError(AppState.SIGNED_OUT, error))
     io.nisfeb.talon.armillary.ArmillaryAvailability.UNKNOWN -> {
         val clean = sanitizeAppError(AppState.UNKNOWN, error)
         AppRow("Armillary", AppState.UNKNOWN, unknownDetail(clean, checking), null, clean)

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -53,7 +54,7 @@ class NotebookDiaryScreensTest {
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
         val ship = FakeShip("~zod")
-        val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod") }
+        val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod", http = ship.http, base = "https://my.ship") }
         runBlocking {
             db.messages().upsertAll(listOf(
                 MessageEntity(whom, "170141184500100", "~bus", 100, """[{"inline":["first words"]}]""", "/diary", title = "Spring"),
@@ -126,6 +127,88 @@ class NotebookDiaryScreensTest {
         waitUntil(timeoutMillis = 5_000) { did == listOf("posted") }
     }) { repo, _ ->
         NotebookComposeScreen(repo, whom, onBack = { did += "back" }, onPosted = { did += "posted" })
+    }
+
+    /** A picture the app can decode, so an upload gets as far as the ship's storage. */
+    private val png: ByteArray = java.io.ByteArrayOutputStream().also {
+        javax.imageio.ImageIO.write(java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
+    }.toByteArray()
+    private val pickPng: suspend () -> io.nisfeb.talon.util.PickedImage? = { io.nisfeb.talon.util.PickedImage(png, "image/png", "cat.png") }
+
+    /** The ship has its own bucket, and takes (or refuses) what is put in it. */
+    private fun storage(ship: FakeShip, takes: Boolean) {
+        ship.scries["storage/credentials"] = """{"storage-update":{"credentials":{"endpoint":"https://s3.test","access-key-id":"AK","secret-access-key":"SK"}}}"""
+        ship.scries["storage/configuration"] =
+            """{"storage-update":{"configuration":{"current-bucket":"pics","region":"","public-url-base":"https://pics.test","service":"credentials"}}}"""
+        ship.answerApi = { method, path, _ -> if (takes && method == "PUT" && path.startsWith("/pics/talon/")) "" else null }
+    }
+
+    @Test
+    fun `the cover starts with Upload, and a link is a second choice`() = diary({ ship ->
+        assertTrue(shows("Upload cover image") && !shows("Cover image URL"), "no URL field first")
+        onNodeWithText("Use a link instead").performClick()
+        assertTrue(shows("Cover image URL") && !shows("Use a link instead"))
+        onNode(hasSetTextAction() and hasText("Title")).performTextInput("Autumn")
+        onNode(hasSetTextAction() and hasText("Cover image URL", substring = true)).performTextInput("https://img.test/c.png")
+        onNodeWithText("Post").performClick()
+        val essay = posted(ship)
+        // The same body a link made before the cover led with Upload.
+        assertTrue(Regex("\"meta\":\\{[^}]*\"image\":\"https://img.test/c.png\"").containsMatchIn(essay), essay)
+    }) { repo, _ ->
+        NotebookComposeScreen(repo, whom, onBack = {}, onPosted = {}, pick = pickPng)
+    }
+
+    @Test
+    fun `an uploaded cover shows with Replace and Remove, and its address is what goes out`() = diary({ ship ->
+        storage(ship, takes = true)
+        onNode(hasSetTextAction() and hasText("Title")).performTextInput("Autumn")
+        onNodeWithText("Upload cover image").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Replace") }
+        assertTrue(shows("Remove") && onAllNodesWithContentDescription("Cover image").fetchSemanticsNodes().isNotEmpty())
+        onNodeWithText("Post").performClick()
+        val essay = posted(ship)
+        assertTrue(Regex("\"image\":\"https://pics\\.test/talon/[0-9a-f]{32}\\.png\"").containsMatchIn(essay), essay)
+    }) { repo, _ ->
+        NotebookComposeScreen(repo, whom, onBack = {}, onPosted = {}, pick = pickPng)
+    }
+
+    @Test
+    fun `an upload the ship refuses says so and keeps the cover as it was`() = diary({ ship ->
+        storage(ship, takes = false)
+        onNodeWithText("Upload cover image").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Couldn't upload the image") }
+        assertTrue(shows("Upload cover image") && !shows("Remove"), "still no cover")
+        // A cover that was there stays after a refused replacement.
+    }) { repo, _ ->
+        NotebookComposeScreen(repo, whom, onBack = {}, onPosted = {}, pick = pickPng)
+    }
+
+    @Test
+    fun `a refused replacement leaves the cover there was`() = diary({ ship ->
+        storage(ship, takes = false)
+        onNodeWithText("Replace").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Couldn't upload the image") }
+        assertTrue(shows("Remove"), "the old cover is still set")
+    }) { repo, _ ->
+        NotebookComposeScreen(
+            repo, whom, onBack = {}, onPosted = {}, pick = pickPng,
+            editPostId = "170141184500100", initialTitle = "Spring", initialImage = "https://x.test/c.png", initialBody = "first words", originalSentMs = 100,
+        )
+    }
+
+    @Test
+    fun `Remove clears the cover, and the edit goes out with an empty image`() = diary({ ship ->
+        ship.scries["channels/v5/$whom/posts/post/170.141.184.500.100"] = onShip.replace("\"image\":\"\"", "\"image\":\"https://x.test/c.png\"")
+        onNodeWithText("Remove").performClick()
+        assertTrue(!shows("Remove") && shows("Upload cover image"))
+        onNodeWithText("Save").performClick()
+        val edit = posted(ship)
+        assertTrue("\"image\":\"\"" in edit && "https://x.test/c.png" !in edit, edit)
+    }) { repo, _ ->
+        NotebookComposeScreen(
+            repo, whom, onBack = {}, onPosted = {},
+            editPostId = "170141184500100", initialTitle = "Spring", initialImage = "https://x.test/c.png", initialBody = "first words", originalSentMs = 100,
+        )
     }
 
     /** The post as the ship has it, with the description and cover the composer does not show. */

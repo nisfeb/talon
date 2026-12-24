@@ -10,6 +10,8 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -72,7 +74,7 @@ class GalleryScreensTest {
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
         val ship = FakeShip("~zod")
-        val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod") }
+        val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod", http = ship.http, base = "https://my.ship") }
         runBlocking {
             db.messages().upsertAll(listOf(
                 post("170141184500100", "~bus", """[{"inline":["a note on the wall"]}]"""),
@@ -218,6 +220,33 @@ class GalleryScreensTest {
     }
 
     // ─── a new post ───────────────────────────────────────────────
+
+    @Test
+    fun `the image tab leads with a real Upload button, and the loose Pick image text is gone`() = gallery({ _ ->
+        assertTrue(shows("Upload image") && !shows("Pick image"))
+        onNodeWithText("Upload image").assertIsEnabled()
+        onNodeWithText("Upload image").assertHasClickAction()
+    }) { repo, _ ->
+        GalleryComposeScreen(repo, web, whom, onBack = {}, onPosted = {})
+    }
+
+    @Test
+    fun `an uploaded image goes out as it did, with its size and name`() = gallery({ ship ->
+        ship.scries["storage/credentials"] = """{"storage-update":{"credentials":{"endpoint":"https://s3.test","access-key-id":"AK","secret-access-key":"SK"}}}"""
+        ship.scries["storage/configuration"] =
+            """{"storage-update":{"configuration":{"current-bucket":"pics","region":"","public-url-base":"https://pics.test","service":"credentials"}}}"""
+        ship.answerApi = { method, path, _ -> if (method == "PUT" && path.startsWith("/pics/talon/")) "" else null }
+        onNodeWithText("Upload image").performClick()
+        showing("Replace image")
+        onNodeWithText("Post").performClick()
+        val body = sent(ship)
+        assertTrue(Regex("\"src\":\"https://pics\\.test/talon/[0-9a-f]{32}\\.png\",\"width\":2,\"height\":2,\"alt\":\"cat\\.png\"").containsMatchIn(body), body)
+    }) { repo, _ ->
+        val png = java.io.ByteArrayOutputStream().also {
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
+        }.toByteArray()
+        GalleryComposeScreen(repo, web, whom, onBack = {}, onPosted = {}, pick = { io.nisfeb.talon.util.PickedImage(png, "image/png", "cat.png") })
+    }
 
     @Test
     fun `a text post keeps its lines, and breaks them as the ship reads them`() = gallery({ ship ->

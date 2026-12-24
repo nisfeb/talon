@@ -2,6 +2,7 @@ package io.nisfeb.talon.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,11 +14,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import io.nisfeb.talon.ui.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.OutlinedTextField
-import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,6 +61,12 @@ fun LocalShipSection(localShip: LocalShip) {
     var pierBytes by remember { mutableStateOf<Long?>(null) }
     var update by remember { mutableStateOf<RuntimeUpdate?>(null) }
     var checked by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var addressCopied by remember { mutableStateOf(false) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    LaunchedEffect(addressCopied) {
+        if (addressCopied) { kotlinx.coroutines.delay(io.nisfeb.talon.ui.COPIED_FOR_MS); addressCopied = false }
+    }
     LaunchedEffect(localShip, state) { pierBytes = runCatching { localShip.pierBytes() }.getOrNull() }
 
     val running = state is LocalShipState.Ready
@@ -91,9 +102,6 @@ fun LocalShipSection(localShip: LocalShip) {
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            info.ship?.let { ship ->
-                io.nisfeb.talon.ui.CopyButton({ ship }, "Copy address")
-            }
             if (running) {
                 OutlinedButton(
                     enabled = !busy,
@@ -117,9 +125,40 @@ fun LocalShipSection(localShip: LocalShip) {
                     },
                 ) { Text("Start") }
             }
-            TextButton(onClick = { codeShown = !codeShown }) {
-                Text(if (codeShown) "Hide login code" else "Show login code")
+            Box {
+                io.nisfeb.talon.ui.IconButton(tip = "More", onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    info.ship?.let { ship ->
+                        DropdownMenuItem(text = { Text("Copy address") }, onClick = {
+                            menuOpen = false
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(ship))
+                            addressCopied = true
+                        })
+                    }
+                    DropdownMenuItem(
+                        text = { Text(if (codeShown) "Hide login code" else "Show login code") },
+                        onClick = { menuOpen = false; codeShown = !codeShown },
+                    )
+                    // With a newer runtime found, the line below offers the upgrade instead.
+                    if (update == null) DropdownMenuItem(
+                        text = { Text("Check for runtime update") },
+                        enabled = !busy,
+                        onClick = {
+                            menuOpen = false
+                            busy = true; error = null
+                            scope.launch {
+                                runCatching { localShip.checkRuntimeUpdate() }
+                                    .onSuccess { update = it; checked = true }
+                                    .onFailure { error = io.nisfeb.talon.util.problemOf("Couldn't check for a runtime update", it) }
+                                busy = false
+                            }
+                        },
+                    )
+                }
             }
+            if (addressCopied) Text("Address copied", style = MaterialTheme.typography.bodySmall)
         }
         if (codeShown) {
             val code = localShip.keptCode()
@@ -162,18 +201,6 @@ fun LocalShipSection(localShip: LocalShip) {
                     ) { Text("Upgrade") }
                 }
                 else -> {
-                    OutlinedButton(
-                        enabled = !busy,
-                        onClick = {
-                            busy = true; error = null
-                            scope.launch {
-                                runCatching { localShip.checkRuntimeUpdate() }
-                                    .onSuccess { update = it; checked = true }
-                                    .onFailure { error = io.nisfeb.talon.util.problemOf("Couldn't check for a runtime update", it) }
-                                busy = false
-                            }
-                        },
-                    ) { Text("Check for runtime update") }
                     if (checked) {
                         Text(
                             "The runtime is up to date.",
@@ -199,7 +226,7 @@ fun LocalShipSection(localShip: LocalShip) {
         Spacer(Modifier.height(12.dp))
         Text("Dojo", style = MaterialTheme.typography.titleSmall)
         Text(
-            "Your Groundwire node's terminal. Anything you would type into a dojo goes here.",
+            "Your node's terminal. Anything you would type into a dojo goes here.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -240,7 +267,7 @@ private fun DojoPanel(localShip: LocalShip, enabled: Boolean) {
     ) {
         SelectionContainer {
             Text(
-                shown.ifEmpty { if (enabled) "Waiting for output…" else "Your Groundwire node is not running." },
+                shown.ifEmpty { if (enabled) "Waiting for output…" else "Your node is not running." },
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
             )

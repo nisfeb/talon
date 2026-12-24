@@ -17,6 +17,8 @@ data class AdminGroup(
     val image: String?,
     val cover: String?,
     val members: List<AdminMember>,
+    /** False when the record had neither seats nor a fleet: [members] is empty because nothing was said, not because nobody is in. */
+    val membersListed: Boolean = true,
     val cordonKind: String,
     val privacy: String?,
     val bannedShips: Set<String>,

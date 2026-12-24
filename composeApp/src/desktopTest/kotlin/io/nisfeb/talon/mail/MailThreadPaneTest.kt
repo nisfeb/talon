@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -60,10 +62,14 @@ class MailThreadPaneTest {
             .also { it.attach("https://ship.example") }
     }
 
+    // The line "N signed messages travel with a reply from here." is gone from the
+    // thread pane: the composer says it beside the thing it warns about. What
+    // travels is still counted, and still what the tree lights.
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun `the tree says what a reply from the selected message would carry`() = runComposeUiTest {
+    fun `a reply from the thread still carries what the tree lights`() = runComposeUiTest {
         val repo = repoServing(branching)
+        val asked = mutableListOf<io.nisfeb.talon.ui.screens.MailIntent>()
         setContent {
             TalonTheme(darkTheme = false) {
                 MailThreadPane(
@@ -71,31 +77,43 @@ class MailThreadPaneTest {
                     threadId = "0vt",
                     contacts = ContactMap.EMPTY,
                     ourShip = "~nec",
-                    onCompose = {},
+                    onCompose = { asked += it },
                 )
             }
         }
         waitUntil(timeoutMillis = 5_000) {
             runCatching { onNodeWithText("the root").assertIsDisplayed(); true }.getOrDefault(false)
         }
-        // The default is the newest honest message, which is one of the
-        // two branches: root plus that branch, and never its sibling.
-        waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                onNodeWithText("2 signed messages travel with a reply from here.")
-                    .assertIsDisplayed()
-                true
-            }.getOrDefault(false)
-        }
-
+        assertTrue(onAllNodesWithText("signed messages travel", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("signed message travels", substring = true).fetchSemanticsNodes().isEmpty())
+        // The default is the newest honest message: the root and that branch.
+        onNodeWithText("Reply").performClick()
+        assertEquals(2, asked.last().travels, "the root and its branch")
         // Selecting the root narrows what travels to the root alone.
         onNodeWithText("the root").performClick()
         waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                onNodeWithText("1 signed message travels with a reply from here.")
-                    .assertIsDisplayed()
-                true
-            }.getOrDefault(false)
+            runCatching { onNodeWithText("Reply").performClick(); asked.size == 2 }.getOrDefault(false)
+        }
+        assertEquals(1, asked.last().travels, "the root alone")
+    }
+
+    // Reply and Forward were drawn twice on the message being read: as icons on its
+    // header and as buttons under it.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `the selected message has Reply and Forward once, and the others keep their icons`() = runComposeUiTest {
+        val repo = repoServing(branching)
+        setContent {
+            TalonTheme(darkTheme = false) {
+                MailThreadPane(repo = repo, threadId = "0vt", contacts = ContactMap.EMPTY, ourShip = "~nec", onCompose = {})
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) {
+            runCatching { onNodeWithText("the root").assertIsDisplayed(); true }.getOrDefault(false)
+        }
+        for (word in listOf("Reply", "Forward")) {
+            assertEquals(1, onAllNodesWithText(word).fetchSemanticsNodes().size, "$word: the selected message's one button")
+            assertEquals(2, onAllNodesWithContentDescription(word).fetchSemanticsNodes().size, "$word: an icon on each of the other two")
         }
     }
 
@@ -315,7 +333,8 @@ class MailThreadPaneTest {
         waitUntil(timeoutMillis = 5_000) {
             runCatching { onNodeWithText("without bus").assertIsDisplayed(); true }.getOrDefault(false)
         }
-        val replies = onAllNodesWithContentDescription("Reply")
+        // An icon on every message but the one read, whose button is text.
+        val replies = onAllNodes(hasContentDescription("Reply") or hasText("Reply"))
         (0 until replies.fetchSemanticsNodes().size).forEach { replies[it].performClick() }
         val to = asked.associate { it.prev to it.to }
         assertEquals(listOf("~zod"), to["0vnobus"], "~bus was taken off it")
@@ -344,10 +363,12 @@ class MailThreadPaneTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Plans, now Friday").fetchSemanticsNodes().isNotEmpty() }
         assertTrue(onAllNodesWithText("Plans").fetchSemanticsNodes().isEmpty(), "the first subject does not head it")
         assertTrue(onAllNodesWithText("Click here").fetchSemanticsNodes().isEmpty(), "nor a forged one")
-        onAllNodesWithContentDescription("Reply")[0].performClick()
+        onAllNodes(hasContentDescription("Reply") or hasText("Reply"))[0].performClick()
         waitUntil(timeoutMillis = 5_000) { intents.isNotEmpty() }
         assertEquals("Re: Plans", intents.last().subject, "the first message answered keeps its own subject")
-        onAllNodesWithContentDescription("Reply")[1].performClick()
+        // The message read is shut (it was read before), so its buttons are
+        // not drawn and its header icons answer for it.
+        onAllNodes(hasContentDescription("Reply") or hasText("Reply"))[1].performClick()
         waitUntil(timeoutMillis = 5_000) { intents.size == 2 }
         assertEquals("Re: Plans, now Friday", intents.last().subject)
     }

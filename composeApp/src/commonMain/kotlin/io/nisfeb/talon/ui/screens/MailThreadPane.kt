@@ -327,7 +327,7 @@ fun MailThreadPane(
                 onAction = { loading = true; scope.launch { read() } },
             )
 
-            t == null -> MailAbsent("This thread is no longer on your Groundwire node.")
+            t == null -> MailAbsent("This thread is no longer on your node.")
 
             t.messages.isEmpty() -> MailAbsent(
                 if (t.unreadable > 0) {
@@ -338,8 +338,6 @@ fun MailThreadPane(
             )
 
             else -> {
-                TravelLine(travelling.size)
-                HorizontalDivider()
                 if (drawn) {
                     // The picture, and under it the message it selects.
                     MailThreadTree(
@@ -504,7 +502,7 @@ private fun ThreadActions(
             cancel = DialogAction("Keep") { confirming = false },
             text = {
                 Text(
-                    "Every copy on this Groundwire node goes, including any forged one " +
+                    "Every copy on this node goes, including any forged one " +
                         "kept as evidence. Nobody else's copy is touched.",
                 )
             },
@@ -631,22 +629,6 @@ internal fun answerSubject(subject: String, forwarding: Boolean): String {
     return if (subject.isBlank()) prefix.trimEnd() else prefix + subject
 }
 
-/** What a reply or forward from the selected message would carry. Drawn
- *  from the same path the tree lights, because they are one fact. */
-@Composable
-private fun TravelLine(count: Int) {
-    Text(
-        when (count) {
-            0 -> "Nothing selected."
-            1 -> "1 signed message travels with a reply from here."
-            else -> "$count signed messages travel with a reply from here."
-        },
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-    )
-}
-
 @Composable
 private fun MailMessageCard(
     node: MailNode,
@@ -743,8 +725,10 @@ private fun MailMessageCard(
                 )
             }
             // On every message, so answering one never means selecting it
-            // and then going back up to the top of the thread.
-            if (onAnswer != null) {
+            // and then going back up to the top of the thread. Not on the
+            // one read in full: the buttons under it already say it. A shut
+            // one draws no buttons, so it keeps its icons.
+            if (onAnswer != null && (!full || shut)) {
                 io.nisfeb.talon.ui.IconButton(tip = "Reply", onClick = { onAnswer(false) }, modifier = Modifier.size(30.dp)) {
                     Icon(TalonIcons.Reply, contentDescription = "Reply", modifier = Modifier.size(18.dp))
                 }

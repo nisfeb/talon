@@ -99,6 +99,7 @@ internal fun parseAdminGroup(flag: String, obj: JsonObject): AdminGroup {
         image = metaStr("image"),
         cover = metaStr("cover"),
         members = mems,
+        membersListed = members != null,
         cordonKind = cordonKind,
         privacy = privacy,
         bannedShips = bannedShips,

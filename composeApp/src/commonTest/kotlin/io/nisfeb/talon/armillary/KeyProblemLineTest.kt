@@ -7,13 +7,13 @@ import kotlin.test.assertEquals
 class KeyProblemLineTest {
     @Test
     fun `each failure is said plainly`() {
-        assertEquals("Your Groundwire node refused: the vendor did not answer.", keyProblemLine(ArmillaryError.Refused(502, "the vendor did not answer")))
-        assertEquals("Your Groundwire node refused: it gave no reason.", keyProblemLine(ArmillaryError.Refused(500, "")))
-        assertEquals("Your Groundwire node did not answer. Try Refresh in a moment.", keyProblemLine(ArmillaryError.Unreachable(Exception("reset"))))
-        assertEquals("Your Groundwire node's answer could not be read.", keyProblemLine(ArmillaryError.Garbled(Exception("bad json"))))
+        assertEquals("Your node refused: the vendor did not answer.", keyProblemLine(ArmillaryError.Refused(502, "the vendor did not answer")))
+        assertEquals("Your node refused: it gave no reason.", keyProblemLine(ArmillaryError.Refused(500, "")))
+        assertEquals("Your node did not answer. Try Refresh in a moment.", keyProblemLine(ArmillaryError.Unreachable(Exception("reset"))))
+        assertEquals("Your node's answer could not be read.", keyProblemLine(ArmillaryError.Garbled(Exception("bad json"))))
         // ensureKey's own words pass through as they are.
-        assertEquals("Your Groundwire node has asked the vendor for a key and is still waiting. Try Refresh in a moment.",
-            keyProblemLine(IllegalStateException("Your Groundwire node has asked the vendor for a key and is still waiting. Try Refresh in a moment.")))
-        assertEquals("Your Groundwire node did not answer. Try Refresh in a moment.", keyProblemLine(RuntimeException()))
+        assertEquals("Your node has asked the vendor for a key and is still waiting. Try Refresh in a moment.",
+            keyProblemLine(IllegalStateException("Your node has asked the vendor for a key and is still waiting. Try Refresh in a moment.")))
+        assertEquals("Your node did not answer. Try Refresh in a moment.", keyProblemLine(RuntimeException()))
     }
 }

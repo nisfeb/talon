@@ -208,7 +208,7 @@ class HomeScreenTest {
     fun `the page greets the ship, and says what this ship does not have`() = home {
         assertTrue(shows("~zod") && shows("Good "), "a greeting by name")
         assertTrue(shows("This node has no mail app yet."))
-        assertTrue(shows("This host has no calendar."))
+        assertTrue(shows("Your node has no calendar."))
     }
 
     // ─── the default page: Today first ──────────────────────────────
@@ -879,7 +879,7 @@ class HomeScreenTest {
     ) {
         waitUntil(timeoutMillis = 5_000) { shows("Install the calendar") }
         onNodeWithText("Install the calendar").performClick()
-        waitUntil(timeoutMillis = 5_000) { shows("Your Groundwire node did not answer") }
+        waitUntil(timeoutMillis = 5_000) { shows("Your node did not answer") }
         assertTrue(!shows("Connection refused"))
     }
 

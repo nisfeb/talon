@@ -127,7 +127,7 @@ class MailListTest {
         repo.attach("https://ship.example")
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Install Grubbery").fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText("Install Grubbery").performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Your Groundwire node did not answer", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Your node did not answer", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(onAllNodesWithText("Connection refused", substring = true).fetchSemanticsNodes().isEmpty())
     }
 

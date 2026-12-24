@@ -57,7 +57,7 @@ fun LocalShipSetupScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "Setting up your Groundwire node",
+                "Setting up your node",
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
             )
             Text(

@@ -119,7 +119,7 @@ enum class LateMove(val label: String, val what: String) { DONE("Done", "Done"),
 
 /** Why [what] on an action did not go through, in a line: on the Actions page, and in place of the push it was tapped on. */
 fun markProblemLine(what: String, e: Throwable): String = "$what did not go through: " + when (e) {
-    is OrreryError.Unreachable -> "your Groundwire node did not answer. Try it again."
+    is OrreryError.Unreachable -> "your node did not answer. Try it again."
     is OrreryError.Refused -> (io.nisfeb.talon.util.readableReason(e.reason) ?: "Orrery gave no reason") + "."
     else -> (io.nisfeb.talon.util.readableReason(e.message) ?: "something went wrong") + "."
 }
@@ -205,7 +205,7 @@ const val FAILURES_SHOWN_MS = 7L * 24 * 60 * 60 * 1000
 fun failureNotification(a: OrreryAction) = ActionNotification(
     "failed:${a.id}",
     "Did not go through: ${a.title.ifBlank { a.kind }}",
-    a.note.ifBlank { "Your Groundwire node gave no reason." },
+    a.note.ifBlank { "Your node gave no reason." },
 )
 
 /**

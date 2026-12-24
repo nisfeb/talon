@@ -70,7 +70,7 @@ class LoopWriteCoordinatorTest {
         val run = d.runDao.inserted.single()
         assertEquals(false, run.ok, "a can't-coordinate skip is a failure, not a success")
         assertTrue(
-            run.output.contains("couldn't reach your ship", ignoreCase = true),
+            run.output.contains("couldn't reach your node", ignoreCase = true),
             "the failure explains itself: ${run.output}",
         )
     }

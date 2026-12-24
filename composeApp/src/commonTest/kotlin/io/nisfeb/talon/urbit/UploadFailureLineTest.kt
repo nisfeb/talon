@@ -22,7 +22,7 @@ class UploadFailureLineTest {
         val line = uploadFailureLine(memex500, s3403)
         assertEquals(
             "The upload didn't go through: Tlon's image hosting had a problem on its side, " +
-                "and your Groundwire node's storage turned down its keys (see Storage in Landscape's settings).",
+                "and your node's storage turned down its keys (see Storage in Landscape's settings).",
             line,
         )
         assertFalse('<' in line)
@@ -31,7 +31,7 @@ class UploadFailureLineTest {
     @Test
     fun a_route_the_ship_does_not_have_is_left_out() {
         assertEquals(
-            "The upload didn't go through: your Groundwire node's storage turned down its keys (see Storage in Landscape's settings).",
+            "The upload didn't go through: your node's storage turned down its keys (see Storage in Landscape's settings).",
             uploadFailureLine(IllegalStateException("no memex token"), s3403),
         )
         assertEquals(
@@ -39,7 +39,7 @@ class UploadFailureLineTest {
             uploadFailureLine(memex500, IllegalStateException("no %storage credentials on this ship")),
         )
         assertEquals(
-            "The upload didn't go through: this Groundwire node has no image storage set up.",
+            "The upload didn't go through: this node has no image storage set up.",
             uploadFailureLine(IllegalStateException("no memex token"), IllegalStateException("no %storage configuration on this ship")),
         )
     }
@@ -62,11 +62,11 @@ class UploadFailureLineTest {
     fun ship_scry_failures_are_never_blamed_on_s3_or_tlon_hosting() {
         val scry502 = IllegalStateException("scry storage/credentials: HTTP 502")
         assertEquals(
-            "The upload didn't go through: your Groundwire node is down or out of reach.",
+            "The upload didn't go through: your node is down or out of reach.",
             uploadFailureLine(null, scry502),
         )
         assertEquals(
-            "The upload didn't go through: your Groundwire node is down or out of reach.",
+            "The upload didn't go through: your node is down or out of reach.",
             uploadFailureLine(IllegalStateException("scry genuine/secret: HTTP 502"), scry502),
         )
 
@@ -76,7 +76,7 @@ class UploadFailureLineTest {
         assertEquals(signedOut, uploadFailureLine(IllegalStateException("scry genuine/secret: HTTP 403"), scry403))
 
         assertEquals(
-            "The upload didn't go through: this Groundwire node has no image storage set up.",
+            "The upload didn't go through: this node has no image storage set up.",
             uploadFailureLine(IllegalStateException("scry genuine/secret: HTTP 404"), IllegalStateException("scry storage/credentials: HTTP 404")),
         )
         assertEquals(
@@ -85,7 +85,7 @@ class UploadFailureLineTest {
         )
         // S3's own 502 is still storage, not the ship.
         assertEquals(
-            "The upload didn't go through: your Groundwire node's storage couldn't take it.",
+            "The upload didn't go through: your node's storage couldn't take it.",
             uploadFailureLine(null, IllegalStateException("S3 PUT failed: HTTP 502")),
         )
     }

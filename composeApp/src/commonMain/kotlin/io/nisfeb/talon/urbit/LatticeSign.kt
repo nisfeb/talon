@@ -81,14 +81,14 @@ class LatticeSign(private val http: HttpClient, shipUrl: String) {
         val text = resp.bodyAsText()
         if (!resp.status.isSuccess()) return Verdict.No(reason(text, resp.status.value))
         val o = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
-            ?: return Verdict.No("Your Groundwire node answered something we could not read.")
+            ?: return Verdict.No("Your node answered something we could not read.")
         val ok = o["ok"]?.jsonPrimitive?.content == "true"
         return if (ok) Verdict.Ok else Verdict.No(o["reason"]?.jsonPrimitive?.content ?: "The signature does not check out.")
     }
 
     private fun recordOf(body: String): SignedRecord {
         val o = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
-            ?: error("Your Groundwire node answered something we could not read.")
+            ?: error("Your node answered something we could not read.")
         fun field(k: String) = o[k]?.jsonPrimitive?.content ?: error("The signature came back without $k.")
         return SignedRecord(
             ship = field("ship"),

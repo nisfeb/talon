@@ -8,6 +8,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -43,6 +44,9 @@ class LocalShipSectionTest {
         private val code: String? = "ridlur-figbud-sampel-palnet",
         private val update: RuntimeUpdate? = null,
         private val startFails: String? = null,
+        private val checkFails: String? = null,
+        /** Real milliseconds the check takes to answer. */
+        private val checkHold: Long = 0,
     ) : LocalShip {
         override val state = MutableStateFlow(initial)
         override val terminal = MutableStateFlow("")
@@ -61,7 +65,7 @@ class LocalShipSectionTest {
         override fun describe() = LocalShipInfo(ship = comet, pierPath = "/home/me/.talon/comet", runtimeVersion = "3.4")
         override suspend fun pierBytes() = 5L * 1_048_576
         override fun keptCode() = code
-        override suspend fun checkRuntimeUpdate(): RuntimeUpdate? { did += "check"; return update }
+        override suspend fun checkRuntimeUpdate(): RuntimeUpdate? { did += "check"; if (checkHold > 0) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Thread.sleep(checkHold) }; checkFails?.let { error(it) }; return update }
         override suspend fun upgradeRuntime(version: String) { did += "upgrade $version" }
     }
 
@@ -84,6 +88,12 @@ class LocalShipSectionTest {
 
     private fun ComposeUiTest.shows(text: String) = onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
     private fun ComposeUiTest.tap(text: String) = onNodeWithText(text).performScrollTo().performClick()
+    private fun ComposeUiTest.exact(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    private fun ComposeUiTest.fromMenu(item: String) {
+        onNodeWithContentDescription("More").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) { shows(item) }
+        onNodeWithText(item).performClick()
+    }
 
     private val running = LocalShipState.Ready(comet, "http://localhost:8080", "code")
 
@@ -91,11 +101,36 @@ class LocalShipSectionTest {
     fun `a running comet says what and where it is, is copied, and stops`() = section(FakeComet(running)) {
         assertTrue(shows("Running") && shows("/home/me/.talon/comet") && shows("vere 3.4"))
         waitUntil(timeoutMillis = 5_000) { shows("(5 MB)") }
-        tap("Copy address")
+        fromMenu("Copy address")
+        waitUntil(timeoutMillis = 5_000) { shows("Address copied") }
         tap("Stop")
         waitUntil(timeoutMillis = 5_000) { shows("Start") }
         assertEquals(listOf("copied $comet", "stop"), did.toList())
-        assertTrue(shows("Your Groundwire node is not running."))
+        assertTrue(shows("Your node is not running."))
+    }
+
+    @Test
+    fun `a running node leads with Stop and a stopped one with Start, and only one of them shows`() {
+        section(FakeComet(running)) {
+            assertTrue(exact("Stop") && !exact("Start"))
+        }
+        section(FakeComet(LocalShipState.Stopped)) {
+            assertTrue(exact("Start") && !exact("Stop"))
+        }
+    }
+
+    @Test
+    fun `the rest is in the menu`() = section(FakeComet(running)) {
+        assertTrue(!shows("Copy address") && !shows("Show login code") && !shows("Check for runtime update"))
+        onNodeWithContentDescription("More").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Copy address") }
+        assertTrue(shows("Show login code") && shows("Check for runtime update"))
+    }
+
+    @Test
+    fun `a runtime update that cannot be checked says so`() = section(FakeComet(running, checkFails = "offline")) {
+        fromMenu("Check for runtime update")
+        waitUntil(timeoutMillis = 5_000) { shows("offline") }
     }
 
     @Test
@@ -114,32 +149,43 @@ class LocalShipSectionTest {
     @Test
     fun `the login code is shown on asking, and copied`() = section(FakeComet(running)) {
         assertTrue(!shows("ridlur-figbud-sampel-palnet"))
-        tap("Show login code")
+        fromMenu("Show login code")
         waitUntil(timeoutMillis = 5_000) { shows("Login code: ridlur-figbud-sampel-palnet") }
         tap("Copy")
         assertTrue("copied ridlur-figbud-sampel-palnet" in did)
-        tap("Hide login code")
+        fromMenu("Hide login code")
         waitUntil(timeoutMillis = 5_000) { !shows("ridlur-figbud-sampel-palnet") }
+    }
+
+    // The check sits in a menu now: its second tap while the first is out must not be one.
+    @Test
+    fun `a check in flight cannot be asked again from the menu`() = section(FakeComet(running, checkHold = 2_000)) {
+        fromMenu("Check for runtime update")
+        waitUntil(timeoutMillis = 5_000) { "check" in did }
+        onNodeWithContentDescription("More").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Show login code") }
+        onNodeWithText("Check for runtime update").assertIsNotEnabled()
+        waitUntil(timeoutMillis = 10_000) { shows("The runtime is up to date.") }
     }
 
     @Test
     fun `without a kept code it says when one is read`() = section(FakeComet(running, code = null)) {
-        tap("Show login code")
+        fromMenu("Show login code")
         waitUntil(timeoutMillis = 5_000) { shows("No code kept yet; it is read at the first boot.") }
     }
 
     @Test
     fun `a newer runtime is offered and upgraded to`() = section(FakeComet(running, update = RuntimeUpdate("3.4", "3.5"))) {
-        tap("Check for runtime update")
+        fromMenu("Check for runtime update")
         waitUntil(timeoutMillis = 5_000) { shows("vere 3.5 is available (you have 3.4).") }
         tap("Upgrade")
-        waitUntil(timeoutMillis = 5_000) { shows("Check for runtime update") }
+        waitUntil(timeoutMillis = 5_000) { !shows("vere 3.5 is available") }
         assertEquals(listOf("check", "upgrade 3.5"), did.toList())
     }
 
     @Test
     fun `an up-to-date runtime says so`() = section(FakeComet(running)) {
-        tap("Check for runtime update")
+        fromMenu("Check for runtime update")
         waitUntil(timeoutMillis = 5_000) { shows("The runtime is up to date.") }
     }
 
@@ -185,7 +231,7 @@ class LocalShipSectionTest {
     fun `a stopped ship is not called busy`() {
         val ship = FakeComet(LocalShipState.Stopped).apply { busy.value = true }
         section(ship) {
-            assertTrue(shows("Your Groundwire node is not running."))
+            assertTrue(shows("Your node is not running."))
             assertTrue(!shows("Your node is busy"))
         }
     }

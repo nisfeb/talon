@@ -109,10 +109,10 @@ fun ReportBugDialog(mail: MailRepo?, about: List<Pair<String, String>>, onDismis
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (sent) {
-                    Text("It went to $BUG_REPORT_TO as mail from your Groundwire node. Thank you.")
+                    Text("It went to $BUG_REPORT_TO as mail from your node. Thank you.")
                     return@Column
                 }
-                Text("Say what happened and what you expected. It goes to Groundwire's developer at $BUG_REPORT_TO as Auspex mail from your Groundwire node.")
+                Text("Say what happened and what you expected. It goes to Groundwire's developer at $BUG_REPORT_TO as Auspex mail from your node.")
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it; problem = null; copied = false },
@@ -137,8 +137,8 @@ fun ReportBugDialog(mail: MailRepo?, about: List<Pair<String, String>>, onDismis
                 }
                 when {
                     canSend -> Unit
-                    mail == null || availability == MailAvailability.UNKNOWN -> Quiet("Checking for Auspex mail on your Groundwire node…")
-                    else -> Quiet("Sending needs Auspex mail on your Groundwire node, which it does not have yet. Copy the report and post it at github.com/nisfeb/talon/issues instead.")
+                    mail == null || availability == MailAvailability.UNKNOWN -> Quiet("Checking for Auspex mail on your node…")
+                    else -> Quiet("Sending needs Auspex mail on your node, which it does not have yet. Copy the report and post it at github.com/nisfeb/talon/issues instead.")
                 }
                 stage?.let { Quiet("$it…") }
                 problem?.let { Quiet("Not sent: $it", error = true) }

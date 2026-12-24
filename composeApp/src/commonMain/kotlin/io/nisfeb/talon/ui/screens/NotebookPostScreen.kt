@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -68,6 +69,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
+
+/** The widest a post is read across. */
+private val READING_COLUMN_MAX = 680.dp
 
 /**
  * Single notebook-post detail view: title, cover, author, rendered
@@ -190,12 +194,18 @@ fun NotebookPostScreen(
         }
         HorizontalDivider()
 
+        // The scroll area fills the window so its bar stays at the edge. What
+        // is read sits in one column no wider than a page of text.
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+        Column(
+            modifier = Modifier.widthIn(max = READING_COLUMN_MAX).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Mirror NoteScreen: bounded spinner, then say the post is
@@ -293,6 +303,7 @@ fun NotebookPostScreen(
                     CommentRow(r, contactMap)
                 }
             }
+        }
         }
 
         HorizontalDivider()

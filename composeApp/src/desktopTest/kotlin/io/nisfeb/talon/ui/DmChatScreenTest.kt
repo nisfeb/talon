@@ -597,8 +597,8 @@ class DmChatScreenTest {
     fun `a message sent while the connection drops is queued and said calmly, not as an error`() =
         chat(prepare = { lose = { if (it.app == "chat") kotlinx.io.IOException("The network connection was lost.") else null } }) { _, _ ->
             send("while it drops")
-            waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Queued · sends when your Groundwire node is back").fetchSemanticsNodes().isNotEmpty() }
-            waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Your Groundwire node is slow. 1 queued for when it's back.").fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Queued · sends when your node is back").fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Your node is slow. 1 queued for when it's back.").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(onAllNodesWithText("Copy error details").fetchSemanticsNodes().isEmpty(), "the raw text is behind Details")
             onAllNodesWithText("Details")[0].performClick()
             onNodeWithText("Copy error details").assertExists()
@@ -1265,7 +1265,7 @@ class DmChatScreenTest {
         trunk = { _, post -> post("https://ship.example/apps/trunk/guest/abc") },
     ) { ship, _ ->
         onNode(hasSetTextAction()).performTextInput("/tru")
-        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Open a call on your Groundwire node", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Open a call on your node", substring = true).fetchSemanticsNodes().isNotEmpty() }
         onNode(hasSetTextAction()).performTextReplacement("/trunk 5 2h Standup")
         onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
         waitUntil(timeoutMillis = 20_000) { ship.pokesTo("chat").isNotEmpty() }
@@ -1280,7 +1280,7 @@ class DmChatScreenTest {
         // Not offered where it cannot run: /t offers /talk and /tz, and no /trunk.
         onNode(hasSetTextAction()).performTextInput("/t")
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Brave Talk", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        assertTrue(onAllNodesWithText("Open a call on your Groundwire node", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("Open a call on your node", substring = true).fetchSemanticsNodes().isEmpty())
         onNode(hasSetTextAction()).performTextReplacement("/trunk 5")
         onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("calls can't be made from here", substring = true).fetchSemanticsNodes().isNotEmpty() }

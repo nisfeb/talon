@@ -94,7 +94,7 @@ class OrreryLateTest {
 
     @Test
     fun a_failure_is_said_in_a_line_without_codes() {
-        assertEquals("Done did not go through: your Groundwire node did not answer. Try it again.", markProblemLine("Done", OrreryError.Unreachable(RuntimeException("timeout"))))
+        assertEquals("Done did not go through: your node did not answer. Try it again.", markProblemLine("Done", OrreryError.Unreachable(RuntimeException("timeout"))))
         assertEquals("Snooze did not go through: only an open action is marked.", markProblemLine("Snooze", OrreryError.Refused(409, "only an open action is marked")))
         assertEquals("Not high did not go through: Orrery gave no reason.", markProblemLine("Not high", OrreryError.Refused(500, "<html>")))
     }
@@ -187,8 +187,8 @@ class OrreryLateTest {
         ship.answer = { _, _ -> HttpStatusCode.NotFound to """{"error":"no such action"}""" }
         assertEquals("Snooze did not go through: no such action.", ship.api.lateMove("a1", LateMove.SNOOZE))
         ship.down = true
-        assertEquals("Done did not go through: your Groundwire node did not answer. Try it again.", ship.api.lateMove("a1", LateMove.DONE))
-        assertEquals("Snooze did not go through: your Groundwire node did not answer. Try it again.", ship.api.lateMove("a1", LateMove.SNOOZE))
+        assertEquals("Done did not go through: your node did not answer. Try it again.", ship.api.lateMove("a1", LateMove.DONE))
+        assertEquals("Snooze did not go through: your node did not answer. Try it again.", ship.api.lateMove("a1", LateMove.SNOOZE))
     }
 
     // ─── the routes themselves ───────────────────────────────────────

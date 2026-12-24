@@ -164,7 +164,7 @@ class DictationAgentTest {
         assertEquals("Mailed ~zod.", DictationAgent.plainly(listOf(r("send_mail", "Mailed ~zod."))))
         assertEquals("Sent to Andrea.", DictationAgent.plainly(listOf(r("send_message", "Sent to Andrea.", "whom" to "~bus"))), "by name, not the id")
         val queued = ToolCatalog.queued("for Andrea")
-        assertEquals("Queued for Andrea: your ship is slow; it goes when it answers.", DictationAgent.plainly(listOf(r("send_message", queued))), "queued is not sent")
+        assertEquals("Queued for Andrea: your node is slow; it goes when it answers.", DictationAgent.plainly(listOf(r("send_message", queued))), "queued is not sent")
         // Each refused in its own words: back to the model.
         listOf("create_task", "update_event", "delete_event", "complete_task", "send_mail", "send_message").forEach {
             assertNull(DictationAgent.plainly(listOf(r(it, "The calendar did not take it."))), it)

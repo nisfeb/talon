@@ -374,7 +374,7 @@ class SlashCommandsTest {
     @Test
     fun `a command that fails says why in words and keeps the error whole behind the button`() {
         val nick = run("/nick Bus") as CommandResult.Error
-        assertEquals("/nick: your Groundwire node is slow or out of reach. Try again when it's back.", nick.message)
+        assertEquals("/nick: your node is slow or out of reach. Try again when it's back.", nick.message)
         assertTrue("not connected" in nick.details.orEmpty(), "${nick.details}")
         val down = HttpClient(MockEngine { throw java.net.UnknownHostException("hacker-news.firebaseio.com: Name or service not known") })
         val hn = runBlocking { runCommand("/hn", repo, down) } as CommandResult.Error
@@ -439,10 +439,10 @@ class SlashCommandsTest {
         val posted = mutableListOf<String>()
         val refused = runCommand(
             "/trunk", repo, http,
-            trunk = { _, _ -> throw io.nisfeb.talon.call.GuestCallRefused("Your ship has no call server set up.") },
+            trunk = { _, _ -> throw io.nisfeb.talon.call.GuestCallRefused("Your node has no call server set up.") },
             post = { posted += it },
         )
-        assertTrue(refused is CommandResult.Error && refused.message == "/trunk: Your ship has no call server set up.", "$refused")
+        assertTrue(refused is CommandResult.Error && refused.message == "/trunk: Your node has no call server set up.", "$refused")
         var made = 0
         val bad = runCommand("/trunk 5000", repo, http, trunk = { _, _ -> made++ }, post = { posted += it })
         assertTrue(bad is CommandResult.Error && "1 to 1000" in bad.message, "$bad")

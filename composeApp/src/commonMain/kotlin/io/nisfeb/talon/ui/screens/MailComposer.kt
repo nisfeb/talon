@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.mail.AuspexApi
 import io.nisfeb.talon.mail.MailRepo
 import io.nisfeb.talon.mail.parseRecipients
+import io.nisfeb.talon.mail.settleRecipients
 import io.nisfeb.talon.util.PickedImage
 import io.nisfeb.talon.util.rememberAnyFilePicker
 import kotlinx.coroutines.launch
@@ -410,13 +412,32 @@ fun MailComposer(
                     }
                 }
             }
+            // A name is a chip as soon as it is finished: at a separator, on
+            // Enter or Next, on a pick, and on leaving the field. One that
+            // does not read stays in the field and is named on send or blur.
+            var toWasFocused by remember { mutableStateOf(false) }
+            val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
             OutlinedTextField(
                 value = edits.recipientDraft,
-                onValueChange = { edits.recipientDraft = it },
+                onValueChange = { raw ->
+                    val (ships, rest) = settleRecipients(raw)
+                    ships.forEach { if (it !in recipients) recipients += it }
+                    if (ships.isNotEmpty()) problem = null
+                    edits.recipientDraft = rest
+                },
                 label = { Text(if (recipients.isEmpty()) "To" else "Add another") },
                 placeholder = { Text("~sampel-palnet") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().focusRequester(toFocus),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Next),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onNext = {
+                    commitRecipients()
+                    focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
+                }),
+                modifier = Modifier.fillMaxWidth().focusRequester(toFocus)
+                    .onFocusChanged { f ->
+                        if (toWasFocused && !f.isFocused && edits.recipientDraft.isNotBlank()) commitRecipients()
+                        toWasFocused = f.isFocused
+                    },
             )
             // A pick is a recipient at once, as a chip, with whatever
             // else was typed before it.
@@ -426,7 +447,6 @@ fun MailComposer(
                 separator = " ",
             )
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { commitRecipients() }) { Text("Add recipient") }
                 // A list is a name for a set of ships, and the name never
                 // travels: it expands here, so everything downstream of
                 // this composer only ever sees ships.
@@ -502,7 +522,7 @@ fun MailComposer(
                                 oversize = picked
                                 problem = null
                             } else {
-                                problem = "${picked.displayName} is over $MAIL_CAP, which is your Groundwire node's limit."
+                                problem = "${picked.displayName} is over $MAIL_CAP, which is your node's limit."
                             }
                         } else {
                             files += picked
@@ -541,7 +561,7 @@ fun MailComposer(
             text = {
                 Text(
                     "${big.displayName} is ${if (kb >= 1024) "${kb / 1024} MB" else "$kb KB"}, and a mail " +
-                        "carries $MAIL_CAP at most. Your Groundwire node can hold it instead, " +
+                        "carries $MAIL_CAP at most. Your node can hold it instead, " +
                         "and the message carries a link to it. Anyone who has the link can open it, " +
                         "including people the message was not sent to.",
                     style = MaterialTheme.typography.bodyMedium,

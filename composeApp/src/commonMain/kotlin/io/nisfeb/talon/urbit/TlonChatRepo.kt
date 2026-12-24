@@ -2096,7 +2096,7 @@ class TlonChatRepo(
     suspend fun fetchAdminGroupsLive(): List<AdminGroup> {
         val ch = liveChannel()
         val body = scryNewest(ch, "groups", "/v3/groups", "/v2/groups") as? JsonObject
-            ?: error("Your Groundwire node's list of groups could not be read.")
+            ?: error("Your node's list of groups could not be read.")
         val me = ourPatp
         Log.i(TAG, "fetchAdminGroups: ${body.size} total groups, me=$me")
         // The list is every group whole: %groups encodes each entry of
@@ -2129,7 +2129,7 @@ class TlonChatRepo(
         // out, it vanished from Administration (and lost its Pin) for the
         // five minutes the list is kept. The list we had stays instead.
         parsed.firstOrNull { it.second == null }?.let { (flag, _) ->
-            error("$flag could not be read from your Groundwire node. Try again.")
+            error("$flag could not be read from your node. Try again.")
         }
 
         val out = ArrayList<AdminGroup>(parsed.size)
@@ -2591,7 +2591,7 @@ class TlonChatRepo(
             val body = runCatching { scryNewest(ch, "groups-ui", "/v10/init", "/v7/init") }
                 .onFailure { Log.w(TAG, "scry groups-ui init failed", it) }
                 .getOrThrow() as? JsonObject
-                ?: error("your Groundwire node's answer about invites was not readable")
+                ?: error("your node's answer about invites was not readable")
             foreigns = body["foreigns"] as? JsonObject ?: run {
                 Log.w(TAG, "refreshInvites: no foreigns in init response, keys=${body.keys}")
                 _invites.value = emptyList()
@@ -3101,7 +3101,7 @@ class TlonChatRepo(
         ) as? JsonObject
             // No answer is not an empty feed: stored as one, a timed-out
             // refresh replaced what was showing with "No activity yet".
-            ?: error("your Groundwire node did not answer for its activity")
+            ?: error("your node did not answer for its activity")
         val items = parseActivityFeed(body)
         _activityFeed.value = items
         return items
@@ -3365,7 +3365,7 @@ class TlonChatRepo(
         }
 
         val probe = scryFirstMatching(ch, app, paths, label = "refreshConversation($whom)", memo = "$app/$postsKey")
-        val obj = probe as? JsonObject ?: error("your Groundwire node did not send $whom")
+        val obj = probe as? JsonObject ?: error("your node did not send $whom")
         val posts = obj[postsKey] as? JsonObject
         if (posts == null) {
             Log.w(TAG, "refreshConversation($whom): no '$postsKey' key; keys=${obj.keys}")
@@ -3469,7 +3469,7 @@ class TlonChatRepo(
         }
 
         val body = scryFirstMatching(ch, app, paths, label = "loadOlder $whom", memo = "$app/$postsKey") as? JsonObject
-            ?: error("your Groundwire node did not send older messages of $whom")
+            ?: error("your node did not send older messages of $whom")
 
         val posts = body[postsKey] as? JsonObject
         if (posts != null) {
@@ -3952,7 +3952,7 @@ class TlonChatRepo(
      * on such a post; this is the floor under them.
      */
     private fun requireOnShip(vararg ids: String?) =
-        require(ids.none { it?.startsWith("local_") == true }) { "this message has not reached your Groundwire node yet." }
+        require(ids.none { it?.startsWith("local_") == true }) { "this message has not reached your node yet." }
 
     /** [m], which the ship never took, gone from here and from the queue. */
     private suspend fun forgetUnsent(m: MessageEntity) {
@@ -4168,7 +4168,7 @@ class TlonChatRepo(
         val prior = runCatching {
             ch.scry("channels", "/v5/$nest/posts/post/${dotAtom(postId)}") as? JsonObject
         }.getOrNull()?.get("essay") as? JsonObject
-            ?: error("Your Groundwire node did not send the post as it stands, so nothing was changed. Try again.")
+            ?: error("Your node did not send the post as it stands, so nothing was changed. Try again.")
         val priorMeta = prior["meta"] as? JsonObject
         val content = MarkdownBlocks.mergeEdit(
             prior = prior["content"] as? JsonArray,

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -82,8 +83,66 @@ class ContactsAndStatusTest {
         onNode(hasSetTextAction() and hasText("Search contacts")).performTextInput("mitt")
         waitUntil(timeoutMillis = 5_000) { !shows("Doppel") }
         onNodeWithText("Mittens").performClick()
-        onNodeWithText("Remove").performClick()
+        onNodeWithContentDescription("Contact actions for Mittens").performClick()
+        onNodeWithText("Remove from contacts").performClick()
         assertEquals(listOf("open ~mitlyn-ditrel", "remove ~mitlyn-ditrel"), did)
+    }
+
+    @Test
+    fun `no row shows Remove until its menu is opened`() = book {
+        assertTrue(!shows("Remove"), "nothing to remove on a row")
+        assertEquals(2, onAllNodesWithContentDescription("Contact actions", substring = true).fetchSemanticsNodes().size)
+        onNodeWithContentDescription("Contact actions for Doppel").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Remove from contacts") }
+        assertEquals(1, onAllNodesWithText("Remove from contacts").fetchSemanticsNodes().size, "only that row's menu")
+    }
+
+    @Test
+    fun `a removal in flight reads Removing and cannot be done twice`() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        runComposeUiTest {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    ContactsScreen(
+                        db = db, bookContacts = setOf("~mitlyn-ditrel", "~dopzod-bitnux"),
+                        onAddContact = { _, _ -> },
+                        onRemoveContact = { did += "remove $it"; gate.await() },
+                        onOpenContact = {}, onBack = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { shows("Mittens") }
+            onNodeWithContentDescription("Contact actions for Mittens").performClick()
+            onNodeWithText("Remove from contacts").performClick()
+            waitUntil(timeoutMillis = 5_000) { !shows("Remove from contacts") }
+            onNodeWithContentDescription("Contact actions for Mittens").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Removing") }
+            onNodeWithText("Removing…").assertIsNotEnabled().performClick()
+            assertEquals(listOf("remove ~mitlyn-ditrel"), did, "once")
+            gate.complete(Unit)
+            waitUntil(timeoutMillis = 5_000) { !shows("Removing") }
+        }
+    }
+
+    @Test
+    fun `a removal the ship refuses says so and the row stays`() {
+        runComposeUiTest {
+            setContent {
+                TalonTheme(darkTheme = false) {
+                    ContactsScreen(
+                        db = db, bookContacts = setOf("~mitlyn-ditrel", "~dopzod-bitnux"),
+                        onAddContact = { _, _ -> },
+                        onRemoveContact = { error("not now") },
+                        onOpenContact = {}, onBack = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { shows("Mittens") }
+            onNodeWithContentDescription("Contact actions for Mittens").performClick()
+            onNodeWithText("Remove from contacts").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Couldn't remove") }
+            assertTrue(shows("Mittens"))
+        }
     }
 
     @Test
@@ -144,5 +203,20 @@ class ContactsAndStatusTest {
         val sent = ship.pokesTo("contacts").map { it.json.toString() }
         // Cleared is deleted: a null value is %contacts' delete.
         assertTrue(sent.size == 2 && "here and there" in sent[0] && "\"status\":null" in sent[1], sent.toString())
+    }
+
+    // The status row drew every avatar in the tint its name hashes to, so a
+    // person was one colour in the chat list and another here.
+    @Test
+    fun `a status row's avatar takes the colour the person chose`() {
+        runBlocking {
+            db.contacts().upsert(ContactEntity("~mitlyn-ditrel", "Mittens", null, null, status = "baking", statusUpdatedMs = 10, color = "#2A9D8F"))
+        }
+        feed { _ ->
+            assertEquals(hexColor("#2A9D8F"), avatarTint("MI"))
+            // No colour chosen: the tint the name gives, as before.
+            val plain = colorForLabel("Doppel")
+            assertEquals(plain, avatarTint("DO"))
+        }
     }
 }

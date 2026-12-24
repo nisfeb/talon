@@ -44,6 +44,8 @@ fun ChatPaneScaffold(
     /** The narrowest width that still splits. The desktop shell, which
      *  has its own window breakpoint, splits down to [SPLIT_WIDTH]. */
     splitFrom: Dp = ExpandedThreshold,
+    /** Drawn at the right while no [detail] is open. */
+    empty: @Composable () -> Unit = { EmptyChatPane() },
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -62,7 +64,7 @@ fun ChatPaneScaffold(
                 onListFractionChange((listFraction + delta).coerceIn(MIN_LIST_FRACTION, MAX_LIST_FRACTION))
             })
             Box(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
-                if (detail != null) detail() else EmptyChatPane()
+                if (detail != null) detail() else empty()
             }
         }
     }

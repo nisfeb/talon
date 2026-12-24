@@ -112,7 +112,7 @@ val SLASH_COMMANDS: List<SlashCommandSpec> = listOf(
     SlashCommandSpec(
         name = "trunk",
         synopsis = "/trunk [people] [2h] [listen] [title]",
-        description = "Open a call on your Groundwire node and post its link: anyone joins from a browser, no node needed",
+        description = "Open a call on your node and post its link: anyone joins from a browser, no node needed",
     ),
     SlashCommandSpec(
         name = "tz",
@@ -122,7 +122,7 @@ val SLASH_COMMANDS: List<SlashCommandSpec> = listOf(
     SlashCommandSpec(
         name = "poke",
         synopsis = "/poke <app> <mark> <json>",
-        description = "Power user: poke an agent on your ship with raw JSON. " +
+        description = "Power user: poke an agent on your node with raw JSON. " +
             "Off by default — enable in Settings → Power features.",
     ),
 )
@@ -474,7 +474,7 @@ fun isPrivateAddress(url: String): Boolean {
 
 /** The [TrunkMaker] both shells pass: [controller] makes the call, and the link is built on [loginUrl]. */
 fun trunkMaker(controller: io.nisfeb.talon.call.CallController, loginUrl: () -> String?): TrunkMaker = { ask, post ->
-    val base = loginUrl() ?: throw io.nisfeb.talon.call.GuestCallRefused("Not signed in to a ship.")
+    val base = loginUrl() ?: throw io.nisfeb.talon.call.GuestCallRefused("Not signed in to your node.")
     controller.guestCall(ask.title.ifEmpty { "Call" }, ask.seats, ask.ttlSecs, ask.speak) { call ->
         post(guestLink(call.origin, base, call.path))
     }
@@ -497,9 +497,9 @@ private suspend fun runTrunk(
             // Said after the post: the link is still good for those it reaches.
             when {
                 isPrivateAddress(link) ->
-                    toast("That link is on an address only your own network reaches. Set your Groundwire node's public address on its trunk page.")
+                    toast("That link is on an address only your own network reaches. Set your node's public address on its trunk page.")
                 link.startsWith("http://") ->
-                    toast("That link is not https, and browsers give a microphone only over https. Set your Groundwire node's https address on its trunk page.")
+                    toast("That link is not https, and browsers give a microphone only over https. Set your node's https address on its trunk page.")
             }
         }
         CommandResult.Handled

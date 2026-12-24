@@ -43,6 +43,7 @@ class ActivityListTest {
 
     private fun activity(
         prepare: FakeShip.() -> Unit = { scries["activity/v6/feed/init/30"] = feed },
+        blocked: Set<String> = emptySet(),
         block: ComposeUiTest.(FakeShip) -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-activity-").toFile()
@@ -54,6 +55,9 @@ class ActivityListTest {
             runComposeUiTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
+                      androidx.compose.runtime.CompositionLocalProvider(
+                        LocalShipBlocking provides ShipBlocking(kotlinx.coroutines.flow.MutableStateFlow<Set<String>?>(blocked)) { _, _ -> },
+                      ) {
                         ActivityList(
                             db = db, repo = repo,
                             onOpenConversation = { went += "chat $it" },
@@ -62,6 +66,7 @@ class ActivityListTest {
                             onOpenNotice = { went += "notice $it" },
                             onOpenGroup = { went += "group $it" },
                         )
+                      }
                     }
                 }
                 block(ship)
@@ -152,5 +157,20 @@ class ActivityListTest {
         kotlinx.coroutines.runBlocking { runCatching { repo.fetchActivityFeed() } }
         waitForIdle()
         assertTrue(shows("~bus · Mentioned you"), "the feed was not wiped by a failed refresh")
+    }
+
+    @Test
+    fun `an activity row's avatar takes the colour its author chose`() = activity {
+        runBlocking { db.contacts().upsert(io.nisfeb.talon.data.ContactEntity("~bus", "Bussy", null, null, color = "#E63946")) }
+        waitUntil(timeoutMillis = 5_000) { shows("Bussy ·") }
+        assertEquals(hexColor("#E63946"), avatarTint("BU"))
+    }
+
+    // The author's colour on a blocked author's row would unmask them.
+    @Test
+    fun `a blocked author's row keeps the neutral tint and not their colour`() = activity(blocked = setOf("~bus")) {
+        runBlocking { db.contacts().upsert(io.nisfeb.talon.data.ContactEntity("~bus", "Bussy", null, null, color = "#E63946")) }
+        waitUntil(timeoutMillis = 5_000) { shows("Blocked user") }
+        assertEquals(colorForLabel("?"), avatarTint("?"), "the author's colour would unmask them")
     }
 }

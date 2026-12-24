@@ -320,7 +320,7 @@ class NotesRepo(
      * the screen does not stop it.
      */
     private suspend fun write(flag: NotesFlag, path: String, body: JsonObject): String? = scope.async {
-        val ch = channel ?: return@async "Not connected to your Groundwire node."
+        val ch = channel ?: return@async "Not connected to your node."
         val resp = runCatching { ch.apiJson(method = "POST", path = path, body = body) }
             .getOrElse { err -> return@async notSent(err) }
         NotesParser.writeRefusal(resp).also { if (it == null) refreshNotebook(flag) }
@@ -333,9 +333,9 @@ class NotesRepo(
      */
     private fun notSent(err: Throwable): String =
         if (io.nisfeb.talon.util.isShipSlow(err)) {
-            "Your Groundwire node is slow, so it didn't go through. Try again when it's back."
+            "Your node is slow, so it didn't go through. Try again when it's back."
         } else {
-            "Your Groundwire node couldn't take it" +
+            "Your node couldn't take it" +
                 (io.nisfeb.talon.util.readableReason(err.message)?.let { " ($it)" } ?: "") + "."
         }
 
@@ -360,7 +360,7 @@ class NotesRepo(
         // caller's scope cancelled it between the two, and replaceTree then
         // re-applied pending on every later scry, pinning the note as
         // "saving…" forever.
-        val ch = channel ?: return@async "Not connected to your Groundwire node."
+        val ch = channel ?: return@async "Not connected to your node."
         val key = flag.flagString
         // The host's copy, put back if the save does not land. Left to the
         // read after it, a ship down for that read kept the unsaved body

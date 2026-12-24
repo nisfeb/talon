@@ -489,7 +489,7 @@ class AssistantActionsToolsTest {
         db.messages().upsert(io.nisfeb.talon.data.MessageEntity(w, "local_1", "~zod", 1_000, "[]", "/chat", status = "queued"))
     }) { h ->
         val out = h.run("send_event", argsOf("whom" to "~bus", "name" to "Seed swap", "date" to "2026-10-03"))
-        assertEquals("Queued the event for ~bus: your ship is slow; it goes when it answers.", out)
+        assertEquals("Queued the event for ~bus: your node is slow; it goes when it answers.", out)
     }
 
     @Test

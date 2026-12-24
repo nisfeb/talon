@@ -67,9 +67,9 @@ class NetErrorsTest {
         )
         got.forEach { e ->
             assertTrue(isShipSlow(e), e.message)
-            assertEquals("your Groundwire node is down or out of reach", readableReason(e.message), e.message)
+            assertEquals("your node is down or out of reach", readableReason(e.message), e.message)
             val p = problemOf("Couldn't save", e)
-            assertEquals("Couldn't save: your Groundwire node is slow or out of reach. Try again when it's back.", p.line, e.message)
+            assertEquals("Couldn't save: your node is slow or out of reach. Try again when it's back.", p.line, e.message)
             assertTrue(p.calm)
             assertFalse(notServed(e), "a 50x says nothing of the path: ${e.message}")
         }
@@ -109,7 +109,7 @@ class NetErrorsTest {
             "say scry x: HTTP 502",
         ).forEach { m ->
             assertFalse(isShipSlow(IllegalStateException(m)), m)
-            assertTrue(readableReason(m) != "your Groundwire node is down or out of reach", m)
+            assertTrue(readableReason(m) != "your node is down or out of reach", m)
         }
         assertNull(readableReason("HTTP 502 <html><body>Bad Gateway</body></html>"))
         // A refusal is never the ship slow, whatever it says.

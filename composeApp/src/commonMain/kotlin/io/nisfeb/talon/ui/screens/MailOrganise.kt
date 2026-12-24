@@ -60,7 +60,7 @@ fun MailOrganiseSheet(repo: MailRepo, onDismiss: () -> Unit) {
     deleting?.let { (what, go) ->
         io.nisfeb.talon.ui.ConfirmDestructive(
             title = "Delete $what?",
-            text = "It goes from your Groundwire node, for every device.",
+            text = "It goes from your node, for every device.",
             onConfirm = go,
             onDismiss = { deleting = null },
         )

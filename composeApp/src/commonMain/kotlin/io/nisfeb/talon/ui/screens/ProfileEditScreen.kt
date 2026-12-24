@@ -74,6 +74,8 @@ fun ProfileEditScreen(
     /** The shell's sections, whose every way out asks here first while edits are unsaved. */
     sections: io.nisfeb.talon.ui.Sections? = null,
     modifier: Modifier = Modifier,
+    /** Picks the photo, for a test. Null opens the platform's picker. */
+    pick: (suspend () -> io.nisfeb.talon.util.PickedImage?)? = null,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -101,7 +103,7 @@ fun ProfileEditScreen(
         if (io.nisfeb.talon.ui.isComet(ourPatp)) {
             keysProblem = "This is a comet: its address is the fingerprint of its own keys, so " +
                 "Azimuth holds no point for it. A Groundwire comet is attested on Bitcoin instead. " +
-                "Signing and checking still work; they use the key your Groundwire node publishes."
+                "Signing and checking still work; they use the key your node publishes."
             return@LaunchedEffect
         }
         keys.keys(ourPatp).fold(
@@ -109,7 +111,7 @@ fun ProfileEditScreen(
                 shipKeys = k
                 keysProblem = if (k == null) "Azimuth holds no keys for this node." else null
             },
-            onFailure = { keysProblem = "Could not read your keys from your Groundwire node's Azimuth mirror." },
+            onFailure = { keysProblem = "Could not read your keys from your node's Azimuth mirror." },
         )
     }
 
@@ -145,11 +147,34 @@ fun ProfileEditScreen(
     // the rail, the drawer), which goes where the owner was going.
     var pendingLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun askDiscard(leave: (() -> Unit)?) { pendingLeave = leave; confirmDiscard = true }
-    io.nisfeb.talon.ui.PlatformBackHandler(enabled = dirty && !saving) { askDiscard(null) }
-    DisposableEffect(sections, dirty && !saving) {
+    // The profile opens as a page to read; Edit opens the form.
+    var editing by remember { mutableStateOf(false) }
+    // Which edit is open. A photo still uploading when its edit ended is
+    // dropped: it would show on the page as if it had been saved.
+    var edit by remember { mutableStateOf(0) }
+    fun backToView() {
+        edit++
+        uploading = false
+        nickname = loaded[0].orEmpty(); status = loaded[1].orEmpty(); bio = loaded[2].orEmpty()
+        avatarUrl = loaded[3]; color = loaded[4]
+        error = null
+        editing = false
+    }
+    // Back in the form with nothing changed returns to the page; with an
+    // edit it asks, and Discard leaves as before.
+    // While a save is out there is no way off the screen: a refusal that came
+    // after it was left was said to nobody, and the edit is not lost by waiting.
+    // The arrow and the system's back are one step, so a test of the arrow
+    // covers the system's, which a desktop test cannot press.
+    fun back() {
+        if (saving) return
+        if (dirty) askDiscard(null) else if (editing) backToView() else onBack()
+    }
+    io.nisfeb.talon.ui.PlatformBackHandler(enabled = editing) { back() }
+    DisposableEffect(sections, dirty, saving) {
         val s = sections
-        if (s == null || !dirty || saving) return@DisposableEffect onDispose { }
-        val guard: (() -> Unit) -> Unit = { leave -> askDiscard(leave) }
+        if (s == null || !(dirty || saving)) return@DisposableEffect onDispose { }
+        val guard: (() -> Unit) -> Unit = { leave -> if (!saving) askDiscard(leave) }
         s.guard = guard
         onDispose { if (s.guard === guard) s.guard = null }
     }
@@ -157,11 +182,12 @@ fun ProfileEditScreen(
         title = "Discard your changes?",
         text = "What you changed here is not saved.",
         confirm = "Discard",
-        onConfirm = { (pendingLeave ?: onBack)() },
+        onConfirm = { confirmDiscard = false; (pendingLeave ?: onBack)() },
         onDismiss = { confirmDiscard = false },
     )
 
-    val pickImage = rememberImagePicker()
+    val platformPick = rememberImagePicker()
+    val pickImage = pick ?: platformPick
     val onPickAvatar: () -> Unit = {
         scope.launch {
             // Guard-AND-SET before the picker suspension: checking
@@ -171,11 +197,12 @@ fun ProfileEditScreen(
             if (uploading) return@launch
             uploading = true
             error = null
+            val mine = edit
             val picked = runCatching { pickImage() }
-                .onFailure { error = io.nisfeb.talon.util.problemOf("Couldn't read the image", it) }
+                .onFailure { if (mine == edit) error = io.nisfeb.talon.util.problemOf("Couldn't read the image", it) }
                 .getOrNull()
             if (picked == null) {
-                uploading = false
+                if (mine == edit) uploading = false
                 return@launch
             }
             runCatching {
@@ -186,10 +213,10 @@ fun ProfileEditScreen(
                 if (decodeImageDimensions(picked.bytes) == null) {
                     error("not a valid image")
                 }
-                avatarUrl = repo.uploadImage(picked.bytes, picked.mimeType, picked.displayName)
-            }.onFailure { e ->
-                error = io.nisfeb.talon.util.problemOf("Couldn't upload the avatar", e)
-            }
+                repo.uploadImage(picked.bytes, picked.mimeType, picked.displayName)
+            }.also { if (mine != edit) return@launch }
+                .onSuccess { avatarUrl = it }
+                .onFailure { e -> error = io.nisfeb.talon.util.problemOf("Couldn't upload the avatar", e) }
             uploading = false
         }
     }
@@ -205,9 +232,9 @@ fun ProfileEditScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            io.nisfeb.talon.ui.NavIcon(onBack = { if (dirty && !saving) askDiscard(null) else onBack() })
+            io.nisfeb.talon.ui.NavIcon(onBack = { back() })
             Text(
-                "Edit profile",
+                if (editing) "Edit profile" else "My profile",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 modifier = Modifier.padding(start = 4.dp),
             )
@@ -228,7 +255,17 @@ fun ProfileEditScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     when (section) {
-                        ProfileSection.Profile -> {
+                        ProfileSection.Profile -> if (!editing) {
+                            // A column, so Edit sits by what it edits on a wide pane.
+                            io.nisfeb.talon.ui.CappedColumn(560.dp) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ProfileView(
+                                        ourPatp = ourPatp, nickname = nickname, status = status, bio = bio,
+                                        avatarUrl = avatarUrl, color = color, onEdit = { editing = true },
+                                    )
+                                }
+                            }
+                        } else {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -277,7 +314,14 @@ fun ProfileEditScreen(
                                 ColorSwatchRow(selected = color, onPick = { color = it })
                             }
                             error?.let { io.nisfeb.talon.ui.ProblemLine(it) }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            ) {
+                                TextButton(
+                                    onClick = { if (dirty) askDiscard { backToView() } else backToView() },
+                                    enabled = !saving,
+                                ) { Text("Cancel") }
                                 Button(
                                     onClick = {
                                         saving = true
@@ -339,7 +383,7 @@ fun ProfileEditScreen(
                                     )
                                 } else {
                                     Text(
-                                        "Your Groundwire node's networking keys, as Azimuth holds them.",
+                                        "Your node's networking keys, as Azimuth holds them.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -403,6 +447,50 @@ fun ProfileEditScreen(
 
     if (signing && signer != null) {
         io.nisfeb.talon.ui.SignVerifyDialog(signer = signer, ourShip = ourPatp, onDismiss = { signing = false })
+    }
+}
+
+/** Your profile as others see it, with Edit. */
+@Composable
+private fun ProfileView(
+    ourPatp: String,
+    nickname: String,
+    status: String,
+    bio: String,
+    avatarUrl: String?,
+    color: String?,
+    onEdit: () -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Avatar(label = nickname.ifBlank { ourPatp }, url = avatarUrl, colorHex = color, size = 96.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                nickname.ifBlank { ourPatp },
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            )
+            if (nickname.isNotBlank()) Text(ourPatp, style = MaterialTheme.typography.bodySmall, color = muted)
+            if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    Text(
+        bio.ifBlank { "Nothing here yet" },
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (bio.isBlank()) muted else MaterialTheme.colorScheme.onSurface,
+    )
+    // A colour that does not parse is left out, not a crash.
+    val swatch = color?.takeIf { it.isNotBlank() }?.let { runCatching { parseSwatch(it) }.getOrNull() }
+    if (swatch != null) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Color", style = MaterialTheme.typography.labelMedium, color = muted)
+            Box(
+                Modifier.size(20.dp).clip(CircleShape).background(swatch)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+            )
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Button(onClick = onEdit) { Text("Edit") }
     }
 }
 

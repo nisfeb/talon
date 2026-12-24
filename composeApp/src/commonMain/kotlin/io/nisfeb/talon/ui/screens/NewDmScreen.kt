@@ -284,6 +284,7 @@ fun NewDmScreen(
                     Avatar(
                         label = name ?: c.ship,
                         url = c.avatarUrl,
+                        colorHex = c.color,
                         size = 40.dp,
                     )
                     Column(Modifier.weight(1f)) {

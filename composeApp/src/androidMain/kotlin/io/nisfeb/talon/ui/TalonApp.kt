@@ -2569,7 +2569,7 @@ fun TalonApp(
                 assistantOff = orreryGate != true,
                 armillary = armillaryRepo,
                 latticeInstalled = app.sessionStore.active()?.shipUrl?.let { url ->
-                    { io.nisfeb.talon.urbit.LatticeInstall.installedOrUnknown(app.ktorHttp, url) ?: error("Your Groundwire node could not be asked.") }
+                    { io.nisfeb.talon.urbit.LatticeInstall.installedOrUnknown(app.ktorHttp, url) ?: error("Your node could not be asked.") }
                 },
                 latticeKey = app.sessionStore.active()?.ship.let { s -> remember(s) { s?.let { app.db.latticeKeys().stream(it) } } },
                 onNewLatticeKey = app.sessionStore.active()?.let { s ->
@@ -2587,7 +2587,7 @@ fun TalonApp(
                     }
                 },
                 groupsInstalled = app.sessionStore.active()?.shipUrl?.let { url ->
-                    { io.nisfeb.talon.urbit.GroupsInstall.installedOrUnknown(app.session.http, url) ?: error("Your Groundwire node could not be asked.") }
+                    { io.nisfeb.talon.urbit.GroupsInstall.installedOrUnknown(app.session.http, url) ?: error("Your node could not be asked.") }
                 },
                 pendingPermits = app.sessionStore.active()?.shipUrl?.let { url ->
                     { io.nisfeb.talon.ui.fetchPendingPermits(app.session.http, url) }
@@ -3245,6 +3245,7 @@ fun TalonApp(
                 aiSettings = app.aiSettings,
                 uiSettings = app.uiSettings,
                 embedder = app.searchEmbedderClient,
+                ourPatp = loggedInShip.orEmpty(),
                 // searchOpen stays true under the chat/thread so back
                 // pops back to the highlights/results list instead of
                 // home. The when-block ordering hides SearchScreen

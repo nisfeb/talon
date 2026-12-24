@@ -10,6 +10,9 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -45,7 +48,7 @@ class NotebookPostScreenTest {
     private val whom = "diary/~bus/blog"
     private val did: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
 
-    private fun post(author: String, commenter: String = "~nec", status: String? = null, postId: String = "170141184500100", block: ComposeUiTest.(FakeShip) -> Unit) {
+    private fun post(author: String, commenter: String = "~nec", status: String? = null, postId: String = "170141184500100", widthDp: Int = 0, block: ComposeUiTest.(FakeShip) -> Unit) {
         val tmp = createTempDirectory(prefix = "talon-diary-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
@@ -65,6 +68,7 @@ class NotebookPostScreenTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
                         NotebookPostScreen(
+                            modifier = if (widthDp > 0) androidx.compose.ui.Modifier.requiredSize(widthDp.dp, 800.dp) else androidx.compose.ui.Modifier,
                             db = db, repo = repo, ourPatp = "~zod", whom = whom, postId = postId,
                             onBack = { did += "back" },
                             onEdit = { title, image, body, sent -> did += "edit $title $image $body $sent" },
@@ -84,6 +88,24 @@ class NotebookPostScreenTest {
 
     private fun ComposeUiTest.shows(text: String) = onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
     private fun ComposeUiTest.showing(text: String) = waitUntil(timeoutMillis = 5_000) { shows(text) }
+
+    // The scroll area spans the window; what is read, and the comments, sit in one 680dp column.
+    @Test
+    fun `the reading page is a column no wider than 680dp, and the comment box is not capped`() {
+        post("~bus", widthDp = 1000) { _ ->
+            val centre = onRoot().fetchSemanticsNode().boundsInRoot.center.x
+            val px = onAllNodesWithText("Spring", substring = true)[0].fetchSemanticsNode().layoutInfo.density.density
+            for (t in listOf("Spring", "Hello world", "lovely")) {
+                // The title is also in the top bar, which is the first match.
+                val b = onAllNodesWithText(t, substring = true).fetchSemanticsNodes().last().boundsInRoot
+                assertTrue(b.width / px <= 680.5f, "$t is ${b.width / px} dp wide")
+                assertTrue((centre - b.left) / px <= 340.6f, "$t starts ${(centre - b.left) / px} dp left of the middle")
+                assertTrue((b.right - centre) / px <= 340.6f, "$t ends ${(b.right - centre) / px} dp right of the middle")
+            }
+            val box = onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+            assertTrue(box.width / px > 800f, "the comment box spans the window: ${box.width / px}")
+        }
+    }
 
     @Test
     fun `a post reads with its title, body and comments`() = post("~bus") { _ ->

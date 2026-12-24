@@ -203,7 +203,7 @@ class AuspexApiTest {
             val a = api { respond(NGINX_502, code, headersOf("Content-Type", "text/html")) }
             val e = assertFailsWith<AuspexError.Unreachable> { a.inbox(MailView.INBOX) }
             assertTrue(e.down, "$code")
-            assertEquals("Your Groundwire node isn't answering. It may be restarting.", e.said())
+            assertEquals("Your node isn't answering. It may be restarting.", e.said())
         }
         // A 504 is a ship that is there and slow: no answer, not down.
         val slow = api { respond(NGINX_502, HttpStatusCode.GatewayTimeout, headersOf("Content-Type", "text/html")) }

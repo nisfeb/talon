@@ -1,6 +1,8 @@
 package io.nisfeb.talon.mail
 
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -166,8 +168,9 @@ class MailComposerTest {
                 )
             }
         }
-        onNodeWithText("To").performTextInput("~zod nonsense")
-        onNodeWithText("Add recipient").performClick()
+        // The button is gone: a trailing space finishes the names, and Enter says which was wrong.
+        onAllNodes(hasSetTextAction())[0].performTextInput("~zod nonsense ")
+        onAllNodes(hasSetTextAction())[0].performImeAction()
         onNodeWithText("Not an address: nonsense").assertIsDisplayed()
         // The good one still landed.
         onNodeWithText("~zod").assertIsDisplayed()
@@ -380,8 +383,7 @@ class MailComposerTest {
                 }
             }
         }
-        onNodeWithText("To").performTextInput("~zod")
-        onNodeWithText("Add recipient").performClick()
+        onNodeWithText("To").performTextInput("~zod ")
         waitForIdle()
         onNodeWithText("~zod").performClick()
         waitForIdle()
@@ -498,8 +500,7 @@ class MailComposerTest {
             }
         }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Replying to", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        onAllNodes(hasSetTextAction())[0].performTextReplacement("~zod ~wex")
-        onNodeWithText("Add recipient").performClick()
+        onAllNodes(hasSetTextAction())[0].performTextReplacement("~zod ~wex ")
         waitForIdle()
         onNodeWithText("This signed message goes to people who have not seen it.").assertIsDisplayed()
     }
@@ -530,19 +531,88 @@ class MailComposerTest {
     fun `the mail cap is the ship's, and a file not stored says why in words`() {
         assertEquals(16_777_216, AuspexApi.MAX_BLOB_BYTES, "auspex 16's own limit for one file")
         val noStorage = io.nisfeb.talon.urbit.UploadFailed(
-            "The upload didn't go through: this Groundwire node has no image storage set up.", IllegalStateException("no memex token"),
+            "The upload didn't go through: this node has no image storage set up.", IllegalStateException("no memex token"),
         )
         assertEquals(
-            "big.mov was not stored. The upload didn't go through: this Groundwire node has no image storage set up. A node stores files once storage is set up in Landscape.",
+            "big.mov was not stored. The upload didn't go through: this node has no image storage set up. A node stores files once storage is set up in Landscape.",
             io.nisfeb.talon.ui.screens.storeFailedLine("big.mov", noStorage),
         )
         val keys = io.nisfeb.talon.urbit.UploadFailed(
-            "The upload didn't go through: your Groundwire node's storage turned down its keys (see Storage in Landscape's settings).", IllegalStateException("S3 PUT failed: HTTP 403 <Error>"),
+            "The upload didn't go through: your node's storage turned down its keys (see Storage in Landscape's settings).", IllegalStateException("S3 PUT failed: HTTP 403 <Error>"),
         )
         assertTrue("set up in Landscape" !in io.nisfeb.talon.ui.screens.storeFailedLine("big.mov", keys), "the hint only where it is the reason")
         val down = io.nisfeb.talon.ui.screens.storeFailedLine("big.mov", IllegalStateException("not connected"))
         assertTrue("slow or out of reach" in down && "not connected" !in down, down)
         val raw = io.nisfeb.talon.ui.screens.storeFailedLine("big.mov", IllegalStateException("upload: {\"error\":\"<html>\"}"))
         assertTrue("<html>" !in raw && "{" !in raw, raw)
+    }
+
+    // "Add recipient" was a loose button. To is a field that takes names as you type.
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.opened(block: ComposeUiTest.() -> Unit = {}) {
+        setContent {
+            TalonTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    MailComposer(repo = repo(), intent = MailIntent(), onSent = {}, onCancel = {})
+                }
+            }
+        }
+        block()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `a ship typed and followed by a space becomes a chip`() = runComposeUiTest {
+        opened()
+        onAllNodes(hasSetTextAction())[0].performTextInput("~nec ")
+        waitForIdle()
+        onNodeWithContentDescription("Remove ~nec").assertExists()
+        assertTrue(onAllNodesWithText("Add recipient").fetchSemanticsNodes().isEmpty(), "the button is gone")
+        assertEquals("", onAllNodes(hasSetTextAction())[0].fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `Enter in To settles what is typed`() = runComposeUiTest {
+        opened()
+        onAllNodes(hasSetTextAction())[0].performTextInput("~nec")
+        onAllNodes(hasSetTextAction())[0].performImeAction()
+        waitForIdle()
+        onNodeWithContentDescription("Remove ~nec").assertExists()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `leaving the field settles what is typed`() = runComposeUiTest {
+        opened()
+        onAllNodes(hasSetTextAction())[0].performClick()
+        onAllNodes(hasSetTextAction())[0].performTextInput("~nec")
+        onAllNodes(hasSetTextAction())[1].performClick() // the subject: focus moves off To
+        waitForIdle()
+        onNodeWithContentDescription("Remove ~nec").assertExists()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `an unreadable token stays in the field and nothing goes to the ship`() = runComposeUiTest {
+        opened()
+        onAllNodes(hasSetTextAction())[0].performTextInput("nonsense ")
+        waitForIdle()
+        assertEquals("nonsense ", onAllNodes(hasSetTextAction())[0].fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text)
+        onNodeWithText("Send").performClick()
+        waitForIdle()
+        assertTrue(seen.none { it.url.encodedPath.endsWith("/api/send") })
+        onNodeWithText("Not an address: nonsense").assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `Send with a half-typed valid ship in the field still goes to it`() = runComposeUiTest {
+        opened()
+        onAllNodes(hasSetTextAction())[0].performTextInput("~nec")
+        onNodeWithText("Message").performTextInput("hello")
+        onNodeWithText("Send").performClick()
+        waitUntil(timeoutMillis = 5_000) { seen.any { it.url.encodedPath.endsWith("/api/send") } }
+        assertEquals(listOf("~nec"), sentBody()["to"]!!.jsonArray.map { it.jsonPrimitive.content })
     }
 }

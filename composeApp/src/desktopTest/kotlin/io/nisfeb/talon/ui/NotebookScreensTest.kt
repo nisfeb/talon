@@ -106,6 +106,17 @@ class NotebookScreensTest {
     // ─── the channel ──────────────────────────────────────────────
 
     @Test
+    fun `a folder and a note show a drawn icon the row's own words are not repeated over`() = channel { _, _ ->
+        showing("Soups")
+        assertTrue(onAllNodesWithContentDescription("Folder").fetchSemanticsNodes().isEmpty(), "the row says Soups")
+        assertTrue(!shows("📁"), "no emoji for the folder")
+        onNodeWithText("Soups").performClick()
+        showing("Pho")
+        assertTrue(onAllNodesWithContentDescription("Note").fetchSemanticsNodes().isEmpty(), "the row says Pho")
+        assertTrue(!shows("📄"), "no emoji for the note")
+    }
+
+    @Test
     fun `folders open into their notes, and back climbs out before leaving`() = channel { _, _ ->
         showing("Soups")
         assertTrue(!shows("Pho"), "the note is inside the folder")
@@ -187,7 +198,7 @@ class NotebookScreensTest {
         // answerApi says nothing: the route is not there (404).
         showing("Soups")
         add("New folder", "Stocks")
-        showing("Your Groundwire node couldn't take it")
+        showing("Your node couldn't take it")
     }
 
     @Test
@@ -276,7 +287,7 @@ class NotebookScreensTest {
         onNodeWithContentDescription("Edit").performClick()
         onNode(hasSetTextAction()).performTextInput(" more")
         onNodeWithContentDescription("Save").performClick()
-        showing("Your Groundwire node is slow")
+        showing("Your node is slow")
         assertTrue(!shows("Couldn't save") && !shows("Connection refused"))
         assertTrue(shows("Markdown"), "still editing, the text kept")
     }

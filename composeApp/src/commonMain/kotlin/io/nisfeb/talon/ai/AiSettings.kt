@@ -247,7 +247,7 @@ object AiSettings {
         Agent(
             "feat_agent",
             "Assistant",
-            "A chat assistant grounded in your real messages. Ask about your history or tell it to do things — search, send, reply, react, mark read. It can also reach your Groundwire node's MCP tools and the public web. Anything that changes data is shown for your confirmation first.",
+            "A chat assistant grounded in your real messages. Ask about your history or tell it to do things — search, send, reply, react, mark read. It can also reach your node's MCP tools and the public web. Anything that changes data is shown for your confirmation first.",
             requiresCloudKey = true,
         ),
     }

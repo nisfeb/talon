@@ -18,8 +18,12 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -269,6 +273,23 @@ private fun ContactRow(c: ContactEntity, removing: Boolean, onClick: () -> Unit,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        TextButton(onClick = onRemove, enabled = !removing) { Text(if (removing) "Removing…" else "Remove") }
+        var menuOpen by remember { mutableStateOf(false) }
+        Box {
+            io.nisfeb.talon.ui.IconButton(tip = "Contact actions", onClick = { menuOpen = true }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = "Contact actions for ${c.nickname ?: shipHandle(c.ship)}")
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (removing) "Removing…" else "Remove from contacts",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    enabled = !removing,
+                    onClick = { menuOpen = false; onRemove() },
+                )
+            }
+        }
     }
 }

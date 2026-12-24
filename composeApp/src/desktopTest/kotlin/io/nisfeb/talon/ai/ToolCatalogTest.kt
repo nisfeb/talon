@@ -148,7 +148,7 @@ class ToolCatalogTest {
                 .first { it.spec.name == "send_message" }
             assertEquals("Sent to Bus.", send.execute(argsOf("whom" to "~bus", "text" to "hi")), "named as the chat list names it")
             ship.lose = { if (it.app == "chat") java.io.IOException("The network connection was lost.") else null }
-            assertEquals("Queued for Bus: your ship is slow; it goes when it answers.", send.execute(argsOf("whom" to "~bus", "text" to "again")))
+            assertEquals("Queued for Bus: your node is slow; it goes when it answers.", send.execute(argsOf("whom" to "~bus", "text" to "again")))
             assertEquals(1, db.messages().queuedIn("~bus"))
         } finally {
             events.cancel()

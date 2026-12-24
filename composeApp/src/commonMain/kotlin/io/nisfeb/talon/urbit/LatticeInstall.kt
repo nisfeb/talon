@@ -93,7 +93,7 @@ object LatticeInstall {
             // channel that is not up and a session that has gone. The
             // old wording blamed the ship for both.
             return Result.failure(
-                IllegalStateException("Your Groundwire node did not take the install. It may be offline, or signed out here."),
+                IllegalStateException("Your node did not take the install. It may be offline, or signed out here."),
             )
         }
         val deadline = nowMs() + timeoutMs
@@ -131,7 +131,7 @@ object LatticeInstall {
         }
         return {
             val url = shipUrl()
-            if (url == null) Result.failure(IllegalStateException("Not signed in to a Groundwire node."))
+            if (url == null) Result.failure(IllegalStateException("Not signed in to a node."))
             else installAndWait(
                 http, url, poke, desk = desk,
                 installed = { installed?.invoke(url) ?: isInstalled(http, url) },
@@ -176,7 +176,7 @@ object LatticeInstall {
         if (!resp.status.isSuccess()) {
             error(
                 when (resp.status.value) {
-                    403 -> "Your Groundwire node did not accept that; sign in to it again."
+                    403 -> "Your node did not accept that; sign in to it again."
                     404 -> "The Grubbery shell is not answering on this node."
                     // The web server in front of a ship that is down: not a refusal.
                     in 502..504 -> SHIP_DOWN
@@ -208,7 +208,7 @@ object LatticeInstall {
     ): suspend () -> Result<Unit> = {
         val url = shipUrl()
         if (url == null) {
-            Result.failure(IllegalStateException("Not signed in to a Groundwire node."))
+            Result.failure(IllegalStateException("Not signed in to a node."))
         } else {
             runSuspendCatching {
                 // The shell has to be there before it can be asked for
@@ -294,7 +294,7 @@ object LatticeInstall {
     private fun refuse(resp: HttpResponse) {
         if (!resp.status.isSuccess()) {
             error(
-                if (resp.status.value == 401 || resp.status.value == 403) "Your Groundwire node did not accept that; sign in to it again."
+                if (resp.status.value == 401 || resp.status.value == 403) "Your node did not accept that; sign in to it again."
                 else if (resp.status.value in 502..504) SHIP_DOWN
                 else "Grubbery would not fetch its apps (HTTP ${resp.status.value}).",
             )
@@ -335,7 +335,7 @@ object LatticeInstall {
     ): suspend () -> Result<Unit> = {
         val url = shipUrl()
         if (url == null) {
-            Result.failure(IllegalStateException("Not signed in to a Groundwire node."))
+            Result.failure(IllegalStateException("Not signed in to a node."))
         } else {
             runSuspendCatching {
                 if (answers(url)) return@runSuspendCatching
@@ -360,10 +360,10 @@ object LatticeInstall {
 
     /** What an install ends on while the fetched apps wait for the owner's approval. */
     const val APPROVE_APPS =
-        "Grubbery has its apps now. Approve what they reach on your Groundwire node's permits page, and they will open."
+        "Grubbery has its apps now. Approve what they reach on your node's permits page, and they will open."
 
     /** A proxy's 502 to 504, said as what it is. */
-    internal const val SHIP_DOWN = "Your Groundwire node is down or out of reach. Try again when it's back."
+    internal const val SHIP_DOWN = "Your node is down or out of reach. Try again when it's back."
 
     private const val POLL_MS = 3_000L
 

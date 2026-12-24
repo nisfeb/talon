@@ -58,7 +58,7 @@ class ShipSwitcherDrawerTest {
         onNodeWithContentDescription("What to do with ~zod").performClick()
         onNodeWithText("Sign out and delete data").performClick()
         waitForIdle()
-        assertTrue(shows("Delete ~zod's data?") && shows("Nothing on the Groundwire node itself is touched"))
+        assertTrue(shows("Delete ~zod's data?") && shows("Nothing on the node itself is touched"))
         onNodeWithText("Cancel").performClick()
         waitForIdle()
         assertEquals(listOf("out ~zod"), did.toList(), "cancelled deletes nothing")

@@ -1,5 +1,8 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
@@ -42,12 +45,15 @@ class GroupHomeScreenTest {
         member: Boolean = true,
         channels: Boolean = true,
         groupFlag: String = flag,
+        /** What the ship answers the group's own record with; null for no answer. */
+        record: String? = null,
+        wide: Boolean = false,
         block: ComposeUiTest.(FakeShip, AppDatabase) -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-ghome-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
-        val ship = FakeShip("~zod")
+        val ship = FakeShip("~zod").apply { if (record != null) scries["groups/v3/groups/$groupFlag"] = record }
         val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod") }
         runBlocking {
             if (member) db.groups().upsertGroups(listOf(GroupEntity(groupFlag, "The Crew", null)))
@@ -62,7 +68,11 @@ class GroupHomeScreenTest {
             runComposeUiTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
-                        GroupHomeScreen(db = db, repo = repo, flag = groupFlag, onBack = { did += "back" }, onOpenChannel = { did += "open $it" })
+                        androidx.compose.foundation.layout.Box(
+                            if (wide) Modifier.requiredWidth(1280.dp) else Modifier,
+                        ) {
+                            GroupHomeScreen(db = db, repo = repo, flag = groupFlag, onBack = { did += "back" }, onOpenChannel = { did += "open $it" })
+                        }
                     }
                 }
                 block(ship, db)
@@ -136,5 +146,52 @@ class GroupHomeScreenTest {
     fun `a host is not offered Leave group`() = home(groupFlag = "~zod/own") { _, _ ->
         showing("The Crew")
         assertTrue(onAllNodesWithText("Leave group").fetchSemanticsNodes().isEmpty())
+    }
+
+    private val crew = """{
+        "meta":{"title":"The Crew","description":"Soup people","image":"","cover":""},
+        "admins":[],"seats":{"~bus":{"roles":[],"joined":0},"~zod":{"roles":[],"joined":0},"~nec":{"roles":[],"joined":0}},
+        "admissions":{"privacy":"private","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{}}}"""
+
+    @Test
+    fun `the channel list is a column no wider than 720dp, with its type under the name`() = home(wide = true) { _, _ ->
+        showing("General")
+        showing("Bulletin")
+        // The unmerged tree: a row is one clickable node holding both texts.
+        val name = onNodeWithText("General", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val diary = onNodeWithText("#notes", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val type = onNodeWithText("Bulletin", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val density = 1f
+        assertTrue(type.left < name.left + 720f * density, "the type is by the name: ${type.left} ${name.left}")
+        assertTrue(type.top >= diary.bottom - 2f && type.top - diary.bottom < 40f, "the type is under its own name")
+        val row = onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes()
+            .map { it.boundsInRoot }.filter { it.top >= name.top - 8f && it.height > 0f }
+        assertTrue(row.all { it.width <= 720f + 1f }, "rows are at most 720 wide: ${row.map { it.width }}")
+        assertTrue(name.left > 100f, "and centred in the window, not at its left edge")
+    }
+
+    @Test
+    fun `the header says what the group is about and how many are in it`() = home(record = crew) { _, _ ->
+        showing("Soup people · 3 members")
+    }
+
+    @Test
+    fun `a group the ship cannot read shows no description and no count, not zero`() = home { _, _ ->
+        showing("General")
+        waitForIdle()
+        assertTrue(!shows("members") && !shows("member "), "nothing is said of the count")
+        assertTrue(!shows("0 members"))
+    }
+
+    // An answer with neither seats nor a fleet is a record without a roster,
+    // not a group of nobody.
+    @Test
+    fun `an answer with no roster in it shows no count, not zero`() = home(
+        record = """{"meta":{"title":"The Crew","description":"Soup people","image":"","cover":""},"admins":[]}""",
+    ) { _, _ ->
+        showing("Soup people")
+        waitForIdle()
+        assertTrue(!shows("0 members"), "no answer is not zero")
+        assertTrue(!shows("members"), "no count at all")
     }
 }

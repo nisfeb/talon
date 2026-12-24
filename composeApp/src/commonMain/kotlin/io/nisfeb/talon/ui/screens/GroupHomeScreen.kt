@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +94,14 @@ fun GroupHomeScreen(
 
     val title = group?.title ?: flag
     val isMember = group != null
+
+    // What the group is about and how many are in it, read once. A group the
+    // ship will not answer for shows neither: not a description, not a zero.
+    var facts by remember(flag) { mutableStateOf<String?>(null) }
+    LaunchedEffect(flag) {
+        facts = runCatching { repo.fetchGroupAdmin(flag) }.getOrNull()
+            ?.let { io.nisfeb.talon.ui.groupFacts(it.description, it.members.size.takeIf { _ -> it.membersListed }) }
+    }
 
     Column(modifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
@@ -173,85 +182,95 @@ fun GroupHomeScreen(
         }
         HorizontalDivider()
 
-        when {
-            isMember -> {
-                if (channels.isEmpty()) {
-                    Text(
-                        "No channels in this group yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(24.dp),
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                    ) {
-                        items(items = channels, key = { it.nest }) { ch ->
-                            ChannelRow(
-                                ch = ch,
-                                onClick = { onOpenChannel(ch.nest) },
-                            )
-                            HorizontalDivider()
-                        }
+        io.nisfeb.talon.ui.CappedColumn(720.dp, Modifier.weight(1f)) {
+            when {
+                isMember -> Column(Modifier.fillMaxSize()) {
+                    facts?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
                     }
-                }
-            }
-            joinRequested -> {
-                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        "Requested to join.",
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
-                    Text(
-                        "Public groups will land in your list automatically. " +
-                            "For private groups the host needs to approve.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            else -> {
-                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        "You haven't joined this group.",
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
-                    Text(
-                        "Request access below. Public groups add you straight away; " +
-                            "private groups wait on a host.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Button(
-                        enabled = !joining,
-                        onClick = {
-                            joining = true
-                            joinError = null
-                            scope.launch {
-                                runCatching { repo.knockGroup(flag) }
-                                    .onSuccess { joinRequested = true }
-                                    .onFailure {
-                                        joinError = io.nisfeb.talon.util.problemOf("Couldn't join the group", it)
-                                    }
-                                joining = false
+                    if (channels.isEmpty()) {
+                        Text(
+                            "No channels in this group yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(24.dp),
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(vertical = 4.dp),
+                        ) {
+                            items(items = channels, key = { it.nest }) { ch ->
+                                ChannelRow(
+                                    ch = ch,
+                                    onClick = { onOpenChannel(ch.nest) },
+                                )
+                                HorizontalDivider()
                             }
-                        },
-                    ) {
-                        if (joining) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.height(16.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
                         }
-                        Text("Join group")
                     }
-                    joinError?.let { io.nisfeb.talon.ui.ProblemLine(it) }
+                }
+                joinRequested -> {
+                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            "Requested to join.",
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                        Text(
+                            "Public groups will land in your list automatically. " +
+                                "For private groups the host needs to approve.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                else -> {
+                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            "You haven't joined this group.",
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                        Text(
+                            "Request access below. Public groups add you straight away; " +
+                                "private groups wait on a host.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            enabled = !joining,
+                            onClick = {
+                                joining = true
+                                joinError = null
+                                scope.launch {
+                                    runCatching { repo.knockGroup(flag) }
+                                        .onSuccess { joinRequested = true }
+                                        .onFailure {
+                                            joinError = io.nisfeb.talon.util.problemOf("Couldn't join the group", it)
+                                        }
+                                    joining = false
+                                }
+                            },
+                        ) {
+                            if (joining) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.height(16.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text("Join group")
+                        }
+                        joinError?.let { io.nisfeb.talon.ui.ProblemLine(it) }
+                    }
                 }
             }
         }
@@ -298,41 +317,32 @@ private fun ChannelRow(
     ch: ChannelGroupEntity,
     onClick: () -> Unit,
 ) {
-    val (typeLabel, typeColor) = when {
-        ch.nest.startsWith("diary/") ->
-            "Bulletin" to MaterialTheme.colorScheme.tertiaryContainer
-        ch.nest.startsWith("notes/") ->
-            "Notebook" to MaterialTheme.colorScheme.tertiaryContainer
-        ch.nest.startsWith("heap/") ->
-            "Gallery" to MaterialTheme.colorScheme.secondaryContainer
-        else -> null to MaterialTheme.colorScheme.primaryContainer
+    val typeLabel = when {
+        ch.nest.startsWith("diary/") -> "Bulletin"
+        ch.nest.startsWith("notes/") -> "Notebook"
+        ch.nest.startsWith("heap/") -> "Gallery"
+        else -> null
     }
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
             ch.title?.takeIf { it.isNotBlank() }
                 ?: ("#" + ch.nest.substringAfterLast('/')),
             style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-            modifier = Modifier.weight(1f),
             maxLines = 1,
         )
+        // The type sits under the name, not at the far edge of a wide row.
         typeLabel?.let {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = typeColor,
-            ) {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
+            Text(
+                it,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
