@@ -64,11 +64,12 @@ fun BoxScope.ChatBackdrop(look: ChatLook) {
 fun onChatPicture(c: Color): Color =
     if (LocalChatLook.current.image == null) c else c.compositeOver(MaterialTheme.colorScheme.surface)
 
-/** Text laid straight on the chat: on a picture, on a pill of the page's colour so it reads. */
+/** Text laid straight on the chat: on a picture, on a pill of the page's colour so it reads.
+ *  The corners stop at 12 dp: a pill two lines tall curved in past the words. */
 @Composable
 fun Modifier.chatLabel(): Modifier =
     if (LocalChatLook.current.image == null) this
-    else background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f), RoundedCornerShape(50))
+    else background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f), RoundedCornerShape(12.dp))
         .padding(horizontal = 8.dp, vertical = 2.dp)
 
 /**
