@@ -36,7 +36,7 @@ class Tool(
 object ToolCatalog {
 
     /** [what] waits in the queue for a slow ship, said calmly ([io.nisfeb.talon.urbit.TlonChatRepo.sendConfirmed]'s check). */
-    fun queued(what: String): String = "Queued $what: your ship is slow; it goes when it answers."
+    fun queued(what: String): String = "Queued $what: your node is slow; it goes when it answers."
 
     fun default(
         repo: TlonChatRepo,

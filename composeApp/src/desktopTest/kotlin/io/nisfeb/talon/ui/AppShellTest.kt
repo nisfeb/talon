@@ -2501,7 +2501,7 @@ class AppShellTest {
         lose = { if (it.app == "contacts") kotlinx.io.IOException("connection reset") else null }
     }) {
         addOnContacts("~bus")
-        waitUntil(timeoutMillis = 10_000) { showing("Couldn't add ~bus: your Groundwire node is slow or out of reach. Try again when it's back.") }
+        waitUntil(timeoutMillis = 10_000) { showing("Couldn't add ~bus: your node is slow or out of reach. Try again when it's back.") }
         assertTrue(onAllNodes(hasSetTextAction() and androidx.compose.ui.test.hasText("~bus")).fetchSemanticsNodes().isNotEmpty(), "kept")
     }
 
@@ -2859,7 +2859,7 @@ class AppShellTest {
         scries.remove("groups/v2/groups")
     }) { ship ->
         onNodeWithContentDescription("Moderation").performClick()
-        val line = "Couldn't load groups: your Groundwire node does not have that."
+        val line = "Couldn't load groups: your node does not have that."
         waitUntil(timeoutMillis = 10_000) { showing(line) }
         assertTrue(!showing("groups/v2/groups") && !showing("HTTP 404"), "the raw path is not on the card")
         onNodeWithText("Details").performClick()

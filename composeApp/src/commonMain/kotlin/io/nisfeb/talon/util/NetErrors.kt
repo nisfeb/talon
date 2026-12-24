@@ -82,7 +82,7 @@ data class Problem(val line: String, val details: String? = null, val calm: Bool
 fun problemOf(what: String, err: Throwable): Problem {
     val slow = isShipSlow(err)
     val why = when {
-        slow -> "your Groundwire node is slow or out of reach. Try again when it's back."
+        slow -> "your node is slow or out of reach. Try again when it's back."
         // Its reason where that reads as words ("banned", "not an admin"),
         // which is why it refused; a trace stays in the details.
         err is io.nisfeb.talon.urbit.PokeNacked ->
@@ -104,10 +104,10 @@ fun problemOfLine(line: String, cause: Throwable? = null): Problem = Problem(lin
  * it has not said, or says it is idle.
  */
 fun shipSlowLine(queued: Int, health: io.nisfeb.talon.urbit.ShipHealth?): String = when (health) {
-    io.nisfeb.talon.urbit.ShipHealth.BUSY -> "Your Groundwire node is busy. $queued queued for when it catches up."
-    io.nisfeb.talon.urbit.ShipHealth.DOWN -> "Your Groundwire node is down. $queued queued for when it's back."
-    io.nisfeb.talon.urbit.ShipHealth.UNREACHABLE -> "Can't reach your Groundwire node. $queued queued for when it's back."
-    else -> "Your Groundwire node is slow. $queued queued for when it's back."
+    io.nisfeb.talon.urbit.ShipHealth.BUSY -> "Your node is busy. $queued queued for when it catches up."
+    io.nisfeb.talon.urbit.ShipHealth.DOWN -> "Your node is down. $queued queued for when it's back."
+    io.nisfeb.talon.urbit.ShipHealth.UNREACHABLE -> "Can't reach your node. $queued queued for when it's back."
+    else -> "Your node is slow. $queued queued for when it's back."
 }
 
 /**
@@ -123,9 +123,9 @@ fun failureLine(what: String, err: Throwable): String =
 internal fun readableReason(message: String?): String? {
     val first = message?.lineSequence()?.firstOrNull()?.trim().orEmpty()
     // The internal path never reaches the line: said as what it means.
-    if (SHIP_DOWN.matches(first)) return "your Groundwire node is down or out of reach"
+    if (SHIP_DOWN.matches(first)) return "your node is down or out of reach"
     // A path its agent does not serve, or is not installed: not "something went wrong".
-    if (SCRY_MISSING.matches(first)) return "your Groundwire node does not have that."
+    if (SCRY_MISSING.matches(first)) return "your node does not have that."
     val technical = first.isEmpty() || first.length > 160 ||
         listOf("://", "Exception", "{", "<", "[url=").any { it in first }
     return first.takeUnless { technical }

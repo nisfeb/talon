@@ -918,7 +918,7 @@ class CalendarScreenTest {
         field("Name").performTextReplacement("Dentist, moved")
         down = true
         save()
-        waitUntil(timeoutMillis = 5_000) { shows("Your Groundwire node isn't answering") }
+        waitUntil(timeoutMillis = 5_000) { shows("Your node isn't answering") }
         assertTrue(onAllNodes(hasSetTextAction() and hasText("Dentist, moved")).fetchSemanticsNodes().isNotEmpty(), "the edit is still there")
         assertTrue(!shows("did not take") && !shows("<html"), "not a refusal, and no markup")
         assertTrue(writes.isEmpty())

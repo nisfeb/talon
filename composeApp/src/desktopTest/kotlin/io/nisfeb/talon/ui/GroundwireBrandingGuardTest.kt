@@ -186,7 +186,7 @@ class GroundwireBrandingGuardTest {
         assertTrue("Groundwire" in invite, invite)
         assertFalse("Talon" in invite, invite)
 
-        assertTrue("Groundwire node" in AiSettings.Feature.Agent.description, AiSettings.Feature.Agent.description)
+        assertTrue("your node" in AiSettings.Feature.Agent.description, AiSettings.Feature.Agent.description)
 
         val trunk = SLASH_COMMANDS.single { it.name == "trunk" }
         assertTrue("your node" in trunk.description, trunk.description)
@@ -206,7 +206,7 @@ class GroundwireBrandingGuardTest {
         val plistStrings = Regex("""<string>([^<]*)</string>""").findAll(infoPlist).map { it.groupValues[1] }.toList()
         for (s in plistStrings) {
             assertFalse(standaloneTalon.containsMatchIn(s), "Info.plist string contains Talon: $s")
-            assertFalse("your own ship" in s || "your ship" in s, "Info.plist string says ship instead of Groundwire node: $s")
+            assertFalse("your own ship" in s || "your ship" in s, "Info.plist string says ship instead of node: $s")
         }
 
         val appImageScript = File(root, "scripts/build-appimage.sh").readText()

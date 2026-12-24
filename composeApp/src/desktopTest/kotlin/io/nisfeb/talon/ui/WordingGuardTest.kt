@@ -10,9 +10,7 @@ import kotlin.test.assertTrue
  * The app calls the person's own node "your node". "Groundwire node",
  * "your ship" and "Not signed in to a ship" were three names for it. This reads the source of what the person sees and fails
  * with `file:line: phrase` for each. A line that is a comment or a `Log`
- * call is not read, and nor is text that a model reads (`ai/` but for the
- * loop runner), text sent to other people (the invite message, the mail
- * and the bug report body) or the terminal. "Local node" names a different
+ * call is not read, and nor is the prompt a model reads. "Local node" names a different
  * thing, a comet run on this computer, and "host" stays where it is a role.
  */
 class WordingGuardTest {
@@ -20,6 +18,8 @@ class WordingGuardTest {
         .first { File(it, "settings.gradle.kts").exists() }
     private val main = File(root, "composeApp/src/commonMain/kotlin/io/nisfeb/talon")
     private val android = File(root, "composeApp/src/androidMain/kotlin/io/nisfeb/talon")
+
+    private val ios = File(root, "composeApp/src/iosMain/kotlin/io/nisfeb/talon")
 
     /** The phrase a source line says for the person's own node in the old words, or null. */
     private fun offending(line: String): String? {
@@ -34,9 +34,11 @@ class WordingGuardTest {
     private val allowed = mapOf<String, Map<String, String>>()
 
     private fun scanned(): List<File> {
-        val dirs = listOf(File(main, "ui"), File(main, "compose"), File(main, "notify"), File(main, "orrery"), File(main, "armillary"), android)
-        val extra = listOf(File(main, "ai/LoopRunner.kt"), File(main, "mail/MailRepo.kt"))
-        return dirs.flatMap { d -> d.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() } + extra
+        // The assistant's prompt tells a model which words mean the node.
+        val prompt = File(main, "ai/AgentPrompt.kt")
+        return listOf(main, android, ios).flatMap { d ->
+            d.walkTopDown().filter { it.isFile && it.extension == "kt" && it != prompt }
+        } + File(root, "iosApp/iosApp/Info.plist")
     }
 
     @Test

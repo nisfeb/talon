@@ -234,7 +234,7 @@ class GroupAdminListScreenTest {
 
     @Test
     fun `a list the ship will not give is an error card, with Details and the one Try again`() = admin(prepare = { scries.remove("groups/v2/groups") }) {
-        showing("Couldn't load groups: your Groundwire node does not have that.")
+        showing("Couldn't load groups: your node does not have that.")
         assertTrue(!shows("HTTP 404") && !shows("scry groups"))
         onNodeWithText("Details").performClick()
         assertTrue(shows("scry groups/v2/groups: HTTP 404"))

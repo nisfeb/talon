@@ -214,7 +214,7 @@ class TlonChatRepoUploadTest {
     @Test
     fun `a ship without storage says no image storage set up`() = live {
         val e = assertFailsWith<UploadFailed> { repo.uploadImage(png, "image/png", "cat.png") }
-        assertEquals("The upload didn't go through: this Groundwire node has no image storage set up.", e.message)
+        assertEquals("The upload didn't go through: this node has no image storage set up.", e.message)
     }
 
     @Test

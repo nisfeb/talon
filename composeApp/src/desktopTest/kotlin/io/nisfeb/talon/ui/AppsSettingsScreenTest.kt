@@ -152,7 +152,7 @@ class AppsSettingsScreenTest {
     ) {
         row("Groups", "not installed")
         onNodeWithText("Install").performClick()
-        waitUntil(timeoutMillis = 5_000) { shows("The install did not finish: your Groundwire node is slow or out of reach.") }
+        waitUntil(timeoutMillis = 5_000) { shows("The install did not finish: your node is slow or out of reach.") }
         assertTrue(!shows("url="))
     }
 

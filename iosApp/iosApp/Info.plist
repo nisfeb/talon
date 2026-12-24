@@ -30,9 +30,9 @@
 		<string>io.nisfeb.talon.loops.process</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Groundwire uses your location to show sunrise, sunset and weather for where you are on the home dial: weather requests send a position rounded to about a kilometre to the Open-Meteo forecast service. If you turn on Send where I am or share your location with someone, your position goes to Orrery on your own Groundwire node, and from there only to the people you share with.</string>
+	<string>Groundwire uses your location to show sunrise, sunset and weather for where you are on the home dial: weather requests send a position rounded to about a kilometre to the Open-Meteo forecast service. If you turn on Send where I am or share your location with someone, your position goes to Orrery on your own node, and from there only to the people you share with.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>With Send where I am on, Groundwire tells Orrery on your own Groundwire node where you are when you move, for leave alerts, even with the app closed. While you share your location with someone, your node passes each position to them until the share ends.</string>
+	<string>With Send where I am on, Groundwire tells Orrery on your own node where you are when you move, for leave alerts, even with the app closed. While you share your location with someone, your node passes each position to them until the share ends.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Groundwire uses your camera for video calls — only while a call is on screen and you have turned your camera on — and to scan the QR code when you log in with one.</string>
 	<key>NSContactsUsageDescription</key>

@@ -209,7 +209,7 @@ class ArmillaryDeleteTest {
         }
         assertEquals(1, deletes.size)
         assertTrue(onAllNodesWithText("Delete account").fetchSemanticsNodes().isEmpty(), "the card went with the row")
-        assertTrue(onAllNodesWithText("Let your ship handle it").fetchSemanticsNodes().isEmpty(), "no pitch to buy again straight after")
+        assertTrue(onAllNodesWithText("Let your node handle it").fetchSemanticsNodes().isEmpty(), "no pitch to buy again straight after")
     }
 
     @Test

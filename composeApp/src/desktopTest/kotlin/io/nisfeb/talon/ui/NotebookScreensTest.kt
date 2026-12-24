@@ -198,7 +198,7 @@ class NotebookScreensTest {
         // answerApi says nothing: the route is not there (404).
         showing("Soups")
         add("New folder", "Stocks")
-        showing("Your Groundwire node couldn't take it")
+        showing("Your node couldn't take it")
     }
 
     @Test
@@ -287,7 +287,7 @@ class NotebookScreensTest {
         onNodeWithContentDescription("Edit").performClick()
         onNode(hasSetTextAction()).performTextInput(" more")
         onNodeWithContentDescription("Save").performClick()
-        showing("Your Groundwire node is slow")
+        showing("Your node is slow")
         assertTrue(!shows("Couldn't save") && !shows("Connection refused"))
         assertTrue(shows("Markdown"), "still editing, the text kept")
     }

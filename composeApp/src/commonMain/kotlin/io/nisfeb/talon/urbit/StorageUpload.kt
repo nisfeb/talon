@@ -177,9 +177,9 @@ internal fun uploadFailureLine(memex: Throwable?, storage: Throwable?): String {
     }
     val hosting = when {
         memex == null || memex.message.orEmpty().startsWith("no memex token") || isScryNotServed(memex) -> null
-        isScryDown(memex) -> "your Groundwire node is down or out of reach"
-        isScrySignedOut(memex) -> "you're signed out of your Groundwire node (sign in again)"
-        isScry(memex) -> "your Groundwire node didn't answer for its hosting"
+        isScryDown(memex) -> "your node is down or out of reach"
+        isScrySignedOut(memex) -> "you're signed out of your node (sign in again)"
+        isScry(memex) -> "your node didn't answer for its hosting"
         io.nisfeb.talon.util.isTransientNetworkError(memex) -> "Tlon's image hosting didn't answer"
         (status(memex) ?: 0) >= 500 -> "Tlon's image hosting had a problem on its side"
         status(memex) != null -> "Tlon's image hosting refused it"
@@ -187,16 +187,16 @@ internal fun uploadFailureLine(memex: Throwable?, storage: Throwable?): String {
     }
     val own = when {
         storage == null || isStorageUnconfigured(storage) || isScryNotServed(storage) -> null
-        isScryDown(storage) -> "your Groundwire node is down or out of reach"
-        isScrySignedOut(storage) -> "you're signed out of your Groundwire node (sign in again)"
-        isScry(storage) -> "your Groundwire node didn't answer for its storage"
+        isScryDown(storage) -> "your node is down or out of reach"
+        isScrySignedOut(storage) -> "you're signed out of your node (sign in again)"
+        isScry(storage) -> "your node didn't answer for its storage"
         status(storage) == 401 || status(storage) == 403 ->
-            "your Groundwire node's storage turned down its keys (see Storage in Landscape's settings)"
-        io.nisfeb.talon.util.isTransientNetworkError(storage) -> "your Groundwire node's storage didn't answer"
-        else -> "your Groundwire node's storage couldn't take it"
+            "your node's storage turned down its keys (see Storage in Landscape's settings)"
+        io.nisfeb.talon.util.isTransientNetworkError(storage) -> "your node's storage didn't answer"
+        else -> "your node's storage couldn't take it"
     }
     val why = listOfNotNull(hosting, own).distinct()
-    return if (why.isEmpty()) "The upload didn't go through: this Groundwire node has no image storage set up."
+    return if (why.isEmpty()) "The upload didn't go through: this node has no image storage set up."
     else "The upload didn't go through: ${why.joinToString(", and ")}."
 }
 

@@ -382,13 +382,13 @@ sealed class AuspexError(message: String, cause: Throwable? = null) : Exception(
     class Garbled(cause: Throwable) : AuspexError("unreadable answer from the node", cause)
 
     /** Nothing came back at all; [down] when the web server in front of the ship said it is not there. */
-    class Unreachable(cause: Throwable, val down: Boolean = false) : AuspexError(if (down) "the node is not answering" else "no answer from your Groundwire node", cause)
+    class Unreachable(cause: Throwable, val down: Boolean = false) : AuspexError(if (down) "the node is not answering" else "no answer from your node", cause)
 
     /** What this says to the person waiting on it. */
     fun said(): String = when (this) {
         is Refused -> reason
-        is Garbled -> "Your Groundwire node answered something we could not read."
-        is Unreachable -> if (down) "Your Groundwire node isn't answering. It may be restarting." else "No answer from the node."
+        is Garbled -> "Your node answered something we could not read."
+        is Unreachable -> if (down) "Your node isn't answering. It may be restarting." else "No answer from the node."
     }
 }
 
