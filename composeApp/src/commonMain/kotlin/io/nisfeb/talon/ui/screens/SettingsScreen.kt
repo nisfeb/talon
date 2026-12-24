@@ -2600,7 +2600,7 @@ private fun FontSection(uiSettings: io.nisfeb.talon.ui.UiSettings) {
     // Why a picked file never reached the installer: it said nothing.
     var pickProblem by remember { mutableStateOf<String?>(null) }
     val files = repo?.files ?: io.nisfeb.talon.ui.FontFiles.default
-    Text("Font", style = MaterialTheme.typography.bodyMedium)
+    SettingsHeading("Font")
     Text(
         "Set on all your devices. A font you add is kept on your Groundwire node, private to you, and your other devices fetch it. A .ttf or .otf added through your node's grubbery page is offered too.",
         style = MaterialTheme.typography.labelSmall,
@@ -2658,7 +2658,7 @@ private fun FontSection(uiSettings: io.nisfeb.talon.ui.UiSettings) {
             onDismiss = { removing = null },
         )
     }
-    Text("${if (io.nisfeb.talon.ui.isWholeWindowZoom) "Zoom" else "Text size"} · ${(scale * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
+    SettingsHeading("${if (io.nisfeb.talon.ui.isWholeWindowZoom) "Zoom" else "Text size"} · ${(scale * 100).toInt()}%")
     Text(
         "On this device only.",
         style = MaterialTheme.typography.labelSmall,

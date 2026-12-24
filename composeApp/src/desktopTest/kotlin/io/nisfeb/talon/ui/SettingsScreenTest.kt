@@ -314,6 +314,16 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun `Font and Zoom on Appearance are headings like Theme and Density`() = settings {
+        tap("Appearance")
+        waitForIdle()
+        val headings = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).fetchSemanticsNodes()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+        for (name in listOf("Theme", "Density", "Font")) assertTrue(name in headings, "$name is a heading, got $headings")
+        assertTrue(headings.any { it.startsWith("Zoom") || it.startsWith("Text size") }, "the zoom title is a heading, got $headings")
+    }
+
+    @Test
     fun `the page is called Your node, and Urbit is not a page name`() = settings {
         assertTrue(shows("Your node"))
         assertTrue(onAllNodesWithText("Urbit").fetchSemanticsNodes().isEmpty())
