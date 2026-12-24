@@ -188,6 +188,7 @@ class LiveLocationSheetTest {
         assertTrue(shows("until you're home · area only"))
         assertTrue(!shows("Share my location"), "one share per ship: Stop, not a second share")
         // Until home: the phone sends a fix a minute, and reads the shares again in a quarter hour.
+        waitUntil(timeoutMillis = 5_000) { live.lastOrNull() != null }
         val until = live.lastOrNull()
         assertTrue(until != null && until in (now + 14 * 60_000)..(now + 16 * 60_000), "fast until $until")
     }
@@ -202,7 +203,8 @@ class LiveLocationSheetTest {
             waitUntil(timeoutMillis = 5_000) { shows("Share my location") }
             assertEquals(listOf("DELETE /apps/orrery/api/location/share/~bus "), ship.api.filter { it.startsWith("DELETE") })
             assertTrue(!shows("You're sharing where you are"))
-            assertEquals(null, live.last(), "the phone stops sending fast")
+            // The list loses the share a moment before the phone is told.
+            waitUntil(timeoutMillis = 5_000) { live.isNotEmpty() && live.last() == null }
         }
     }
 
@@ -431,7 +433,8 @@ class LiveLocationSheetTest {
             ship.api.filter { it.startsWith("DELETE") }.toSet(),
         )
         assertEquals(2, ship.api.count { it.startsWith("DELETE") })
-        assertEquals(null, live.last())
+        // The list loses the share a moment before the phone is told.
+        waitUntil(timeoutMillis = 5_000) { live.isNotEmpty() && live.last() == null }
     }
 
     // 2026-11-10: one share with a member hid the group's offer, and a
