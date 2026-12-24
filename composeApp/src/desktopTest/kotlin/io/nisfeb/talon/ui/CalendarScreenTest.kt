@@ -1041,6 +1041,9 @@ class CalendarScreenTest {
         chip("A date each year")
         waitForIdle()
         assertTrue(!shows("Time zone, reminders, guests"), "a yearly date has nothing to fold")
+        chip("Task")
+        waitForIdle()
+        for (one in listOf("Note", "Tags, comma separated", "Place")) assertEquals(1, onAllNodesWithText(one).fetchSemanticsNodes().size, one)
         chip("At a time")
         waitUntil(timeoutMillis = 5_000) { shows("Time zone, reminders, guests") }
     }

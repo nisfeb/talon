@@ -1600,7 +1600,9 @@ private fun EventEditor(
                         label = { Text("Days") }, singleLine = true,
                     )
                 }
-                if (d.cat == EventCat.TIMED || d.cat == EventCat.ALLDAY) if (d.rawKind != null) {
+                // One condition, not an if inside an if: Compose lost its place
+                // after that, and a task got a second Note where its Tags go.
+                if ((d.cat == EventCat.TIMED || d.cat == EventCat.ALLDAY) && d.rawKind != null) {
                     Text(
                         "Repeats by an imported rule (${d.rawKind}), kept as it is. Everything else here can change.",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
