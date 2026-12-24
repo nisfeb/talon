@@ -79,6 +79,8 @@ class HomeScreenTest {
         width: androidx.compose.runtime.MutableState<androidx.compose.ui.unit.Dp>? = null,
         /** The system's text size. */
         fontScale: Float = 1f,
+        /** As in the app, where the sidebar or the bottom bar leads away and there is no arrow. */
+        navRoot: Boolean = false,
         /** Handed the theme's colours, for a test that reads pixels. */
         scheme: (androidx.compose.material3.ColorScheme) -> Unit = {},
         block: ComposeUiTest.(AppDatabase) -> Unit,
@@ -94,6 +96,7 @@ class HomeScreenTest {
                         scheme(androidx.compose.material3.MaterialTheme.colorScheme)
                         androidx.compose.runtime.CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale),
+                            io.nisfeb.talon.ui.LocalNavRoot provides navRoot,
                         ) {
                         HomeScreen(
                             db = db, mail = null, contacts = contacts, ourShip = "~zod",
@@ -177,6 +180,30 @@ class HomeScreenTest {
                 px[(greeting.left - 4 * dp).toInt(), greeting.center.y.toInt()],
                 "the greeting's pill",
             )
+        }
+    }
+
+    // 2026-12-24: on a phone the greeting takes two lines, and the
+    // ends of a pill that tall curved in past the start of each line.
+    @Test
+    fun `a greeting of two lines starts on its backing, not on the picture beside it`() {
+        var colors: androidx.compose.material3.ColorScheme? = null
+        val red = androidx.compose.ui.graphics.Color(0xFFFF0000)
+        home(
+            backgroundImage = picture(0xFF0000), scheme = { colors = it }, onTalk = {},
+            contacts = ContactMap(listOf(ContactEntity("~zod", nickname = "Jackson of the Long Name", bio = null, avatarUrl = null))),
+            width = phone, navRoot = true,
+        ) {
+            waitUntil(timeoutMillis = 5_000) { onRoot().captureToImage().toPixelMap()[2, 200] == red }
+            val px = onRoot().captureToImage().toPixelMap()
+            val dp = density.density
+            val greeting = onNodeWithText("Good ", substring = true).fetchSemanticsNode().boundsInRoot
+            assertTrue(greeting.height > 50 * dp, "two lines: ${greeting.height}")
+            val backing = colors!!.surface.copy(alpha = 0.9f).compositeOver(red)
+            // Clear of the letters: at the words' left edge, above the first line and below the last.
+            for (y in listOf(greeting.top + 2 * dp, greeting.bottom - 2 * dp)) {
+                assertNear(backing, px[(greeting.left + 1 * dp).toInt(), y.toInt()], "behind the greeting's edge at $y")
+            }
         }
     }
 
