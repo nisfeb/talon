@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.semantics
 import io.nisfeb.talon.ui.submitOnEnter
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.heading
 import io.nisfeb.talon.ui.pressable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -258,7 +260,12 @@ fun GroupInfoPane(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                io.nisfeb.talon.ui.Avatar(label = groupTitle ?: channelTitle, url = groupRow?.image, size = 72.dp)
+                io.nisfeb.talon.ui.Avatar(
+                    label = groupTitle ?: channelTitle,
+                    url = groupRow?.image,
+                    size = 72.dp,
+                    colorHex = groupRow?.image?.takeIf { it.startsWith("#") },
+                )
                 Spacer(Modifier.height(10.dp))
                 Text(channelTitle, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
                 groupTitle?.let {
@@ -292,8 +299,10 @@ fun GroupInfoPane(
             )
         }
         item {
+            PaneHeading(notifyHeading("Notifications", off = effectiveLevel(ownLevel, groupPref?.level) == NotifyLevel.NONE))
+        }
+        item {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                NotifyHeading(off = effectiveLevel(ownLevel, groupPref?.level) == NotifyLevel.NONE, text = "Notifications")
                 androidx.compose.foundation.layout.FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -334,8 +343,10 @@ fun GroupInfoPane(
                 PaneHeading("Group · ${groupTitle ?: flag}")
             }
             item {
+                PaneHeading(notifyHeading("Notifications for the whole group", off = groupLevel == NotifyLevel.NONE))
+            }
+            item {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    NotifyHeading(off = groupLevel == NotifyLevel.NONE, text = "Notifications for the whole group")
                     Text(
                         "Channels set to Same as the group follow this.",
                         style = MaterialTheme.typography.bodySmall,
@@ -358,25 +369,12 @@ fun GroupInfoPane(
             // Members link → opens existing GroupAdminScreen via the
             // caller-supplied onOpenMembers handler.
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 2.dp)
-                        .pressable(onClick = onOpenMembers)
-                        .padding(horizontal = 8.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(TalonIcons.People, contentDescription = null)
-                    Spacer(Modifier.size(12.dp))
-                    Text(
-                        memberCount?.let { "Group members ($it)" } ?: "Group members",
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    )
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Open members",
-                    )
-                }
+                InfoActionRow(
+                    icon = TalonIcons.People,
+                    label = memberCount?.let { "Group members ($it)" } ?: "Group members",
+                    detail = null,
+                    onClick = onOpenMembers,
+                )
             }
             // The same page as Members, under the name an admin looks for.
             group.asking?.let { asking ->
@@ -393,18 +391,12 @@ fun GroupInfoPane(
             // a group that lets members invite accepts the poke, one
             // that does not nacks it, and the dialog says which.
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 8.dp)
-                        .pressable(onClick = { inviteOpen = true })
-                        .padding(horizontal = 8.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(TalonIcons.PersonAdd, contentDescription = null)
-                    Spacer(Modifier.size(12.dp))
-                    Text("Invite someone to the group", modifier = Modifier.weight(1f).padding(end = 8.dp))
-                }
+                InfoActionRow(
+                    icon = TalonIcons.PersonAdd,
+                    label = "Invite someone to the group",
+                    detail = null,
+                    onClick = { inviteOpen = true },
+                )
                 if (group.ships.isNotEmpty()) androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp)) {
                     io.nisfeb.talon.ui.GroupLiveLocationRows(group.ships, repo.ownShip)
                 }
@@ -413,22 +405,13 @@ fun GroupInfoPane(
             // Tlon's own reference: its join box and Talon's + screen take
             // it, and pasted in a chat it shows the group.
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Filled.Share, contentDescription = null)
-                    Spacer(Modifier.size(12.dp))
-                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Group reference")
-                        Text(
-                            "Paste it in a join box to find the group, or in a chat to share it.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    io.nisfeb.talon.ui.CopyButton(text = { io.nisfeb.talon.urbit.TalonLink.groupReference(flag) })
-                }
+                InfoActionRow(
+                    icon = Icons.Filled.Share,
+                    label = "Group reference",
+                    detail = "Paste it in a join box to find the group, or in a chat to share it.",
+                    onClick = null,
+                    trailing = { io.nisfeb.talon.ui.CopyButton(text = { io.nisfeb.talon.urbit.TalonLink.groupReference(flag) }) },
+                )
                 HorizontalDivider()
             }
             // A public group's code: another phone scans it from the + screen and joins.
@@ -443,28 +426,15 @@ fun GroupInfoPane(
                 HorizontalDivider()
             }
             if (!io.nisfeb.talon.urbit.isGroupHost(flag, repo.ownShip)) item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // Destructive — confirm via dialog rather than
-                        // firing on a single tap of a list row.
-                        .padding(8.dp)
-                        .pressable { pendingLeave = true }
-                        .padding(horizontal = 8.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ExitToApp,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                    Spacer(Modifier.size(12.dp))
-                    Text(
-                        "Leave group",
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                // Destructive: confirmed by a dialog, not fired by one tap of a row.
+                InfoActionRow(
+                    icon = Icons.AutoMirrored.Filled.ExitToApp,
+                    label = "Leave group",
+                    detail = null,
+                    onClick = { pendingLeave = true },
+                    trailing = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
             }
         }
     }
@@ -627,45 +597,53 @@ private fun levelLabel(level: String) = when (level) {
     else -> "Mentions only"
 }
 
+/** What a notification heading says: "off" is said in the words, not by a different icon. */
+internal fun notifyHeading(text: String, off: Boolean): String = if (off) "$text · off" else text
+
 @Composable
 private fun PaneHeading(text: String) {
-    // A quiet section label; the rows under it carry the weight.
+    // The one heading style: a quiet section label; the rows under it carry the weight.
     Text(
         text,
         style = MaterialTheme.typography.labelLarge.copy(letterSpacing = androidx.compose.ui.unit.TextUnit(0.4f, androidx.compose.ui.unit.TextUnitType.Sp)),
-        color = MaterialTheme.accentInk,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
+            .semantics { heading() },
     )
 }
 
+/**
+ * The pane's one row: an icon, what it does, a line under it, and what sits
+ * at the end (a chevron unless [trailing] says otherwise). A row with no
+ * [onClick] is not pressable, as Group reference, whose button is its own.
+ */
 @Composable
-private fun NotifyHeading(off: Boolean, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
-        Icon(if (off) TalonIcons.NotificationsOff else Icons.Filled.Notifications, contentDescription = null)
-        Spacer(Modifier.size(12.dp))
-        Text(text, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-    }
-}
-
-/** One of the pane's tappable rows: an icon, what it does, and a line under it. */
-@Composable
-private fun InfoActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, detail: String?, onClick: () -> Unit) {
+private fun InfoActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    detail: String?,
+    onClick: (() -> Unit)?,
+    trailing: (@Composable () -> Unit)? = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+    tint: androidx.compose.ui.graphics.Color? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 2.dp)
-            .pressable(onClick = onClick)
+            .let { if (onClick != null) it.pressable(onClick = onClick) else it }
+            .heightIn(min = 48.dp)
             .padding(horizontal = 8.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null)
+        Icon(icon, contentDescription = null, tint = tint ?: androidx.compose.material3.LocalContentColor.current)
         Spacer(Modifier.size(12.dp))
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(label)
+            Text(label, color = tint ?: androidx.compose.ui.graphics.Color.Unspecified)
             detail?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+        trailing?.invoke()
     }
 }

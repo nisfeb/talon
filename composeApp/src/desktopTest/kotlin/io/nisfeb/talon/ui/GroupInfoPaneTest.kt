@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.material3.MaterialTheme
+import io.nisfeb.talon.ui.theme.accentInk
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsOn
@@ -60,6 +62,23 @@ class GroupInfoPaneTest {
         "admissions":{"privacy":"$privacy","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{$requests}}}"""
 
     private val opened = mutableListOf<String>()
+    private var quiet = androidx.compose.ui.graphics.Color.Unspecified
+    private var accent = androidx.compose.ui.graphics.Color.Unspecified
+    private var danger = androidx.compose.ui.graphics.Color.Unspecified
+
+    /** The colour a text node was drawn in. */
+    private fun colourOf(node: androidx.compose.ui.test.SemanticsNodeInteraction): androidx.compose.ui.graphics.Color {
+        val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        node.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
+        return results.first().layoutInput.style.color
+    }
+
+    private fun ComposeUiTest.scrollTo(matcher: androidx.compose.ui.test.SemanticsMatcher) {
+        onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(matcher)
+        waitForIdle()
+    }
+
+    private val headings = listOf("This channel", "Notifications", "Shared media", "Group · The Crew", "Notifications for the whole group")
 
     private fun pane(
         whom: String = nest,
@@ -69,6 +88,10 @@ class GroupInfoPaneTest {
         // Our own roles in the group.
         roles: String = "",
         media: List<String> = emptyList(),
+        /** The group's picture field: a link, or a colour. */
+        image: String? = null,
+        /** The phone's page, which hosts the same pane under an Info bar. */
+        screen: Boolean = false,
         // Closes the pane when set false: a write must outlive it.
         shown: androidx.compose.runtime.MutableState<Boolean> = androidx.compose.runtime.mutableStateOf(true),
         block: ComposeUiTest.(FakeShip, AppDatabase) -> Unit,
@@ -80,7 +103,7 @@ class GroupInfoPaneTest {
         val sync = SettingsSyncImpl(db = db, aiSettings = FakeAiSettings()).apply { attach(ship.channel) }
         val repo = TlonChatRepo(db, settingsSync = sync).apply { attachForTest(ship.channel, "~zod") }
         runBlocking {
-            db.groups().upsertGroups(listOf(GroupEntity(groupFlag, "The Crew", null)))
+            db.groups().upsertGroups(listOf(GroupEntity(groupFlag, "The Crew", image)))
             if (whom.contains('/')) db.groups().upsertChannelGroups(listOf(ChannelGroupEntity(whom, groupFlag)))
             db.messageMedia().insertAll(media.mapIndexed { i, cat -> MessageMediaEntity(whom, "$i", "https://x.test/$i", cat, null, i.toLong(), "~bus") })
         }
@@ -90,11 +113,19 @@ class GroupInfoPaneTest {
             runComposeUiTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
+                        quiet = MaterialTheme.colorScheme.onSurfaceVariant
+                        accent = MaterialTheme.accentInk
+                        danger = MaterialTheme.colorScheme.error
                         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalClipboardManager provides object : androidx.compose.ui.platform.ClipboardManager {
                             override fun getText(): androidx.compose.ui.text.AnnotatedString? = null
                             override fun setText(annotatedString: androidx.compose.ui.text.AnnotatedString) { opened += "copied ${annotatedString.text}" }
                         }) {
-                        if (shown.value) GroupInfoPane(
+                        if (shown.value && screen) io.nisfeb.talon.ui.screens.GroupInfoScreen(
+                            db = db, repo = repo, whom = whom, onBack = {},
+                            onOpenCategory = { opened += "media $it" },
+                            onOpenMembers = { opened += "members" },
+                        )
+                        else if (shown.value) GroupInfoPane(
                             db = db, repo = repo, whom = whom,
                             onOpenCategory = { opened += "media $it" },
                             onOpenMembers = { opened += "members" },
@@ -162,6 +193,76 @@ class GroupInfoPaneTest {
         showing("Invited")
         val invite = ship.pokesTo("groups").single()
         assertTrue("~mastyr-bottec" in invite.json.toString() && flag in invite.json.toString(), invite.json.toString())
+    }
+
+    @Test
+    fun `every heading is one style, the quiet colour, and never the accent`() = pane(media = listOf("Photo")) { _, _ ->
+        showing("3 members")
+        for (h in headings) {
+            scrollTo(androidx.compose.ui.test.isHeading() and androidx.compose.ui.test.hasText(h))
+            val colour = colourOf(onNode(androidx.compose.ui.test.isHeading() and androidx.compose.ui.test.hasText(h)))
+            assertEquals(quiet, colour, "$h is in the quiet colour")
+            assertTrue(colour != accent, "$h is not the accent")
+        }
+    }
+
+    @Test
+    fun `the phone's Info page has the same headings`() = pane(screen = true) { _, _ ->
+        showing("3 members")
+        showing("Info")
+        for (h in headings) {
+            scrollTo(androidx.compose.ui.test.isHeading() and androidx.compose.ui.test.hasText(h))
+            onNode(androidx.compose.ui.test.isHeading() and androidx.compose.ui.test.hasText(h)).assertExists()
+        }
+    }
+
+    @Test
+    fun `a notification level that is off is said in the heading`() = pane { _, _ ->
+        showing("Notifications")
+        onAllNodesWithText("Off")[0].performClick()
+        showing("Notifications · off")
+        onNode(androidx.compose.ui.test.isHeading() and androidx.compose.ui.test.hasText("Notifications · off")).assertExists()
+        assertTrue(onAllNodesWithContentDescription("Notifications off").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `every pressable row starts its label at the same place and is at least 48dp high`() = pane(
+        roles = "\"admin\"", requests = "\"~nec\":{\"requestedAt\":0,\"story\":[]}",
+    ) { _, _ ->
+        showing("3 members")
+        val labels = listOf("Group members (3)", "Moderation", "Invite someone to the group", "Group reference", "Leave group")
+        val lefts = labels.map { l ->
+            scrollTo(androidx.compose.ui.test.hasText(l))
+            onAllNodesWithText(l, useUnmergedTree = true)[0].fetchSemanticsNode().boundsInRoot.left
+        }
+        assertEquals(1, lefts.map { it.toInt() }.toSet().size, "labels start at $lefts")
+        for (l in labels.filter { it != "Group reference" }) {
+            scrollTo(androidx.compose.ui.test.hasText(l))
+            val node = onAllNodesWithText(l)[0].fetchSemanticsNode()
+            val dp = node.layoutInfo.density.density
+            assertTrue(node.boundsInRoot.height / dp >= 47.9f, "$l is ${node.boundsInRoot.height / dp} dp high")
+        }
+    }
+
+    @Test
+    fun `Leave group is in the error colour and still asks first`() = pane { ship, _ ->
+        showing("3 members")
+        scrollTo(androidx.compose.ui.test.hasText("Leave group"))
+        assertEquals(danger, colourOf(onAllNodesWithText("Leave group", useUnmergedTree = true)[0]))
+        onNodeWithText("Leave group").performClick()
+        showing("Leave The Crew?")
+        assertTrue(ship.pokesTo("groups").isEmpty())
+    }
+
+    @Test
+    fun `a group whose picture is a colour draws its avatar in it`() = pane(image = "#264653") { _, _ ->
+        showing("3 members")
+        val title = onNodeWithText("general").fetchSemanticsNode().boundsInRoot
+        val dp = onNodeWithText("general").fetchSemanticsNode().layoutInfo.density.density
+        // The avatar is 72dp wide, 10dp above the title, centred on it.
+        val shot = onRoot().captureToImage().toPixelMap()
+        val px = shot[(title.center.x - 28 * dp).toInt(), (title.top - 10 * dp - 36 * dp).toInt()]
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF264653), px)
     }
 
     @Test
