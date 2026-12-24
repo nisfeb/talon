@@ -193,7 +193,7 @@ class ComposerState(initialDraftText: String) {
     fun failed(what: String, err: Throwable) {
         val slow = io.nisfeb.talon.util.isShipSlow(err)
         sendError = if (slow) {
-            "Your Groundwire node is slow, so the ${noun(what)} didn't go through. Try again when it's back."
+            "Your node is slow, so the ${noun(what)} didn't go through. Try again when it's back."
         } else if (err is io.nisfeb.talon.urbit.UploadFailed) {
             err.message
         } else {

@@ -319,7 +319,7 @@ internal fun ShareLocationDialog(ships: List<String>, title: String, exactFirst:
                         FilterChip(selected = !autoBy, onClick = { autoBy = false; autoChosen = true }, label = { Text("Set a time") })
                     }
                     if (checkIn && canAutoCheckIn && autoBy) Text(
-                        "Your Groundwire node works it out from the drive home, with traffic, plus your travel buffer.",
+                        "Your node works it out from the drive home, with traffic, plus your travel buffer.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     else if (checkIn) ClockTimeButton(byMin, { byMin = it }, label = "Home by")
@@ -335,8 +335,8 @@ internal fun ShareLocationDialog(ships: List<String>, title: String, exactFirst:
                     Switch(checked = exact, onCheckedChange = { exact = it })
                 }
                 Text(
-                    if (length == ShareLength.Always) "Your Groundwire node sends where you are when you move a few hundred metres, not each minute. Stop it any time."
-                    else "Your Groundwire node sends where you are each minute while this runs. Stop it any time.",
+                    if (length == ShareLength.Always) "Your node sends where you are when you move a few hundred metres, not each minute. Stop it any time."
+                    else "Your node sends where you are each minute while this runs. Stop it any time.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (busy) Text("Waiting for location access…", style = MaterialTheme.typography.bodySmall)
@@ -355,7 +355,7 @@ internal fun inboundDetail(s: InShare, nowMs: Long): String = listOfNotNull(
 ).joinToString(" · ")
 
 internal fun outboundDetail(s: OutShare): String = listOfNotNull(
-    if (s.sending) "Sending to your Groundwire node" else null,
+    if (s.sending) "Sending to your node" else null,
     s.untilMs?.let { "until ${formatClock(it)}" } ?: if (s.always) "always, until you stop" else "until you're home",
     s.byMs?.let { "check in by ${formatClock(it)}" },
     if (s.exact) "exact" else "area only",
@@ -364,7 +364,7 @@ internal fun outboundDetail(s: OutShare): String = listOfNotNull(
 /** What a failed share or stop says: the ship's reason when it gave one, never an exception's text. */
 internal fun shareProblem(what: String, e: Throwable): String = when (e) {
     is OrreryError.Refused -> "Couldn't $what: ${e.reason.ifBlank { "the node said no (${e.status})" }}"
-    is OrreryError.Unreachable -> "Couldn't $what: your Groundwire node didn't answer. Try again."
+    is OrreryError.Unreachable -> "Couldn't $what: your node didn't answer. Try again."
     else -> "Couldn't $what. Try again."
 }
 
@@ -435,7 +435,7 @@ fun LocationsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         ) {
             val s = shares
             if (s == null) {
-                Text("Asking your Groundwire node…", style = MaterialTheme.typography.bodyMedium)
+                Text("Asking your node…", style = MaterialTheme.typography.bodyMedium)
                 return@Column
             }
             s.asks.forEach { AskRow(it, shipHandle(it)) }

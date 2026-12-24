@@ -65,7 +65,7 @@ fun NotificationSetupDialog(
                     )
                 } else {
                     Text(
-                        "With the app closed, an ${io.nisfeb.talon.ui.iosDeviceName} hears nothing from your Groundwire node on its own. Groundwire's relay watches " +
+                        "With the app closed, an ${io.nisfeb.talon.ui.iosDeviceName} hears nothing from your node on its own. Groundwire's relay watches " +
                             "your node and sends this ${io.nisfeb.talon.ui.iosDeviceName} a notification when something arrives. It signs in to your " +
                             "node once with your access code (+code), keeps an encrypted session, and forgets the code.",
                         style = MaterialTheme.typography.bodySmall,

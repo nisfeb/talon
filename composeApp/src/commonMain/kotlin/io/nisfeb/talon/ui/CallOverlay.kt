@@ -371,7 +371,7 @@ internal fun rememberCallWiring(
                 controller.beginCallRecording { recordProblem = it }
             },
             text = "Recording captures both voices. Groundwire first posts \"${io.nisfeb.talon.call.CallController.RECORDING_ON}\" " +
-                "in your chat with ${nameFor(peer)}, and records only once your Groundwire node has sent it. " +
+                "in your chat with ${nameFor(peer)}, and records only once your node has sent it. " +
                 "A transcript is made by Armillary's speech model, only if you publish one afterwards.",
         )
     }
@@ -462,7 +462,7 @@ private fun TrunkInstallPrompt(controller: CallController) {
         onDismissRequest = { controller.dismissInstall() },
         title = {
             Text(
-                if (outdated != null) "Your Groundwire node's calling app is out of date"
+                if (outdated != null) "Your node's calling app is out of date"
                 else "Calling needs one more app",
             )
         },
@@ -477,7 +477,7 @@ private fun TrunkInstallPrompt(controller: CallController) {
                             "app speaks, so calls and party lines won't work " +
                             "properly until it's updated."
                     } else {
-                        "Calls run through %trunk, a small app on your Groundwire node. " +
+                        "Calls run through %trunk, a small app on your node. " +
                             "It isn't installed yet."
                     },
                 )
