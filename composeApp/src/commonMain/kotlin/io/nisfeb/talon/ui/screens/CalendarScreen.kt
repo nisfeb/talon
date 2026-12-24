@@ -736,24 +736,27 @@ fun CalendarScreen(
             }
         }
         if (showTasks) {
-            TasksView(
-                tasks = tasks?.filter { it.cal !in hidden && tagged(it.tags) }
-                    ?.map { t -> pendingTicks[t.id]?.let { t.copy(done = it) } ?: t },
-                today = today,
-                nowMs = clock,
-                readOnly = readOnly,
-                colourOf = { t -> calendarColour(t.cal, t.color) },
-                status = status ?: error,
-                onTick = ::tick,
-                onOpen = { t ->
-                    // The row's day is midnight UTC, as the window feed has it.
-                    val dayMs = t.dueDate(TimeZone.currentSystemDefault())?.atTime(0, 0)?.toInstant(TimeZone.UTC)?.toEpochMilliseconds() ?: 0L
-                    view(CalendarRow(id = t.id, cal = t.cal, meta = t.meta, cat = "todo", kind = "todo", all = true, l = dayMs, r = dayMs, done = t.done, priority = t.priority))
-                },
-                pending = pendingTasks,
-                onNewTask = { openNewTask() },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
+            // Rows stay within reach of their dates on a wide window; a phone is narrower.
+            io.nisfeb.talon.ui.CappedColumn(760.dp, Modifier.weight(1f)) {
+                TasksView(
+                    tasks = tasks?.filter { it.cal !in hidden && tagged(it.tags) }
+                        ?.map { t -> pendingTicks[t.id]?.let { t.copy(done = it) } ?: t },
+                    today = today,
+                    nowMs = clock,
+                    readOnly = readOnly,
+                    colourOf = { t -> calendarColour(t.cal, t.color) },
+                    status = status ?: error,
+                    onTick = ::tick,
+                    onOpen = { t ->
+                        // The row's day is midnight UTC, as the window feed has it.
+                        val dayMs = t.dueDate(TimeZone.currentSystemDefault())?.atTime(0, 0)?.toInstant(TimeZone.UTC)?.toEpochMilliseconds() ?: 0L
+                        view(CalendarRow(id = t.id, cal = t.cal, meta = t.meta, cat = "todo", kind = "todo", all = true, l = dayMs, r = dayMs, done = t.done, priority = t.priority))
+                    },
+                    pending = pendingTasks,
+                    onNewTask = { openNewTask() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             return@Column
         }
         val monthView: @Composable ColumnScope.(fill: Boolean) -> Unit = { fill ->

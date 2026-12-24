@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -1053,6 +1054,27 @@ class CalendarScreenTest {
     fun `one control makes a new event, on a phone and on a desktop`() {
         for (w in listOf(390, 1280)) calendar(widthDp = w) {
             assertEquals(1, onAllNodesWithContentDescription("New event").fetchSemanticsNodes().size, "at $w dp")
+        }
+    }
+
+    // The rows and their dates stay within 760dp of each other on a wide window.
+    @Test
+    fun `at 1000dp the tasks are a centred column of at most 760dp, and at 390dp they fill the window`() {
+        for ((w, wide) in listOf(1000 to true, 390 to false)) calendar(widthDp = w, heightDp = 700) {
+            tasks()
+            waitUntil(timeoutMillis = 5_000) { shows("Buy milk") }
+            val px = onNodeWithText("Buy milk").fetchSemanticsNode().layoutInfo.density.density
+            val centre = onRoot().fetchSemanticsNode().boundsInRoot.center.x
+            val add = onNodeWithText("Add task").fetchSemanticsNode().boundsInRoot
+            val row = onNodeWithText("Buy milk").fetchSemanticsNode().boundsInRoot
+            val chip = onNodeWithText("Open", substring = true).fetchSemanticsNode().boundsInRoot
+            if (wide) {
+                assertTrue((add.right - centre) / px <= 380.6f, "the add button ends ${(add.right - centre) / px} dp right of the middle")
+                assertTrue((centre - row.left) / px <= 380.6f, "the row starts ${(centre - row.left) / px} dp left of the middle")
+                assertTrue((centre - chip.left) / px <= 380.6f, "the filter chips share the column")
+            } else {
+                assertTrue((add.right - centre) / px > 150f, "on a phone the column is the window")
+            }
         }
     }
 
