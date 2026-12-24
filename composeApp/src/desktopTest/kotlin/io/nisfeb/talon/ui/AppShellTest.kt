@@ -250,6 +250,19 @@ class AppShellTest {
         assertEquals(talonColors(false).surface, card, "this test means the light theme")
     }
 
+    // The list fills after its first frame, and Unread is put in before All.
+    // A narrow strip stays anchored on All and hid the left of it ("nread").
+    @Test
+    fun `the Unread chip is whole when it arrives on a narrow folder strip`() = app(density = 0.8f, seed = {
+        messages().upsert(MessageEntity("~nec", "170141184501", "~nec", 99_000, """[{"inline":["hello"]}]""", "/chat"))
+        unreads().upsert(io.nisfeb.talon.data.UnreadEntity("~nec", count = 15, notifyCount = 0, recencyMs = 99_000))
+    }) {
+        waitUntil(timeoutMillis = 20_000) { showing("Unread") }
+        waitForIdle()
+        val chip = onAllNodesWithText("Unread", useUnmergedTree = true).onFirst().fetchSemanticsNode()
+        assertEquals(chip.size.width.toFloat(), chip.boundsInRoot.width, 0.5f, "the word is not cut at the strip's edge")
+    }
+
     @Test
     fun `the Unread tab's total is the sidebar's Chats badge, with a muted chat, a blocked one and a group`() = app(
         seed = {
@@ -4360,4 +4373,3 @@ class AppShellTest {
         }
     }
 }
-

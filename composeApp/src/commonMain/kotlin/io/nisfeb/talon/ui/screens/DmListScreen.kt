@@ -2429,6 +2429,24 @@ private fun FolderTabs(
             }
         }
     }
+    // Unread and Mentions come and go as the list fills. A chip inserted
+    // before the one the strip is anchored on would sit off the left edge
+    // ("ead"), so the strip goes back to its start, unless the owner has
+    // dragged it by hand. The first run is skipped: it is not a change, and
+    // the hoisted state may hold where the owner left it.
+    var draggedByHand by remember { mutableStateOf(false) }
+    LaunchedEffect(rowState) {
+        rowState.interactionSource.interactions.collect {
+            if (it is androidx.compose.foundation.interaction.DragInteraction.Start) draggedByHand = true
+        }
+    }
+    var specialsSeen by remember { mutableStateOf(showUnread to showMentions) }
+    LaunchedEffect(showUnread, showMentions) {
+        if (specialsSeen != (showUnread to showMentions)) {
+            specialsSeen = showUnread to showMentions
+            if (!draggedByHand) rowState.scrollToItem(0)
+        }
+    }
     // Reveal the new-folder + chip when entering edit mode at the right
     // end of a scrollable strip.
     LaunchedEffect(editMode) {
