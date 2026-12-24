@@ -1759,11 +1759,9 @@ private fun NewPanel(
         // The repo's own line, as the Actions page shows it. It stays
         // until the next answer, as it does there.
         if (answerProblem != null) {
-            Text(
-                answerProblem,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            io.nisfeb.talon.ui.ErrorCard(
+                io.nisfeb.talon.util.Problem(answerProblem),
+                Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
             )
         }
         if (rows.isEmpty()) {

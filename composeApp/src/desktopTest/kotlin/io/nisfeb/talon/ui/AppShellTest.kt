@@ -486,8 +486,8 @@ class AppShellTest {
     fun `the assistant's key prompt opens Settings on AI`() {
         for (w in listOf(390.dp, 1200.dp)) app(width = w) {
             openPlace("Assistant")
-            waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
-            tap("Open AI settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Choose a model") }
+            tap("Choose a model")
             waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
             assertTrue(!showing("Density") && !showing("Enable Groundwire Assistant"), "AI, not Appearance or Assistant, at $w")
         }
@@ -497,8 +497,8 @@ class AppShellTest {
     fun `Orrery's set-up prompt opens Settings on Assistant`() {
         for (w in listOf(390.dp, 1200.dp)) app(width = w) {
             openPlace("Orrery")
-            waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
-            tap("Open Orrery settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Turn on Orrery") }
+            tap("Turn on Orrery")
             waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
             assertTrue(!showing("Density"), "not Appearance, at $w")
         }
@@ -522,8 +522,8 @@ class AppShellTest {
     @Test
     fun `a deep link opens the page, and Back goes to the list, not out of Settings`() = app(width = 390.dp) {
         openPlace("Assistant")
-        waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
-        tap("Open AI settings")
+        waitUntil(timeoutMillis = 5_000) { showing("Choose a model") }
+        tap("Choose a model")
         waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
         onNodeWithContentDescription("Back").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Always on") }
@@ -534,8 +534,8 @@ class AppShellTest {
     fun `Settings opened from the menu afterwards does not remember the earlier page`() {
         for (w in listOf(390.dp, 1200.dp)) app(width = w) {
             openPlace("Orrery")
-            waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
-            tap("Open Orrery settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Turn on Orrery") }
+            tap("Turn on Orrery")
             waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
             openPlace("Chats")
             waitUntil(timeoutMillis = 5_000) { present("New message") }
@@ -2927,11 +2927,14 @@ class AppShellTest {
         val second = onNodeWithText("Alpha Quiet").fetchSemanticsNode().boundsInRoot.top
         assertTrue(first < second, "the group with a request leads")
         onNodeWithText("Slow Readers").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("Requests") }
+        tap("Requests")
         waitUntil(timeoutMillis = 10_000) { showing("Requests · 1") }
         onAllNodesWithText("Accept")[0].performScrollTo().performClick()
         waitUntil(timeoutMillis = 10_000) { ship.pokesTo("groups").isNotEmpty() }
         val body = ship.pokesTo("groups").last().json.toString()
         assertTrue("~nec" in body && "approve" in body, body)
+        onNodeWithContentDescription("Back").performClick() // to the group's settings
         onNodeWithContentDescription("Back").performClick()
         waitUntil(timeoutMillis = 10_000) { showing("Groups you run") && !showing("1 request") }
         assertTrue(showing("Nothing waiting"))

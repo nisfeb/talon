@@ -434,13 +434,15 @@ class HomeScreenTest {
         ) {
             waitUntil(timeoutMillis = 5_000) { shows("Orrery did not take that answer: already answered") }
             onNodeWithText("Orrery did not take that answer: already answered").assertExists()
-            val shot = onNodeWithText("Orrery did not take that answer: already answered").captureToImage().toPixelMap()
+            // The card's icon and edge carry the colour, left of the words.
+            val words = onNodeWithText("Orrery did not take that answer: already answered").fetchSemanticsNode().boundsInRoot
+            val shot = onRoot().captureToImage().toPixelMap()
             var hit = false
-            for (x in 0 until shot.width) for (y in 0 until shot.height) {
+            for (x in (words.left.toInt() - 48).coerceAtLeast(0) until words.left.toInt()) for (y in words.top.toInt() until words.bottom.toInt()) {
                 val c = shot[x, y]
                 if (kotlin.math.abs(c.red - error.red) + kotlin.math.abs(c.green - error.green) + kotlin.math.abs(c.blue - error.blue) < 0.3f) hit = true
             }
-            assertTrue(hit, "the line is drawn in the error colour")
+            assertTrue(hit, "the line is marked in the error colour")
             onNodeWithContentDescription("Approve Work day").assertExists()
             assertTrue(onAllNodesWithText("Approve")[0].fetchSemanticsNode().config.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled).not())
         }

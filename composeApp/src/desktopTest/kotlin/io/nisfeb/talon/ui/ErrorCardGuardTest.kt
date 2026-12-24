@@ -30,13 +30,15 @@ class ErrorCardGuardTest {
         "commonMain/kotlin/io/nisfeb/talon/ui/NotificationSetupDialog.kt" to 1,
         "commonMain/kotlin/io/nisfeb/talon/ui/PartyLineBar.kt" to 4,
         "commonMain/kotlin/io/nisfeb/talon/ui/PartyLineFullScreen.kt" to 3,
+        // "Remove", which is meant to be red.
+        "commonMain/kotlin/io/nisfeb/talon/ui/PicturePickerSheet.kt" to 1,
         "commonMain/kotlin/io/nisfeb/talon/ui/StickersUi.kt" to 5,
         "commonMain/kotlin/io/nisfeb/talon/ui/StoryRenderer.kt" to 1,
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/AiSettingsSection.kt" to 3,
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/AppsSettingsScreen.kt" to 2,
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/AssistantUi.kt" to 1,
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/CalendarScreen.kt" to 14,
-        "commonMain/kotlin/io/nisfeb/talon/ui/screens/DmChatScreen.kt" to 2,
+        "commonMain/kotlin/io/nisfeb/talon/ui/screens/DmChatScreen.kt" to 1,
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/DmListScreen.kt" to 1,
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/EveningReviewScreen.kt" to 1,
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/GalleryGridScreen.kt" to 1,
@@ -60,7 +62,6 @@ class ErrorCardGuardTest {
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/OrreryActionsScreen.kt" to 2,
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/SettingsScreen.kt" to 6,
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/SidebarSettingsScreen.kt" to 1,
-        "commonMain/kotlin/io/nisfeb/talon/ui/screens/ThreadList.kt" to 1,
         "commonMain/kotlin/io/nisfeb/talon/ui/screens/TouchMenu.kt" to 1,
     )
 

@@ -64,7 +64,8 @@ class ErrorCardTest {
         val text = onNodeWithText(line).getBoundsInRoot()
         val above = text.top - card.top
         val below = card.bottom - text.bottom
-        assertTrue(kotlin.math.abs((above - below).value) < 0.5f, "above $above, below $below")
+        // A line an odd number of pixels tall cannot be centred exactly.
+        assertTrue(kotlin.math.abs((above - below).value) <= 1f, "above $above, below $below")
     }
 
     @Test
