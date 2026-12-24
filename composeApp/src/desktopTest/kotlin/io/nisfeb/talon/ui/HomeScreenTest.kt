@@ -286,13 +286,12 @@ class HomeScreenTest {
         // Taller lines above push the card down the page, which is not the card cutting it.
         onAllNodesWithText(text, substring = true)[0].performScrollTo()
         val n = onAllNodesWithText(text, substring = true)[0].fetchSemanticsNode()
-        // A line of the small label style is 16dp. Text squeezed by a short card is
-        // measured shorter than that, so the size says it as well as the clip.
-        val line = 16f * density.density
+        // Text squeezed by a short card is laid out shorter than its lines, which
+        // the layout says itself. A line's height is the font's, so none is assumed.
         val laid = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
         n.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
         if (laid.single().didOverflowHeight) return false
-        return n.size.height >= line - 1f && n.boundsInRoot.height >= n.size.height - 1f && n.boundsInRoot.width >= n.size.width - 1f
+        return n.boundsInRoot.height >= n.size.height - 1f && n.boundsInRoot.width >= n.size.width - 1f
     }
 
     @Test
