@@ -155,13 +155,16 @@ fun ProfileEditScreen(
     }
     // Back in the form with nothing changed returns to the page; with an
     // edit it asks, and Discard leaves as before.
-    io.nisfeb.talon.ui.PlatformBackHandler(enabled = editing && !saving) {
+    // While a save is out there is no way off the screen: a refusal that came
+    // after it was left was said to nobody, and the edit is not lost by waiting.
+    io.nisfeb.talon.ui.PlatformBackHandler(enabled = editing) {
+        if (saving) return@PlatformBackHandler
         if (dirty) askDiscard(null) else editing = false
     }
-    DisposableEffect(sections, dirty && !saving) {
+    DisposableEffect(sections, dirty, saving) {
         val s = sections
-        if (s == null || !dirty || saving) return@DisposableEffect onDispose { }
-        val guard: (() -> Unit) -> Unit = { leave -> askDiscard(leave) }
+        if (s == null || !(dirty || saving)) return@DisposableEffect onDispose { }
+        val guard: (() -> Unit) -> Unit = { leave -> if (!saving) askDiscard(leave) }
         s.guard = guard
         onDispose { if (s.guard === guard) s.guard = null }
     }
@@ -218,7 +221,7 @@ fun ProfileEditScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             io.nisfeb.talon.ui.NavIcon(onBack = {
-                if (dirty && !saving) askDiscard(null) else if (editing && !saving) editing = false else onBack()
+                if (saving) Unit else if (dirty) askDiscard(null) else if (editing) editing = false else onBack()
             })
             Text(
                 if (editing) "Edit profile" else "My profile",

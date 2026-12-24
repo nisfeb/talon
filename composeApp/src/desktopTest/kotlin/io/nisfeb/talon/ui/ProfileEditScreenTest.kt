@@ -55,7 +55,7 @@ class ProfileEditScreenTest {
         override suspend fun keys(ship: String) = Result.success<AzimuthRpc.Keys?>(AzimuthRpc.Keys(auth = "0xauthkey", crypt = "0xcryptkey", suite = 1))
     }
 
-    private fun profile(keys: AzimuthRpc = AzimuthRpc.None, edit: Boolean = true, prepare: FakeShip.() -> Unit = {}, block: ComposeUiTest.(FakeShip) -> Unit) {
+    private fun profile(keys: AzimuthRpc = AzimuthRpc.None, edit: Boolean = true, prepare: FakeShip.() -> Unit = {}, sections: io.nisfeb.talon.ui.Sections? = null, block: ComposeUiTest.(FakeShip) -> Unit) {
         val tmp = createTempDirectory(prefix = "talon-profile-edit-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
@@ -74,7 +74,7 @@ class ProfileEditScreenTest {
                         },
                     ) {
                         TalonTheme(darkTheme = false) {
-                            if (shown.value) ProfileEditScreen(db = db, repo = repo, ourPatp = "~zod", onBack = { did += "back" }, keys = keys)
+                            if (shown.value) ProfileEditScreen(db = db, repo = repo, ourPatp = "~zod", onBack = { did += "back" }, keys = keys, sections = sections)
                         }
                     }
                 }
@@ -190,6 +190,38 @@ class ProfileEditScreenTest {
         shown.value = false
         waitForIdle()
         waitUntil(timeoutMillis = 10_000) { ship.pokesTo("contacts").any { "Zed" in it.json.toString() } }
+    }
+
+    // A refusal that came after the screen was left was said to nobody. While
+    // the save is out there is no way off the screen, so it is said here.
+    @Test
+    fun `a save in flight cannot be left by back, so its refusal is seen`() = profile(
+        prepare = { holdPoke = 1_500; refuse = { if (it.app == "contacts") "not now" else null } },
+    ) {
+        onNode(hasSetTextAction() and hasText("Nickname")).performTextReplacement("Zed")
+        onNodeWithText("Save").performScrollTo().performClick()
+        onNodeWithContentDescription("Back").performClick()
+        assertTrue("back" !in did, "back does nothing while the save is out")
+        waitUntil(timeoutMillis = 10_000) { shows("Couldn't save your profile") }
+        assertTrue("back" !in did)
+    }
+
+    @Test
+    fun `a save in flight cannot be left from the shell's rail either`() {
+        val sections = io.nisfeb.talon.ui.Sections()
+        profile(prepare = { holdPoke = 1_500; refuse = { if (it.app == "contacts") "not now" else null } }, sections = sections) {
+            onNode(hasSetTextAction() and hasText("Nickname")).performTextReplacement("Zed")
+            onNodeWithText("Save").performScrollTo().performClick()
+            waitForIdle()
+            sections.leave { did += "left" }
+            waitForIdle()
+            assertTrue("left" !in did, "the rail does nothing while the save is out")
+            assertTrue(!shows("Discard your changes?"), "and asks nothing")
+            waitUntil(timeoutMillis = 10_000) { shows("Couldn't save your profile") }
+            // Free again once the answer is in, and the edit still asks.
+            sections.leave { did += "left" }
+            waitUntil(timeoutMillis = 5_000) { shows("Discard your changes?") }
+        }
     }
 
     @Test
