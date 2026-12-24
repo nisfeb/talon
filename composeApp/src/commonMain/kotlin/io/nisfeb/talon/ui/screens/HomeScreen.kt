@@ -110,6 +110,13 @@ import io.nisfeb.talon.ui.HomeWidget
 import io.nisfeb.talon.ui.HomeWidgetKind
 import io.nisfeb.talon.ui.columnPitch
 import io.nisfeb.talon.ui.homeStacks
+import io.nisfeb.talon.ui.listed
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import io.nisfeb.talon.ui.HOME_ROW_RANGE
+import io.nisfeb.talon.ui.NotificationDot
+import io.nisfeb.talon.ui.NotificationBadge
+import io.nisfeb.talon.ui.Avatar
 import io.nisfeb.talon.ui.stackedOrder
 import io.nisfeb.talon.ui.droppedAt
 import io.nisfeb.talon.ui.keepEdgeGesture
@@ -560,7 +567,11 @@ private fun HomeGrid(
             // columns come to on this window.
             val side = minOf(cellW, cellH)
             if (stacked && !w.kind.square) {
-                m.measure(androidx.compose.ui.unit.Constraints(cellW, cellW, 0, cellH))
+                // A list is as long as the rows it was asked for, which a
+                // height chosen on a desktop knows nothing of. The tallest
+                // widget there is still caps it, and it scrolls past that.
+                val cap = if (w.kind.listed) HOME_ROW_RANGE.last * unitPx else cellH
+                m.measure(androidx.compose.ui.unit.Constraints(cellW, cellW, 0, cap))
             } else m.measure(
                 androidx.compose.ui.unit.Constraints.fixed(
                     width = if (w.kind.square) side else cellW,
@@ -995,8 +1006,10 @@ private fun QuickRow(
     onClick: () -> Unit,
     onLongPress: () -> Unit,
     lineMaxLines: Int = 1,
+    avatar: (@Composable () -> Unit)? = null,
+    badge: @Composable () -> Unit = {},
 ) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             // Combined rather than a long-press detector over the top:
@@ -1005,34 +1018,41 @@ private fun QuickRow(
             // arrange the page and then walk off it.
             .combinedClickableWithSecondary(onClick = onClick, onLongClick = onLongPress)
             .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (at > 0) {
+        // The name beside it says who: the initials are not read out too.
+        if (avatar != null) Box(Modifier.clearAndSetSemantics { testTag = "homeAvatar" }) { avatar() }
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    shortRelativeTime(at, nowMs()),
+                    title,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (at > 0) {
+                    Text(
+                        shortRelativeTime(at, nowMs()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (line.isNotBlank()) {
+                Text(
+                    line,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = lineMaxLines,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (line.isNotBlank()) {
-            Text(
-                line,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = lineMaxLines,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        badge()
     }
 }
 
@@ -1057,19 +1077,28 @@ private fun ChatsPanel(
     onLongPress: () -> Unit,
 ) {
     val blocked = io.nisfeb.talon.ui.currentBlockedShips()
-    Panel(title(HomeWidgetKind.MESSAGES), TalonIcons.Chat, "All chats" to onAll) {
+    Panel(title(HomeWidgetKind.MESSAGES), TalonIcons.Chat, "All chats" to onAll, scrollable = true) {
         if (recent.isEmpty()) {
             Empty("Nothing yet.")
         } else {
             recent.forEach { m ->
-                val unread = (unreadBy[m.whom]?.count ?: 0) > 0
+                val unread = unreadBy[m.whom]?.count ?: 0
                 QuickRow(
                     title = contacts.conversationLabel(m.whom),
                     line = preview(m, contacts, ourShip, blocked),
                     at = m.sentMs,
-                    strong = unread,
+                    strong = unread > 0,
                     onClick = { onOpen(m.whom) },
                     onLongPress = onLongPress,
+                    avatar = {
+                        Avatar(
+                            label = contacts.avatarLabel(m.whom),
+                            url = contacts.conversationAvatar(m.whom),
+                            colorHex = contacts.conversationColor(m.whom),
+                            size = 32.dp,
+                        )
+                    },
+                    badge = { NotificationBadge(unread) },
                 )
             }
         }
@@ -1103,7 +1132,7 @@ private fun MailPanel(
     // rather than sitting empty as though there were no mail.
     val availability = mail?.availability?.collectAsState()?.value
     val page = mail?.page?.collectAsState()?.value
-    Panel("Mail", Icons.Filled.MailOutline, ("Inbox" to onAll).takeIf { mail != null }) {
+    Panel("Mail", Icons.Filled.MailOutline, ("Inbox" to onAll).takeIf { mail != null }, scrollable = true) {
         when {
             mail == null || availability == MailAvailability.NO_GRUBBERY ||
                 availability == MailAvailability.NOT_FETCHED ->
@@ -1123,6 +1152,16 @@ private fun MailPanel(
                     strong = row.unread,
                     onClick = { onOpen(row.id) },
                     onLongPress = onLongPress,
+                    avatar = {
+                        Avatar(
+                            label = contacts.conversationLabel(row.from),
+                            url = contacts.conversationAvatar(row.from),
+                            colorHex = contacts.conversationColor(row.from),
+                            size = 32.dp,
+                        )
+                    },
+                    // The listing says a thread is unread, not how much of it is.
+                    badge = { if (row.unread) NotificationDot() },
                 )
             }
         }
@@ -1714,7 +1753,7 @@ private fun NewPanel(
             actions = actions,
         )
     }
-    Panel(title(HomeWidgetKind.NEEDS), Icons.Filled.Notifications) {
+    Panel(title(HomeWidgetKind.NEEDS), Icons.Filled.Notifications, scrollable = true) {
         // The repo's own line, as the Actions page shows it. It stays
         // until the next answer, as it does there.
         if (answerProblem != null) {
@@ -1810,7 +1849,7 @@ private fun StatusPanel(
     val rows = remember(statuses, widget.pinned, widget.count, ourShip) {
         statusRows(statuses, widget.pinned, widget.count, ourShip)
     }
-    Panel("Statuses", Icons.Filled.Star, "All" to onAll) {
+    Panel("Statuses", Icons.Filled.Star, "All" to onAll, scrollable = true) {
         if (rows.isEmpty()) {
             Empty("No statuses yet.")
         } else {

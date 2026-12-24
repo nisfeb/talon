@@ -134,6 +134,10 @@ data class ContactMap(
         else -> whom
     }
 
+    /** The name an avatar draws its initials and colour from: a channel's is its group's, as on the group's own card. */
+    fun avatarLabel(whom: String): String =
+        nestToFlag[whom]?.let { byGroupFlag[it]?.title }?.takeIf { it.isNotBlank() } ?: conversationLabel(whom)
+
     fun conversationAvatar(whom: String): String? = when {
         whom.startsWith("~") -> byShip[whom]?.avatarUrl
         whom.startsWith("chat/") ||

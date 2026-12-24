@@ -21,8 +21,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -449,6 +451,47 @@ class HomeScreenTest {
         assertTrue(reject[0].right <= page - 16f * dp + 1f, "Reject inside the page margin")
         assertTrue(reject[0].left - approve[0].right >= 8f * dp - 1f, "Approve and Reject are 8dp apart")
         assertTrue(approve[1].top - reject[0].bottom >= 8f * dp - 1f, "one item's buttons are 8dp clear of the next's")
+    }
+
+    /** [node], a button, is drawn whole: no card's edge cuts it, or squeezes it to nothing. */
+    private fun ComposeUiTest.assertWhole(node: androidx.compose.ui.test.SemanticsNodeInteraction, what: String) {
+        node.performScrollTo()
+        waitForIdle()
+        // A row past the card's end is measured and never placed, with bounds all the same.
+        node.assertIsDisplayed()
+        val n = node.fetchSemanticsNode()
+        assertTrue(n.boundsInRoot.height >= 48f * density.density - 1f, "$what is ${n.boundsInRoot.height}px tall")
+        assertEquals(n.size.width.toFloat(), n.boundsInRoot.width, 1f, "$what is cut off sideways")
+    }
+
+    // The default card is seven rows tall, and a phone puts each pair of
+    // buttons under its words, so the second pair was past the card's end.
+    @Test
+    fun `at phone width every suggestion's buttons are whole, on a card as tall as its rows`() = home(
+        // An unread chat is a row of the card too, above the suggestions.
+        seed = seeded, width = phone, actions = dueTwo, onAnswerAction = { _, _ -> },
+    ) {
+        waitUntil(timeoutMillis = 5_000) { shows("Approve") }
+        for (a in dueTwo) for (verb in listOf("Approve", "Reject")) assertWhole(onNodeWithContentDescription("$verb ${a.title}"), "$verb ${a.title}")
+        val first = onNodeWithContentDescription("Approve ${dueTwo[0].title}").fetchSemanticsNode().boundsInRoot
+        assertTrue(first.height >= 48f * density.density - 1f, "both pairs show at once, with no scrolling inside the card")
+    }
+
+    @Test
+    fun `on a desktop a suggestion past the card's end is scrolled to`() {
+        val five = (1..5).map { NewAction("a$it", "task", "Suggestion $it", "x", "Friday 25 September at 6:30 PM") }
+        home(actions = five, onAnswerAction = { _, _ -> }) {
+            waitUntil(timeoutMillis = 5_000) { shows("Approve") }
+            for (a in five) assertWhole(onNodeWithContentDescription("Approve ${a.title}"), a.title)
+        }
+    }
+
+    @Test
+    fun `a chat row on Home has a picture and says how many are unread`() = home(seed = seeded) {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("homeAvatar", useUnmergedTree = true).fetchSemanticsNodes().size == 2 }
+        // One of the two has two unread. The read one has no count.
+        onNodeWithContentDescription("2 unread", useUnmergedTree = true).assertExists()
+        assertEquals(1, onAllNodesWithContentDescription("unread", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     @Test

@@ -81,6 +81,10 @@ val HOME_ROW_RANGE = 3..18
  *  width and height on both sides, so it keeps its shape on every window. */
 val HomeWidgetKind.square: Boolean get() = this == HomeWidgetKind.ASSISTANT
 
+/** A widget whose length is the rows it was asked for ([HomeWidget.count]). */
+val HomeWidgetKind.listed: Boolean
+    get() = this == HomeWidgetKind.NEEDS || this == HomeWidgetKind.MESSAGES || this == HomeWidgetKind.MAIL || this == HomeWidgetKind.STATUS
+
 /**
  * The columns a square widget of [rows] row units needs at this column
  * pitch: enough to hold it and no more, so it does not keep a wide
