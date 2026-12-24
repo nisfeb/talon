@@ -226,7 +226,7 @@ fun LocalShipSection(localShip: LocalShip) {
         Spacer(Modifier.height(12.dp))
         Text("Dojo", style = MaterialTheme.typography.titleSmall)
         Text(
-            "Your Groundwire node's terminal. Anything you would type into a dojo goes here.",
+            "Your node's terminal. Anything you would type into a dojo goes here.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -267,7 +267,7 @@ private fun DojoPanel(localShip: LocalShip, enabled: Boolean) {
     ) {
         SelectionContainer {
             Text(
-                shown.ifEmpty { if (enabled) "Waiting for output…" else "Your Groundwire node is not running." },
+                shown.ifEmpty { if (enabled) "Waiting for output…" else "Your node is not running." },
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
             )

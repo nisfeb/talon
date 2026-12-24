@@ -523,7 +523,7 @@ fun SettingsScreen(
                     "Off by default. Comets always show word names -- " +
                         "their address is their key. A planet's is " +
                         "not, so turning this on has Groundwire look each " +
-                        "one up from your own Groundwire node, which only works " +
+                        "one up from your own node, which only works " +
                         "where that node can answer."
                 },
                 enabled = nonCometNames && !alwaysPatp,
@@ -716,7 +716,7 @@ fun SettingsScreen(
             )
             Text(
                 "How the dial reads out temperature. Kept on this " +
-                    "device rather than on your Groundwire node: which units somebody reads " +
+                    "device rather than on your node: which units somebody reads " +
                     "is a fact about them, not about their identity.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -888,7 +888,7 @@ fun SettingsScreen(
             FeatureToggleRow(
                 label = "Power features",
                 description = "Unlocks `/poke <app> <mark> <json>` from any composer — " +
-                    "send arbitrary pokes to agents on your ship. Per-device opt-in; " +
+                    "send arbitrary pokes to agents on your node. Per-device opt-in; " +
                     "leaving this on multiple devices grants the same surface on each.",
                 enabled = powerFeaturesEnabled,
                 onChange = { uiSettings.setPowerFeaturesEnabled(it) },
@@ -1166,7 +1166,7 @@ private fun AboutSection(
         ).collectAsState()
     if (callController != null) {
         AboutRow(
-            label = "Your Groundwire node's calling app",
+            label = "Your node's calling app",
             value = when {
                 shipWire <= 0 -> "not installed on your node"
                 shipWire < io.nisfeb.talon.call.TrunkWire.WIRE_VERSION ->
@@ -1414,7 +1414,7 @@ private fun CallPolicySection(controller: io.nisfeb.talon.call.CallController) {
     Column {
         SettingsHeading("Who can call you")
         Text(
-            "Your Groundwire node decides this, so it applies to every device you're " +
+            "Your node decides this, so it applies to every device you're " +
                 "signed in on — and to any other app sharing your call setup.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1490,7 +1490,7 @@ private fun CallServersSection(controller: io.nisfeb.talon.call.CallController) 
         SettingsHeading("Call servers")
         Text(
             "How a one-to-one call finds a path between you when you're " +
-                "on different networks. Stored on your Groundwire node, so it's the " +
+                "on different networks. Stored on your node, so it's the " +
                 "same on every device. Party lines don't use these — they " +
                 "get their own from the group's server.",
             style = MaterialTheme.typography.bodySmall,
@@ -1930,7 +1930,7 @@ private fun RelayRegistrationPanel(config: RelayPanelConfig) {
     SettingsHeading("Background delivery")
     Text(
         if (io.nisfeb.talon.ui.isRelayNotificationSetupNeeded) {
-            "With the app closed, this ${io.nisfeb.talon.ui.iosDeviceName} hears from your Groundwire node only " +
+            "With the app closed, this ${io.nisfeb.talon.ui.iosDeviceName} hears from your node only " +
                 "through a relay. The default endpoint is the Groundwire-operated host."
         } else {
             "Optional: register this device with a notification relay so " +
@@ -2043,7 +2043,7 @@ private fun RelayRegistrationPanel(config: RelayPanelConfig) {
     val shipUrl = config.activeShipUrl
     if (ship == null || shipUrl == null) {
         Text(
-            "Sign in to a Groundwire node to register with the relay.",
+            "Sign in to a node to register with the relay.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -2116,7 +2116,7 @@ private fun RelayRegistrationPanel(config: RelayPanelConfig) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Paste this Groundwire node's access code (+code). The relay logs in once " +
+                        "Paste this node's access code (+code). The relay logs in once " +
                             "to derive a session cookie, then forgets the " +
                             "access code. See the design doc for full security " +
                             "details.",
@@ -2602,7 +2602,7 @@ private fun FontSection(uiSettings: io.nisfeb.talon.ui.UiSettings) {
     val files = repo?.files ?: io.nisfeb.talon.ui.FontFiles.default
     SettingsHeading("Font")
     Text(
-        "Set on all your devices. A font you add is kept on your Groundwire node, private to you, and your other devices fetch it. A .ttf or .otf added through your node's grubbery page is offered too.",
+        "Set on all your devices. A font you add is kept on your node, private to you, and your other devices fetch it. A .ttf or .otf added through your node's grubbery page is offered too.",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -2651,7 +2651,7 @@ private fun FontSection(uiSettings: io.nisfeb.talon.ui.UiSettings) {
     removing?.let { family ->
         io.nisfeb.talon.ui.ConfirmDestructive(
             title = "Remove $family?",
-            text = "It goes from all your devices and from your Groundwire node. To use it again, add the file again.",
+            text = "It goes from all your devices and from your node. To use it again, add the file again.",
             confirm = "Remove",
             dismiss = "Keep",
             onConfirm = { repo?.remove(family) },
@@ -2692,9 +2692,9 @@ private fun PhoneNotificationsRow(config: RelayPanelConfig) {
             Text("Notifications on this ${io.nisfeb.talon.ui.iosDeviceName}", style = MaterialTheme.typography.bodyMedium)
             Text(
                 when (from) {
-                    io.nisfeb.talon.notify.PhoneNotifications.Ship -> "On: your Groundwire node tells this ${io.nisfeb.talon.ui.iosDeviceName} when something arrives."
+                    io.nisfeb.talon.notify.PhoneNotifications.Ship -> "On: your node tells this ${io.nisfeb.talon.ui.iosDeviceName} when something arrives."
                     io.nisfeb.talon.notify.PhoneNotifications.Relay -> "On: the relay tells this ${io.nisfeb.talon.ui.iosDeviceName} when something arrives."
-                    io.nisfeb.talon.notify.PhoneNotifications.Off -> "Off: with the app closed, this ${io.nisfeb.talon.ui.iosDeviceName} hears nothing from your Groundwire node."
+                    io.nisfeb.talon.notify.PhoneNotifications.Off -> "Off: with the app closed, this ${io.nisfeb.talon.ui.iosDeviceName} hears nothing from your node."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2754,9 +2754,9 @@ internal fun ShipNotificationsRow(config: RelayPanelConfig) {
     val (title, body) = when {
         via -> "Notifications come from $name" to (
             if (io.nisfeb.talon.ui.isRelayNotificationSetupNeeded) {
-                "Your Groundwire node sends them to $device itself, through its calling app. The Groundwire relay only hands them to Apple."
+                "Your node sends them to $device itself, through its calling app. The Groundwire relay only hands them to Apple."
             } else {
-                "Your Groundwire node sends them to $device itself, through its calling app. The Groundwire relay is not used."
+                "Your node sends them to $device itself, through its calling app. The Groundwire relay is not used."
             }
             )
         declined -> "Notifications come from the Groundwire relay" to

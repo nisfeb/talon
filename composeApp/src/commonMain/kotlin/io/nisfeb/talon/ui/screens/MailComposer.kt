@@ -522,7 +522,7 @@ fun MailComposer(
                                 oversize = picked
                                 problem = null
                             } else {
-                                problem = "${picked.displayName} is over $MAIL_CAP, which is your Groundwire node's limit."
+                                problem = "${picked.displayName} is over $MAIL_CAP, which is your node's limit."
                             }
                         } else {
                             files += picked
@@ -561,7 +561,7 @@ fun MailComposer(
             text = {
                 Text(
                     "${big.displayName} is ${if (kb >= 1024) "${kb / 1024} MB" else "$kb KB"}, and a mail " +
-                        "carries $MAIL_CAP at most. Your Groundwire node can hold it instead, " +
+                        "carries $MAIL_CAP at most. Your node can hold it instead, " +
                         "and the message carries a link to it. Anyone who has the link can open it, " +
                         "including people the message was not sent to.",
                     style = MaterialTheme.typography.bodyMedium,

@@ -131,7 +131,7 @@ fun OrreryRepoScreen(
         availability == io.nisfeb.talon.orrery.OrreryAvailability.MISSING -> {
             OrrerySetupScreen(
                 onBack = onBack,
-                title = "Orrery isn't installed on your Groundwire node",
+                title = "Orrery isn't installed on your node",
                 body = SETUP_SENTENCE,
                 actionLabel = onOpenApps?.let { "Install Orrery" },
                 onAction = onOpenApps,
@@ -142,7 +142,7 @@ fun OrreryRepoScreen(
         availability == io.nisfeb.talon.orrery.OrreryAvailability.SIGNED_OUT -> {
             OrrerySetupScreen(
                 onBack = onBack,
-                title = "Signed out of your Groundwire node",
+                title = "Signed out of your node",
                 body = "$SETUP_SENTENCE Sign in to your node to use it.",
                 actionLabel = onOpenSettings?.let { "Open settings" },
                 onAction = onOpenSettings,

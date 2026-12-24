@@ -1138,7 +1138,7 @@ private fun MailPanel(
                 availability == MailAvailability.NOT_FETCHED ->
                 Empty("This node has no mail app yet.")
 
-            availability == MailAvailability.SIGNED_OUT -> Empty("Signed out of your Groundwire node.")
+            availability == MailAvailability.SIGNED_OUT -> Empty("Signed out of your node.")
 
             page == null -> Empty("Looking…")
 
@@ -1477,7 +1477,7 @@ private fun CalendarPanel(
                 }
             }
 
-            availability == CalendarAvailability.SIGNED_OUT -> Empty("Signed out of your Groundwire node.")
+            availability == CalendarAvailability.SIGNED_OUT -> Empty("Signed out of your node.")
 
             // The first read failed with nothing kept to show: said, and
             // asked again on a tap. It said "Looking…" for good.
@@ -1675,13 +1675,13 @@ private fun EventRow(
  */
 internal fun installFailedLine(e: Throwable, what: String = "The calendar"): String = when {
     // A proxy's 502 too: said as a phrase in a sentence, it began in lower case.
-    io.nisfeb.talon.util.isShipSlow(e) -> "Your Groundwire node did not answer. Try again when it's back."
+    io.nisfeb.talon.util.isShipSlow(e) -> "Your node did not answer. Try again when it's back."
     else -> io.nisfeb.talon.util.readableReason(e.message) ?: "$what did not install. Try again shortly."
 }
 
 /** What a tick the ship did not take says: an untick said "was not ticked". */
 internal fun tickFailedLine(name: String, done: Boolean): String =
-    "\"${name.ifBlank { "The task" }}\" was not ${if (done) "ticked" else "unticked"}: your Groundwire node did not take it."
+    "\"${name.ifBlank { "The task" }}\" was not ${if (done) "ticked" else "unticked"}: your node did not take it."
 
 /** When a row is, said the way somebody glancing at it needs. */
 internal fun whenLabel(row: CalendarRow, nowMs: Long, zone: TimeZone, twentyFourHour: Boolean): String {

@@ -164,7 +164,7 @@ fun syncNoticeLine(signedOutOf: String?): String =
 
 /** What the login form says when a ship run here booted but did not sign
  *  in: the sign-in's own plain words, not the exception's text. */
-fun bootedLoginNotice(err: Throwable): String = "Your Groundwire node booted. " + friendlyError(err)
+fun bootedLoginNotice(err: Throwable): String = "Your node booted. " + friendlyError(err)
 
 /** What the login form says to a ship whose sign-in lapsed. */
 fun lapsedLoginNotice(ship: String): String =
@@ -613,7 +613,7 @@ internal fun friendlyError(err: Throwable): String {
         // not the code. It read as "Couldn't sign in: Request timeout has
         // expired [url=…]".
         io.nisfeb.talon.util.isTransientNetworkError(err) ->
-            "Your Groundwire node didn't answer in time. Check your connection and try again."
+            "Your node didn't answer in time. Check your connection and try again."
         else -> "Couldn't sign in: " + (io.nisfeb.talon.util.readableReason(msg) ?: "something went wrong.")
     }
 }

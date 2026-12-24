@@ -115,7 +115,7 @@ fun MailList(
     if (confirmingDelete) {
         io.nisfeb.talon.ui.ConfirmDestructive(
             title = "Delete ${chosen.size} thread${if (chosen.size == 1) "" else "s"}?",
-            text = "They are deleted from your Groundwire node. This cannot be undone.",
+            text = "They are deleted from your node. This cannot be undone.",
             dismiss = "Keep",
             onConfirm = { repo.deleteMany(chosen); picked = emptySet() },
             onDismiss = { confirmingDelete = false },

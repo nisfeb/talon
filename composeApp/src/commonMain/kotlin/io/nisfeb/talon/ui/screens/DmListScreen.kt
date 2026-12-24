@@ -2262,7 +2262,7 @@ internal fun ShipSwitcherDrawer(
                 Text(
                     "Signs out and removes everything stored on this device for " +
                         "${io.nisfeb.talon.ui.shipHandle(ship)}: its chats, groups and unread marks. Nothing on the " +
-                        "Groundwire node itself is touched, and signing in again downloads it " +
+                        "node itself is touched, and signing in again downloads it " +
                         "afresh.",
                 )
             },

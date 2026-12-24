@@ -988,7 +988,7 @@ fun App(
                 io.nisfeb.talon.util.Log.i("Landing", "$text (${secs}s)")
                 if (!landingHidden) landingProgress = io.nisfeb.talon.ui.LandingProgress(text, secs, slow = secs > 600)
             }
-            step("Connecting to your Groundwire node")
+            step("Connecting to your node")
             repo.bootstrapping.first { !it }
             // Join, then keep reconciling the group list until the group
             // is really here. A fresh comet is busy with updates and the
@@ -3046,7 +3046,7 @@ fun App(
                         assistantOff = orreryGate != true,
                         armillary = armillaryRepo,
                         latticeInstalled = sessionStore.active()?.shipUrl?.let { url ->
-                            { io.nisfeb.talon.urbit.LatticeInstall.installedOrUnknown(http, url) ?: error("Your Groundwire node could not be asked.") }
+                            { io.nisfeb.talon.urbit.LatticeInstall.installedOrUnknown(http, url) ?: error("Your node could not be asked.") }
                         },
                         latticeKey = sessionStore.active()?.ship.let { s -> remember(s, db) { s?.let { db.latticeKeys().stream(it) } } },
                         onNewLatticeKey = sessionStore.active()?.let { s ->
@@ -3064,7 +3064,7 @@ fun App(
                             }
                         },
                         groupsInstalled = sessionStore.active()?.shipUrl?.let { url ->
-                            { io.nisfeb.talon.urbit.GroupsInstall.installedOrUnknown(session.http, url) ?: error("Your Groundwire node could not be asked.") }
+                            { io.nisfeb.talon.urbit.GroupsInstall.installedOrUnknown(session.http, url) ?: error("Your node could not be asked.") }
                         },
                         pendingPermits = sessionStore.active()?.shipUrl?.let { url ->
                             { io.nisfeb.talon.ui.fetchPendingPermits(session.http, url) }

@@ -458,7 +458,7 @@ fun CalendarScreen(
     }
     fun tick(id: String, done: Boolean) {
         scope.launch {
-            if (!repo.setDone(id, done)) status = repo.failedLine("Your Groundwire node did not take the change.")
+            if (!repo.setDone(id, done)) status = repo.failedLine("Your node did not take the change.")
         }
     }
     /** Closes the editor and says what is happening; the calendar's
@@ -485,7 +485,7 @@ fun CalendarScreen(
     }
     /** Answer an invitation, saying what did not go: the copy, or the word to its host. */
     fun answerInvite(key: String, host: String, st: String, cal: String) =
-        say("Answering…", "Your Groundwire node did not take the answer.") {
+        say("Answering…", "Your node did not take the answer.") {
             val got = repo.answerInvite(key, st, cal) ?: return@say false
             status = when {
                 !got.ok -> "The event could not be put on that calendar" + if (got.told) "; $host has your answer." else ", and $host could not be told yet. $RETOLD"
@@ -498,7 +498,7 @@ fun CalendarScreen(
     fun answer(r: CalendarRow, st: String) {
         viewing = null
         if (r.host.isNotEmpty()) answerInvite("${r.host}/${r.id}", r.host, st, r.cal)
-        else say("Answering…", "Your Groundwire node did not take the answer.") {
+        else say("Answering…", "Your node did not take the answer.") {
             // Refused when the event names no guest who is the owner;
             // looked for behind the write, which leaving does not stop.
             val since = nowMs()
@@ -641,7 +641,7 @@ fun CalendarScreen(
                 if (showTasks) Icon(TalonIcons.CalendarMonth, contentDescription = "Month")
                 else Icon(TalonIcons.Checklist, contentDescription = "Tasks")
             }
-            io.nisfeb.talon.ui.IconButton(tip = "Refresh", onClick = { say("Refreshing…", "Your Groundwire node did not answer.") { repo.refreshAll(); repo.error.value == null } }) {
+            io.nisfeb.talon.ui.IconButton(tip = "Refresh", onClick = { say("Refreshing…", "Your node did not answer.") { repo.refreshAll(); repo.error.value == null } }) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
             }
             io.nisfeb.talon.ui.IconButton(tip = "Calendars", onClick = { managing = true }) {
@@ -658,7 +658,7 @@ fun CalendarScreen(
                 return@Column
             }
             CalendarAvailability.SIGNED_OUT -> {
-                Text("Signed out of your Groundwire node.", modifier = Modifier.padding(16.dp))
+                Text("Signed out of your node.", modifier = Modifier.padding(16.dp))
                 return@Column
             }
             else -> Unit
@@ -1092,7 +1092,7 @@ fun CalendarScreen(
                         if (!readOnlyHere && r.repeats) {
                             TextButton(onClick = {
                                 val idx = r.idx
-                                act("Skipping this one…", "Your Groundwire node did not skip it.") {
+                                act("Skipping this one…", "Your node did not skip it.") {
                                     repo.pokeEvent(buildJsonObject { put("action", "skip-event"); put("id", r.id); put("idx", idx) })
                                 }
                                 viewing = null
@@ -1151,7 +1151,7 @@ fun CalendarScreen(
                             )
                             TextButton(onClick = { confirmDelete = false }) { Text("Keep") }
                             TextButton(onClick = {
-                                removeNow(r.id, if (r.repeats) "Deleting the series…" else "Deleting…", "Your Groundwire node did not delete \"${r.name}\"; it is still there.")
+                                removeNow(r.id, if (r.repeats) "Deleting the series…" else "Deleting…", "Your node did not delete \"${r.name}\"; it is still there.")
                                 viewing = null
                             }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                         }
@@ -1240,7 +1240,7 @@ fun CalendarScreen(
                 val card = if (target != null) textOf(ghost!!) else null
                 if (ghost != null) pendingRows = pendingRows + ghost
                 if (id != null) pendingEdits = pendingEdits + (id to d)
-                act(if (id == null) "Adding…" else "Saving…", "Your Groundwire node did not take the change; \"${d.name.trim()}\" is as it was.") {
+                act(if (id == null) "Adding…" else "Saving…", "Your node did not take the change; \"${d.name.trim()}\" is as it was.") {
                     // The whole write on the repo's scope: leaving the screen
                     // no longer cancels it partway (a series edit is two pokes).
                     val (written, check) = repo.carry {
@@ -1303,7 +1303,7 @@ fun CalendarScreen(
                     // Not saved: the editor back with what was typed, and why.
                     // It closed for good, and a ship down for a restart lost the edit.
                     if (!ok && editing == null) {
-                        editFailed = refused?.let { "Not saved: $it" } ?: repo.failedLine("Your Groundwire node did not take the change.")
+                        editFailed = refused?.let { "Not saved: $it" } ?: repo.failedLine("Your node did not take the change.")
                         editing = id to d
                     }
                     if (ok) {
@@ -1345,13 +1345,13 @@ fun CalendarScreen(
             },
             onDelete = if (id == null) null else {
                 {
-                    removeNow(id, if (draft.repeats) "Deleting the series…" else "Deleting…", "Your Groundwire node did not delete \"${draft.name.trim()}\"; it is still there.")
+                    removeNow(id, if (draft.repeats) "Deleting the series…" else "Deleting…", "Your node did not delete \"${draft.name.trim()}\"; it is still there.")
                 }
             },
             onSkip = if (id == null || editingIdx == null) null else {
                 {
                     val idx = editingIdx!!
-                    act("Skipping this one…", "Your Groundwire node did not skip it.") {
+                    act("Skipping this one…", "Your node did not skip it.") {
                         repo.pokeEvent(buildJsonObject { put("action", "skip-event"); put("id", id); put("idx", idx) })
                     }
                 }
@@ -1372,46 +1372,46 @@ fun CalendarScreen(
             zones = zones,
             sync = syncRows,
             conflicts = conflicts,
-            onClearConflicts = { say("Clearing…", "Your Groundwire node did not clear them.") { repo.clearConflicts() } },
+            onClearConflicts = { say("Clearing…", "Your node did not clear them.") { repo.clearConflicts() } },
             defaultCalendar = defaultCalendar,
             onSetDefaultCalendar = { repo.defaultCalendar.value = it },
             onMove = repo::moveCalendar,
             deviceZone = deviceZone,
-            onSetZone = { z -> act("Setting the zone…", "Your Groundwire node did not take the zone.") { repo.setZone(z) } },
+            onSetZone = { z -> act("Setting the zone…", "Your node did not take the zone.") { repo.setZone(z) } },
             leadMin = leadMin,
-            onSetLeadMin = { m -> act("Saving…", "Your Groundwire node did not take the change.") { repo.setLeadMin(m) } },
+            onSetLeadMin = { m -> act("Saving…", "Your node did not take the change.") { repo.setLeadMin(m) } },
             onDismiss = { managing = false },
             status = status,
-            onMakeLocal = { id -> say("Making it local…", "Your Groundwire node would not make that calendar local.") { repo.makeLocal(id) } },
+            onMakeLocal = { id -> say("Making it local…", "Your node would not make that calendar local.") { repo.makeLocal(id) } },
             onOpenWebSettings = onOpenWebSettings,
             onShare = { id, ship, edit ->
                 status = "Sharing with $ship…"
                 scope.launch {
                     status = try {
                         when (repo.share(id, ship, edit)) {
-                            null -> "Your Groundwire node would not share that calendar."
+                            null -> "Your node would not share that calendar."
                             false -> "$ship could not be reached (down, or no calendar there yet). The share is recorded; share again once it is up to send the offer."
                             true -> null
                         }
                     } catch (e: io.nisfeb.talon.mail.AuspexError.Unreachable) {
-                        "Your Groundwire node could not be reached; nothing was shared."
+                        "Your node could not be reached; nothing was shared."
                     }
                 }
             },
-            onRevoke = { id, ship -> say("Revoking…", "Your Groundwire node did not revoke it.") { repo.revoke(id, ship) } },
-            onAccept = { key -> say("Accepting…", "Your Groundwire node would not accept that offer.") { repo.accept(key) } },
-            onDecline = { key -> say("Declining…", "Your Groundwire node did not decline it.") { repo.decline(key) } },
+            onRevoke = { id, ship -> say("Revoking…", "Your node did not revoke it.") { repo.revoke(id, ship) } },
+            onAccept = { key -> say("Accepting…", "Your node would not accept that offer.") { repo.accept(key) } },
+            onDecline = { key -> say("Declining…", "Your node did not decline it.") { repo.decline(key) } },
             onSync = { say("Syncing…", "A sync did not start; the rows say which.") { repo.syncNow() } },
             onAdd = { name, colour ->
                 val id = io.nisfeb.talon.calendar.newCalendarId(name, calendars.map { it.id })
-                say("Adding \"$name\"…", "Your Groundwire node did not add the calendar.") {
+                say("Adding \"$name\"…", "Your node did not add the calendar.") {
                     repo.poke(buildJsonObject { put("action", "add-calendar"); put("id", id); put("name", name); put("color", colour) })
                 }
             },
             onEdit = { id, name, colour ->
-                say("Saving…", "Your Groundwire node did not take the change.") { repo.poke(buildJsonObject { put("action", "edit-calendar"); put("id", id); put("name", name); put("color", colour) }) }
+                say("Saving…", "Your node did not take the change.") { repo.poke(buildJsonObject { put("action", "edit-calendar"); put("id", id); put("name", name); put("color", colour) }) }
             },
-            onDelete = { id -> say("Deleting the calendar…", "Your Groundwire node did not delete it.") { repo.poke(buildJsonObject { put("action", "del-calendar"); put("id", id) }) } },
+            onDelete = { id -> say("Deleting the calendar…", "Your node did not delete it.") { repo.poke(buildJsonObject { put("action", "del-calendar"); put("id", id) }) } },
         )
     }
 }
@@ -1722,7 +1722,7 @@ private fun EventEditor(
                             }
                     }
                     Text(
-                        "Your Groundwire node sends these as browser notifications where you have allowed them, and to the calendars it syncs with.",
+                        "Your node sends these as browser notifications where you have allowed them, and to the calendars it syncs with.",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -2103,7 +2103,7 @@ private fun CalendarsDialog(
                         }
                     }
                     Text(
-                        "Sent by your Groundwire node as well as each event's own reminders.",
+                        "Sent by your node as well as each event's own reminders.",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

@@ -1771,7 +1771,7 @@ fun DmChatScreen(
                     ) {
                         Text(
                             "Publishes this message and its thread replies as a " +
-                                "note on your own Groundwire node.",
+                                "note on your own node.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         OutlinedTextField(
@@ -2440,7 +2440,7 @@ private fun EmptyChatPlaceholder(
         )
         Text(
             text = when {
-                unread -> "Your Groundwire node did not send this chat. Open it again to retry."
+                unread -> "Your node did not send this chat. Open it again to retry."
                 isDm -> "Say hi to $label — your first message starts the DM."
                 else -> "Be the first to post in this channel."
             },
@@ -2990,7 +2990,7 @@ internal fun QueuedNote() {
             modifier = Modifier.size(14.dp),
         )
         Text(
-            "Queued · sends when your Groundwire node is back",
+            "Queued · sends when your node is back",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

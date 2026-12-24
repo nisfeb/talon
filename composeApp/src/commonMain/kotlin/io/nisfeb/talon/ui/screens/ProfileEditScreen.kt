@@ -101,7 +101,7 @@ fun ProfileEditScreen(
         if (io.nisfeb.talon.ui.isComet(ourPatp)) {
             keysProblem = "This is a comet: its address is the fingerprint of its own keys, so " +
                 "Azimuth holds no point for it. A Groundwire comet is attested on Bitcoin instead. " +
-                "Signing and checking still work; they use the key your Groundwire node publishes."
+                "Signing and checking still work; they use the key your node publishes."
             return@LaunchedEffect
         }
         keys.keys(ourPatp).fold(
@@ -109,7 +109,7 @@ fun ProfileEditScreen(
                 shipKeys = k
                 keysProblem = if (k == null) "Azimuth holds no keys for this node." else null
             },
-            onFailure = { keysProblem = "Could not read your keys from your Groundwire node's Azimuth mirror." },
+            onFailure = { keysProblem = "Could not read your keys from your node's Azimuth mirror." },
         )
     }
 
@@ -374,7 +374,7 @@ fun ProfileEditScreen(
                                     )
                                 } else {
                                     Text(
-                                        "Your Groundwire node's networking keys, as Azimuth holds them.",
+                                        "Your node's networking keys, as Azimuth holds them.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
