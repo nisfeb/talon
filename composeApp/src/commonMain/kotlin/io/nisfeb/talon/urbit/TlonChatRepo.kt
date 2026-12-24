@@ -791,6 +791,7 @@ class TlonChatRepo(
             }
         }
         var streaming: Job? = null
+        var streamOpenedMs = 0L
         if (kept != null) {
             Log.i(TAG, "resuming the channel")
             // What came while it was down is replayed: nothing to read again.
@@ -885,6 +886,7 @@ class TlonChatRepo(
                         Log.e(TAG, "subscribe failed", it)
                     }
             }
+            streamOpenedMs = nowMs()
             streaming = stream()
 
             // Re-scry init-posts + activity every reconnect so we catch up on
@@ -1110,7 +1112,15 @@ class TlonChatRepo(
         sessionJob = collectJob
         // A reconnect asked for while this one was connecting is answered
         // by it; left pending, it would skip the jitter on some later drop.
-        reconnectWake.tryReceive()
+        // Not one asked for since the stream opened, on a stream silent ever
+        // since: the network changed under it, most likely, and it is dead.
+        // Taken as answered, it left chat still until the watchdog.
+        val asked = reconnectWake.tryReceive().isSuccess
+        if (asked && streaming != null && lastReconnectMs >= streamOpenedMs && ch.streamIdleMs >= nowMs() - lastReconnectMs) {
+            Log.i(TAG, "reconnect asked for during the pass, and the stream quiet since: opening it again")
+            collectJob.cancel()
+            reconnectWake.trySend(Unit)
+        }
         val watchdogJob = launch {
             while (isActive && collectJob.isActive) {
                 delay(30_000L)
