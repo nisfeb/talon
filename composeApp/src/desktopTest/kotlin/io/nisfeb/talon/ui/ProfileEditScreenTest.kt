@@ -1,6 +1,9 @@
 package io.nisfeb.talon.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -55,7 +58,7 @@ class ProfileEditScreenTest {
         override suspend fun keys(ship: String) = Result.success<AzimuthRpc.Keys?>(AzimuthRpc.Keys(auth = "0xauthkey", crypt = "0xcryptkey", suite = 1))
     }
 
-    private fun profile(keys: AzimuthRpc = AzimuthRpc.None, edit: Boolean = true, prepare: FakeShip.() -> Unit = {}, sections: io.nisfeb.talon.ui.Sections? = null, block: ComposeUiTest.(FakeShip) -> Unit) {
+    private fun profile(keys: AzimuthRpc = AzimuthRpc.None, edit: Boolean = true, wide: Boolean = false, prepare: FakeShip.() -> Unit = {}, sections: io.nisfeb.talon.ui.Sections? = null, block: ComposeUiTest.(FakeShip) -> Unit) {
         val tmp = createTempDirectory(prefix = "talon-profile-edit-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
@@ -74,7 +77,11 @@ class ProfileEditScreenTest {
                         },
                     ) {
                         TalonTheme(darkTheme = false) {
-                            if (shown.value) ProfileEditScreen(db = db, repo = repo, ourPatp = "~zod", onBack = { did += "back" }, keys = keys, sections = sections)
+                            if (shown.value) androidx.compose.foundation.layout.Box(
+                                if (wide) Modifier.requiredWidth(1280.dp) else Modifier,
+                            ) {
+                                ProfileEditScreen(db = db, repo = repo, ourPatp = "~zod", onBack = { did += "back" }, keys = keys, sections = sections)
+                            }
                         }
                     }
                 }
@@ -106,6 +113,13 @@ class ProfileEditScreenTest {
         assertTrue(shows("Zod") && shows("around") && shows("runs the place"))
         assertTrue(onAllNodes(hasText("Edit")).fetchSemanticsNodes().isNotEmpty())
         assertTrue(shows("My profile") && !shows("Edit profile"))
+    }
+
+    @Test
+    fun `on a wide pane the profile is a column, so Edit is not stranded far right`() = profile(edit = false, wide = true) {
+        val bio = onNodeWithText("runs the place").fetchSemanticsNode().boundsInRoot
+        val edit = onNodeWithText("Edit").fetchSemanticsNode().boundsInRoot
+        assertTrue(edit.right - bio.left <= 561f, "Edit is within the column: ${edit.right - bio.left}")
     }
 
     @Test

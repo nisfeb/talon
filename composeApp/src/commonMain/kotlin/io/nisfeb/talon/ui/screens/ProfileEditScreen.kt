@@ -246,10 +246,15 @@ fun ProfileEditScreen(
                 ) {
                     when (section) {
                         ProfileSection.Profile -> if (!editing) {
-                            ProfileView(
-                                ourPatp = ourPatp, nickname = nickname, status = status, bio = bio,
-                                avatarUrl = avatarUrl, color = color, onEdit = { editing = true },
-                            )
+                            // A column, so Edit sits by what it edits on a wide pane.
+                            io.nisfeb.talon.ui.CappedColumn(560.dp) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ProfileView(
+                                        ourPatp = ourPatp, nickname = nickname, status = status, bio = bio,
+                                        avatarUrl = avatarUrl, color = color, onEdit = { editing = true },
+                                    )
+                                }
+                            }
                         } else {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
