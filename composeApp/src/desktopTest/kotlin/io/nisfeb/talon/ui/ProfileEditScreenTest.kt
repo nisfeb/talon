@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasAnyAncestor
@@ -58,13 +60,13 @@ class ProfileEditScreenTest {
         override suspend fun keys(ship: String) = Result.success<AzimuthRpc.Keys?>(AzimuthRpc.Keys(auth = "0xauthkey", crypt = "0xcryptkey", suite = 1))
     }
 
-    private fun profile(keys: AzimuthRpc = AzimuthRpc.None, edit: Boolean = true, wide: Boolean = false, prepare: FakeShip.() -> Unit = {}, sections: io.nisfeb.talon.ui.Sections? = null, block: ComposeUiTest.(FakeShip) -> Unit) {
+    private fun profile(keys: AzimuthRpc = AzimuthRpc.None, edit: Boolean = true, wide: Boolean = false, prepare: FakeShip.() -> Unit = {}, sections: io.nisfeb.talon.ui.Sections? = null, pick: (suspend () -> io.nisfeb.talon.util.PickedImage?)? = null, block: ComposeUiTest.(FakeShip) -> Unit) {
         val tmp = createTempDirectory(prefix = "talon-profile-edit-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
         runBlocking { db.contacts().upsertAll(listOf(ContactEntity("~zod", "Zod", "runs the place", null, status = "around"))) }
         val ship = FakeShip("~zod").apply(prepare)
-        val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod") }
+        val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod", http = ship.http, base = "https://my.ship") }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         ship.channel.events().launchIn(scope)
         try {
@@ -80,7 +82,7 @@ class ProfileEditScreenTest {
                             if (shown.value) androidx.compose.foundation.layout.Box(
                                 if (wide) Modifier.requiredWidth(1280.dp) else Modifier,
                             ) {
-                                ProfileEditScreen(db = db, repo = repo, ourPatp = "~zod", onBack = { did += "back" }, keys = keys, sections = sections)
+                                ProfileEditScreen(db = db, repo = repo, ourPatp = "~zod", onBack = { did += "back" }, keys = keys, sections = sections, pick = pick)
                             }
                         }
                     }
@@ -149,6 +151,56 @@ class ProfileEditScreenTest {
         assertTrue("back" !in did)
     }
 
+    /** A picker that waits for [chosen], then hands over a picture the app can decode. */
+    private fun slowPick(chosen: kotlinx.coroutines.CompletableDeferred<Unit>): suspend () -> io.nisfeb.talon.util.PickedImage? = {
+        chosen.await()
+        val png = java.io.ByteArrayOutputStream().also {
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
+        }.toByteArray()
+        io.nisfeb.talon.util.PickedImage(png, "image/png", "me.png")
+    }
+
+    @Test
+    fun `a photo that arrives after Cancel does not change the profile`() {
+        val chosen = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val stored = java.util.concurrent.atomic.AtomicInteger()
+        profile(pick = slowPick(chosen), prepare = {
+            scries["storage/credentials"] = """{"storage-update":{"credentials":{"endpoint":"https://s3.test","access-key-id":"AK","secret-access-key":"SK"}}}"""
+            scries["storage/configuration"] =
+                """{"storage-update":{"configuration":{"current-bucket":"pics","region":"","public-url-base":"https://pics.test","service":"credentials"}}}"""
+            answerApi = { method, _, _ -> if (method == "PUT") { stored.incrementAndGet(); "" } else null }
+        }) {
+            onNodeWithText("Change photo").performClick()
+            onNodeWithText("Cancel").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("My profile") }
+            chosen.complete(Unit)
+            waitUntil(timeoutMillis = 10_000) { stored.get() == 1 }
+            // Time for the address to come back to the screen, were it listening.
+            Thread.sleep(500)
+            waitForIdle()
+            // An unsaved photo would make leaving ask about changes nobody made.
+            onNodeWithContentDescription("Back").performClick()
+            waitForIdle()
+            assertTrue(!shows("Discard your changes?"))
+            assertTrue("back" in did)
+        }
+    }
+
+    @Test
+    fun `Edit after cancelling a photo can save at once`() {
+        val chosen = kotlinx.coroutines.CompletableDeferred<Unit>()
+        profile(pick = slowPick(chosen)) {
+            onNodeWithText("Change photo").performClick()
+            onNodeWithText("Save").assertIsNotEnabled()
+            // The arrow leaves the form too, and must forget the photo as Cancel does.
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("My profile") }
+            onNodeWithText("Edit").performClick()
+            waitUntil(timeoutMillis = 5_000) { fieldText("Nickname") == "Zod" }
+            onNodeWithText("Save").assertIsEnabled()
+        }
+    }
+
     @Test
     fun `Back in the form with no change returns to the page, and from the page leaves`() = profile {
         onNodeWithContentDescription("Back").performClick()
@@ -164,7 +216,7 @@ class ProfileEditScreenTest {
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
             .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
         val ship = FakeShip("~zod")
-        val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod") }
+        val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod", http = ship.http, base = "https://my.ship") }
         try {
             runComposeUiTest {
                 setContent { TalonTheme(darkTheme = false) { ProfileEditScreen(db = db, repo = repo, ourPatp = "~zod", onBack = {}) } }

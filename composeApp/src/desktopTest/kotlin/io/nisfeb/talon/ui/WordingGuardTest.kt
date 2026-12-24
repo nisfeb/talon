@@ -8,8 +8,9 @@ import kotlin.test.assertTrue
 
 /**
  * The app calls the person's own node "your node". "Groundwire node",
- * "your ship" and "Not signed in to a ship" were three names for it. This reads the source of what the person sees and fails
- * with `file:line: phrase` for each. A line that is a comment or a `Log`
+ * "your ship" and "Not signed in to a ship" were three names for it.
+ * This reads the source of what the person sees and fails with
+ * `file:line: phrase` for each. A line that is a comment or a `Log`
  * call is not read, and nor is the prompt a model reads. "Local node" names a different
  * thing, a comet run on this computer, and "host" stays where it is a role.
  */

@@ -1456,7 +1456,7 @@ private fun CalendarPanel(
     val action = onOpen?.takeIf { availability == CalendarAvailability.PRESENT }?.let { "Calendar" to it }
     Panel(agendaHeading(range), TalonIcons.CalendarToday, action, scrollable = true) {
         when {
-            calendar == null -> Empty("This host has no calendar.")
+            calendar == null -> Empty("Your node has no calendar.")
 
             availability == CalendarAvailability.ABSENT -> {
                 Empty("This node has no calendar yet.")

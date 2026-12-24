@@ -208,7 +208,7 @@ class HomeScreenTest {
     fun `the page greets the ship, and says what this ship does not have`() = home {
         assertTrue(shows("~zod") && shows("Good "), "a greeting by name")
         assertTrue(shows("This node has no mail app yet."))
-        assertTrue(shows("This host has no calendar."))
+        assertTrue(shows("Your node has no calendar."))
     }
 
     // ─── the default page: Today first ──────────────────────────────

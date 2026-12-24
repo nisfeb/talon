@@ -209,6 +209,7 @@ fun NotebookComposeScreen(
                 AsyncImage(
                     model = imageUrl,
                     contentDescription = "Cover image",
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)),
                 )
             }

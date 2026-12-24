@@ -196,8 +196,9 @@ fun SearchScreen(
 
     // The blank page's people: read from contacts already kept, none until they load.
     val allContacts by remember { db.contacts().stream() }.collectAsState(initial = emptyList())
-    val chatPeople = remember(allContacts, activeWhomSet, ourPatp) {
-        io.nisfeb.talon.ui.searchPeople(allContacts, activeWhomSet, own = ourPatp.ifBlank { null })
+    val blockedShips = io.nisfeb.talon.ui.currentBlockedShips()
+    val chatPeople = remember(allContacts, activeWhomSet, blockedShips, ourPatp) {
+        io.nisfeb.talon.ui.searchPeople(allContacts, activeWhomSet - blockedShips, own = ourPatp.ifBlank { null })
     }
 
     // The chip surfaces a per-search-session preference — "for my

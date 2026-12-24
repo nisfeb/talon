@@ -74,6 +74,8 @@ fun ProfileEditScreen(
     /** The shell's sections, whose every way out asks here first while edits are unsaved. */
     sections: io.nisfeb.talon.ui.Sections? = null,
     modifier: Modifier = Modifier,
+    /** Picks the photo, for a test. Null opens the platform's picker. */
+    pick: (suspend () -> io.nisfeb.talon.util.PickedImage?)? = null,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -147,7 +149,12 @@ fun ProfileEditScreen(
     fun askDiscard(leave: (() -> Unit)?) { pendingLeave = leave; confirmDiscard = true }
     // The profile opens as a page to read; Edit opens the form.
     var editing by remember { mutableStateOf(false) }
+    // Which edit is open. A photo still uploading when its edit ended is
+    // dropped: it would show on the page as if it had been saved.
+    var edit by remember { mutableStateOf(0) }
     fun backToView() {
+        edit++
+        uploading = false
         nickname = loaded[0].orEmpty(); status = loaded[1].orEmpty(); bio = loaded[2].orEmpty()
         avatarUrl = loaded[3]; color = loaded[4]
         error = null
@@ -161,7 +168,7 @@ fun ProfileEditScreen(
     // covers the system's, which a desktop test cannot press.
     fun back() {
         if (saving) return
-        if (dirty) askDiscard(null) else if (editing) editing = false else onBack()
+        if (dirty) askDiscard(null) else if (editing) backToView() else onBack()
     }
     io.nisfeb.talon.ui.PlatformBackHandler(enabled = editing) { back() }
     DisposableEffect(sections, dirty, saving) {
@@ -179,7 +186,8 @@ fun ProfileEditScreen(
         onDismiss = { confirmDiscard = false },
     )
 
-    val pickImage = rememberImagePicker()
+    val platformPick = rememberImagePicker()
+    val pickImage = pick ?: platformPick
     val onPickAvatar: () -> Unit = {
         scope.launch {
             // Guard-AND-SET before the picker suspension: checking
@@ -189,11 +197,12 @@ fun ProfileEditScreen(
             if (uploading) return@launch
             uploading = true
             error = null
+            val mine = edit
             val picked = runCatching { pickImage() }
-                .onFailure { error = io.nisfeb.talon.util.problemOf("Couldn't read the image", it) }
+                .onFailure { if (mine == edit) error = io.nisfeb.talon.util.problemOf("Couldn't read the image", it) }
                 .getOrNull()
             if (picked == null) {
-                uploading = false
+                if (mine == edit) uploading = false
                 return@launch
             }
             runCatching {
@@ -204,10 +213,10 @@ fun ProfileEditScreen(
                 if (decodeImageDimensions(picked.bytes) == null) {
                     error("not a valid image")
                 }
-                avatarUrl = repo.uploadImage(picked.bytes, picked.mimeType, picked.displayName)
-            }.onFailure { e ->
-                error = io.nisfeb.talon.util.problemOf("Couldn't upload the avatar", e)
-            }
+                repo.uploadImage(picked.bytes, picked.mimeType, picked.displayName)
+            }.also { if (mine != edit) return@launch }
+                .onSuccess { avatarUrl = it }
+                .onFailure { e -> error = io.nisfeb.talon.util.problemOf("Couldn't upload the avatar", e) }
             uploading = false
         }
     }

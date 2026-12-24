@@ -91,7 +91,7 @@ class SearchScreenTest {
      *  it off, as Android's chat does when it covers Search. */
     private val shown = mutableStateOf(true)
 
-    private fun search(embedder: SearchEmbedderClient? = null, fromBar: String? = null, own: String = "~zod", block: ComposeUiTest.() -> Unit) = runComposeUiTest {
+    private fun search(embedder: SearchEmbedderClient? = null, fromBar: String? = null, own: String = "~zod", blocked: Set<String> = emptySet(), block: ComposeUiTest.() -> Unit) = runComposeUiTest {
         SearchDraft.query = ""
         SearchDraft.fromBar = false
         // The list's search bar hands over its first letters this way.
@@ -99,8 +99,9 @@ class SearchScreenTest {
         // A pass is run at most every ten minutes, process-wide: each test is a fresh start.
         io.nisfeb.talon.ui.screens.lastSearchPassMs = Long.MIN_VALUE / 2
         setContent {
+            val blocking = ShipBlocking(MutableStateFlow(blocked)) { _, _ -> }
             TalonTheme(darkTheme = false) {
-                if (shown.value) SearchScreen(
+                if (shown.value) androidx.compose.runtime.CompositionLocalProvider(LocalShipBlocking provides blocking) { SearchScreen(
                     db = db, aiSettings = FakeAiSettings(), uiSettings = ui,
                     onOpenConversation = { opened += "dm $it" },
                     onOpenMessage = { whom, id, parent -> opened += "msg $whom $id $parent"; shown.value = false },
@@ -108,7 +109,7 @@ class SearchScreenTest {
                     onBack = { opened += "back" },
                     embedder = embedder,
                     ourPatp = own,
-                )
+                ) }
             }
         }
         block()
@@ -292,6 +293,15 @@ class SearchScreenTest {
         search {
             waitUntil(timeoutMillis = 5_000) { shows("PEOPLE") && shows("Bus") }
             assertTrue(!shows("Zed Myself"), "the owner's own contact row is left out")
+        }
+    }
+
+    @Test
+    fun `a blocked person is not offered on the blank page`() {
+        chattedWith("~bus", "~nec")
+        search(blocked = setOf("~nec")) {
+            waitUntil(timeoutMillis = 5_000) { shows("PEOPLE") && shows("Bus") }
+            assertTrue(!shows("Lunch Club"), "they are masked everywhere else")
         }
     }
 
