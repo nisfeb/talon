@@ -2441,7 +2441,7 @@ fun TalonApp(
                     statuses = homeStatuses,
                     invites = app.repo.invitesFlow.collectAsState().value
                         ?.map { it.flag }.orEmpty(),
-                    onOpenInvites = { homeOpen = false; invitesOpen = true },
+                    onOpenInvites = { markSectionSeen(RailItem.Invites, app.menuSeen, app.repo); homeOpen = false; invitesOpen = true },
                     actions = io.nisfeb.talon.ui.newActions(orreryActions, app.uiSettings.homeTwentyFourHour.collectAsState().value),
                     // The chip was drawn from a listing that may have moved
                     // on. A tap that found nothing used to do nothing.
@@ -2453,7 +2453,7 @@ fun TalonApp(
                     onAnswerAction = { id, approve -> orreryRepo.answer(id, if (approve) "approved" else "dismissed") },
                     answerProblem = orreryRepo.answerRefused.collectAsState().value,
                     onOpenContact = { other -> profileSheetShip = other },
-                    onOpenStatuses = { homeOpen = false; statusFeedOpen = true },
+                    onOpenStatuses = { markSectionSeen(RailItem.Statuses, app.menuSeen, app.repo); homeOpen = false; statusFeedOpen = true },
                     onOpenConversation = { whom -> homeOpen = false; openWhom = whom },
                     onOpenChats = { homeOpen = false },
                     onOpenMailThread = { id -> homeOpen = false; pendingMailThread = id; mailOpen = true },

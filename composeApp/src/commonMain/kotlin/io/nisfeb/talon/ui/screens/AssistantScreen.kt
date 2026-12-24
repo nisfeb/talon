@@ -1243,6 +1243,15 @@ fun AssistantScreen(
                     info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 1
                 }
             }
+            // The list is held by its top, so a rising keyboard would cover its newest lines.
+            // A raw delta, so it never cancels a scroll that is under way.
+            LaunchedEffect(listState) {
+                var height = 0
+                androidx.compose.runtime.snapshotFlow { listState.layoutInfo.viewportSize.height }.collect { now ->
+                    if (now < height) listState.dispatchRawDelta((height - now).toFloat())
+                    height = now
+                }
+            }
             LaunchedEffect(exchangeCount) {
                 if (exchangeCount > 0) {
                     runCatching { listState.animateScrollToItem(exchangeCount - 1, Int.MAX_VALUE) }
@@ -1272,6 +1281,8 @@ fun AssistantScreen(
 
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
+                // The default leaves out the keyboard, which then covers the field.
+                contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
                     TopAppBar(
                         title = {

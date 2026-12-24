@@ -43,6 +43,27 @@ class EventTimesTest {
     }
 
     @Test
+    fun `a new end time keeps the days of an event of a day or more`() {
+        // 9:00 to 11:00 two days on, its end moved to 12:00, then to before the start's hour.
+        assertEquals(51 * 60, retimedEnd(9 * 60, 50 * 60, 12 * 60))
+        assertEquals(47 * 60, retimedEnd(9 * 60, 50 * 60, 8 * 60))
+        assertEquals(25 * 60, retimedEnd(9 * 60, 24 * 60, 10 * 60))
+        // Shorter than a day: the next time the clock says so, as ever.
+        assertEquals(2 * 60, retimedEnd(23 * 60, 120 - 60, 60))
+        assertEquals(60, retimedEnd(9 * 60, 23 * 60, 10 * 60))
+    }
+
+    @Test
+    fun `an end day sets the length, and never one before the start`() {
+        assertEquals(50 * 60, durationFor(9 * 60, 11 * 60, days = 2))
+        assertEquals(24 * 60, durationFor(9 * 60, 9 * 60, days = 1))
+        assertEquals(23 * 60, durationFor(9 * 60, 8 * 60, days = 1))
+        // The same day, with an end before the start on the clock, is the next day.
+        assertEquals(23 * 60, durationFor(9 * 60, 8 * 60, days = 0))
+        assertEquals(60, durationFor(9 * 60, 10 * 60, days = -3))
+    }
+
+    @Test
     fun `the end of the day is not a start of the next`() {
         assertEquals(0, endMinute(0, 0))
         assertEquals(0, endMinute(23 * 60 + 59, 1))

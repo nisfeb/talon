@@ -57,6 +57,14 @@ import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
+import androidx.compose.ui.platform.LocalPlatformWindowInsets
+import androidx.compose.ui.platform.PlatformInsets
+import androidx.compose.ui.platform.PlatformWindowInsets
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import io.nisfeb.talon.ai.AiSettings
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import androidx.compose.ui.test.performScrollTo
@@ -72,7 +80,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * above all, out of it again. Sections shipped stuck more than once
  * (CLAUDE.md, rule 7).
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 class AppShellTest {
 
     private fun app(
@@ -119,6 +127,8 @@ class AppShellTest {
         speech: Speech? = null,
         /** Optional custom UriHandler for verifying external URIs (e.g. `sms:` / `mailto:`) through real App() wiring. */
         uriHandler: androidx.compose.ui.platform.UriHandler? = null,
+        /** The on-screen keyboard's height, over a phone's status and gesture bars; null for a desktop's none. */
+        keyboard: (() -> androidx.compose.ui.unit.Dp)? = null,
         block: ComposeUiTest.(FakeShip) -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-app-").toFile()
@@ -159,6 +169,7 @@ class AppShellTest {
                             io.nisfeb.talon.ui.LocalDictation provides dictation,
                             io.nisfeb.talon.ui.LocalSpeech provides speech,
                             androidx.compose.ui.platform.LocalUriHandler provides (uriHandler ?: defaultUriHandler),
+                            LocalPlatformWindowInsets provides (keyboard?.let { phoneInsets(density, it) } ?: LocalPlatformWindowInsets.current),
                         ) {
                         App(
                             http = ship.http,
@@ -209,6 +220,14 @@ class AppShellTest {
             io.nisfeb.talon.urbit.OpenTalonLinkRequests.clear()
             Thread { Thread.sleep(5_000); tmp.deleteRecursively() }.apply { isDaemon = true }.start()
         }
+    }
+
+    private fun phoneInsets(density: Float, keyboard: () -> androidx.compose.ui.unit.Dp) = object : PlatformWindowInsets {
+        private fun px(dp: androidx.compose.ui.unit.Dp) = (dp.value * density).toInt()
+        override val statusBars = PlatformInsets(top = px(40.dp))
+        override val navigationBars = PlatformInsets(bottom = px(24.dp))
+        override val systemBars = PlatformInsets(top = px(40.dp), bottom = px(24.dp))
+        override val ime get() = PlatformInsets(bottom = px(keyboard()))
     }
 
     private fun ComposeUiTest.present(description: String) =
@@ -490,6 +509,31 @@ class AppShellTest {
             tap("Choose a model")
             waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
             assertTrue(!showing("Density") && !showing("Enable Groundwire Assistant"), "AI, not Appearance or Assistant, at $w")
+        }
+    }
+
+    // The keyboard rose over the field being typed in.
+    @Test
+    fun `the assistant's field rises with the keyboard, and comes back down`() {
+        var keyboard by mutableStateOf(0.dp)
+        app(
+            width = 390.dp, keyboard = { keyboard },
+            ai = FakeAiSettings(AiSettings.Config(provider = AiSettings.Provider.Custom, apiKey = "k", model = "m", baseUrl = "http://127.0.0.1:1", agentEnabled = true)),
+        ) {
+            openPlace("Assistant")
+            waitUntil(timeoutMillis = 5_000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+            fun bottom() = onNode(hasSetTextAction()).getUnclippedBoundsInRoot().bottom
+            val down = bottom()
+            assertTrue(barShown())
+            onNode(hasSetTextAction()).performClick()
+            keyboard = 300.dp
+            waitForIdle()
+            assertTrue(!barShown(), "the bar makes way")
+            assertTrue(bottom() <= 500.dp, "the field is above the keyboard, whose top is at 500: ${bottom()}")
+            assertTrue(bottom() > 420.dp, "and sits on it, with no gap: ${bottom()}")
+            keyboard = 0.dp
+            waitForIdle()
+            assertEquals(down, bottom())
         }
     }
 
@@ -1282,6 +1326,44 @@ class AppShellTest {
     // Review B1-2: below 840dp there was no way to Home. Unconfigured
     // destinations (Assistant, Orrery) are still offered, and prompt setup
     // when opened.
+    // Statuses and invites opened from the home page kept their mark in the
+    // menu, though they were on screen: only the menu itself cleared it.
+    @Test
+    fun `statuses and invites opened from Home are seen`() {
+        val ui = {
+            InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true }).apply {
+                setHomeLayout(HomeLayoutCodec.encode(HomeLayout.DEFAULT.let { l -> l.copy(widgets = l.widgets.map { it.copy(visible = true) }) }))
+            }
+        }
+        // What was seen is kept for the whole run (the default store): a status
+        // of now and a group per width are new whatever was opened before.
+        for ((w, garden) in listOf(390.dp to "~bus/garden", 1200.dp to "~bus/orchard")) app(
+            width = w, ui = ui(),
+            seed = { contacts().upsert(io.nisfeb.talon.data.ContactEntity("~bus", null, null, null, status = "at sea", statusUpdatedMs = System.currentTimeMillis())) },
+            setup = {
+                scries["groups-ui/v7/init"] = """{"foreigns":{"$garden":{"invites":[{"flag":"$garden","from":"~bus","time":1,"token":null,"note":null,"preview":null,"valid":true}],"progress":null,"lookup":null,"preview":null,"token":null}}}"""
+                // The ship lists them too: its read clears a status it does not have.
+                scries["contacts/v1/directory"] = """{"~bus":{"isContact":true,"contact":{"status":{"type":"text","value":"at sea"}},"mod":{}}}"""
+            },
+        ) {
+            val phone = w == 390.dp
+            fun menu(check: () -> Boolean) {
+                if (phone) { tap("More"); waitUntil(timeoutMillis = 5_000) { showing("Edit menu") } }
+                waitUntil("the menu, at $w", timeoutMillis = 10_000) { check() }
+                if (phone) tap("Home") else onNodeWithContentDescription("Home").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("at sea") }
+            }
+            menu { present("Statuses, unread") && present("Invites, 1 unread") }
+            val all = hasText("All") and androidx.compose.ui.test.hasClickAction() and androidx.compose.ui.test.hasAnySibling(hasText("Statuses"))
+            onNode(all).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            waitForIdle()
+            menu { !present("Statuses, unread") && present("Invites, 1 unread") }
+            onNode(hasText(garden, substring = true) and androidx.compose.ui.test.hasClickAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            waitForIdle()
+            menu { !present("Invites, 1 unread") }
+        }
+    }
+
     @Test
     fun `on a phone every place is on the bar or in its More sheet, and the list's header has no menu`() = app(width = 600.dp) {
         waitUntil(timeoutMillis = 5_000) { barShown() }

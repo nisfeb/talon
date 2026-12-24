@@ -256,7 +256,7 @@ class TlonChatRepoStartupTest {
         until("the stream") { streams() >= 1 }
         // The app was open and idle before it went away: the notebooks are
         // the first pass's last read. A reconnect asked for during the pass
-        // is taken as answered by it, and brings no second stream.
+        // on a stream still heard from is taken as answered by it.
         until("the first pass's last read") { ship.scried.any { it == "notes/v0/notebooks" } }
         delay(300)
         ship.holdDelete = 10_000
@@ -269,6 +269,41 @@ class TlonChatRepoStartupTest {
         val took = System.currentTimeMillis() - t0
         assertTrue(took < 2_000, "took ${took}ms")
         assertEquals(1, channelsStreamed().size, "the same channel, resumed")
+    }
+
+    // The network changed while the first pass was still reading: the stream
+    // it had opened was dead, the reconnect was taken as answered by the
+    // pass, and nothing came until the watchdog, a minute and a half on.
+    @Test
+    fun `a reconnect asked for on a stream gone quiet during the pass is kept for its end`() = started(prepare = {
+        scries[init] = initPosts
+        holdScry = { if (it == "notes/v0/notebooks") 2_000 else 0 }
+    }) { repo ->
+        until("the pass's last read") { ship.scried.any { it == "notes/v0/notebooks" } }
+        until("the stream") { streams() == 1 }
+        delay(200)
+        repo.forceReconnect()
+        until("the stream again") { streams() == 2 }
+        delay(1_000)
+        assertEquals(2, streams(), "once")
+        assertEquals(1, channelsStreamed().size, "the same channel, resumed")
+        assertEquals(1, ship.scried.count { it == init }, "nothing read again")
+    }
+
+    @Test
+    fun `a reconnect asked for during the pass is answered by a stream heard from since`() = started(prepare = {
+        scries[init] = initPosts
+        holdScry = { if (it == "notes/v0/notebooks") 2_000 else 0 }
+    }) { repo ->
+        until("the pass's last read") { ship.scried.any { it == "notes/v0/notebooks" } }
+        until("the stream") { streams() == 1 }
+        delay(200)
+        repo.forceReconnect()
+        delay(100)
+        ship.emit(dmFact("~bus/170141184508", "still here", 3_000))
+        until("the pass over") { db.messages().getOne("~bus", "~bus/170141184508") != null }
+        delay(1_000)
+        assertEquals(1, streams())
     }
 
     // The stream often died while the app was suspended, and the loop sat

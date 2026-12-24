@@ -158,6 +158,7 @@ import io.nisfeb.talon.calendar.calendarRowOfPushTag
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atTime
+import kotlinx.datetime.daysUntil
 import kotlinx.datetime.format.MonthNames
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.plus
@@ -1482,6 +1483,7 @@ private fun EventEditor(
     var zoneText by remember { mutableStateOf(initial.zone.orEmpty()) }
     var pickingDate by remember { mutableStateOf(false) }
     var pickingUntil by remember { mutableStateOf(false) }
+    var pickingEnd by remember { mutableStateOf(false) }
     // Keyed on it: a refusal that comes back before a frame reopens this
     // editor without it ever leaving the screen, and the why was lost.
     var problem by remember(failed) { mutableStateOf(failed) }
@@ -1587,14 +1589,16 @@ private fun EventEditor(
                     // length. Nothing else changes it, so an event of 50 hours
                     // edited by name only is sent with the same length.
                     val endDays = io.nisfeb.talon.calendar.endDayOffset(d.minuteOfDay, d.durMin)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    androidx.compose.foundation.layout.FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         io.nisfeb.talon.ui.ClockTimeButton(d.minuteOfDay, { d = d.copy(minuteOfDay = it) }, label = "Starts", twentyFourHour = twentyFourHour, typed = true)
                         io.nisfeb.talon.ui.ClockTimeButton(
                             io.nisfeb.talon.calendar.endMinute(d.minuteOfDay, d.durMin),
-                            { d = d.copy(durMin = io.nisfeb.talon.calendar.durationFor(d.minuteOfDay, it)) },
+                            { d = d.copy(durMin = io.nisfeb.talon.calendar.retimedEnd(d.minuteOfDay, d.durMin, it)) },
                             label = "Ends", twentyFourHour = twentyFourHour, typed = true,
                         )
-                        if (endDays > 0) Text(if (endDays == 1) "next day" else "$endDays days on", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { pickingEnd = true }) {
+                            Text(when (endDays) { 0 -> "Same day"; 1 -> "Next day"; else -> "$endDays days on" })
+                        }
                     }
                 }
                 if (d.cat == EventCat.ALLDAY) {
@@ -1827,23 +1831,27 @@ private fun EventEditor(
             }
         },
     )
-    if (pickingDate || pickingUntil) {
+    if (pickingDate || pickingUntil || pickingEnd) {
         val forUntil = pickingUntil
-        val start = (if (forUntil) d.until else if (d.cat == EventCat.TODO) d.due else d.date) ?: d.date
+        val forEnd = pickingEnd
+        val close = { pickingDate = false; pickingUntil = false; pickingEnd = false }
+        val start = (if (forUntil) d.until else if (forEnd) d.date.plus(io.nisfeb.talon.calendar.endDayOffset(d.minuteOfDay, d.durMin), DateTimeUnit.DAY) else if (d.cat == EventCat.TODO) d.due else d.date) ?: d.date
         val state = rememberDatePickerState(initialSelectedDateMillis = start.atTime(0, 0).toInstant(TimeZone.UTC).toEpochMilliseconds())
         DatePickerDialog(
-            onDismissRequest = { pickingDate = false; pickingUntil = false },
+            onDismissRequest = close,
             confirmButton = {
                 TextButton(onClick = {
                     state.selectedDateMillis?.let { ms ->
                         val picked = Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZone.UTC).date
                         d = when {
                             forUntil -> d.copy(until = picked, count = 0)
+                            // A day before the start's is taken as the start's own.
+                            forEnd -> d.copy(durMin = io.nisfeb.talon.calendar.durationFor(d.minuteOfDay, io.nisfeb.talon.calendar.endMinute(d.minuteOfDay, d.durMin), d.date.daysUntil(picked).coerceAtLeast(0)))
                             d.cat == EventCat.TODO -> d.copy(due = picked, date = picked)
                             else -> d.copy(date = picked)
                         }
                     }
-                    pickingDate = false; pickingUntil = false
+                    close()
                 }) { Text("OK") }
             },
         ) { DatePicker(state = state) }

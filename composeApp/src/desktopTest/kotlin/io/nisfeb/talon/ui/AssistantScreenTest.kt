@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -55,8 +56,14 @@ import kotlin.test.assertTrue
  * The assistant screen against a model of our own: a local server that
  * speaks the OpenAI chat API, records what it is asked, and answers.
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 class AssistantScreenTest {
+    /** How much of the window's foot the on-screen keyboard covers, in pixels. */
+    private val keyboard = androidx.compose.runtime.mutableStateOf(0)
+    private val insets = object : androidx.compose.ui.platform.PlatformWindowInsets {
+        override val ime get() = androidx.compose.ui.platform.PlatformInsets(bottom = keyboard.value)
+    }
+
     /** Each request body the model was sent. */
     private val asked: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
     @Volatile private var answer = "Tuesday, at the library."
@@ -334,6 +341,7 @@ class AssistantScreenTest {
                             LocalDictation provides dictation,
                             LocalSpeech provides speech,
                             LocalVoiceController provides effectiveVoice,
+                            androidx.compose.ui.platform.LocalPlatformWindowInsets provides insets,
                         ) {
                             if (showing.value) AssistantScreen(
                                 db = db, aiSettings = ai, embedder = null, onOpenMessage = { _, _, _ -> }, repo = repo,
@@ -381,6 +389,25 @@ class AssistantScreenTest {
         assertTrue("when is the book club?" in request && "test-model" in request, request.take(400))
         waitUntil(timeoutMillis = 5_000) { runBlocking { db.assistantConversations().mostRecent() } != null }
         assertTrue(!shows("No conversations yet."), "the conversation is listed")
+    }
+
+    // The list is held by its top: with less room it lost its foot, the answer being replied to.
+    @Test
+    fun `the end of the answer stays in view as the keyboard rises`() {
+        answer = (1..60).joinToString("\n\n") { "Line $it of it." } + "\n\nThe very end."
+        assistant {
+            ask("tell me at length")
+            waitUntil(timeoutMillis = 10_000) { shows("The very end.") && !shows("Working…") }
+            waitForIdle()
+            fun end() = onNodeWithText("The very end.", substring = true).getUnclippedBoundsInRoot().bottom
+            fun field() = onNode(hasSetTextAction()).getUnclippedBoundsInRoot().top
+            assertTrue(end() <= field(), "in view to begin with: ${end()} against ${field()}")
+            val before = field()
+            keyboard.value = 300
+            waitForIdle()
+            assertTrue(field() < before - 200.dp, "the field rose: $before to ${field()}")
+            assertTrue(end() <= field(), "the end is above the field: ${end()} against ${field()}")
+        }
     }
 
     // sneagan, in Barcelona with the calendar on New York, asked what to do

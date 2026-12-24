@@ -115,6 +115,27 @@ class AppFrameTest {
         assertEquals(600.dp - 34.dp, at("content").bottom, "with no bar the section leaves it itself")
     }
 
+    // The bar goes as the keyboard rises: what it took of the safe area is
+    // the section's again at once, keyboard and all.
+    @Test
+    fun `the section sits on the keyboard once the bar has made way`() = runComposeUiTest {
+        var keyboard by mutableStateOf(0)
+        val safe = object : WindowInsets {
+            override fun getLeft(density: androidx.compose.ui.unit.Density, layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0
+            override fun getRight(density: androidx.compose.ui.unit.Density, layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0
+            override fun getTop(density: androidx.compose.ui.unit.Density) = 0
+            override fun getBottom(density: androidx.compose.ui.unit.Density) = maxOf(34, keyboard)
+        }
+        wide = false; bar = true
+        frame(safe)
+        keyboard = 300; bar = false
+        waitForIdle()
+        assertEquals(300.dp, at("content").bottom)
+        keyboard = 0; bar = true
+        waitForIdle()
+        assertEquals(600.dp - 34.dp - 64.dp, at("content").bottom)
+    }
+
     // An iPhone on its side: the sidebar inside the left safe area, and the
     // section with none of its own beside it.
     @Test
