@@ -625,7 +625,7 @@ private val DIAL_CHROME = 34.dp
  *  smallest dial a dot and made the next one look twice its size. */
 private const val DIAL_CHROME_SHARE = 0.22f
 
-/** The height of the "no location" hint, two lines of the small label. */
+/** The height of the "no location" hint, two lines of the small label. More lines come out of the dial too, see its weight. */
 private val NO_PLACE_HINT = 32.dp
 
 /**
@@ -1237,7 +1237,9 @@ private fun ClockWeatherPanel(
                 fahrenheit = fahrenheit,
                 twentyFourHour = twentyFourHour,
                 maxSize = maxDial,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                // Measured last, so the words under it are whole however
+                // many lines the font and text size make of them.
+                modifier = Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 12.dp),
             )
             below.forEach { line ->
                 Text(

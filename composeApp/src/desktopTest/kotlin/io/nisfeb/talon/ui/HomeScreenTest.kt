@@ -77,6 +77,8 @@ class HomeScreenTest {
         answerProblem: String? = null,
         /** A page's width, changeable under it, or null for the test window's own. */
         width: androidx.compose.runtime.MutableState<androidx.compose.ui.unit.Dp>? = null,
+        /** The system's text size. */
+        fontScale: Float = 1f,
         /** Handed the theme's colours, for a test that reads pixels. */
         scheme: (androidx.compose.material3.ColorScheme) -> Unit = {},
         block: ComposeUiTest.(AppDatabase) -> Unit,
@@ -90,6 +92,9 @@ class HomeScreenTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
                         scheme(androidx.compose.material3.MaterialTheme.colorScheme)
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale),
+                        ) {
                         HomeScreen(
                             db = db, mail = null, contacts = contacts, ourShip = "~zod",
                             groupsKnown = groupsKnown,
@@ -106,6 +111,7 @@ class HomeScreenTest {
                             layout = layout,
                             modifier = if (width == null) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.width(width.value),
                         )
+                        }
                     }
                 }
                 waitForIdle()
@@ -277,10 +283,15 @@ class HomeScreenTest {
 
     /** Whether the first node reading [text] is drawn whole, not clipped by its card. */
     private fun ComposeUiTest.whole(text: String): Boolean {
+        // Taller lines above push the card down the page, which is not the card cutting it.
+        onAllNodesWithText(text, substring = true)[0].performScrollTo()
         val n = onAllNodesWithText(text, substring = true)[0].fetchSemanticsNode()
         // A line of the small label style is 16dp. Text squeezed by a short card is
         // measured shorter than that, so the size says it as well as the clip.
         val line = 16f * density.density
+        val laid = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        n.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+        if (laid.single().didOverflowHeight) return false
         return n.size.height >= line - 1f && n.boundsInRoot.height >= n.size.height - 1f && n.boundsInRoot.width >= n.size.width - 1f
     }
 
@@ -294,6 +305,15 @@ class HomeScreenTest {
     fun `the default Clock card shows the whole location hint on a desktop`() = home {
         assertTrue(whole("Set a location"), "the location line")
         assertTrue(whole("Without one the dial shows"), "the hint under it")
+    }
+
+    // Taller lines come out of the dial, not off the bottom of the hint.
+    @Test
+    fun `the hint is whole with larger text, on a phone and on a desktop`() {
+        for (w in listOf(phone, null)) home(width = w, fontScale = 1.5f) {
+            assertTrue(whole("Set a location"), "the location line, phone ${w != null}")
+            assertTrue(whole("Without one the dial shows"), "the hint under it, phone ${w != null}")
+        }
     }
 
     // ─── phones stack every widget ──────────────────────────────────
