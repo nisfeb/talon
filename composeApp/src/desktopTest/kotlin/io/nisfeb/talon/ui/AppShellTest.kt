@@ -31,6 +31,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.click
@@ -485,8 +486,8 @@ class AppShellTest {
     fun `the assistant's key prompt opens Settings on AI`() {
         for (w in listOf(390.dp, 1200.dp)) app(width = w) {
             openPlace("Assistant")
-            waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
-            tap("Open AI settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Choose a model") }
+            tap("Choose a model")
             waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
             assertTrue(!showing("Density") && !showing("Enable Groundwire Assistant"), "AI, not Appearance or Assistant, at $w")
         }
@@ -496,8 +497,8 @@ class AppShellTest {
     fun `Orrery's set-up prompt opens Settings on Assistant`() {
         for (w in listOf(390.dp, 1200.dp)) app(width = w) {
             openPlace("Orrery")
-            waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
-            tap("Open Orrery settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Turn on Orrery") }
+            tap("Turn on Orrery")
             waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
             assertTrue(!showing("Density"), "not Appearance, at $w")
         }
@@ -521,8 +522,8 @@ class AppShellTest {
     @Test
     fun `a deep link opens the page, and Back goes to the list, not out of Settings`() = app(width = 390.dp) {
         openPlace("Assistant")
-        waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
-        tap("Open AI settings")
+        waitUntil(timeoutMillis = 5_000) { showing("Choose a model") }
+        tap("Choose a model")
         waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
         onNodeWithContentDescription("Back").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Always on") }
@@ -533,8 +534,8 @@ class AppShellTest {
     fun `Settings opened from the menu afterwards does not remember the earlier page`() {
         for (w in listOf(390.dp, 1200.dp)) app(width = w) {
             openPlace("Orrery")
-            waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
-            tap("Open Orrery settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Turn on Orrery") }
+            tap("Turn on Orrery")
             waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
             openPlace("Chats")
             waitUntil(timeoutMillis = 5_000) { present("New message") }
@@ -952,6 +953,34 @@ class AppShellTest {
         waitUntil(timeoutMillis = 10_000) { ship.api.any { "/snooze" in it } }
         assertEquals(listOf("POST /apps/orrery/api/actions/a1/snooze {\"minutes\":60}"), ship.api.filter { "/snooze" in it })
         assertTrue(showing("Check in for DL 2627"), "still listed, to be done")
+    }
+
+    @Test
+    fun `orrery's actions are neutral cards with a late edge, and Done still answers the ship`() = app(
+        ai = orreryOn,
+        setup = {
+            orrery(110)
+            val before = answerApi
+            val due = kotlin.time.Instant.fromEpochMilliseconds(System.currentTimeMillis() - 2 * 3_600_000).toString()
+            answerApi = { method, path, body ->
+                if (path == "/apps/orrery/api/actions" && method == "GET") {
+                    """[{"id":"a1","kind":"task","title":"Check in for DL 2627","payload":{"priority":"high"},"due":"$due","status":"approved"},
+                        {"id":"m1","kind":"message","title":"Tell Theo the fleece arrived","payload":{"via":"chat","to":"~nec","to_name":"Theo Park","text":"it came"},"status":"proposed","by":"generator"}]"""
+                } else before(method, path, body)
+            }
+        },
+    ) { ship ->
+        // The proposed one puts "1 unread" on the nav item's description.
+        waitUntil(timeoutMillis = 10_000) { present("Orrery, 1 unread") }
+        onNodeWithContentDescription("Orrery, 1 unread").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("Late · 1") && showing("Waiting for you · 1") }
+        onNodeWithTag("edge-late", useUnmergedTree = true).assertExists()
+        onNodeWithTag("edge-waiting", useUnmergedTree = true).assertExists()
+        assertTrue(showing("Message to Theo Park") && showing("2 h") && !showing("generator"))
+        onNodeWithText("Done").performClick()
+        waitUntil(timeoutMillis = 10_000) { !showing("Late ·") }
+        waitUntil(timeoutMillis = 10_000) { ship.api.any { it.startsWith("POST /apps/orrery/api/actions/a1 ") } }
+        assertEquals(listOf("POST /apps/orrery/api/actions/a1 {\"status\":\"done\"}"), ship.api.filter { it.startsWith("POST /apps/orrery/api/actions/a1 ") })
     }
 
     // Done takes back the nag: the app's own slot, and on iOS the ship's
@@ -2420,6 +2449,8 @@ class AppShellTest {
         waitUntil(timeoutMillis = 10_000) { showing("Couldn't add ~bus: the node refused it (not now).") }
         assertTrue(ship.pokesTo("contacts").isNotEmpty())
         assertTrue(showing("~bus"), "what was typed is still in the box")
+        assertTrue(!showing("Copy error details"), "the raw text is behind Details")
+        onNodeWithText("Details").performClick()
         assertTrue(showing("Copy error details"))
     }
 
@@ -2472,6 +2503,24 @@ class AppShellTest {
         store.save(io.nisfeb.talon.urbit.SavedSession("https://ship.test", "~bus", "test-session", "0v2", "ship.test"), makeActive = false)
         store.save(io.nisfeb.talon.urbit.SavedSession("https://ship.test", "~zod", "test-session", "0v1", "ship.test"))
         return store
+    }
+
+    // Design review 12: a desktop has no scanner (isQrScanSupported is false and the shell
+    // passes none), so first sign-in leads with the fields and offers no scan. The phone's
+    // scan-first order and its identical login request are LoginScreenTest's, where a scan
+    // integration can be handed in: the shell reads the platform flag, which a test cannot set.
+    @Test
+    fun `first sign-in on the desktop shell leads with the fields and offers no scan`() {
+        val empty = io.nisfeb.talon.urbit.DesktopSessionStore(File(createTempDirectory("talon-nosess-").toFile(), "sessions.json"))
+        app(sessions = { empty }, waitForHome = false) {
+            waitUntil(timeoutMillis = 10_000) { showing("Connect") }
+            assertTrue(!showing("Scan a sign-in code"), "no scan button on a desktop")
+            val node = onNodeWithText("Node address").getBoundsInRoot()
+            val code = onNodeWithText("Access code").getBoundsInRoot()
+            val connect = onNodeWithText("Connect").getBoundsInRoot()
+            assertTrue(node.top < code.top && code.top < connect.top, "fields, then Connect")
+            assertTrue(showing("The code that signs you in"), "the access code says what it is")
+        }
     }
 
     // A5-4: the chat list's Sign out logged out with no push cleanup and
@@ -2759,6 +2808,92 @@ class AppShellTest {
             onAllNodesWithContentDescription("Back").onLast().performClick()
             waitUntil(timeoutMillis = 5_000) { showing("This channel") }
         }
+    }
+
+    @Test
+    fun `a groups list the ship cannot read is an error card with Details, and Try again asks the ship again`() = app(setup = {
+        scries.remove("groups/v2/groups")
+    }) { ship ->
+        onNodeWithContentDescription("Moderation").performClick()
+        val line = "Couldn't load groups: your Groundwire node does not have that."
+        waitUntil(timeoutMillis = 10_000) { showing(line) }
+        assertTrue(!showing("groups/v2/groups") && !showing("HTTP 404"), "the raw path is not on the card")
+        onNodeWithText("Details").performClick()
+        assertTrue(showing("scry groups/v2/groups: HTTP 404"), "Details shows it")
+        val asked = ship.scried.count { it == "groups/v2/groups" }
+        onNodeWithText("Try again").performClick()
+        waitUntil(timeoutMillis = 10_000) { ship.scried.count { it == "groups/v2/groups" } > asked }
+    }
+
+    @Test
+    fun `an email typed on Invites opens the mail app with the invite, and a ~address opens that chat`() {
+        val opened = java.util.concurrent.CopyOnWriteArrayList<String>()
+        app(
+            seed = busSaid,
+            uriHandler = object : androidx.compose.ui.platform.UriHandler { override fun openUri(uri: String) { opened += uri } },
+        ) { ship ->
+            onNodeWithContentDescription("Invites").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Invite someone") }
+            onNodeWithText("Email, phone or ~address").performTextInput("friend@example.com")
+            onNodeWithText("Send invite").performClick()
+            waitForIdle()
+            assertEquals(listOf(io.nisfeb.talon.ui.inviteMailtoUri("friend@example.com", "~zod", null)), opened.toList())
+            onNodeWithText("Email, phone or ~address").performTextInput("~bus")
+            onNodeWithText("Send invite").performClick()
+            waitUntil(timeoutMillis = 10_000) { busChatShown() }
+            assertEquals(1, opened.size, "a ship's name sends no mail or text")
+            assertTrue(ship.requests.none { "/apps/groups" in it && "invite" in it }, "no group invite was sent")
+        }
+    }
+
+    @Test
+    fun `an invite sent is Waiting on Invites after leaving and coming back, and after a new App`() {
+        val drafts = InMemoryDraftStore()
+        val handler = object : androidx.compose.ui.platform.UriHandler { override fun openUri(uri: String) {} }
+        app(drafts = drafts, uriHandler = handler) {
+            onNodeWithContentDescription("Invites").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Invite someone") }
+            assertTrue(!showing("Waiting"))
+            onNodeWithText("Email, phone or ~address").performTextInput("friend@example.com")
+            onNodeWithText("Send invite").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Opened in email") }
+            onAllNodesWithContentDescription("Chats")[0].performClick()
+            home()
+            onNodeWithContentDescription("Invites").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Waiting") && showing("friend@example.com") }
+        }
+        app(drafts = drafts) {
+            onNodeWithContentDescription("Invites").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Waiting") && showing("Opened in email") }
+        }
+    }
+
+    @Test
+    fun `moderation lists the group with a request first, opens it, and approving there empties the list`() = app(setup = {
+        fun record(title: String, requests: String) =
+            """{"meta":{"title":"$title","description":"","image":"#223344","cover":""},"admins":["admin"],"seats":{"~zod":{"roles":["admin"],"joined":0}},""" +
+                """"admissions":{"privacy":"private","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{$requests}}}"""
+        scries["groups/v2/groups"] = """{"~zod/aaa":{},"~zod/slow":{}}"""
+        scries["groups/v2/groups/~zod/aaa"] = record("Alpha Quiet", "")
+        scries["groups/v2/groups/~zod/slow"] = record("Slow Readers", """"~nec":{"requestedAt":0,"story":[]}""")
+    }) { ship ->
+        onNodeWithContentDescription("Moderation").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("1 request") }
+        val first = onNodeWithText("Slow Readers").fetchSemanticsNode().boundsInRoot.top
+        val second = onNodeWithText("Alpha Quiet").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(first < second, "the group with a request leads")
+        onNodeWithText("Slow Readers").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("Requests") }
+        tap("Requests")
+        waitUntil(timeoutMillis = 10_000) { showing("Requests · 1") }
+        onAllNodesWithText("Accept")[0].performScrollTo().performClick()
+        waitUntil(timeoutMillis = 10_000) { ship.pokesTo("groups").isNotEmpty() }
+        val body = ship.pokesTo("groups").last().json.toString()
+        assertTrue("~nec" in body && "approve" in body, body)
+        onNodeWithContentDescription("Back").performClick() // to the group's settings
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("Groups you run") && !showing("1 request") }
+        assertTrue(showing("Nothing waiting"))
     }
 
     // ---- The evening review (orrery 130) ----
@@ -3050,9 +3185,9 @@ class AppShellTest {
             onNodeWithContentDescription("Back").performClick()
 
             // 5. Quick pause in Orrery (2h) syncs to Settings, and Resume in Settings syncs back to Orrery.
-            waitUntil(timeoutMillis = 10_000) { showing("Pause") }
-            onNodeWithText("Pause").performClick()
-            onNodeWithText("Pause 2 hours").performClick()
+            waitUntil(timeoutMillis = 10_000) { present("More") }
+            onNodeWithContentDescription("More").performClick()
+            onNodeWithText("Pause for 2 hours").performClick()
             waitUntil(timeoutMillis = 10_000) { showing("Paused until") }
             assertTrue(ship.api.any { it == """POST /apps/orrery/api/pause {"hours":2}""" }, "${ship.api}")
 
@@ -3065,7 +3200,9 @@ class AppShellTest {
             waitUntil(timeoutMillis = 10_000) { showing("Active. Pause for 2 or 8 hours") }
 
             openOrrery()
-            waitUntil(timeoutMillis = 10_000) { showing("Pause") && !showing("Paused until") }
+            waitUntil(timeoutMillis = 10_000) { present("More") && !showing("Paused until") }
+            onNodeWithContentDescription("More").performClick()
+            assertTrue(showing("Pause for 2 hours"))
         }
     }
 
@@ -3110,9 +3247,9 @@ class AppShellTest {
             onNodeWithContentDescription("Back").performClick()
 
             // Pause refusal in Orrery shows error sentence and does not fake paused state.
-            waitUntil(timeoutMillis = 10_000) { showing("Pause") }
-            onNodeWithText("Pause").performClick()
-            onNodeWithText("Pause 2 hours").performClick()
+            waitUntil(timeoutMillis = 10_000) { present("More") }
+            onNodeWithContentDescription("More").performClick()
+            onNodeWithText("Pause for 2 hours").performClick()
             waitUntil(timeoutMillis = 10_000) { showing("pause refused") }
             assertTrue(!showing("Paused until"))
 
@@ -3165,7 +3302,10 @@ class AppShellTest {
             Thread.sleep(500)
             waitForIdle()
             assertTrue(ship.api.none { "/prep" in it || "/radar" in it || "/query" in it || "/pause" in it }, "${ship.api}")
-            assertTrue(!showing("Pause"))
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 10_000) { present("More") }
+            onNodeWithContentDescription("More").performClick()
+            assertTrue(showing("Refresh") && !showing("Pause for"), "no Pause item on a 156 ship")
         }
     }
 
@@ -3430,12 +3570,18 @@ class AppShellTest {
         waitForIdle()
         assertEquals(1, pictures().size, "the picture is drawn once, not again under the meeting")
         val meeting = pictures().single().boundsInRoot
-        assertTrue(meeting.height > strip.height, "the meeting's picture is the larger: $meeting, the strip's $strip")
+        assertTrue(meeting.height > MAX_VIDEO_PANE_HEIGHT.value * 0.85f, "the meeting's picture fills the window, with Leave apart under the rest: $meeting, the strip's $strip")
         // Mute, camera, share and leave, and the rest behind More.
         for (control in listOf("Mute", "Camera off", "Share", "Meeting options", "Hang up")) {
             assertTrue(present(control), "the meeting has $control")
         }
         assertTrue(!present("Devices") && !present("Full screen"), "behind More, not beside the others")
+        // Hang up is solid red and sits below the rest, not in their row.
+        val leave = onNodeWithTag("leave-button", useUnmergedTree = true)
+        val disc = leave.captureToImage().toPixelMap()
+        val px = disc[disc.width / 2, 6]
+        assertTrue(px.red > px.green * 2 && px.red > px.blue * 2, "Hang up is red: $px")
+        assertTrue(leave.getBoundsInRoot().top > onNodeWithContentDescription("Meeting options").getBoundsInRoot().bottom, "apart from More")
         onAllNodesWithContentDescription("Hang up")[0].performClick()
         waitUntil(timeoutMillis = 10_000) { hungUp(ship) }
         waitUntil(timeoutMillis = 5_000) { !present("Minimize the call") }
@@ -3914,7 +4060,7 @@ class AppShellTest {
 
                 // Tapping the ActiveVoiceBar reopens Assistant while keeping voice active.
                 onNodeWithText("Voice: Listening…").performClick()
-                waitUntil(timeoutMillis = 10_000) { showing("Ask or tell your assistant…") }
+                waitUntil(timeoutMillis = 10_000) { showing("Ask or tell") }
                 assertEquals(DictationState.Listening, dictation.state.value)
 
                 // Navigate back to Home and stop via "End voice" on ActiveVoiceBar.
@@ -3923,6 +4069,42 @@ class AppShellTest {
                 onNodeWithText("End voice").performClick()
                 waitUntil(timeoutMillis = 10_000) { !showing("End voice") && dictation.state.value == DictationState.Idle }
                 assertTrue(present("Talk to Archie"), "Home Talk tooltip/description should return to Talk to Archie after stopping")
+            }
+        }
+    }
+
+    @Test
+    fun `the assistant answers through the chat composer's pill`() {
+        withMockModelServer(answer = "Sunny all week.") { baseUrl, asked ->
+            val ai = assistantAi(baseUrl)
+            val ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+                .apply { setRailVisibility(RailItem.Assistant, true) }
+            app(
+                ai = ai,
+                ui = ui,
+                createSettingsSync = { db -> io.nisfeb.talon.urbit.SettingsSyncImpl(db = db, aiSettings = ai) },
+            ) { ship ->
+                waitUntil(timeoutMillis = 10_000) { present("Assistant") }
+                onNodeWithContentDescription("Assistant").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Ask or tell") }
+                onNodeWithTag("composer-pill").assertExists()
+                onNode(hasSetTextAction()).performTextInput("check the forecast")
+                onNodeWithContentDescription("Send").performClick()
+                waitUntil(timeoutMillis = 15_000) { showing("Sunny all week.") }
+                assertTrue(asked.any { "check the forecast" in it }, "the model got the question: $asked")
+                waitUntil(timeoutMillis = 10_000) { showing("check the forecast") }
+
+                val before = ship.pokesTo("settings").count { "del-bucket" in it.json.toString() }
+                onNodeWithContentDescription("More").performClick()
+                onNodeWithText("Clear all conversations").performClick()
+                onNodeWithText("Delete").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("No conversations yet.") }
+                // Both of the assistant's buckets, once.
+                waitUntil(timeoutMillis = 10_000) {
+                    ship.pokesTo("settings").count { "del-bucket" in it.json.toString() } - before == 2
+                }
+                Thread.sleep(300)
+                assertEquals(2, ship.pokesTo("settings").count { "del-bucket" in it.json.toString() } - before)
             }
         }
     }
@@ -4230,7 +4412,7 @@ class AppShellTest {
             // Clicking Assistant opens the setup prompt and deep-links to Settings -> AI.
             onNodeWithContentDescription("Assistant").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
-            onNodeWithText("Open AI settings").performClick()
+            onNodeWithText("Choose a model").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Features") }
             press(Key.Escape)
             waitUntil(timeoutMillis = 5_000) { showing("Set up AI to use Assistant") }
@@ -4243,7 +4425,7 @@ class AppShellTest {
                 ship.api.none { "/apps/orrery" in it } && ship.requests.none { "/apps/orrery" in it },
                 "off Orrery must not contact the ship: api=${ship.api}, req=${ship.requests}",
             )
-            onNodeWithText("Open Orrery settings").performClick()
+            onNodeWithText("Turn on Orrery").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Enable Groundwire Assistant") }
             press(Key.Escape)
             waitUntil(timeoutMillis = 5_000) { showing("Orrery isn't enabled yet") }
@@ -4259,6 +4441,21 @@ class AppShellTest {
     }
 
     @Test
+    fun `Turn on Orrery lands on the Orrery page of Settings, and back returns`() {
+        val ui = InMemoryUiSettings(initialRailVisibility = mapOf(RailItem.Actions to true))
+        app(ui = ui) { ship ->
+            onNodeWithContentDescription("Orrery").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Orrery isn't enabled yet") }
+            assertTrue(showing("Orrery keeps track of what you owe"), "says what it does")
+            onNodeWithText("Turn on Orrery").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Enable Groundwire Assistant") }
+            press(Key.Escape)
+            waitUntil(timeoutMillis = 5_000) { showing("Turn on Orrery") }
+            assertTrue(ship.api.none { "/apps/orrery" in it }, "off means off: ${ship.api}")
+        }
+    }
+
+    @Test
     fun `Assistant turned off in AI settings shows a turn-on prompt`() {
         val ai = FakeAiSettings(
             io.nisfeb.talon.ai.paidSettings().copy(
@@ -4270,7 +4467,7 @@ class AppShellTest {
         app(ui = ui, ai = ai) {
             onNodeWithContentDescription("Assistant").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Assistant is turned off") }
-            assertTrue(showing("Open AI settings"))
+            assertTrue(showing("Turn on Assistant"))
         }
     }
 
@@ -4289,7 +4486,7 @@ class AppShellTest {
         ) {
             onNodeWithContentDescription("Orrery").performClick()
             waitUntil(timeoutMillis = 10_000) { showing("Orrery isn't installed on your Groundwire node") }
-            onNodeWithText("Open Apps settings").performClick()
+            onNodeWithText("Install Orrery").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Apps") }
         }
     }
@@ -4412,20 +4609,20 @@ class AppShellTest {
                 },
             ) {
                 onNodeWithContentDescription("Invites").performClick()
-                waitUntil(timeoutMillis = 5_000) { showing("Invite a friend to Groundwire") }
+                waitUntil(timeoutMillis = 5_000) { showing("Invite someone") }
 
                 // 1. Signed out: phone invite opens sms: URI directly and does NOT hit portal.infinitum.systems.
-                onNodeWithText("Email or phone number").performTextInput("+1 555-111-2222")
+                onNodeWithText("Email, phone or ~address").performTextInput("+1 555-111-2222")
                 waitForIdle()
                 assertTrue(!showing("via Infinitum SMS"), "must not claim Infinitum SMS before signing in")
-                onNodeWithText("Send SMS invite").performClick()
+                onNodeWithText("Send invite").performClick()
                 waitForIdle()
                 assertEquals(1, openedUris.size)
                 assertTrue(openedUris.single().startsWith("sms:+15551112222?body="), openedUris.single())
                 assertTrue(portalRequests.isEmpty(), "signed-out SMS invite must not hit Infinitum API: $portalRequests")
 
                 // 2. Sign in to Infinitum in-app via the real provider wiring.
-                onNodeWithText("Connect Infinitum SMS").performClick()
+                onNodeWithText("Infinitum SMS").performClick()
                 waitUntil(timeoutMillis = 5_000) { showing("Infinitum email") }
                 onNodeWithText("Infinitum email").performTextInput("owner@example.com")
                 onNodeWithText("Send sign-in link").performClick()
@@ -4447,10 +4644,10 @@ class AppShellTest {
                 )
 
                 // 3. Signed in: phone invite hits POST /api/portal/sms-invites with the stored cookie.
-                onNodeWithText("Email or phone number").performTextInput("+1 555-234-5678")
+                onNodeWithText("Email, phone or ~address").performTextInput("+1 555-234-5678")
                 waitForIdle()
                 assertTrue(showing("via Infinitum SMS"))
-                onNodeWithText("Send SMS invite").performClick()
+                onNodeWithText("Send invite").performClick()
                 waitUntil(timeoutMillis = 5_000) { showing("SMS invite sent to +1••••••5678") }
                 assertEquals("__Host-infinitum_portal=e2e-portal-cookie", capturedSmsCookie)
             }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -542,7 +543,22 @@ fun PartyLineBarContent(
         // No roster for a 1:1 call (headline != null): its single row
         // is fabricated and its speaking/muted flags never update.
         if (headline == null) {
-            Roster(state, nameFor, selfShip, onRevokeSpeaking, onRestoreSpeaking, onMessage)
+            if (partyVideoSupported && state.members.none { it.ship in videoOnShips }) {
+                // Nobody's camera is on, so the people are the picture.
+                PeopleTiles(
+                    members = state.members,
+                    selfShip = selfShip,
+                    nameFor = nameFor,
+                    ops = state.ops,
+                    onMessage = onMessage,
+                    onRevokeSpeaking = onRevokeSpeaking,
+                    onRestoreSpeaking = onRestoreSpeaking,
+                    listeners = state.listeners,
+                    modifier = Modifier.fillMaxWidth().height(240.dp),
+                )
+            } else {
+                Roster(state, nameFor, selfShip, onRevokeSpeaking, onRestoreSpeaking, onMessage)
+            }
         }
     }
     }

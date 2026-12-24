@@ -35,6 +35,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
@@ -66,6 +70,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
 import io.nisfeb.talon.ui.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -699,6 +707,8 @@ fun AssistantScreen(
     // is the visible pane. `listFraction` is the split ratio when wide.
     var sidebarTab by remember { mutableStateOf(SidebarTab.Conversations) }
     var mobileShowSidebar by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
     // Non-null while a job (from the Jobs tab) is open in the RIGHT pane —
     // its detail / editor / run history render there instead of the
     // transcript. id 0 = a new job (opens straight in the editor).
@@ -1187,6 +1197,33 @@ fun AssistantScreen(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val expanded = forceExpanded || maxWidth >= ExpandedThreshold
 
+        fun clearAll() {
+            scope.launch {
+                historyDao.clearAll(); convDao.clearAll()
+                // Clearing is explicit user intent → forget on
+                // the ship too, so it doesn't sync back / linger
+                // on other devices. (Auto-trim stays local.)
+                runCatching { repo?.settingsSync?.clearAssistantHistoryOnShip() }
+            }
+            newConversation()
+        }
+        if (confirmClear) {
+            AlertDialog(
+                onDismissRequest = { confirmClear = false },
+                title = { Text("Delete all conversations?") },
+                text = { Text("This also removes them from your Groundwire node.") },
+                confirmButton = {
+                    io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+                        confirmClear = false
+                        clearAll()
+                    }) { Text("Delete") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+                },
+            )
+        }
+
         // Detail pane: state-of-the-art bottom-composer LazyColumn chat layout.
         val transcriptPane: @Composable () -> Unit = {
             val clipboard = LocalClipboardManager.current
@@ -1298,17 +1335,30 @@ fun AssistantScreen(
                                     }
                                 }
                             }
-                            if (mcpStatus != null) {
-                                io.nisfeb.talon.ui.IconButton(
-                                    tip = "Inspect MCP tools",
-                                    onClick = { showMcpInspector = true },
-                                ) {
-                                    Icon(TalonIcons.Tune, contentDescription = "Inspect MCP tools")
-                                }
+                            io.nisfeb.talon.ui.IconButton(tip = "New conversation", onClick = { newConversation() }) {
+                                Icon(Icons.Filled.Add, contentDescription = "New conversation")
                             }
-                            if (!expanded) {
-                                io.nisfeb.talon.ui.IconButton(tip = "Conversations", onClick = { mobileShowSidebar = true }) {
-                                    Icon(Icons.Filled.Menu, contentDescription = "Conversations")
+                            Box {
+                                io.nisfeb.talon.ui.IconButton(tip = "More", onClick = { moreOpen = true }) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                                }
+                                DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                                    if (!expanded) {
+                                        DropdownMenuItem(
+                                            text = { Text("Conversations") },
+                                            onClick = { moreOpen = false; mobileShowSidebar = true },
+                                        )
+                                    }
+                                    if (mcpStatus != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Inspect tools") },
+                                            onClick = { moreOpen = false; showMcpInspector = true },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Clear all conversations") },
+                                        onClick = { moreOpen = false; confirmClear = true },
+                                    )
                                 }
                             }
                         },
@@ -1349,6 +1399,14 @@ fun AssistantScreen(
                             dictation?.cancel()
                         }
                     }
+                }
+                fun typeIntoQuestion(typed: TextFieldValue) {
+                    if (typed.text != questionField.text && dictState.active) {
+                        dictating?.let { d ->
+                            d.edited(typed.text)?.also { dictating = it } ?: cancelDictation()
+                        }
+                    }
+                    questionField = typed
                 }
                 fun applyDictated(d: io.nisfeb.talon.ui.DictationDraft) {
                     dictating = d
@@ -1910,99 +1968,52 @@ fun AssistantScreen(
                                 return true
                             }
 
-                            OutlinedTextField(
-                                value = questionField,
-                                onValueChange = { typed ->
-                                    if (typed.text != questionField.text && dictState.active) {
-                                        dictating?.let { d ->
-                                            d.edited(typed.text)?.also { dictating = it } ?: cancelDictation()
-                                        }
-                                    }
-                                    questionField = typed
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(fieldFocus)
-                                    .fileDropTarget(enabled = ready && !busy) { files ->
-                                        val added = files.count { stageDroppedImage(it) }
-                                        if (added == 0 && files.isNotEmpty()) {
-                                            error = io.nisfeb.talon.util.Problem("Only image files can be attached to Assistant messages.")
-                                        }
-                                    }
-                                    .imagePasteTarget(enabled = ready && !busy) { file ->
-                                        stageDroppedImage(file)
-                                    }
-                                    .onPreviewKeyEvent { e ->
-                                        if (e.type == KeyEventType.KeyDown &&
-                                            e.key == Key.V &&
-                                            (e.isCtrlPressed || e.isMetaPressed) &&
-                                            ready && !busy
+                            if (!ready) {
+                                io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem("The assistant needs an active Groundwire node session to run. Sign in and try again."))
+                            } else if (!busy) {
+                                // Voice and Brief me are a daily action, so they stay on show.
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (voiceController != null) {
+                                        OutlinedButton(
+                                            onClick = { voiceController.tap() },
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         ) {
-                                            when (val paste = ctrlVPaste(::readCopiedImageFileOrNull, clipboard::hasText, ::readClipboardImageOrNull)) {
-                                                is ClipboardPaste.Image -> {
-                                                    stageDroppedImage(paste.file)
-                                                    true
-                                                }
-                                                is ClipboardPaste.Problem -> {
-                                                    error = io.nisfeb.talon.util.Problem(paste.message)
-                                                    true
-                                                }
-                                                ClipboardPaste.None -> false
-                                            }
-                                        } else false
-                                    },
-                                shape = RoundedCornerShape(24.dp),
-                                label = { Text("Ask or tell your assistant…") },
-                                enabled = ready && !busy,
-                                maxLines = 5,
-                                trailingIcon = if (dictation != null && io.nisfeb.talon.ui.isDictationSupported) {
-                                    {
-                                        val listening = dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Listening
-                                        io.nisfeb.talon.ui.IconButton(
-                                            tip = if (listening) "Stop dictation" else "Speak to your assistant",
-                                            onClick = { toggleDictate() },
-                                            enabled = ready && !busy && (dictating != null || !dictState.active),
-                                        ) {
-                                            androidx.compose.material3.Icon(
-                                                if (listening) TalonIcons.Stop else TalonIcons.Mic,
-                                                contentDescription = if (listening) "Stop dictation" else "Speak to your assistant",
-                                                tint = if (listening) MaterialTheme.colorScheme.error
-                                                else if (dictating != null) MaterialTheme.accentInk
-                                                else androidx.compose.material3.LocalContentColor.current,
+                                            Text(
+                                                if (voiceRunning) "Stop voice" else "Voice",
+                                                maxLines = 1,
+                                                softWrap = false,
                                             )
                                         }
                                     }
-                                } else null,
-                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { submit() }),
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Send),
-                            )
-
-                            if (!ready) {
-                                Text(
-                                    "The assistant needs an active Groundwire node session to run. Sign in and try again.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    // Keep secondary actions inside a flexible horizontally scrollable
-                                    // row with compact padding so Send/Stop never gets starved or wraps
-                                    // letter-by-letter on narrow phones or wide monospace fonts.
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    OutlinedButton(
+                                        onClick = { briefMe() },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                     ) {
+                                        Text(BRIEF_ME, maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+
+                            var fieldFocused by remember { mutableStateOf(false) }
+                            val sendState = io.nisfeb.talon.ui.composerSendState(
+                                busy = busy,
+                                hasText = questionField.text.isNotBlank(),
+                                hasImages = session.pendingImages.isNotEmpty(),
+                                ready = ready,
+                            )
+                            io.nisfeb.talon.ui.ComposerPill(
+                                focused = fieldFocused,
+                                onPicture = io.nisfeb.talon.ui.LocalChatLook.current.image != null,
+                                start = 4.dp,
+                            ) {
                                         io.nisfeb.talon.ui.IconButton(
                                             tip = "Attach picture",
                                             enabled = !busy,
-                                            modifier = Modifier.size(40.dp),
+                                            modifier = Modifier.padding(vertical = 4.dp).size(io.nisfeb.talon.ui.PILL_ACTION),
                                             onClick = {
                                                 scope.launch {
                                                     runCatching { pickImage() }
@@ -2019,13 +2030,13 @@ fun AssistantScreen(
                                                 }
                                             },
                                         ) {
-                                            Icon(TalonIcons.Image, contentDescription = "Attach picture")
+                                            Icon(TalonIcons.AttachFile, contentDescription = "Attach picture", modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         if (glasses != null) {
                                             io.nisfeb.talon.ui.IconButton(
                                                 tip = "Take picture on Meta glasses",
                                                 enabled = !busy && !capturingGlasses,
-                                                modifier = Modifier.size(40.dp),
+                                                modifier = Modifier.padding(vertical = 4.dp).size(io.nisfeb.talon.ui.PILL_ACTION),
                                                 onClick = {
                                                     capturingGlasses = true
                                                     scope.launch {
@@ -2045,44 +2056,96 @@ fun AssistantScreen(
                                                 Icon(io.nisfeb.talon.ui.GlassesGlyph, contentDescription = "Take picture on Meta glasses")
                                             }
                                         }
-                                        if (voiceController != null && !busy) {
-                                            OutlinedButton(
-                                                onClick = { voiceController.tap() },
-                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            ) {
-                                                Text(
-                                                    if (voiceRunning) "Stop voice" else "Voice",
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                )
-                                            }
-                                        }
-                                        if (!busy) {
-                                            OutlinedButton(
-                                                onClick = { briefMe() },
-                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            ) {
-                                                Text(BRIEF_ME, maxLines = 1, softWrap = false)
-                                            }
+
+                                BasicTextField(
+                                    value = questionField,
+                                    onValueChange = ::typeIntoQuestion,
+                                    enabled = ready && !busy,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = if (ready && !busy) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                                    ),
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                                    maxLines = 5,
+                                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { submit() }),
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Send),
+                                    decorationBox = { innerTextField ->
+                                        io.nisfeb.talon.ui.ComposerField(
+                                            showPlaceholder = questionField.text.isEmpty(),
+                                            placeholder = "Ask or tell",
+                                            innerTextField = innerTextField,
+                                        )
+                                    },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(fieldFocus)
+                                    .onFocusChanged { fieldFocused = it.isFocused }
+                                    .fileDropTarget(enabled = ready && !busy) { files ->
+                                        val added = files.count { stageDroppedImage(it) }
+                                        if (added == 0 && files.isNotEmpty()) {
+                                            error = io.nisfeb.talon.util.Problem("Only image files can be attached to Assistant messages.")
                                         }
                                     }
-                                    if (busy) {
-                                        OutlinedButton(
-                                            onClick = { session.stop() },
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                        ) {
-                                            Text("Stop", maxLines = 1, softWrap = false)
+                                    .imagePasteTarget(enabled = ready && !busy) { file ->
+                                        stageDroppedImage(file)
+                                    }
+                                    .onPreviewKeyEvent { e ->
+                                        if (e.type == KeyEventType.KeyDown && e.key == Key.Enter && questionField.composition == null) {
+                                            if (e.isShiftPressed) {
+                                                val cur = questionField
+                                                val st = cur.selection.min
+                                                val en = cur.selection.max
+                                                typeIntoQuestion(TextFieldValue(
+                                                    cur.text.substring(0, st) + "\n" + cur.text.substring(en),
+                                                    TextRange(st + 1),
+                                                ))
+                                                return@onPreviewKeyEvent true
+                                            }
+                                            if (ready && !busy) submit()
+                                            return@onPreviewKeyEvent true
                                         }
-                                    } else {
-                                        Button(
-                                            onClick = { submit() },
-                                            enabled = questionField.text.isNotBlank() || session.pendingImages.isNotEmpty(),
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                        if (e.type == KeyEventType.KeyDown &&
+                                            e.key == Key.V &&
+                                            (e.isCtrlPressed || e.isMetaPressed) &&
+                                            ready && !busy
                                         ) {
-                                            Text("Send", maxLines = 1, softWrap = false)
-                                        }
+                                            when (val paste = ctrlVPaste(::readCopiedImageFileOrNull, clipboard::hasText, ::readClipboardImageOrNull)) {
+                                                is ClipboardPaste.Image -> {
+                                                    stageDroppedImage(paste.file)
+                                                    true
+                                                }
+                                                is ClipboardPaste.Problem -> {
+                                                    error = io.nisfeb.talon.util.Problem(paste.message)
+                                                    true
+                                                }
+                                                ClipboardPaste.None -> false
+                                            }
+                                        } else false
+                                    }
+                                )
+                                if (dictation != null && io.nisfeb.talon.ui.isDictationSupported) {
+                                    val listening = dictating != null && dictState is io.nisfeb.talon.ui.DictationState.Listening
+                                    io.nisfeb.talon.ui.IconButton(
+                                        tip = if (listening) "Stop dictation" else "Speak to your assistant",
+                                        onClick = { toggleDictate() },
+                                        enabled = ready && !busy && (dictating != null || !dictState.active),
+                                        modifier = Modifier.padding(vertical = 4.dp).size(io.nisfeb.talon.ui.PILL_ACTION),
+                                    ) {
+                                        Icon(
+                                            if (listening) TalonIcons.Stop else TalonIcons.Mic,
+                                            contentDescription = if (listening) "Stop dictation" else "Speak to your assistant",
+                                            modifier = Modifier.size(22.dp),
+                                            tint = if (listening) MaterialTheme.colorScheme.error
+                                            else if (dictating != null) MaterialTheme.accentInk
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                 }
+                                io.nisfeb.talon.ui.ComposerSendDisc(
+                                    sendable = sendState != io.nisfeb.talon.ui.SendState.SendDisabled,
+                                    label = if (sendState == io.nisfeb.talon.ui.SendState.Stop) "Stop" else "Send",
+                                    onClick = { if (sendState == io.nisfeb.talon.ui.SendState.Stop) session.stop() else submit() },
+                                    icon = if (sendState == io.nisfeb.talon.ui.SendState.Stop) TalonIcons.Stop else Icons.AutoMirrored.Filled.Send,
+                                )
                             }
                         }
                     }
@@ -2143,17 +2206,6 @@ fun AssistantScreen(
                         }
                         if (currentConvId == conv.id) newConversation()
                     },
-                    onNewConversation = { newConversation() },
-                    onClearAll = {
-                        scope.launch {
-                            historyDao.clearAll(); convDao.clearAll()
-                            // Clearing is explicit user intent → forget on
-                            // the ship too, so it doesn't sync back / linger
-                            // on other devices. (Auto-trim stays local.)
-                            runCatching { repo?.settingsSync?.clearAssistantHistoryOnShip() }
-                        }
-                        newConversation()
-                    },
                     onCloseSidebar = { mobileShowSidebar = false },
                     db = db,
                     scheduler = scheduler,
@@ -2198,8 +2250,6 @@ private fun AssistantSidebar(
     onSelectConversation: (AssistantConversationEntity) -> Unit,
     onRenameConversation: (AssistantConversationEntity, String) -> Unit,
     onDeleteConversation: (AssistantConversationEntity) -> Unit,
-    onNewConversation: () -> Unit,
-    onClearAll: () -> Unit,
     onCloseSidebar: () -> Unit,
     db: AppDatabase,
     scheduler: LoopScheduler,
@@ -2224,13 +2274,14 @@ private fun AssistantSidebar(
                         io.nisfeb.talon.ui.NavIcon(onBack = onCloseSidebar, backLabel = "Back to assistant")
                     }
                 }
-                Text(
-                    "Assistant",
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(start = 8.dp),
-                )
+                // The title is in the transcript's bar, once.
+                if (!expanded && !jobsEnabled) {
+                    Text(
+                        "Conversations",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
             }
 
             // The Jobs tab only exists where loops can run AND a key is set
@@ -2252,8 +2303,6 @@ private fun AssistantSidebar(
                     onSelect = onSelectConversation,
                     onRename = onRenameConversation,
                     onDelete = onDeleteConversation,
-                    onNew = onNewConversation,
-                    onClearAll = onClearAll,
                     modifier = Modifier.weight(1f),
                 )
                 SidebarTab.Jobs -> LoopsList(
@@ -2277,32 +2326,13 @@ private fun ConversationsTab(
     onSelect: (AssistantConversationEntity) -> Unit,
     onRename: (AssistantConversationEntity, String) -> Unit,
     onDelete: (AssistantConversationEntity) -> Unit,
-    onNew: () -> Unit,
-    onClearAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var confirmClear by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<AssistantConversationEntity?>(null) }
     var deleting by remember { mutableStateOf<AssistantConversationEntity?>(null) }
 
-    if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("Delete all conversations?") },
-            text = { Text("This also removes them from your Groundwire node.") },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
-                    confirmClear = false
-                    onClearAll()
-                }) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
-            },
-        )
-    }
     renaming?.let { conv ->
         RenameConversationDialog(
             initialTitle = conv.title,
@@ -2333,7 +2363,6 @@ private fun ConversationsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onNew) { Text("New conversation") }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (conversations.isNotEmpty()) {
                     io.nisfeb.talon.ui.IconButton(
@@ -2350,7 +2379,6 @@ private fun ConversationsTab(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    TextButton(onClick = { confirmClear = true }) { Text("Clear all") }
                 }
             }
         }
@@ -2569,17 +2597,9 @@ private fun AssistantSetupPrompt(
     onOpenSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val title = if (assistantOff) {
-        "Assistant is turned off"
-    } else {
-        "Set up AI to use Assistant"
-    }
-    val body = if (assistantOff) {
-        "Turn on Assistant in AI settings to ask questions about your chats, mail, calendar, and connected tools."
-    } else {
-        val reason = modelProblem?.takeUnless { it == "No model is set." }?.let { "$it " }.orEmpty()
-        "${reason}Connect Armillary or configure a model in AI settings to start using Assistant."
-    }
+    val title = if (assistantOff) "Assistant is turned off" else "Set up AI to use Assistant"
+    val body = "The Assistant answers questions about your chats, mail and calendar, and does small jobs for you."
+    val problem = if (assistantOff) null else modelProblem?.takeUnless { it == "No model is set." }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -2600,24 +2620,13 @@ private fun AssistantSetupPrompt(
             )
         },
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            Text(
-                body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (onOpenSettings != null) {
-                io.nisfeb.talon.ui.Button(onClick = onOpenSettings) {
-                    Text("Open AI settings")
-                }
-            }
-        }
+        io.nisfeb.talon.ui.NeedsSetup(
+            title = title,
+            whatItDoes = body,
+            buttonLabel = if (assistantOff) "Turn on Assistant" else "Choose a model",
+            onButton = onOpenSettings,
+            problem = problem?.let { io.nisfeb.talon.util.Problem(it) },
+            modifier = Modifier.padding(padding),
+        )
     }
 }

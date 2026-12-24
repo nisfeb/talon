@@ -6,7 +6,17 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -351,11 +361,15 @@ class AssistantScreenTest {
     private fun ComposeUiTest.shows(text: String) =
         onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
+    /** The one disc says Stop while a run is on. */
+    private fun ComposeUiTest.stops() =
+        onAllNodesWithContentDescription("Stop").fetchSemanticsNodes().isNotEmpty()
+
     private fun ComposeUiTest.ask(question: String) {
         // The last run shows its answer before it has kept its turn, and the box waits for that.
         waitUntil(timeoutMillis = 10_000) { !shows("Working…") }
         onNode(hasSetTextAction()).performTextInput(question)
-        onNodeWithText("Send").performClick()
+        onNodeWithContentDescription("Send").performClick()
     }
 
     @Test
@@ -428,7 +442,7 @@ class AssistantScreenTest {
     fun `a new conversation starts clear`() = assistant {
         ask("when is the book club?")
         waitUntil(timeoutMillis = 10_000) { shows("Tuesday, at the library.") }
-        onNodeWithText("New conversation").performClick()
+        onNodeWithContentDescription("New conversation").performClick()
         waitUntil(timeoutMillis = 5_000) { !shows("Tuesday, at the library.") } // the transcript is cleared
         answer = "It is on Thursday now."
         ask("and the next one?")
@@ -486,7 +500,7 @@ class AssistantScreenTest {
     fun `a past conversation opens with what was said`() = assistant {
         ask("when is the book club?")
         waitUntil(timeoutMillis = 10_000) { shows("Tuesday, at the library.") }
-        onNodeWithText("New conversation").performClick()
+        onNodeWithContentDescription("New conversation").performClick()
         waitUntil(timeoutMillis = 5_000) { !shows("Tuesday, at the library.") }
         onAllNodesWithText("when is the book club?", substring = true)[0].performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Tuesday, at the library.") }
@@ -649,7 +663,7 @@ class AssistantScreenTest {
     @Test
     fun `a proposal unanswered at Stop waits under Actions`() = assistant(withOrrery = true) {
         proposed()
-        onNodeWithText("Stop").performClick()
+        onNodeWithContentDescription("Stop").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Waiting for you under Actions.") }
         assertTrue(onAllNodesWithText("Approve").fetchSemanticsNodes().isEmpty(), "nothing left to tap that would do nothing")
         Thread.sleep(300)
@@ -660,7 +674,7 @@ class AssistantScreenTest {
     fun `a new conversation while a proposal asks leaves it under Actions and the run finishes`() = assistant(withOrrery = true) { db ->
         answer = "It waits for you under Actions."
         proposed()
-        onNodeWithText("New conversation").performClick()
+        onNodeWithContentDescription("New conversation").performClick()
         waitUntil(timeoutMillis = 10_000) { runBlocking { db.assistantConversations().mostRecent() } != null }
         assertTrue("Tell Rose (proposed)" in asked.last(), "the model is told it still waits")
         assertTrue(answered("a1").isEmpty())
@@ -1005,6 +1019,103 @@ class AssistantScreenTest {
         }
     }
 
+    // ─── The chat composer's pill, and a calmer header ─────────────
+
+    @Test
+    fun `the question box is the chat's pill`() = assistant {
+        onNodeWithTag("composer-pill").assertExists()
+        assertEquals(1, onAllNodesWithTag("composer-pill").fetchSemanticsNodes().size)
+        assertTrue(shows("Ask or tell"))
+        assertTrue(!shows("Ask or tell your assistant"))
+    }
+
+    @Test
+    fun `Enter sends and Shift+Enter makes a line`() = assistant {
+        onNode(hasSetTextAction()).performTextInput("when is the book club?")
+        onNode(hasSetTextAction()).performKeyInput {
+            keyDown(Key.ShiftLeft); pressKey(Key.Enter); keyUp(Key.ShiftLeft)
+        }
+        Thread.sleep(300)
+        assertTrue(asked.isEmpty(), "Shift+Enter sends nothing")
+        assertEquals(
+            "when is the book club?\n",
+            onNode(hasSetTextAction()).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text,
+        )
+        onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+        waitUntil(timeoutMillis = 10_000) { asked.size == 1 }
+        waitUntil(timeoutMillis = 10_000) { shows("Tuesday, at the library.") }
+    }
+
+    private fun ComposeUiTest.boxText() =
+        onNode(hasSetTextAction()).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+
+    private fun ComposeUiTest.select(from: Int, to: Int) {
+        onNode(hasSetTextAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetSelection) { it.invoke(from, to, true) }
+    }
+
+    private fun ComposeUiTest.shiftEnter() {
+        onNode(hasSetTextAction()).performKeyInput {
+            keyDown(Key.ShiftLeft); pressKey(Key.Enter); keyUp(Key.ShiftLeft)
+        }
+    }
+
+    @Test
+    fun `Shift+Enter in the middle puts the caret after the new line`() = assistant {
+        onNode(hasSetTextAction()).performTextInput("ab")
+        select(1, 1)
+        shiftEnter()
+        onNode(hasSetTextAction()).performTextInput("X")
+        assertEquals("a\nXb", boxText())
+    }
+
+    @Test
+    fun `Shift+Enter over a selection replaces it`() = assistant {
+        onNode(hasSetTextAction()).performTextInput("abcd")
+        select(1, 3)
+        shiftEnter()
+        onNode(hasSetTextAction()).performTextInput("X")
+        assertEquals("a\nXd", boxText())
+    }
+
+    @Test
+    fun `Send and Stop share one disc`() = assistant {
+        onNodeWithContentDescription("Send").assertIsNotEnabled()
+        stallFrom = 1
+        ask("when is the book club?")
+        waitUntil(timeoutMillis = 5_000) { asked.size == 1 && stops() }
+        assertTrue(onAllNodesWithContentDescription("Send").fetchSemanticsNodes().isEmpty(), "one disc, not two")
+        onNodeWithContentDescription("Stop").assertIsEnabled()
+        onNodeWithContentDescription("Stop").performClick()
+        waitUntil(timeoutMillis = 2_000) { shows("Stopped.") }
+        onNode(hasSetTextAction()).assertTextContains("when is the book club?")
+        stall.countDown()
+        onNodeWithContentDescription("Send").assertIsEnabled()
+    }
+
+    @Test
+    fun `the title is shown once`() = assistant {
+        assertEquals(1, onAllNodesWithText("Assistant").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `New conversation is an icon, and Clear all is in the menu`() = assistant { db ->
+        ask("when is the book club?")
+        waitUntil(timeoutMillis = 10_000) { shows("Tuesday, at the library.") }
+        waitUntil(timeoutMillis = 10_000) { runBlocking { db.assistantConversations().mostRecent() } != null }
+        assertTrue(onAllNodesWithText("Clear all").fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("New conversation").fetchSemanticsNodes().isEmpty(), "an icon, not a text button")
+        onNodeWithContentDescription("More").performClick()
+        onNodeWithText("Clear all conversations").performClick()
+        assertTrue(shows("Delete all conversations?"))
+        onNodeWithText("Cancel").performClick()
+        assertTrue(runBlocking { db.assistantConversations().mostRecent() } != null, "Cancel deletes nothing")
+        onNodeWithContentDescription("More").performClick()
+        onNodeWithText("Clear all conversations").performClick()
+        onNodeWithText("Delete").performClick()
+        waitUntil(timeoutMillis = 10_000) { runBlocking { db.assistantConversations().mostRecent() } == null }
+        assertTrue(runBlocking { db.assistantHistory().count() } == 0)
+    }
+
     // ─── Stop ──────────────────────────────────────────────────────
 
     // A stalled model call held a run for up to 11 minutes a step, and
@@ -1013,8 +1124,8 @@ class AssistantScreenTest {
     fun `Stop ends a stalled run at once and gives the question back`() = assistant { db ->
         stallFrom = 1
         ask("when is the book club?")
-        waitUntil(timeoutMillis = 5_000) { asked.size == 1 && shows("Stop") }
-        onNodeWithText("Stop").performClick()
+        waitUntil(timeoutMillis = 5_000) { asked.size == 1 && stops() }
+        onNodeWithContentDescription("Stop").performClick()
         // The model has still not answered: the run ended without it.
         waitUntil(timeoutMillis = 2_000) { shows("Stopped.") }
         assertEquals(1L, stall.count, "the model call is still held")
@@ -1023,7 +1134,7 @@ class AssistantScreenTest {
         assertTrue(runBlocking { db.assistantConversations().mostRecent() } == null, "nothing is kept")
         // The box is usable: the same question goes again and is answered.
         stall.countDown()
-        onNodeWithText("Send").performClick()
+        onNodeWithContentDescription("Send").performClick()
         waitUntil(timeoutMillis = 10_000) { shows("Tuesday, at the library.") }
     }
 
@@ -1035,7 +1146,7 @@ class AssistantScreenTest {
         waitUntil(timeoutMillis = 10_000) { shows("Allow this action?") }
         onNodeWithText("Allow").performClick()
         waitUntil(timeoutMillis = 10_000) { ship.pokesTo("chat").isNotEmpty() && asked.size == 2 }
-        onNodeWithText("Stop").performClick()
+        onNodeWithContentDescription("Stop").performClick()
         waitUntil(timeoutMillis = 2_000) { shows("It may have done part of it") }
         // Not put back: sent again, it would post twice.
         assertEquals("", onNode(hasSetTextAction()).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text)
@@ -1077,10 +1188,10 @@ class AssistantScreenTest {
         ask("when is the book club?")
         waitUntil(timeoutMillis = 5_000) { asked.size == 1 }
         showing.value = false
-        waitUntil(timeoutMillis = 5_000) { !shows("Stop") }
+        waitUntil(timeoutMillis = 5_000) { !stops() }
         showing.value = true
-        waitUntil(timeoutMillis = 5_000) { shows("Stop") }
-        onNodeWithText("Stop").performClick()
+        waitUntil(timeoutMillis = 5_000) { stops() }
+        onNodeWithContentDescription("Stop").performClick()
         waitUntil(timeoutMillis = 2_000) { shows("Stopped.") }
         assertEquals(1L, stall.count, "the model call is still held")
         onNode(hasSetTextAction()).assertTextContains("when is the book club?")
@@ -1117,6 +1228,37 @@ class AssistantScreenTest {
             onNode(hasSetTextAction()).assertTextContains("Check on flight status", substring = true)
             // Must NOT auto-submit on manual mic tap.
             assertEquals(0, asked.size, "manual dictation should keep draft for review, not auto-submit")
+        }
+    }
+
+    @Test
+    fun `a Shift+Enter line while dictating is not overwritten by the next words`() {
+        val state = kotlinx.coroutines.flow.MutableStateFlow<DictationState>(DictationState.Idle)
+        var partialCb: ((String) -> Unit)? = null
+        val fake = object : Dictation {
+            override val available = true
+            override val state = state
+            override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit, handsFree: Boolean) {
+                partialCb = onPartial
+                state.value = DictationState.Listening
+            }
+            override fun stop() { state.value = DictationState.Working }
+            override fun cancel() { partialCb = null; state.value = DictationState.Idle }
+        }
+        assistant(dictation = fake) {
+            onNode(hasSetTextAction()).performTextInput("Check on ")
+            onNode(androidx.compose.ui.test.hasContentDescription("Speak to your assistant")).performClick()
+            waitForIdle()
+            partialCb?.invoke("flight")
+            waitUntil(timeoutMillis = 5_000) { boxText() == "Check on flight" }
+            // The button took the focus, so the box needs it back to be typed in.
+            onNode(hasSetTextAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+            shiftEnter()
+            waitForIdle()
+            assertEquals("Check on flight\n", boxText())
+            partialCb?.invoke("status")
+            waitUntil(timeoutMillis = 5_000) { boxText() != "Check on flight\n" }
+            assertEquals("Check on status\n", boxText())
         }
     }
 
@@ -1276,7 +1418,7 @@ class AssistantScreenTest {
                     "Model switcher sits cleanly below the narrow TopAppBar title: model=$modelBounds title=$titleBounds",
                 )
 
-                val sendBounds = onNodeWithText("Send").fetchSemanticsNode().boundsInRoot
+                val sendBounds = onNodeWithContentDescription("Send").fetchSemanticsNode().boundsInRoot
                 assertTrue(
                     sendBounds.height < 52f && sendBounds.width >= 48f,
                     "Send button must stay on one line and never stack letters vertically: $sendBounds",
@@ -1373,7 +1515,7 @@ class AssistantScreenTest {
 
                 // 1. Default model sends anthropic/claude-sonnet-4.
                 onNode(hasSetTextAction()).performTextInput("First question")
-                onNodeWithText("Send").performClick()
+                onNodeWithContentDescription("Send").performClick()
                 waitUntil(timeoutMillis = 10_000) { requests.size >= 1 && onAllNodesWithText("Answer #1").fetchSemanticsNodes().isNotEmpty() }
                 assertTrue(""""model":"anthropic/claude-sonnet-4"""" in requests[0], "first request must use default model: ${requests[0]}")
 
@@ -1383,7 +1525,7 @@ class AssistantScreenTest {
                 onNodeWithText("GPT-5").performClick()
                 waitForIdle()
                 onNode(hasSetTextAction()).performTextInput("Second question")
-                onNodeWithText("Send").performClick()
+                onNodeWithContentDescription("Send").performClick()
                 waitUntil(timeoutMillis = 10_000) { requests.size >= 2 && onAllNodesWithText("Answer #2").fetchSemanticsNodes().isNotEmpty() }
                 assertTrue(""""model":"openai/gpt-5"""" in requests[1], "second request must use switched model: ${requests[1]}")
 
@@ -1393,7 +1535,7 @@ class AssistantScreenTest {
                 onNodeWithText("Default (claude-sonnet-4)").performClick()
                 waitForIdle()
                 onNode(hasSetTextAction()).performTextInput("Third question")
-                onNodeWithText("Send").performClick()
+                onNodeWithContentDescription("Send").performClick()
                 waitUntil(timeoutMillis = 10_000) { requests.size >= 3 && onAllNodesWithText("Answer #3").fetchSemanticsNodes().isNotEmpty() }
                 assertTrue(""""model":"anthropic/claude-sonnet-4"""" in requests[2], "third request must return to default model: ${requests[2]}")
             }

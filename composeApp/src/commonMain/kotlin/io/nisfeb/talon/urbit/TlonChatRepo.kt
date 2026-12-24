@@ -2868,13 +2868,28 @@ class TlonChatRepo(
     }
 
     /** Accept a join request: `ask` → `approve`. */
-    suspend fun approveRequest(flag: String, ship: String) {
-        pokeAGroup(flag, aGroupAskResolve(ship, approve = true))
-    }
+    suspend fun approveRequest(flag: String, ship: String) = resolveRequest(flag, ship) { aGroupAskResolve(ship, approve = true) }
 
     /** Deny a join request: `ask` → `deny`. */
-    suspend fun denyRequest(flag: String, ship: String) {
-        pokeAGroup(flag, aGroupAskResolve(ship, approve = false))
+    suspend fun denyRequest(flag: String, ship: String) = resolveRequest(flag, ship) { aGroupAskResolve(ship, approve = false) }
+
+    /**
+     * The request is off [adminGroupsFlow] as the poke goes, so the list
+     * and the group's own page agree at once, and is back if the ship
+     * refuses it.
+     */
+    private suspend fun resolveRequest(flag: String, ship: String, diff: () -> JsonObject) {
+        fun edit(change: (Set<String>) -> Set<String>) = _adminGroups.update { list ->
+            list?.map { if (it.flag == flag) it.copy(pendingShips = change(it.pendingShips)) else it }
+        }
+        val had = _adminGroups.value?.firstOrNull { it.flag == flag }?.pendingShips?.contains(ship) == true
+        edit { it - ship }
+        try {
+            pokeAGroup(flag, diff())
+        } catch (e: Throwable) {
+            if (had) edit { it + ship }
+            throw e
+        }
     }
 
     /**

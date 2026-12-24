@@ -3,7 +3,7 @@ package io.nisfeb.talon.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,8 +121,8 @@ fun OrreryRepoScreen(
             OrrerySetupScreen(
                 onBack = onBack,
                 title = "Orrery isn't enabled yet",
-                body = "Orrery is a private notebook kept on your Groundwire node that tracks actions, upcoming events, and context across your chats, mail, and calendar. Turn it on in Settings to get started.",
-                actionLabel = onOpenSettings?.let { "Open Orrery settings" },
+                body = SETUP_SENTENCE,
+                actionLabel = onOpenSettings?.let { "Turn on Orrery" },
                 onAction = onOpenSettings,
                 modifier = modifier,
             )
@@ -132,8 +132,8 @@ fun OrreryRepoScreen(
             OrrerySetupScreen(
                 onBack = onBack,
                 title = "Orrery isn't installed on your Groundwire node",
-                body = "Install Orrery from Settings → Apps to use it here.",
-                actionLabel = onOpenApps?.let { "Open Apps settings" },
+                body = SETUP_SENTENCE,
+                actionLabel = onOpenApps?.let { "Install Orrery" },
                 onAction = onOpenApps,
                 modifier = modifier,
             )
@@ -143,9 +143,9 @@ fun OrreryRepoScreen(
             OrrerySetupScreen(
                 onBack = onBack,
                 title = "Signed out of your Groundwire node",
-                body = "Sign in to your Groundwire node to use Orrery.",
-                actionLabel = null,
-                onAction = null,
+                body = "$SETUP_SENTENCE Sign in to your node to use it.",
+                actionLabel = onOpenSettings?.let { "Open settings" },
+                onAction = onOpenSettings,
                 modifier = modifier,
             )
             return
@@ -273,7 +273,19 @@ fun OrreryScreen(
     var searchedById by remember { mutableStateOf<Map<String, OrreryItem>>(emptyMap()) }
     var pauseMenu by remember { mutableStateOf(false) }
     var pauseBusy by remember { mutableStateOf(false) }
-    var pauseProblem by remember { mutableStateOf<String?>(null) }
+    var pauseProblem by remember { mutableStateOf<io.nisfeb.talon.util.Problem?>(null) }
+    // The last pause asked for (hours, or null for Resume), for Try again.
+    var lastPause by remember { mutableStateOf<Int?>(null) }
+    fun runPause(hours: Int?) {
+        pauseBusy = true
+        pauseProblem = null
+        lastPause = hours
+        scope.launch {
+            (if (hours == null) onResume?.invoke() else onPause?.invoke(hours))
+                ?.onFailure { pauseProblem = io.nisfeb.talon.orrery.readProblem(it) }
+            pauseBusy = false
+        }
+    }
     val clock by produceState(nowMs()) {
         while (true) { delay(60_000L); value = nowMs() }
     }
@@ -329,41 +341,34 @@ fun OrreryScreen(
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 4.dp).weight(1f),
             )
-            if (stack.isEmpty() && onPause != null && pauseLine == null) {
-                Box {
-                    io.nisfeb.talon.ui.TextButton(enabled = !pauseBusy, onClick = { pauseMenu = true }) {
-                        Text(if (pauseBusy) "Pausing…" else "Pause")
-                    }
-                    DropdownMenu(expanded = pauseMenu, onDismissRequest = { pauseMenu = false }) {
+            if (refreshing) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(12.dp).size(20.dp))
+            } else Box {
+                io.nisfeb.talon.ui.IconButton(tip = "More", onClick = { pauseMenu = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                }
+                DropdownMenu(expanded = pauseMenu, onDismissRequest = { pauseMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Refresh") },
+                        onClick = {
+                            pauseMenu = false
+                            refreshSeq++
+                            scope.launch {
+                                runCatching { onRefreshActions() }
+                                onRefreshPause?.let { runCatching { it() } }
+                            }
+                            onOpen(true)
+                        },
+                    )
+                    if (stack.isEmpty() && onPause != null && pauseLine == null) {
                         for (hours in listOf(2, 8)) {
                             DropdownMenuItem(
-                                text = { Text("Pause $hours hours") },
-                                onClick = {
-                                    pauseMenu = false
-                                    pauseBusy = true
-                                    pauseProblem = null
-                                    scope.launch {
-                                        onPause(hours).onFailure { pauseProblem = io.nisfeb.talon.orrery.readProblemSentence(it) }
-                                        pauseBusy = false
-                                    }
-                                },
+                                text = { Text("Pause for $hours hours") },
+                                enabled = !pauseBusy,
+                                onClick = { pauseMenu = false; runPause(hours) },
                             )
                         }
                     }
-                }
-            }
-            if (refreshing) {
-                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(12.dp).size(20.dp))
-            } else {
-                io.nisfeb.talon.ui.IconButton(tip = "Refresh", onClick = {
-                    refreshSeq++
-                    scope.launch {
-                        runCatching { onRefreshActions() }
-                        onRefreshPause?.let { runCatching { it() } }
-                    }
-                    onOpen(true)
-                }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
                 }
             }
         }
@@ -388,26 +393,14 @@ fun OrreryScreen(
                     if (onResume != null) {
                         io.nisfeb.talon.ui.TextButton(
                             enabled = !pauseBusy,
-                            onClick = {
-                                pauseBusy = true
-                                pauseProblem = null
-                                scope.launch {
-                                    onResume().onFailure { pauseProblem = io.nisfeb.talon.orrery.readProblemSentence(it) }
-                                    pauseBusy = false
-                                }
-                            },
+                            onClick = { runPause(null) },
                         ) { Text(if (pauseBusy) "Resuming…" else "Resume") }
                     }
                 }
             }
         }
         pauseProblem?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+            io.nisfeb.talon.ui.ErrorCard(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), onRetry = { runPause(lastPause) })
         }
         if (stack.isEmpty()) eveningReview?.let { Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { it() } }
         io.nisfeb.talon.ui.AdaptiveTabRow(
@@ -444,10 +437,11 @@ fun OrreryScreen(
             )
             tab == OrreryTab.ACTIONS -> actionsTab()
             state == null && turnOn != null -> NotOnHere(turnOn) { onOpen(true) }
+            state == null && problem != null -> io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.orrery.readProblem(problem), Modifier.padding(16.dp))
             state == null -> Text(
-                problem?.let { io.nisfeb.talon.orrery.readProblemSentence(it) } ?: "Looking…",
+                "Looking…",
                 style = MaterialTheme.typography.bodySmall,
-                color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),
             )
             tab == OrreryTab.COMING_UP -> ComingUpList(comingUp(items, clock), plan) { stack = listOf(it) }
@@ -797,11 +791,7 @@ private fun ItemPage(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                prepProblem != null -> Text(
-                    "Prep dossier unavailable: $prepProblem.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                prepProblem != null -> io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem("Prep dossier unavailable: $prepProblem."))
                 showingPrep -> PrepDossierCard(
                     prep = prep!!,
                     byId = byId,
@@ -1002,7 +992,7 @@ private fun SetUpAgain(setUp: suspend () -> Result<Unit>, onDone: () -> Unit) {
                 busy = false
             }
         }) { Text(if (busy) "Setting up…" else "Set up this device again") }
-        why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        why?.let { io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it)) }
     }
 }
 
@@ -1016,26 +1006,27 @@ private fun SetUpAgain(setUp: suspend () -> Result<Unit>, onDone: () -> Unit) {
 private fun NotOnHere(turnOn: suspend () -> Result<Unit>, onOn: () -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var why by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Orrery isn't set up on this device yet.", style = MaterialTheme.typography.bodyMedium)
-        Text(
-            "Groundwire sets each device up by itself when Orrery is on: the device gets a key of its own, reads Orrery here, and sends Orrery the facts from your calls and contacts' status lines. If that did not happen, try again.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Button(enabled = !busy, onClick = {
+    var why by remember { mutableStateOf<io.nisfeb.talon.util.Problem?>(null) }
+    io.nisfeb.talon.ui.NeedsSetup(
+        title = "Orrery isn't set up on this device yet.",
+        whatItDoes = "$SETUP_SENTENCE This device needs its own key.",
+        buttonLabel = if (busy) "Setting up…" else "Set up this device",
+        buttonEnabled = !busy,
+        onButton = {
             why = null
             busy = true
             scope.launch {
                 // In words, not the request's own text ("HTTP 500: ...").
-                turnOn().onSuccess { onOn() }.onFailure { why = io.nisfeb.talon.orrery.readProblemSentence(it) }
+                turnOn().onSuccess { onOn() }.onFailure { why = io.nisfeb.talon.orrery.readProblem(it) }
                 busy = false
             }
-        }) { Text(if (busy) "Setting up…" else "Try again") }
-        why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-    }
+        },
+        problem = why,
+    )
 }
+
+/** What Orrery does for the owner, as every screen that needs it set up says it. */
+private const val SETUP_SENTENCE = "Orrery keeps track of what you owe and what is coming up, across your chats, mail and calendar."
 
 /**
  * Shown when the user opens Orrery from the sidebar or menu before it is
@@ -1064,20 +1055,7 @@ private fun OrrerySetupScreen(
             )
         }
         HorizontalDivider()
-        Column(
-            modifier = Modifier.padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (actionLabel != null && onAction != null) {
-                Button(onClick = onAction) { Text(actionLabel) }
-            }
-        }
+        io.nisfeb.talon.ui.NeedsSetup(title, body, actionLabel, onAction)
     }
 }
 

@@ -30,6 +30,17 @@ data class AdminGroup(
     val roles: Map<String, String> = emptyMap(),
 )
 
+/** The groups with requests waiting first, the most first, then the rest by title ignoring case. */
+fun waitingFirst(groups: List<AdminGroup>): List<AdminGroup> =
+    groups.sortedWith(compareByDescending<AdminGroup> { it.pendingShips.size }.thenBy { (it.title ?: it.flag).lowercase() })
+
+/** What a group waits on, for its row on Moderation. Reports are not read (see the plan's rulings). */
+fun moderationLine(group: AdminGroup): String = when (val n = group.pendingShips.size) {
+    0 -> "Nothing waiting"
+    1 -> "1 request"
+    else -> "$n requests"
+}
+
 /**
  * One channel as the group's record has it. [readers] are role ids, and
  * none means every member reads it. [editable] is false where the record

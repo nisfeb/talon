@@ -92,6 +92,13 @@ class OrreryActionsTest {
     }
 
     @Test
+    fun `a proposal's caption has no plumbing`() = list(listOf(action("a1").copy(by = "generator"))) {
+        waitUntil(timeoutMillis = 5_000) { shows("Tell Bus about lunch") }
+        assertTrue(shows("Message to ~bus"))
+        assertTrue(!shows("generator") && !shows("message ·"), "no author machinery, no kind word")
+    }
+
+    @Test
     fun `nothing waiting says so, and says what the generator last did`() = list(emptyList()) {
         waitUntil(timeoutMillis = 5_000) { shows("Nothing to answer") }
         assertTrue(shows("Read 4 chats an hour ago"))

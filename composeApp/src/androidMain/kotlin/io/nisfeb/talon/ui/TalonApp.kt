@@ -1680,6 +1680,7 @@ fun TalonApp(
     val friendInviteService = ownedFriendInviteClient ?: existingFriendInviteService
     androidx.compose.runtime.CompositionLocalProvider(
         io.nisfeb.talon.ui.LocalFriendInviteService provides friendInviteService,
+        io.nisfeb.talon.ui.LocalSentInvites provides remember(app.drafts, loggedInShip) { io.nisfeb.talon.ui.DraftSentInvites(app.drafts) },
         LocalDictation provides hostVoice.dictation,
         LocalSpeech provides hostVoice.speech,
         io.nisfeb.talon.ui.LocalVoiceSpeed provides hostVoice.voiceSpeed,

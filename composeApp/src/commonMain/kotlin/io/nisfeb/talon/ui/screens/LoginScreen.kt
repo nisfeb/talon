@@ -76,6 +76,17 @@ import io.nisfeb.talon.ui.icons.TalonIcons
 
 private const val GETTING_STARTED_URL = "https://urbit.org/overview/running-urbit"
 
+/** The parts of the sign-in form, in the order they are drawn. */
+enum class LoginPart { Scan, Or, Fields, Connect }
+
+/**
+ * Scanning leads where there is a scanner (a phone), as the easy way in.
+ * Without one the fields lead and there is no scan button.
+ */
+fun loginLayout(canScan: Boolean): List<LoginPart> =
+    if (canScan) listOf(LoginPart.Scan, LoginPart.Or, LoginPart.Fields, LoginPart.Connect)
+    else listOf(LoginPart.Fields, LoginPart.Connect)
+
 /**
  * What the form holds, kept while the form is off screen: the login-QR
  * screen and the scanner both take its place, and coming back from
@@ -185,7 +196,7 @@ fun LoginScreen(
      *  Activity-result launcher (e.g. via
      *  `rememberLauncherForActivityResult`) and return a `() -> Unit`
      *  trigger — non-null when the platform supports scanning, null
-     *  otherwise. LoginScreen renders the "Scan QR" button when the
+     *  otherwise. LoginScreen renders the "Scan a sign-in code" button when the
      *  trigger is non-null.
      *
      *  Android wires this to ZXing-android-embedded's ScanContract
@@ -297,15 +308,7 @@ fun LoginScreen(
             // Recovery notice from App-level state — surfaces when
             // tryRestore failed for a saved ship so the user knows why
             // they're back at login. Self-clears once they sign in.
-            notice?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                )
-            }
+            notice?.let { io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it), Modifier.padding(bottom = 12.dp)) }
 
             // Form card — keeps the inputs visually grouped against
             // the surrounding empty space, and gives the screen a
@@ -350,37 +353,6 @@ fun LoginScreen(
                             connecting = false
                         }
                     }
-                    OutlinedTextField(
-                        value = shipUrl,
-                        onValueChange = { shipUrl = it },
-                        label = { Text("Node address") },
-                        placeholder = { Text("https://your-node.example.com") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = androidx.compose.ui.text.input.ImeAction.Next),
-                        enabled = !connecting,
-                        singleLine = true,
-                        modifier = usernameAutofillModifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = code,
-                        onValueChange = { code = it },
-                        label = { Text("Access code (+code)") },
-                        visualTransformation = if (codeVisible) VisualTransformation.None
-                            else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Go),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { connect() }),
-                        enabled = !connecting,
-                        singleLine = true,
-                        trailingIcon = {
-                            io.nisfeb.talon.ui.IconButton(tip = if (codeVisible) "Hide code" else "Show code", onClick = { codeVisible = !codeVisible }) {
-                                Icon(
-                                    imageVector = if (codeVisible) TalonIcons.VisibilityOff
-                                        else TalonIcons.Visibility,
-                                    contentDescription = if (codeVisible) "Hide code" else "Show code",
-                                )
-                            }
-                        },
-                        modifier = passwordAutofillModifier.fillMaxWidth(),
-                    )
                     // The scanner trigger is composable-scoped (it
                     // registers an ActivityResult launcher via the
                     // Android slot) — invoke it OUTSIDE the OutlinedButton
@@ -399,11 +371,12 @@ fun LoginScreen(
                             // not cost typing it all again.
                         }
                     }
-                    if (triggerScan != null) {
-                        OutlinedButton(
+                    val parts = loginLayout(triggerScan != null)
+                    if (LoginPart.Scan in parts) {
+                        Button(
                             onClick = {
                                 status = null
-                                triggerScan()
+                                triggerScan?.invoke()
                             },
                             enabled = !connecting,
                             shape = RoundedCornerShape(12.dp),
@@ -415,20 +388,55 @@ fun LoginScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.size(8.dp))
-                            Text("Scan QR")
+                            Text("Scan a sign-in code")
                         }
                     }
-                    Button(
-                        onClick = connect,
+                    if (LoginPart.Or in parts) {
+                        Text(
+                            "or",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = shipUrl,
+                        onValueChange = { shipUrl = it },
+                        label = { Text("Node address") },
+                        placeholder = { Text("https://your-node.example.com") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = androidx.compose.ui.text.input.ImeAction.Next),
                         enabled = !connecting,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = ButtonDefaults.ContentPadding,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                        singleLine = true,
+                        modifier = usernameAutofillModifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it },
+                        label = { Text("Access code") },
+                        supportingText = { Text("The code that signs you in to your node. Find it at the node's own page, or type +code in its terminal.") },
+                        visualTransformation = if (codeVisible) VisualTransformation.None
+                            else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { connect() }),
+                        enabled = !connecting,
+                        singleLine = true,
+                        trailingIcon = {
+                            io.nisfeb.talon.ui.IconButton(tip = if (codeVisible) "Hide code" else "Show code", onClick = { codeVisible = !codeVisible }) {
+                                Icon(
+                                    imageVector = if (codeVisible) TalonIcons.VisibilityOff
+                                        else TalonIcons.Visibility,
+                                    contentDescription = if (codeVisible) "Hide code" else "Show code",
+                                )
+                            }
+                        },
+                        modifier = passwordAutofillModifier.fillMaxWidth(),
+                    )
+                    val connectLabel: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                         if (connecting) {
                             CircularProgressIndicator(
                                 strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
+                                color = if (LoginPart.Scan in parts) MaterialTheme.accentInk else MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.size(8.dp))
@@ -437,17 +445,36 @@ fun LoginScreen(
                             Text("Connect")
                         }
                     }
+                    // With scanning first, Connect is the quieter button.
+                    if (LoginPart.Scan in parts) {
+                        OutlinedButton(
+                            onClick = connect,
+                            enabled = !connecting,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            content = connectLabel,
+                        )
+                    } else {
+                        Button(
+                            onClick = connect,
+                            enabled = !connecting,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = ButtonDefaults.ContentPadding,
+                            modifier = Modifier.fillMaxWidth(),
+                            content = connectLabel,
+                        )
+                    }
                     onCancel?.let { cancel ->
                         TextButton(onClick = cancel, enabled = !connecting, modifier = Modifier.fillMaxWidth()) {
                             Text("Cancel")
                         }
                     }
                     status?.let {
-                        Text(
+                        if (statusIsError) io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it))
+                        else Text(
                             it,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (statusIsError) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth(),
                         )

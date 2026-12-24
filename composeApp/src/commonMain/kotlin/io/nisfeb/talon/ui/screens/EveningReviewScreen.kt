@@ -187,7 +187,7 @@ fun EveningReviewScreen(
         }
         HorizontalDivider()
         problem?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp, 8.dp))
+            io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it), Modifier.padding(16.dp, 8.dp))
         }
         LazyColumn(Modifier.weight(1f)) {
             for ((heading, list) in listOf("Overdue" to shown.overdue, "Due today" to shown.today, "No date" to shown.undated)) {

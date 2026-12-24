@@ -25,6 +25,8 @@ import io.nisfeb.talon.ui.theme.TalonTheme
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.theme.selectedTint
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isSelectable
@@ -305,5 +307,20 @@ class SelectedLookTest {
         val (now, later) = listOf("Standup", "Review").map { onNodeWithText(it).captureToImage().toPixelMap() }
         now.assertSelected(look, what)
         assertClose(later[4, later.height / 2], later[0, later.height / 2], "$what: a later one has no outline")
+    }
+
+    @Test
+    fun `a call's speaker is outlined in the accent ink, and says it in words`() = everyTheme({
+        PeopleTiles(
+            members = listOf(PartyMember(id = "1", ship = "~zod"), PartyMember(id = "2", ship = "~bus", speaking = true)),
+            selfShip = "~zod", nameFor = { it }, ops = false, onMessage = null, onRevokeSpeaking = null, onRestoreSpeaking = null,
+            modifier = Modifier.size(400.dp, 300.dp),
+        )
+    }) { look, what ->
+        val outline = onNodeWithTag("speaker-outline", useUnmergedTree = true)
+        outline.assertContentDescriptionEquals("Speaking")
+        val px = outline.captureToImage().toPixelMap()
+        assertClose(look.ink, px[px.width / 2, 0], "$what: the outline's ink")
+        assertEquals(1, onAllNodesWithTag("speaker-outline", useUnmergedTree = true).fetchSemanticsNodes().size, what)
     }
 }

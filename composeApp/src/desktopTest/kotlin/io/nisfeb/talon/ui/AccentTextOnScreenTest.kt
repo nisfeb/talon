@@ -157,9 +157,8 @@ class AccentTextOnScreenTest {
                 assertReads(words("Cancel"), cs.secondaryContainer, "the party line's Cancel, $what")
                 assertReads(words("Terminal"), cs.secondaryContainer, "the landing's Terminal, $what")
                 assertReads(words("Dismiss"), cs.errorContainer, "a failed sticker's Dismiss, $what")
-                assertReads(words("Not high"), cs.errorContainer, "a late action's Not high, $what")
-                assertReads(words("Snooze 1 h"), cs.errorContainer, "a late action's Snooze, $what")
-                assertReads(words("Reject"), cs.primaryContainer, "a waiting action's Reject, $what")
+                assertReads(words("Snooze 1 h"), cs.surfaceVariant, "a late action's Snooze, $what")
+                assertReads(words("Reject"), cs.surfaceVariant, "a waiting action's Reject, $what")
             }
         }
     }

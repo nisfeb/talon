@@ -61,7 +61,7 @@ fun PicturePickerSheet(
     val chooser = pick ?: platformPick
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<io.nisfeb.talon.util.Problem?>(null) }
     var linking by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf("") }
     val linkProblem = if (link.isBlank()) null else pictureValueProblem(link)
@@ -73,12 +73,12 @@ fun PicturePickerSheet(
                     problem = null
                     scope.launch {
                         val picked = runCatching { chooser() }
-                            .onFailure { problem = problemOf("Couldn't read the picture", it).line }
+                            .onFailure { problem = problemOf("Couldn't read the picture", it) }
                             .getOrNull() ?: return@launch
                         busy = true
                         runCatching { upload(picked) }
                             .onSuccess { onPick(it) }
-                            .onFailure { problem = problemOf("Couldn't upload the picture", it).line }
+                            .onFailure { problem = problemOf("Couldn't upload the picture", it) }
                         busy = false
                     }
                 }.padding(vertical = 12.dp),
@@ -108,7 +108,7 @@ fun PicturePickerSheet(
                     Text("Remove", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
                 }
             }
-            problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            problem?.let { ErrorCard(it) }
         }
     }
 }

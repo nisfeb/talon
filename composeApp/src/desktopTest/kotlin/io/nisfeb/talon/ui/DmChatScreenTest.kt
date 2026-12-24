@@ -599,6 +599,8 @@ class DmChatScreenTest {
             send("while it drops")
             waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Queued · sends when your Groundwire node is back").fetchSemanticsNodes().isNotEmpty() }
             waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Your Groundwire node is slow. 1 queued for when it's back.").fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(onAllNodesWithText("Copy error details").fetchSemanticsNodes().isEmpty(), "the raw text is behind Details")
+            onAllNodesWithText("Details")[0].performClick()
             onNodeWithText("Copy error details").assertExists()
             assertTrue(onAllNodesWithText("send failed", substring = true).fetchSemanticsNodes().isEmpty(), "not an error")
             assertTrue(onAllNodesWithText("Not sent").fetchSemanticsNodes().isEmpty())

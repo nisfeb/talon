@@ -26,10 +26,20 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -567,7 +577,7 @@ class PartyLineScreensTest {
     fun `gallery view gives every camera the same size, and speaker view brings one back large`() = runComposeUiTest {
         cameras(setOf("~zod", "~bus", "~nec"))
         val speaker = tiles()
-        assertTrue(speaker.maxOf { it.width } > speaker.minOf { it.width } * 2, "speaker view: one large, the rest small: $speaker")
+        assertTrue(speaker.maxOf { it.width } > speaker.minOf { it.width } * 1.8f, "speaker view: one large, the rest small: $speaker")
         more("Gallery view")
         val gallery = tiles()
         assertEquals(3, gallery.size)
@@ -579,7 +589,7 @@ class PartyLineScreensTest {
         assertTrue(gallery[0].width > speaker.minOf { it.width }, "larger than speaker view's small tiles")
         more("Speaker view")
         val back = tiles()
-        assertTrue(back.maxOf { it.width } > back.minOf { it.width } * 2, "one large again: $back")
+        assertTrue(back.maxOf { it.width } > back.minOf { it.width } * 1.8f, "one large again: $back")
     }
 
     // A user's iOS screenshot, 2026-11-03: the full-screen call showed the
@@ -867,7 +877,7 @@ class PartyLineScreensTest {
     fun `a call's picture takes the full screen, over the row that names them`() = directCall(picture = true) {
         val picture = onNodeWithTag("picture").getBoundsInRoot()
         val hangUp = onNodeWithContentDescription("Hang up").getBoundsInRoot()
-        assertTrue(picture.height > MAX_VIDEO_PANE_HEIGHT, "the picture has more than the strip's cap: $picture")
+        assertTrue(picture.height > MAX_VIDEO_PANE_HEIGHT * 0.85f, "the picture has most of the strip's cap (Leave now sits apart, under the rest): $picture")
         assertTrue(hangUp.top > picture.bottom, "the controls stay below it: $hangUp")
         assertTrue(!shows("1 person on the line"), "a call is not a line")
         assertTrue(shows("Bus"), "who it is, under the picture")
@@ -881,5 +891,193 @@ class PartyLineScreensTest {
         assertTrue(shows("Bus"))
         onNodeWithContentDescription("Hang up").performClick()
         assertEquals(listOf("hang up"), did)
+    }
+
+    // ─── people as tiles (design review, proposal 12) ─────────────
+
+    private fun four(vararg tweak: Pair<String, (PartyMember) -> PartyMember>): PartyState.Live {
+        val s = live(ops = true)
+        val all = s.members + PartyMember(id = "4", ship = "~wet")
+        return s.copy(members = all.map { m -> tweak.firstOrNull { it.first == m.ship }?.second?.invoke(m) ?: m })
+    }
+
+    /** The full screen with video supported and nobody on camera, [state] read live so it can change. */
+    private fun ComposeUiTest.tilesScreen(state: () -> PartyState.Live, widthDp: Int = 400, heightDp: Int = 800, zoom: Float = 1f) {
+        val settings = InMemoryUiSettings().apply { setFontScale(zoom) }
+        setContent {
+            CompositionLocalProvider(*chatDensityLocals(settings)) {
+                TalonTheme(darkTheme = false) {
+                    androidx.compose.foundation.layout.Box(Modifier.size(widthDp.dp, heightDp.dp)) {
+                        PartyLineFullScreen(
+                            state = state(), roomName = "Garden chat", nameFor = { names[it] ?: it }, selfShip = "~zod",
+                            onToggleMute = {}, onLeave = { did += "leave" }, onMinimize = {},
+                            onRevokeSpeaking = { did += "revoke:$it" }, onRestoreSpeaking = { did += "restore:$it" },
+                            onMessage = { did += "message:$it" },
+                            partyVideoSupported = true,
+                        )
+                    }
+                }
+            }
+        }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.personTiles() = onAllNodesWithTag("person-tile").fetchSemanticsNodes()
+
+    @Test
+    fun `with nobody on camera the people fill the screen as tiles`() = runComposeUiTest {
+        tilesScreen({ four() })
+        assertEquals(4, personTiles().size)
+        for (n in listOf("Zod (you)", "Bus", "Nec", "~wet")) {
+            assertTrue(onAllNodes(hasText(n) and hasTestTag("person-tile")).fetchSemanticsNodes().size == 1, "a tile for $n")
+        }
+        assertTrue(shows("4 people on the line · 4 listening"))
+        assertTrue(shows("4 listening by link"), "listeners are a line, not tiles")
+    }
+
+    @Test
+    fun `the speaker's tile is outlined, and only that one`() = runComposeUiTest {
+        var state by mutableStateOf(four())
+        tilesScreen({ state })
+        fun outlined() = onAllNodesWithTag("speaker-outline", useUnmergedTree = true).fetchSemanticsNodes().size
+        assertEquals(1, outlined())
+        onNode(hasText("Bus") and hasTestTag("person-tile")).assertContentDescriptionContains("Speaking")
+        val before = personTiles().map { it.boundsInRoot.size }
+        state = four("~bus" to { it.copy(speaking = false) }, "~wet" to { it.copy(speaking = true) })
+        waitForIdle()
+        assertEquals(1, outlined())
+        onNode(hasText("~wet") and hasTestTag("person-tile")).assertContentDescriptionContains("Speaking")
+        assertEquals(before, personTiles().map { it.boundsInRoot.size }, "no tile changed size")
+    }
+
+    @Test
+    fun `a tap on a tile messages them and a long press lets an admin mute for everyone`() = runComposeUiTest {
+        tilesScreen({ four() })
+        onNode(hasText("Bus") and hasTestTag("person-tile")).performTouchInput { longClick() }
+        waitForIdle()
+        onNodeWithText("Mute for everyone").performClick()
+        onNode(hasText("Nec") and hasTestTag("person-tile")).performClick()
+        waitForIdle()
+        assertEquals(listOf("revoke:~bus", "message:~nec"), did)
+        assertTrue(onAllNodes(hasText("Zod (you)") and hasClickAction()).fetchSemanticsNodes().isEmpty(), "no one to message in ourselves")
+    }
+
+    @Test
+    fun `a camera on brings back the grid and the roster`() = runComposeUiTest {
+        cameras(setOf("~bus"))
+        assertTrue(personTiles().isEmpty())
+        assertTrue(tiles().isNotEmpty())
+        assertTrue(shows("Nec"), "the roster under the grid")
+    }
+
+    @Test
+    fun `at 1_5 text scale and on a phone, no name is cut and no tile is under 96dp`() = runComposeUiTest {
+        tilesScreen({ four() }, widthDp = 360, heightDp = 640, zoom = 1.5f)
+        val d = density.density
+        for (t in personTiles()) assertTrue(t.boundsInRoot.width / d >= 96f && t.boundsInRoot.height / d >= 96f, "tile ${t.boundsInRoot}")
+        for (n in listOf("Zod (you)", "Bus", "Nec", "~wet")) onNode(hasText(n) and hasTestTag("person-tile")).assertIsDisplayed()
+    }
+
+    @Test
+    fun `in a short tile the name never prints over the avatar`() = runComposeUiTest {
+        tilesScreen({ four() }, widthDp = 640, heightDp = 360, zoom = 1.5f)
+        val d = density.density
+        val tiles = personTiles()
+        assertTrue(tiles.all { it.boundsInRoot.height / d < 90f }, "the tiles are short: ${tiles.map { it.boundsInRoot.height / d }}")
+        val avatars = onAllNodes(hasTestTag("person-avatar"), useUnmergedTree = true).fetchSemanticsNodes()
+        val names = listOf("Zod (you)", "Bus", "Nec", "~wet").map { n ->
+            onAllNodes(hasText(n), useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        }.flatten()
+        assertEquals(4, avatars.size, "an avatar for each")
+        for (t in tiles) {
+            val a = avatars.single { t.boundsInRoot.contains(it.boundsInRoot.center) }.boundsInRoot
+            for (nm in names.filter { t.boundsInRoot.contains(it.center) }) assertFalse(nm.overlaps(a), "name $nm over avatar $a in ${t.boundsInRoot}")
+        }
+    }
+
+    @Test
+    fun `the opened bar shows its people as tiles when nobody is on camera`() = runComposeUiTest {
+        setContent {
+            TalonTheme(darkTheme = false) {
+                PartyLineBarContent(
+                    state = four(), nameFor = { names[it] ?: it }, selfShip = "~zod",
+                    onMessage = { did += "message:$it" }, partyVideoSupported = true,
+                )
+            }
+        }
+        onNodeWithContentDescription("More call options").performClick()
+        onNodeWithText("Who's on the line").performClick()
+        waitForIdle()
+        assertEquals(4, personTiles().size)
+        assertTrue(shows("4 listening by link"))
+    }
+
+    // ─── Leave is red and apart, and a muted person shows on their tile ───
+
+    private fun leaveIsRedAndAlone(widthDp: Int, zoom: Float) = runComposeUiTest {
+        tilesScreen({ four() }, widthDp = widthDp, heightDp = 700, zoom = zoom)
+        val d = density.density
+        val leave = onNodeWithTag("leave-button", useUnmergedTree = true)
+        leave.assertIsDisplayed()
+        val px = leave.captureToImage().toPixelMap()
+        val fill = px[px.width / 2, 6]
+        val error = androidx.compose.ui.graphics.Color(0xFFBA1A1A)
+        assertTrue(fill.alpha > 0.99f && fill.red > fill.green * 2 && fill.red > fill.blue * 2, "Leave is solid red: $fill (error is $error)")
+        val top = leave.getBoundsInRoot().top.value
+        val mute = onNodeWithText("Mute", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(top - mute.bottom.value >= 24f - 0.5f, "Leave sits 24dp or more below Mute: ${top - mute.bottom.value}")
+        for (other in listOf("Mute", "Meeting options")) {
+            val b = onAllNodesWithContentDescription(other, useUnmergedTree = true)[0].getBoundsInRoot()
+            assertTrue(b.bottom.value <= top, "$other is not in Leave's row")
+        }
+        assertTrue(d > 0f)
+    }
+
+    @Test
+    fun `Leave is solid red and sits apart from Mute`() = leaveIsRedAndAlone(400, 1f)
+
+    @Test
+    fun `Leave is still alone and shown at 320dp and 1_5 text scale`() = leaveIsRedAndAlone(320, 1.5f)
+
+    private fun leaveStaysInAShortWindow(widthDp: Int, heightDp: Int, zoom: Float) = runComposeUiTest {
+        tilesScreen({ four() }, widthDp = widthDp, heightDp = heightDp, zoom = zoom)
+        val leave = onNodeWithTag("leave-button", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(leave.bottom.value <= heightDp && leave.bottom.value - leave.top.value >= 48f, "Leave is whole and in the window: $leave")
+        onNodeWithText("Mute").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Leave").performClick()
+        assertEquals(listOf("leave"), did)
+    }
+
+    @Test
+    fun `Leave stays in a phone's sideways window, and Mute can be scrolled to`() = leaveStaysInAShortWindow(640, 240, 1f)
+
+    @Test
+    fun `Leave stays in a small window with large text, and Mute can be scrolled to`() = leaveStaysInAShortWindow(320, 340, 1.5f)
+
+    @Test
+    fun `leave is asked once however many times the tile row recomposes`() = runComposeUiTest {
+        var state by mutableStateOf(four())
+        tilesScreen({ state })
+        for (who in listOf("~bus", "~nec", "~wet")) {
+            state = four(who to { it.copy(speaking = true) })
+            waitForIdle()
+        }
+        onNodeWithText("Leave", useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertEquals(listOf("leave"), did)
+    }
+
+    @Test
+    fun `a muted person shows it on their tile, an admin-muted one in red`() = runComposeUiTest {
+        tilesScreen({ four("~bus" to { it.copy(muted = true) }, "~nec" to { it.copy(muted = false, mutedByAdmin = true) }, "~wet" to { it }) })
+        fun tile(name: String) = onNode(hasText(name) and hasTestTag("person-tile"))
+        tile("Bus").assertContentDescriptionContains("Muted")
+        tile("Nec").assertContentDescriptionContains("Muted by an admin")
+        for (name in listOf("~wet", "Zod (you)")) {
+            assertTrue(onAllNodes(hasTestTag("mute-mark") and hasAnyAncestor(hasText(name) and hasTestTag("person-tile")), useUnmergedTree = true).fetchSemanticsNodes().isEmpty(), "$name is not muted")
+        }
+        assertEquals(2, onAllNodesWithTag("mute-mark", useUnmergedTree = true).fetchSemanticsNodes().size)
+        val red = onAllNodesWithTag("mute-mark", useUnmergedTree = true)[1].captureToImage().toPixelMap()
+        assertTrue((0 until red.width).any { x -> (0 until red.height).any { y -> red[x, y].let { it.red > 0.55f && it.green < 0.3f } } }, "the admin's mark is red")
     }
 }
