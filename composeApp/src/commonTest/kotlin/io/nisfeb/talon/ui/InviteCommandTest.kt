@@ -65,10 +65,10 @@ class InviteCommandTest {
     @Test
     fun `a refused invite says what the ship said`() {
         val nacked = io.nisfeb.talon.urbit.PokeNacked("groups", "group-action-4", "no-such-ship")
-        assertEquals("Your Groundwire node refused the invite: no-such-ship", inviteFailure(nacked))
+        assertEquals("Your node refused the invite: no-such-ship", inviteFailure(nacked))
         val refused = io.nisfeb.talon.urbit.PokeNacked("groups", "group-action-4", "permission denied")
         assertTrue("only admins invite" in inviteFailure(refused), inviteFailure(refused))
-        assertTrue("no answer from your Groundwire node" in inviteFailure(RuntimeException()), inviteFailure(RuntimeException()))
+        assertTrue("no answer from your node" in inviteFailure(RuntimeException()), inviteFailure(RuntimeException()))
     }
 
     // Silence is neither a yes nor a no, and used to be read as yes.

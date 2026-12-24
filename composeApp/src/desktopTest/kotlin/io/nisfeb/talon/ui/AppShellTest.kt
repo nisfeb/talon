@@ -908,7 +908,7 @@ class AppShellTest {
     }) { _ ->
         suggestionsOnHome()
         onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
-        waitUntil(timeoutMillis = 10_000) { showing("Your Groundwire node did not answer, so that answer was not given. Try it again.") }
+        waitUntil(timeoutMillis = 10_000) { showing("Your node did not answer, so that answer was not given. Try it again.") }
         waitUntil(timeoutMillis = 10_000) { present("Approve Tell Theo the fleece arrived") }
     }
 
@@ -1808,7 +1808,7 @@ class AppShellTest {
         onNodeWithText("1 invitation").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Garden party") }
         onNodeWithText("Maybe").performClick()
-        waitUntil(timeoutMillis = 5_000) { cal.answers.size == 1 && showing("Your Groundwire node did not take the answer.") && !showing("Answering") }
+        waitUntil(timeoutMillis = 5_000) { cal.answers.size == 1 && showing("Your node did not take the answer.") && !showing("Answering") }
 
         cal.answer = { """{"ok":false,"cal":"work","told":false}""" }
         onNodeWithText("Going").performClick()
@@ -3306,7 +3306,7 @@ class AppShellTest {
             waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
             onAllNodesWithText("Assistant")[0].performClick()
             waitUntil(timeoutMillis = 10_000) { showing("did not say whether Orrery is paused") }
-            assertTrue(!showing("Asking your Groundwire node…"))
+            assertTrue(!showing("Asking your node…"))
         }
     }
 
@@ -4526,7 +4526,7 @@ class AppShellTest {
             },
         ) {
             onNodeWithContentDescription("Orrery").performClick()
-            waitUntil(timeoutMillis = 10_000) { showing("Orrery isn't installed on your Groundwire node") }
+            waitUntil(timeoutMillis = 10_000) { showing("Orrery isn't installed on your node") }
             onNodeWithText("Install Orrery").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Apps") }
         }

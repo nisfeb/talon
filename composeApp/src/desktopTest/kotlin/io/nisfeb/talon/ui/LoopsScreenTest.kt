@@ -215,7 +215,7 @@ class LoopsScreenTest {
         waitUntil(timeoutMillis = 5_000) { runBlocking { db.loops().get(id) }?.writesAuthorized == true }
         assertEquals(777L, runBlocking { db.loops().get(id) }!!.lastRunAt, "a partial update, not a whole-row upsert")
         assertEquals(1, rescheduled)
-        shows("Authorized to act on your Groundwire node")
+        shows("Authorized to act on your node")
         assertTrue(gone("How this works"))
     }
 

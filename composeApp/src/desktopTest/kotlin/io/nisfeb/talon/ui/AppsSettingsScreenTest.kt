@@ -289,7 +289,7 @@ class AppsSettingsScreenTest {
         ) {
             row("Calendar", "needs approval")
             row("Lattice", "needs approval")
-            assertTrue(shows("Installed on your Groundwire node, waiting for permissions approval."))
+            assertTrue(shows("Installed on your node, waiting for permissions approval."))
             assertTrue(onAllNodesWithText("Install").fetchSemanticsNodes().isEmpty(), "already installed, needs approval only")
             assertTrue(!shows("not installed"))
             assertEquals(2, onAllNodesWithText("Review permissions").fetchSemanticsNodes().size)
@@ -324,10 +324,10 @@ class AppsSettingsScreenTest {
     @Test
     fun `a failed probe shows unavailable instead of Not asked yet`() {
         groupsHere = true
-        apps(latticeProbe = { error("Your Groundwire node could not be asked.") }) {
+        apps(latticeProbe = { error("Your node could not be asked.") }) {
             row("Lattice", "unavailable")
-            assertTrue(shows("Could not check this app on your Groundwire node."))
-            assertTrue(shows("Your Groundwire node could not be asked."))
+            assertTrue(shows("Could not check this app on your node."))
+            assertTrue(shows("Your node could not be asked."))
             assertTrue(!shows("Not asked yet."))
         }
     }

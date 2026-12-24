@@ -151,7 +151,7 @@ class GroupAdminScreenTest {
         open("Channels")
         onNodeWithText("Settings").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Who can post") }
-        waitUntil(timeoutMillis = 5_000) { !shows("Asking your Groundwire node…") }
+        waitUntil(timeoutMillis = 5_000) { !shows("Asking your node…") }
     }
 
     private fun ComposeUiTest.toggle(label: String) = onNode(isToggleable() and hasText(label))
@@ -282,7 +282,7 @@ class GroupAdminScreenTest {
         ship.refuse = { if (it.app == "channels") "not an admin" else null }
         openGeneral(ship)
         toggle("Everyone in the group can post").performClick()
-        waitUntil(timeoutMillis = 5_000) { says("Your Groundwire node did not take it") }
+        waitUntil(timeoutMillis = 5_000) { says("Your node did not take it") }
     }
 
     @Test

@@ -101,14 +101,14 @@ class GrubberyAppsTest {
         assertEquals(AppState.MISSING, mailMissing.state)
         assertEquals(null, mailMissing.error)
 
-        val mailSignedOut = mailRow(MailAvailability.SIGNED_OUT, "Signed out of your Groundwire node.")
+        val mailSignedOut = mailRow(MailAvailability.SIGNED_OUT, "Signed out of your node.")
         assertEquals(AppState.SIGNED_OUT, mailSignedOut.state)
         assertEquals(null, mailSignedOut.error)
 
         val calUnknown = calendarRow(CalendarAvailability.UNKNOWN, "no reason given")
         assertEquals(AppState.UNKNOWN, calUnknown.state)
-        assertEquals("Could not check this app on your Groundwire node.", calUnknown.detail)
-        assertEquals("Your Groundwire node returned an error without details.", calUnknown.error)
+        assertEquals("Could not check this app on your node.", calUnknown.detail)
+        assertEquals("Your node returned an error without details.", calUnknown.error)
     }
 
     @Test

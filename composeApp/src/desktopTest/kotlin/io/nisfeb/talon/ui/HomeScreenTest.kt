@@ -877,7 +877,7 @@ class HomeScreenTest {
     ) {
         waitUntil(timeoutMillis = 5_000) { shows("Install the calendar") }
         onNodeWithText("Install the calendar").performClick()
-        waitUntil(timeoutMillis = 5_000) { shows("Your Groundwire node did not answer") }
+        waitUntil(timeoutMillis = 5_000) { shows("Your node did not answer") }
         assertTrue(!shows("Connection refused"))
     }
 

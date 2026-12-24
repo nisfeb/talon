@@ -934,7 +934,7 @@ class CalendarScreenTest {
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
         refuse = true
         save()
-        waitUntil(timeoutMillis = 5_000) { shows("Your Groundwire node did not take the change") }
+        waitUntil(timeoutMillis = 5_000) { shows("Your node did not take the change") }
         assertTrue(!shows("isn't answering"))
     }
 

@@ -106,7 +106,7 @@ class LocalShipSectionTest {
         tap("Stop")
         waitUntil(timeoutMillis = 5_000) { shows("Start") }
         assertEquals(listOf("copied $comet", "stop"), did.toList())
-        assertTrue(shows("Your Groundwire node is not running."))
+        assertTrue(shows("Your node is not running."))
     }
 
     @Test
@@ -231,7 +231,7 @@ class LocalShipSectionTest {
     fun `a stopped ship is not called busy`() {
         val ship = FakeComet(LocalShipState.Stopped).apply { busy.value = true }
         section(ship) {
-            assertTrue(shows("Your Groundwire node is not running."))
+            assertTrue(shows("Your node is not running."))
             assertTrue(!shows("Your node is busy"))
         }
     }
