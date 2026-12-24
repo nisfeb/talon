@@ -1326,6 +1326,44 @@ class AppShellTest {
     // Review B1-2: below 840dp there was no way to Home. Unconfigured
     // destinations (Assistant, Orrery) are still offered, and prompt setup
     // when opened.
+    // Statuses and invites opened from the home page kept their mark in the
+    // menu, though they were on screen: only the menu itself cleared it.
+    @Test
+    fun `statuses and invites opened from Home are seen`() {
+        val ui = {
+            InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true }).apply {
+                setHomeLayout(HomeLayoutCodec.encode(HomeLayout.DEFAULT.let { l -> l.copy(widgets = l.widgets.map { it.copy(visible = true) }) }))
+            }
+        }
+        // What was seen is kept for the whole run (the default store): a status
+        // of now and a group per width are new whatever was opened before.
+        for ((w, garden) in listOf(390.dp to "~bus/garden", 1200.dp to "~bus/orchard")) app(
+            width = w, ui = ui(),
+            seed = { contacts().upsert(io.nisfeb.talon.data.ContactEntity("~bus", null, null, null, status = "at sea", statusUpdatedMs = System.currentTimeMillis())) },
+            setup = {
+                scries["groups-ui/v7/init"] = """{"foreigns":{"$garden":{"invites":[{"flag":"$garden","from":"~bus","time":1,"token":null,"note":null,"preview":null,"valid":true}],"progress":null,"lookup":null,"preview":null,"token":null}}}"""
+                // The ship lists them too: its read clears a status it does not have.
+                scries["contacts/v1/directory"] = """{"~bus":{"isContact":true,"contact":{"status":{"type":"text","value":"at sea"}},"mod":{}}}"""
+            },
+        ) {
+            val phone = w == 390.dp
+            fun menu(check: () -> Boolean) {
+                if (phone) { tap("More"); waitUntil(timeoutMillis = 5_000) { showing("Edit menu") } }
+                waitUntil("the menu, at $w", timeoutMillis = 10_000) { check() }
+                if (phone) tap("Home") else onNodeWithContentDescription("Home").performClick()
+                waitUntil(timeoutMillis = 5_000) { showing("at sea") }
+            }
+            menu { present("Statuses, unread") && present("Invites, 1 unread") }
+            val all = hasText("All") and androidx.compose.ui.test.hasClickAction() and androidx.compose.ui.test.hasAnySibling(hasText("Statuses"))
+            onNode(all).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            waitForIdle()
+            menu { !present("Statuses, unread") && present("Invites, 1 unread") }
+            onNode(hasText(garden, substring = true) and androidx.compose.ui.test.hasClickAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            waitForIdle()
+            menu { !present("Invites, 1 unread") }
+        }
+    }
+
     @Test
     fun `on a phone every place is on the bar or in its More sheet, and the list's header has no menu`() = app(width = 600.dp) {
         waitUntil(timeoutMillis = 5_000) { barShown() }

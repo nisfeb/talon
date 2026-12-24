@@ -4149,7 +4149,10 @@ fun App(
                                         },
                                         statuses = homeStatuses,
                                         invites = homeInvites,
-                                        onOpenInvites = { showInvites = true },
+                                        onOpenInvites = {
+                                            io.nisfeb.talon.ui.markSectionSeen(RailItem.Invites, menuSeen, repo)
+                                            showInvites = true
+                                        },
                                         actions = io.nisfeb.talon.ui.newActions(orreryActions, uiSettings.homeTwentyFourHour.collectAsState().value),
                                         // The chip was drawn from a listing that may
                                         // have moved on. A tap that found nothing used
@@ -4167,7 +4170,10 @@ fun App(
                                         // to switch only where one is on screen.
                                         // Switching it on a phone put the bare list
                                         // under the notch with no way back.
-                                        onOpenStatuses = onOpenStatusFeed,
+                                        onOpenStatuses = {
+                                            io.nisfeb.talon.ui.markSectionSeen(RailItem.Statuses, menuSeen, repo)
+                                            onOpenStatusFeed()
+                                        },
                                         onPlacePicked = { p ->
                                             uiSettings.setHomePlace(
                                                 io.nisfeb.talon.ui.HomePlaceCodec.encode(p),
