@@ -20,8 +20,10 @@ import kotlin.test.assertTrue
 /** A form's fields stop at 640dp and share one width. */
 @OptIn(ExperimentalTestApi::class)
 class FormWidthTest {
-    private fun widths(window: Int): List<Float> {
-        var out = emptyList<Float>()
+    private fun widths(window: Int) = bounds(window).map { it.width }
+
+    private fun bounds(window: Int): List<androidx.compose.ui.geometry.Rect> {
+        var out = emptyList<androidx.compose.ui.geometry.Rect>()
         runComposeUiTest {
             setContent {
                 TalonTheme {
@@ -35,7 +37,7 @@ class FormWidthTest {
                 }
             }
             waitForIdle()
-            out = onAllNodes(hasSetTextAction()).fetchSemanticsNodes().map { it.boundsInRoot.width }
+            out = onAllNodes(hasSetTextAction()).fetchSemanticsNodes().map { it.boundsInRoot }
         }
         return out
     }
@@ -46,6 +48,12 @@ class FormWidthTest {
         assertEquals(3, w.size)
         assertTrue(w.all { it <= 640f + 0.5f }, "$w")
         assertEquals(1, w.map { Math.round(it) }.toSet().size, "$w")
+    }
+
+    @Test
+    fun `on a wide window the fields sit in the middle`() {
+        // 1000, not 1280: the test window is 1024 wide.
+        for (b in bounds(1000)) assertEquals(500f, b.center.x, 1f)
     }
 
     @Test

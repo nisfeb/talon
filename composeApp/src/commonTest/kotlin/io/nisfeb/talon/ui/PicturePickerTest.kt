@@ -17,6 +17,7 @@ class PicturePickerTest {
     fun `web addresses and six digit colours are fine`() {
         assertNull(pictureValueProblem("https://example.com/a.png"))
         assertNull(pictureValueProblem("HTTP://example.com/a.png"))
+        assertNull(pictureValueProblem("HTTPS://example.com/a.png"))
         assertNull(pictureValueProblem(" #1a2B3c "))
     }
 
@@ -29,7 +30,7 @@ class PicturePickerTest {
 
     @Test
     fun `a colour needs six hex digits and the hash`() {
-        for (bad in listOf("#12", "#1234567", "123456", "#12345g", "#12345")) assertNotNull(pictureValueProblem(bad), bad)
+        for (bad in listOf("abcdefg", "#12", "#1234567", "123456", "#12345g", "#12345")) assertNotNull(pictureValueProblem(bad), bad)
     }
 
     @Test

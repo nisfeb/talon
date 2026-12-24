@@ -17,6 +17,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -87,6 +89,16 @@ class TalonDialogTest {
         assertTrue(left("Skip this one") < left("Cancel"))
         val gap = left("Skip this one") - right("Delete series")
         assertTrue(gap >= 24 * 1f, "the gap is $gap px")
+    }
+
+    // On a narrow phone they share a row only with the gap kept; else Cancel drops below.
+    @Test
+    fun `on a 280dp dialog a danger action still keeps its 24dp`() = shown(content = { d ->
+        TalonDialog(d, "Series", null, modifier = Modifier.width(280.dp), danger = DialogAction("Delete series") {})
+    }) { _, _ ->
+        val danger = onNodeWithText("Delete series").fetchSemanticsNode().boundsInRoot
+        val cancel = onNodeWithText("Cancel").fetchSemanticsNode().boundsInRoot
+        assertTrue(cancel.left - danger.right >= 24f || cancel.top >= danger.bottom, "$danger $cancel")
     }
 
     @Test

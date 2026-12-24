@@ -789,7 +789,7 @@ internal fun StickerPackPreviewDialog(
 
     TalonDialog(
         onDismissRequest = onDismiss,
-        title = null,
+        title = manifest?.title ?: fallbackTitle,
         confirm = manifest.let { m ->
             when {
                 m != null && manifestUrl != null && installed == null -> DialogAction("Install pack") {
@@ -816,25 +816,19 @@ internal fun StickerPackPreviewDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column {
-            Column {
-                    Text(manifest?.title ?: fallbackTitle, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val subtitle = buildList {
-                        manifest?.author?.let { add("by ${ShipNames.resolve(it)}") }
-                        manifest?.source?.takeIf { it.startsWith("telegram:") }?.let {
-                            add("Telegram · ${it.removePrefix("telegram:")}")
-                        }
-                        manifest?.let { add("${it.stickers.size} sticker${if (it.stickers.size == 1) "" else "s"}") }
-                    }.joinToString(" · ")
-                    if (subtitle.isNotBlank()) {
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                val subtitle = buildList {
+                    manifest?.author?.let { add("by ${ShipNames.resolve(it)}") }
+                    manifest?.source?.takeIf { it.startsWith("telegram:") }?.let {
+                        add("Telegram · ${it.removePrefix("telegram:")}")
                     }
-                }
-            
+                    manifest?.let { add("${it.stickers.size} sticker${if (it.stickers.size == 1) "" else "s"}") }
+                }.joinToString(" · ")
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 statusLine?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.accentInk)

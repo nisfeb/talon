@@ -18,6 +18,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.util.PickedImage
 import io.nisfeb.talon.util.problemOf
@@ -68,7 +69,7 @@ fun PicturePickerSheet(
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Row(
-                Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                Modifier.fillMaxWidth().clickable(enabled = !busy, role = Role.Button) {
                     problem = null
                     scope.launch {
                         val picked = runCatching { chooser() }
@@ -87,7 +88,7 @@ fun PicturePickerSheet(
                 Text("Upload a picture", style = MaterialTheme.typography.bodyLarge)
                 if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
-            Row(Modifier.fillMaxWidth().clickable { linking = !linking }.padding(vertical = 12.dp)) {
+            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { linking = !linking }.padding(vertical = 12.dp)) {
                 Text("Use a link or #RRGGBB", style = MaterialTheme.typography.bodyLarge)
             }
             if (linking) {
@@ -103,7 +104,7 @@ fun PicturePickerSheet(
                 Button(onClick = { onPick(link.trim()) }, enabled = link.isNotBlank() && linkProblem == null) { Text("Use") }
             }
             if (current.isNotBlank()) {
-                Row(Modifier.fillMaxWidth().clickable { onPick("") }.padding(vertical = 12.dp)) {
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onPick("") }.padding(vertical = 12.dp)) {
                     Text("Remove", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
                 }
             }

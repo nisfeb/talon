@@ -1,5 +1,9 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
@@ -88,6 +92,13 @@ class PicturePickerSheetTest {
             assertTrue(shows("Remove"))
             onNodeWithText("Remove").performClick()
             assertEquals(listOf(""), picked.toList())
+        }
+    }
+
+    @Test
+    fun `each row is spoken as a button`() = sheet(current = "#112233") {
+        for (row in listOf("Upload a picture", "Use a link or #RRGGBB", "Remove")) {
+            onNodeWithText(row).assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         }
     }
 }
