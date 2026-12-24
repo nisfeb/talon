@@ -523,9 +523,11 @@ fun LoopDetail(
             // definition on the ship (so it vanishes from other devices) —
             // and the button sits right beside Edit. Confirm first.
             if (explaining) {
-                AlertDialog(
+                TalonDialog(
                     onDismissRequest = { explaining = false },
-                    title = { Text("How this works") },
+                    title = "How this works",
+                    confirm = DialogAction("Close") { explaining = false },
+                    cancel = null,
                     text = {
                         Text(
                             "It can read your chats but can't send messages or act on your " +
@@ -535,7 +537,6 @@ fun LoopDetail(
                                 "confirmation.",
                         )
                     },
-                    confirmButton = { TextButton(onClick = { explaining = false }) { Text("Close") } },
                 )
             }
             if (confirmDelete) {
