@@ -349,6 +349,7 @@ class SearchScreenTest {
         ui.setSmartSearchPreferred(false)
         search(Embedder(meaning = listOf(dinner), highlights = listOf(noon))) {
             waitUntil(timeoutMillis = 5_000) { shows("HIGHLIGHTS") && shows("lunch at noon") }
+            assertTrue(!shows("Search finds groups"), "highlights are something to offer, so the what-it-finds line stays away")
             onNodeWithText("✨ Smart").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("✨ Smart on") && shows("3 messages indexed") }
             assertTrue(ui.smartSearchPreferred.value, "the choice is kept")

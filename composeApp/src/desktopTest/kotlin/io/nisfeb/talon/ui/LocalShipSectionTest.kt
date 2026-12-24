@@ -45,6 +45,8 @@ class LocalShipSectionTest {
         private val update: RuntimeUpdate? = null,
         private val startFails: String? = null,
         private val checkFails: String? = null,
+        /** Real milliseconds the check takes to answer. */
+        private val checkHold: Long = 0,
     ) : LocalShip {
         override val state = MutableStateFlow(initial)
         override val terminal = MutableStateFlow("")
@@ -63,7 +65,7 @@ class LocalShipSectionTest {
         override fun describe() = LocalShipInfo(ship = comet, pierPath = "/home/me/.talon/comet", runtimeVersion = "3.4")
         override suspend fun pierBytes() = 5L * 1_048_576
         override fun keptCode() = code
-        override suspend fun checkRuntimeUpdate(): RuntimeUpdate? { did += "check"; checkFails?.let { error(it) }; return update }
+        override suspend fun checkRuntimeUpdate(): RuntimeUpdate? { did += "check"; if (checkHold > 0) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Thread.sleep(checkHold) }; checkFails?.let { error(it) }; return update }
         override suspend fun upgradeRuntime(version: String) { did += "upgrade $version" }
     }
 
@@ -153,6 +155,17 @@ class LocalShipSectionTest {
         assertTrue("copied ridlur-figbud-sampel-palnet" in did)
         fromMenu("Hide login code")
         waitUntil(timeoutMillis = 5_000) { !shows("ridlur-figbud-sampel-palnet") }
+    }
+
+    // The check sits in a menu now: its second tap while the first is out must not be one.
+    @Test
+    fun `a check in flight cannot be asked again from the menu`() = section(FakeComet(running, checkHold = 2_000)) {
+        fromMenu("Check for runtime update")
+        waitUntil(timeoutMillis = 5_000) { "check" in did }
+        onNodeWithContentDescription("More").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Show login code") }
+        onNodeWithText("Check for runtime update").assertIsNotEnabled()
+        waitUntil(timeoutMillis = 10_000) { shows("The runtime is up to date.") }
     }
 
     @Test

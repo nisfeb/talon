@@ -111,6 +111,7 @@ class ProfileEditScreenTest {
     fun `it opens on the profile, not on a form`() = profile(edit = false) {
         assertTrue(onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
         assertTrue(shows("Zod") && shows("around") && shows("runs the place"))
+        assertTrue(shows("~zod"), "a named profile still shows the address beneath the name")
         assertTrue(onAllNodes(hasText("Edit")).fetchSemanticsNodes().isNotEmpty())
         assertTrue(shows("My profile") && !shows("Edit profile"))
     }
