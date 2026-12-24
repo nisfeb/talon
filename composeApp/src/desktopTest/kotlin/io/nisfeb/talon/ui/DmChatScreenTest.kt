@@ -4,10 +4,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
 import okio.Path.Companion.toPath
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
@@ -109,6 +112,10 @@ class DmChatScreenTest {
         touch: Boolean = false,
         /** What makes /trunk's call, as a shell passes it. */
         trunk: TrunkMaker? = null,
+        /** A window's width, for a test of a narrow header. */
+        width: androidx.compose.ui.unit.Dp? = null,
+        /** A DM with a call engine: the header has its Voice call button. */
+        withCall: Boolean = false,
         block: ComposeUiTest.(FakeShip, AppDatabase) -> Unit,
     ) {
         // One test's rows for ~bus opened the next one's chat until its own
@@ -151,6 +158,8 @@ class DmChatScreenTest {
                             onOpenImage = {}, onOpenSelfProfile = {},
                             initialScrollMessageId = jumpTo,
                             onSlashTrunk = trunk,
+                            onStartCall = if (withCall) ({}) else null,
+                            modifier = if (width != null) Modifier.width(width) else Modifier,
                         )
                     }
                     }
@@ -748,6 +757,92 @@ class DmChatScreenTest {
         assertTrue(onAllNodesWithText("Edit").fetchSemanticsNodes().isEmpty(), "not ours to edit")
         onNodeWithText("Report").performClick()
         waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Report message?").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun `the desktop menu lists reply and quote before the copies, and Report and Delete last under their own line`() = chat(whom = "chat/~bus/general", seed = {
+        messages().upsert(MessageEntity("chat/~bus/general", "170141184506", "~bus", 1_000, """[{"inline":["order me"]}]""", "/chat"))
+    }) { _, _ ->
+        menuOf("order me")
+        waitUntil(timeoutMillis = 20_000) { shown("Report") }
+        val order = listOf("Reply in thread", "Quote", "Copy text", "Copy as Markdown", "Copy link", "Publish to Lattice", "Report")
+        val tops = order.map { label -> assertTrue(shown(label), "$label missing"); boundsOf(label).top }
+        assertEquals(tops.sorted(), tops, "not in the phone's order: $order")
+        val rules = onAllNodesWithTag("menuRule").fetchSemanticsNodes().map { it.boundsInWindow.top }.sorted()
+        for (label in order) assertEquals(1, onAllNodes(androidx.compose.ui.test.hasTestTag("menuIcon") and androidx.compose.ui.test.hasAnySibling(androidx.compose.ui.test.hasText(label)), useUnmergedTree = true)
+            .fetchSemanticsNodes().size, "$label has no icon")
+        // Reply and Quote | copies | Bookmark and the rest | Report: three rules, and no others.
+        assertEquals(3, rules.size, "one rule between sections only")
+        assertTrue(rules[0] > boundsOf("Quote").bottom && rules[0] < boundsOf("Copy text").top, "between Quote and Copy text")
+        assertTrue(rules[1] > boundsOf("Copy link").bottom, "after the copies")
+        assertTrue(rules[2] > boundsOf("Publish to Lattice").bottom && rules[2] < boundsOf("Report").top, "between Publish and Report")
+    }
+
+    @Test
+    fun `the phone menu is what it was`() = chat(touch = true, whom = ours, seed = ourChannel(
+        post("170141184506", "~bus", "theirs here", 1_000),
+    )) { _, _ ->
+        tapOpen("theirs here")
+        val top = listOf("Reply in thread", "Quote", "Copy", "More")
+        val tops = top.map { assertTrue(shown(it), "$it missing at the top"); boundsOf(it).top }
+        assertEquals(tops.sorted(), tops, "the phone's order")
+        assertFalse(shown("Report"), "Report is a level down")
+        assertTrue(onAllNodesWithTag("menuRule").fetchSemanticsNodes().isEmpty(), "the desktop's rules are not on the phone")
+        assertTrue(onAllNodesWithTag("menuIcon", useUnmergedTree = true).fetchSemanticsNodes().isEmpty(), "nor its icons")
+        onNodeWithText("More").performClick()
+        waitUntil(timeoutMillis = 20_000) { shown("Report") }
+    }
+
+    // ─── the desktop menu's reaction row (proposal 6) ─────────────
+
+    private val firstSix get() = io.nisfeb.talon.ui.ReactionPalette.picker.take(6).map { io.nisfeb.talon.ui.ReactionPalette.display(it.first) }
+
+    @Test
+    fun `the reaction row is on one line, with the browse button last`() = chat(seed = {
+        messages().upsert(msg("~bus/170141184506", "~bus", "react to me", 1_000))
+    }) { _, _ ->
+        menuOf("react to me")
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithContentDescription("Browse emojis").fetchSemanticsNodes().isNotEmpty() }
+        val boxes = firstSix.map { g -> assertTrue(shown(g), "$g missing"); boundsOf(g) } +
+            onNodeWithContentDescription("Browse emojis").fetchSemanticsNode().boundsInWindow
+        assertEquals(7, boxes.size)
+        val mid = boxes.map { it.center.y }
+        assertTrue(mid.all { kotlin.math.abs(it - mid[0]) <= 1f }, "one line: $mid")
+        assertEquals(boxes.map { it.left }.sorted(), boxes.map { it.left }, "left to right, browse last")
+        val menu = onNodeWithText("Copy text").fetchSemanticsNode().boundsInWindow
+        assertTrue(boxes.all { it.left >= menu.left - 8f && it.right <= menu.right + 8f }, "inside the menu: $boxes vs $menu")
+    }
+
+    @Test
+    fun `a tap on a reaction sends it and closes the menu`() = chat(seed = {
+        messages().upsert(msg("~bus/170141184506", "~bus", "react to me", 1_000))
+    }) { ship, _ ->
+        menuOf("react to me")
+        onAllNodesWithText(firstSix[0])[0].performClick()
+        waitUntil(timeoutMillis = 20_000) { ship.pokesTo("chat").isNotEmpty() }
+        val react = ship.pokesTo("chat").single().json.toString()
+        assertTrue("add-react" in react && "~bus/170.141.184.506" in react, react)
+        waitUntil(timeoutMillis = 20_000) { !shown("Copy text") }
+    }
+
+    @Test
+    fun `with a used reaction the row leads with it, and the palette fills the rest`() = chat(seed = {
+        messages().upsert(msg("~bus/170141184506", "~bus", "react to me", 1_000))
+        reactionUsage().upsert("🦊", 3, 1_000)
+    }) { _, _ ->
+        menuOf("react to me")
+        waitUntil(timeoutMillis = 20_000) { shown("🦊") }
+        assertTrue(boundsOf("🦊").left < boundsOf(firstSix[0]).left, "the owner's own leads")
+        assertTrue(!shown(firstSix[5]), "six in all: the palette's sixth gave way")
+    }
+
+    @Test
+    fun `a message the ship has not taken has no reaction row`() = chat(seed = {
+        messages().upsert(MessageEntity("~bus", "local_170141184599", "~zod", 2_000, """[{"inline":["still going"]}]""", "/chat", status = "failed"))
+    }) { _, _ ->
+        menuOf("still going")
+        waitUntil(timeoutMillis = 20_000) { shown("Delete") }
+        assertTrue(onAllNodesWithContentDescription("Browse emojis").fetchSemanticsNodes().isEmpty())
     }
 
     // ─── a phone's menu, at the finger ────────────────────────────
@@ -1706,7 +1801,9 @@ class DmChatScreenTest {
         chat(seed = sam) { _, _ ->
             waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("hi from sam").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(onAllNodesWithText("Add to contacts").fetchSemanticsNodes().isEmpty(), "no profile yet")
-            onNode(opensProfile).assertTextEquals("~bus")
+            // The block is the picture and the name together now: its merged
+            // text is the monogram then the name, so it is no longer the name alone.
+            onNode(opensProfile).assertTextContains("~bus")
             onNode(opensProfile).clickAction()
             waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Add to contacts").fetchSemanticsNodes().isNotEmpty() }
         }
@@ -1714,6 +1811,122 @@ class DmChatScreenTest {
             waitUntil(timeoutMillis = 20_000) { shown("~bus wants to message you") }
             assertTrue(onAllNodes(opensProfile).fetchSemanticsNodes().isEmpty(), "a request opens nothing of theirs")
         }
+    }
+
+    // ─── the DM header says who it is (proposal 6) ──────────────────
+
+    private val mara: suspend AppDatabase.() -> Unit = {
+        contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~bus", "Mara", null, null, status = "Potting on")))
+        messages().upsert(msg("~bus/170141184506", "~bus", "hello there", 1_000))
+    }
+
+    private val maraLine = "~bus \u00B7 Potting on"
+
+    private fun ComposeUiTest.inHeader(text: String) =
+        onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    @Test
+    fun `a DM header shows their picture, address and status`() = chat(seed = mara) { _, _ ->
+        waitUntil(timeoutMillis = 20_000) { shown("hello there") }
+        waitUntil(timeoutMillis = 20_000) { inHeader(maraLine) > 0 }
+        assertEquals(1, inHeader("Mara"), "the name")
+        assertEquals(1, inHeader(maraLine), "the address and status, one line")
+        onNode(opensProfile).assertTextContains("MA")
+    }
+
+    @Test
+    fun `switching to another DM never shows the last one's status`() {
+        val host = Host("~bus")
+        chat(
+            seed = {
+                mara()
+                contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~nec", "Nell", null, null)))
+                messages().upsert(MessageEntity("~nec", "~nec/170141184507", "~nec", 1_000, """[{"inline":["hi from nec"]}]""", "/chat"))
+            },
+            host = host,
+        ) { _, _ ->
+            waitUntil(timeoutMillis = 20_000) { inHeader(maraLine) > 0 }
+            mainClock.autoAdvance = false
+            host.whom = "~nec"
+            var settled = 0
+            val deadline = System.currentTimeMillis() + 20_000
+            while (settled < 20 && System.currentTimeMillis() < deadline) {
+                mainClock.advanceTimeByFrame()
+                assertEquals(0, onAllNodesWithText("Potting on", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size, "~bus's status is on ~nec's header")
+                if (inHeader("Nell") > 0) settled++
+                Thread.sleep(10)
+            }
+            assertTrue(settled > 0, "the header came to ~nec")
+        }
+    }
+
+    @Test
+    fun `a ship with no name shows its address once`() = chat(seed = {
+        messages().upsert(msg("~bus/170141184506", "~bus", "hello there", 1_000))
+    }) { _, _ ->
+        waitUntil(timeoutMillis = 20_000) { shown("hello there") }
+        assertEquals(1, inHeader("~bus"), "the name is the address: one line, not two")
+    }
+
+    @Test
+    fun `a contact the ship has not sent yet gives the address only, with no blank line`() = chat(seed = {
+        contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~bus", "Mara", null, null)))
+        messages().upsert(msg("~bus/170141184506", "~bus", "hello there", 1_000))
+    }) { _, _ ->
+        waitUntil(timeoutMillis = 20_000) { shown("hello there") }
+        waitUntil(timeoutMillis = 20_000) { inHeader("Mara") > 0 }
+        assertEquals(1, inHeader("~bus"), "the address alone, with no dot")
+    }
+
+    @Test
+    fun `tapping the picture, the name or the status opens their profile`() {
+        for (target in listOf("MA", "Mara", maraLine)) {
+            chat(seed = mara) { _, _ ->
+                waitUntil(timeoutMillis = 20_000) { inHeader(maraLine) > 0 }
+                assertTrue(onAllNodesWithText("Add to contacts").fetchSemanticsNodes().isEmpty(), "no profile yet")
+                onAllNodesWithText(target, useUnmergedTree = true).onFirst().performClick()
+                waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Add to contacts").fetchSemanticsNodes().isNotEmpty() }
+            }
+        }
+    }
+
+    @Test
+    fun `a request shows no profile tap and no fetched picture`() = chat(seed = {
+        contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~bus", "Mara", null, "https://x.test/mara.png")))
+        strangerSaid(this)
+    }) { ship, _ ->
+        waitUntil(timeoutMillis = 20_000) { shown("Mara wants to message you") }
+        waitUntil(timeoutMillis = 20_000) { inHeader("MA") > 0 }
+        assertTrue(onAllNodes(opensProfile).fetchSemanticsNodes().isEmpty(), "a request opens nothing of theirs")
+        assertTrue(webAsked.none { "mara.png" in it } && ship.requests.none { "mara.png" in it }, "no picture fetched")
+    }
+
+    @Test
+    fun `a long status stops short of the call button`() = chat(
+        seed = {
+            contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~bus", "Mara", null, null, status = "x".repeat(80))))
+            messages().upsert(msg("~bus/170141184506", "~bus", "hello there", 1_000))
+        },
+        width = 360.dp,
+        withCall = true,
+    ) { _, _ ->
+        waitUntil(timeoutMillis = 20_000) { shown("hello there") }
+        val status = onAllNodesWithText("~bus \u00B7 " + "x".repeat(80), useUnmergedTree = true)
+        waitUntil(timeoutMillis = 20_000) { status.fetchSemanticsNodes().isNotEmpty() }
+        val line = status.onFirst().fetchSemanticsNode()
+        val call = onNodeWithContentDescription("Voice call").fetchSemanticsNode().boundsInRoot
+        assertTrue(line.boundsInRoot.right <= call.left, "the line stops short of the call button")
+        assertTrue(call.right <= 360f * density.density, "the call button is inside the window")
+        assertTrue(line.boundsInRoot.height < 20f * density.density, "one line")
+    }
+
+    @Test
+    fun `a status the contact has since cleared leaves the line`() = chat(seed = mara) { _, db ->
+        waitUntil(timeoutMillis = 20_000) { inHeader(maraLine) > 0 }
+        // The same row is the profile sheet's and Home's Statuses.
+        assertEquals("Potting on", runBlocking { db.contacts().all() }.first { it.ship == "~bus" }.status)
+        runBlocking { db.contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~bus", "Mara", null, null))) }
+        waitUntil(timeoutMillis = 20_000) { inHeader(maraLine) == 0 && inHeader("~bus") > 0 }
     }
 
     /**

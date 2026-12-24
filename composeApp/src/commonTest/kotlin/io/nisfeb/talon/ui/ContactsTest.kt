@@ -180,4 +180,17 @@ class ContactsTest {
         val label = map.conversationLabel(nest)
         assertEquals("#some-channel", label)
     }
+
+    /** The colour and initials come from the name, so "Crew · general" drew the group in another colour than its own card. */
+    @Test
+    fun `a channel's picture is drawn from its group's name`() {
+        val m = ContactMap(
+            contacts = emptyList(),
+            groups = listOf(io.nisfeb.talon.data.GroupEntity("~bus/crew", "Riverside Garden", null)),
+            channelGroups = listOf(io.nisfeb.talon.data.ChannelGroupEntity("chat/~bus/general", "~bus/crew", title = "general")),
+        )
+        assertEquals("Riverside Garden", m.avatarLabel("chat/~bus/general"))
+        assertEquals("#lost", m.avatarLabel("chat/~bus/lost"), "a channel of no known group")
+        assertEquals(m.displayName("~nec"), m.avatarLabel("~nec"))
+    }
 }

@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -134,6 +136,34 @@ class ChatHeaderRoomTest {
     fun `a DM has no Info, so its threads stay in the header`() = chat(whom = "~nec", compact = true) {
         until("the chat") { shows("lunch plans") }
         assertTrue(button("Threads you follow") && !button("Info"))
+    }
+
+    @Test
+    fun `a DM's header with a status still shows the threads and notify buttons at 360dp`() = harness(
+        {
+            followed("~nec")(this)
+            contacts().upsertAll(listOf(io.nisfeb.talon.data.ContactEntity("~nec", "Necro", null, null, status = "y".repeat(80))))
+        },
+        content = { db, repo, _ ->
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.width(360.dp)) {
+                DmChatScreen(
+                    db = db, repo = repo, drafts = InMemoryDraftStore(), http = createAppHttpClient(),
+                    aiSettings = FakeAiSettings(), uiSettings = InMemoryUiSettings(),
+                    ourPatp = "~zod", whom = "~nec",
+                    onBack = {}, onOpenThread = {}, onOpenConversation = {},
+                    onOpenImage = {}, onOpenSelfProfile = {},
+                    onStartCall = {},
+                    compact = true,
+                )
+            }
+        },
+    ) {
+        until("the chat") { shows("lunch plans") && shows("Necro") }
+        assertTrue(button("Threads you follow") && button("Notifications") && button("Voice call"))
+        for (b in listOf("Threads you follow", "Notifications", "Voice call")) {
+            val r = onNodeWithContentDescription(b).fetchSemanticsNode().boundsInRoot
+            assertTrue(r.right <= 360f * density.density && r.width > 0f, "$b is inside the window")
+        }
     }
 
     // ─── Info ───────────────────────────────────────────────────

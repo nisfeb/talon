@@ -193,7 +193,7 @@ fun SkyClockDial(
         // and slides about continuously as it is dragged; height comes
         // from the widget's rows and steps. What is in the middle of
         // the dial has to suit either.
-        val side = minOf(maxWidth, maxSize)
+        val side = minOf(maxWidth, maxHeight, maxSize)
         val showDate = side >= DIAL_DATE_AT
         val showWeather = side >= DIAL_WEATHER_AT
         val showRange = side >= DIAL_RANGE_AT

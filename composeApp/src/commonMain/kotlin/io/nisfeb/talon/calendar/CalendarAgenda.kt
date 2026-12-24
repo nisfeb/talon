@@ -111,3 +111,51 @@ fun tasksInRange(tasks: List<CalendarTask>, range: CalendarRange, nowMs: Long, z
     }
     return taskOrder(tasks.filter { !it.done && (it.overdue(nowMs, zone) || it.dueDate(zone)?.let { d -> d <= lastDay } == true) })
 }
+
+/** One line of Today's list, in time order. */
+sealed interface TodayLine {
+    /** [past] is an event that has ended, drawn above the line for now and dimmed. */
+    data class Event(val row: CalendarRow, val past: Boolean) : TodayLine
+    /** A task with a due time; [late] when that time has gone by. */
+    data class Task(val task: CalendarTask, val late: Boolean) : TodayLine
+    /** The line at the current time. */
+    data object Now : TodayLine
+}
+
+/** [timed] in time order with one [TodayLine.Now] among it, then [undated] tasks, overdue first. */
+data class TodayPlan(val timed: List<TodayLine>, val undated: List<CalendarTask>)
+
+/**
+ * What the Today widget lists for [range] at [nowMs]: events and tasks
+ * with a time in one list, a line where the time is now, then the tasks
+ * that are due on a day rather than at a moment, or overdue.
+ *
+ * "Rest of today" lists the whole local day, so what has ended shows
+ * above the line. Every other range lists what is still to come.
+ * [events] are the window's rows without its tasks.
+ */
+fun todayPlan(events: List<CalendarRow>, tasks: List<CalendarTask>, range: CalendarRange, nowMs: Long, zone: TimeZone): TodayPlan {
+    val wholeDay = range == CalendarRange.REST_OF_DAY
+    val dayStart = Instant.fromEpochMilliseconds(nowMs).toLocalDateTime(zone).date
+        .atTime(LocalTime(0, 0)).toInstant(zone).toEpochMilliseconds()
+    val end = rangeEnd(range, nowMs, zone) ?: midnightAfter(nowMs, zone)
+    val shown = if (wholeDay) {
+        events.map { it to it.bounds(zone) }.filter { (_, b) -> b.second > dayStart && b.first < end }
+            .sortedBy { it.second.first }.map { it.first }
+    } else {
+        agenda(events, range, nowMs, zone)
+    }
+    val timedTasks = tasks.filter {
+        val due = it.dueMs
+        !it.done && !it.dueIsDate && due != null && due >= (if (wholeDay) dayStart else nowMs) && due < end
+    }
+    // Events first on a tie, because the sort is stable.
+    val lines = (
+        shown.map { r -> r.bounds(zone).let { (s, e) -> s to (TodayLine.Event(r, e <= nowMs) as TodayLine) } } +
+            timedTasks.map { t -> t.dueMs!! to (TodayLine.Task(t, t.overdue(nowMs, zone)) as TodayLine) }
+        ).sortedBy { it.first }
+    val timed = lines.map { it.second }.toMutableList()
+    if (timed.isNotEmpty()) timed.add(lines.count { it.first <= nowMs }, TodayLine.Now)
+    val taken = timedTasks.map { it.id }.toSet()
+    return TodayPlan(timed, tasksInRange(tasks, range, nowMs, zone).filter { it.id !in taken })
+}

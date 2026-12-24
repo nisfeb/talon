@@ -787,11 +787,35 @@ internal fun StickerPackPreviewDialog(
         )
     }
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text(manifest?.title ?: fallbackTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        title = manifest?.title ?: fallbackTitle,
+        confirm = manifest.let { m ->
+            when {
+                m != null && manifestUrl != null && installed == null -> DialogAction("Install pack") {
+                    stickerRepo.launchAction {
+                        stickerRepo.installFromManifest(manifestUrl, m)
+                            .onSuccess { onDismiss() }
+                            .onFailure { error = it.message ?: "Install failed." }
+                    }
+                }
+                m != null && manifestUrl != null && hasUpdate -> DialogAction("Update pack") {
+                    stickerRepo.launchAction {
+                        stickerRepo.installFromManifest(manifestUrl, m)
+                            .onSuccess { onDismiss() }
+                            .onFailure { error = it.message ?: "Update failed." }
+                    }
+                }
+                else -> null
+            }
+        },
+        danger = if (installed != null && manifest == null && !loading) DialogAction("Delete pack") { confirmDelete = true } else null,
+        cancel = DialogAction("Close") { onDismiss() },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 val subtitle = buildList {
                     manifest?.author?.let { add("by ${ShipNames.resolve(it)}") }
                     manifest?.source?.takeIf { it.startsWith("telegram:") }?.let {
@@ -806,13 +830,6 @@ internal fun StickerPackPreviewDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
                 statusLine?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.accentInk)
                 }
@@ -909,31 +926,6 @@ internal fun StickerPackPreviewDialog(
                 }
             }
         },
-        confirmButton = {
-            val m = manifest
-            when {
-                m != null && manifestUrl != null && installed == null -> Button(onClick = {
-                    stickerRepo.launchAction {
-                        stickerRepo.installFromManifest(manifestUrl, m)
-                            .onSuccess { onDismiss() }
-                            .onFailure { error = it.message ?: "Install failed." }
-                    }
-                }) { Text("Install pack") }
-                m != null && manifestUrl != null && hasUpdate -> Button(onClick = {
-                    stickerRepo.launchAction {
-                        stickerRepo.installFromManifest(manifestUrl, m)
-                            .onSuccess { onDismiss() }
-                            .onFailure { error = it.message ?: "Update failed." }
-                    }
-                }) { Text("Update pack") }
-                installed != null && m == null && !loading -> DestructiveTextButton(onClick = { confirmDelete = true }) {
-                    Text("Delete pack")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
     )
 }
 
@@ -963,9 +955,11 @@ internal fun StickerManagerDialog(
         )
     }
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Sticker packs") },
+        title = "Sticker packs",
+        confirm = null,
+        cancel = DialogAction("Close") { onDismiss() },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1110,8 +1104,6 @@ internal fun StickerManagerDialog(
                 }
             }
         },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }
 
@@ -1146,9 +1138,15 @@ private fun TelegramImportDialog(
         if (initialInput.isNotBlank()) loadPreview()
     }
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Import from Telegram") },
+        title = "Import from Telegram",
+        confirm = preview?.let { p ->
+            DialogAction("Import pack", enabled = jobState !is StickerJobState.Running) {
+                stickerRepo.launchImportTelegramPack(p)
+                onDismiss()
+            }
+        },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1235,19 +1233,6 @@ private fun TelegramImportDialog(
                 }
             }
         },
-        confirmButton = {
-            val p = preview
-            if (p != null) {
-                Button(
-                    enabled = jobState !is StickerJobState.Running,
-                    onClick = {
-                        stickerRepo.launchImportTelegramPack(p)
-                        onDismiss()
-                    },
-                ) { Text("Import pack") }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
@@ -1301,9 +1286,23 @@ internal fun StickerPackCreatorDialog(
         seeded = true
     }
 
-    AlertDialog(
+    var confirmDelete by remember { mutableStateOf(false) }
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (editPackId != null) "Edit sticker pack" else "Create sticker pack") },
+        title = if (editPackId != null) "Edit sticker pack" else "Create sticker pack",
+        confirm = DialogAction(
+            if (editPackId != null) "Save & upload" else "Create & upload",
+            enabled = seeded && title.isNotBlank() && drafts.isNotEmpty() && jobState !is StickerJobState.Running,
+        ) {
+            stickerRepo.launchPublishCustomPack(
+                title = title,
+                items = drafts,
+                existingPackId = editPackId,
+            )
+            onDismiss()
+        },
+        danger = if (editPackId != null) DialogAction("Delete pack", enabled = jobState !is StickerJobState.Running) { confirmDelete = true } else null,
+        cancel = DialogAction("Cancel") { onDismiss() },
         text = {
             if (!seeded) {
                 Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
@@ -1447,45 +1446,16 @@ internal fun StickerPackCreatorDialog(
             }
             }
         },
-        confirmButton = {
-            Button(
-                enabled = seeded && title.isNotBlank() && drafts.isNotEmpty() && jobState !is StickerJobState.Running,
-                onClick = {
-                    stickerRepo.launchPublishCustomPack(
-                        title = title,
-                        items = drafts,
-                        existingPackId = editPackId,
-                    )
-                    onDismiss()
-                },
-            ) {
-                Text(if (editPackId != null) "Save & upload" else "Create & upload")
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (editPackId != null) {
-                    var confirmDelete by remember { mutableStateOf(false) }
-                    if (confirmDelete) {
-                        ConfirmDeleteStickerPackDialog(
-                            packTitle = title.ifBlank { "this pack" },
-                            isOwned = true,
-                            onConfirm = {
-                                stickerRepo.launchUninstallPack(editPackId)
-                                onDismiss()
-                            },
-                            onDismiss = { confirmDelete = false },
-                        )
-                    }
-                    DestructiveTextButton(
-                        enabled = jobState !is StickerJobState.Running,
-                        onClick = { confirmDelete = true },
-                    ) {
-                        Text("Delete pack")
-                    }
-                }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        },
     )
+    if (editPackId != null && confirmDelete) {
+        ConfirmDeleteStickerPackDialog(
+            packTitle = title.ifBlank { "this pack" },
+            isOwned = true,
+            onConfirm = {
+                stickerRepo.launchUninstallPack(editPackId)
+                onDismiss()
+            },
+            onDismiss = { confirmDelete = false },
+        )
+    }
 }

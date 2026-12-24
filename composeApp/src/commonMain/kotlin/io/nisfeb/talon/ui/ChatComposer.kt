@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -2137,9 +2136,10 @@ private fun LocationConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Share location?") },
+        title = "Share location?",
+        confirm = DialogAction("Send location") { onConfirm() },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -2152,12 +2152,6 @@ private fun LocationConfirmDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        },
-        confirmButton = {
-            Button(onClick = onConfirm) { Text("Send location") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }
@@ -2176,9 +2170,10 @@ private fun PollComposerDialog(
         filledOptions.size in 2..MAX_POLL_OPTIONS &&
         filledOptions.all { it.length <= 120 }
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create poll") },
+        title = "Create poll",
+        confirm = DialogAction("Send poll", enabled = valid) { onSendPoll(Poll(trimmedQuestion, filledOptions)) },
         text = {
             Column(
                 modifier = Modifier
@@ -2232,15 +2227,6 @@ private fun PollComposerDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = valid,
-                onClick = { onSendPoll(Poll(trimmedQuestion, filledOptions)) },
-            ) { Text("Send poll") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }

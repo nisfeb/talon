@@ -75,7 +75,9 @@ class TlonChatRepoStartupTest {
     }) { repo ->
         until("history") { db.messages().getOne("chat/~bus/general", "170141184507") != null }
         assertNotNull(db.messages().getOne("~bus", "~bus/170141184506"))
-        until("groups") { db.groups().getGroup("~bus/garden") != null }
+        // The group and its channel go in as two writes: the group row alone
+        // is not "groups read".
+        until("groups") { db.groups().getGroup("~bus/garden") != null && db.groups().channelGroupFor("chat/~bus/general") != null }
         assertEquals("~bus/garden", db.groups().channelGroupFor("chat/~bus/general")?.groupFlag)
         until("unreads") { db.unreads().getOne("~bus") != null }
         assertEquals(7, db.unreads().getOne("~bus")?.count)
@@ -252,6 +254,11 @@ class TlonChatRepoStartupTest {
     }) { repo ->
         until("history") { db.messages().getOne("~bus", "~bus/170141184506") != null }
         until("the stream") { streams() >= 1 }
+        // The app was open and idle before it went away: the notebooks are
+        // the first pass's last read. A reconnect asked for during the pass
+        // is taken as answered by it, and brings no second stream.
+        until("the first pass's last read") { ship.scried.any { it == "notes/v0/notebooks" } }
+        delay(300)
         ship.holdDelete = 10_000
         val before = streams()
         val t0 = System.currentTimeMillis()
@@ -1007,6 +1014,12 @@ class TlonChatRepoStartupTest {
         try {
             withTimeout(60_000) {
                 connected(repo)
+                // The settings read starts after the stream is open, and its
+                // watch is its last step: the ship's desk is applied, the kept
+                // folder applied again over it and sent. Before that the
+                // folders are one list or the other, and a stream ended now
+                // takes the acks of the pokes the read is waiting on.
+                until("the settings watched") { "settings/desk/talon" in ship.subscribed }
                 until("the early folder sent") { ship.pokesTo("settings").any { "\"entry-key\":\"$early\"" in it.json.toString() } }
                 assertEquals(setOf("From the ship", "Early"), db.folders().streamFolders().first().map { it.name }.toSet())
                 ship.lose = { if (it.app == "settings") java.io.IOException("lost") else null }

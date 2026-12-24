@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import io.nisfeb.talon.ui.FilterChip
@@ -214,24 +215,20 @@ fun BookmarksList(
 
     // ───────── Confirm delete folder ─────────
     confirmDeleteFolder?.let { f ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmDeleteFolder = null },
-            title = { Text("Delete '${f.name}'?") },
-            text = {
-                Text("This deletes the folder and removes its bookmark groupings. The bookmarks themselves stay.")
-            },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+            title = "Delete '${f.name}'?",
+            confirm = null,
+            danger = DialogAction("Delete") {
                     val target = f
                     confirmDeleteFolder = null
                     if (selectedFolderId == target.id) selectedFolderId = null
                     repo.pushScope.launch {
                         repo.settingsSync?.deleteBookmarkFolder(target.id)
                     }
-                }) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDeleteFolder = null }) { Text("Cancel") }
+                },
+            text = {
+                Text("This deletes the folder and removes its bookmark groupings. The bookmarks themselves stay.")
             },
         )
     }

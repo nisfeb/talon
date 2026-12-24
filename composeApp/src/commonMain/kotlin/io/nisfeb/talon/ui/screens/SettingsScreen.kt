@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.AccentInkOn
 import io.nisfeb.talon.ui.theme.accentInk
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import io.nisfeb.talon.ui.Button
@@ -39,6 +42,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedButton
 import androidx.compose.material3.Surface
@@ -48,7 +53,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.nisfeb.talon.ui.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.AlertDialog
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -57,6 +61,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.horizontalScroll
 import io.nisfeb.talon.ui.theme.hex
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -166,12 +173,10 @@ fun SettingsScreen(
     onOpenLoops: () -> Unit = {},
     /** The comet Talon runs on this computer; Noop where unsupported. */
     localShip: io.nisfeb.talon.comet.LocalShip = io.nisfeb.talon.comet.LocalShip.Noop,
-    /** Open on the Experimental tab, where the local ship and its dojo live. */
-    startOnLocalShip: Boolean = false,
-    /** Open on the AI tab: the way in from a failure the balance caused. */
-    startOnAi: Boolean = false,
-    /** Open on the Assistant (Orrery) tab: the way in from Orrery's setup prompt. */
-    startOnOrrery: Boolean = false,
+    /** The page to open on: AI from a failure the balance caused,
+     *  Assistant from Orrery's setup prompt, Experimental for the local
+     *  ship and its dojo. Null opens the first page (a phone's list). */
+    startOn: SettingsPage? = null,
     /** Where the picture behind the bubbles is kept. */
     chatBackgroundFiles: io.nisfeb.talon.ui.ChatBackgroundFiles = io.nisfeb.talon.ui.ChatBackgroundFiles.default,
     onAlwaysPatpChanged: (Boolean) -> Unit = {},
@@ -197,6 +202,7 @@ fun SettingsScreen(
     fun saveHomeLayout(next: io.nisfeb.talon.ui.HomeLayout) {
         uiSettings.setHomeLayout(io.nisfeb.talon.ui.HomeLayoutCodec.encode(next))
     }
+    val themeSettingsNow by uiSettings.themeSettings.collectAsState()
     val accentSettings by uiSettings.accentSettings.collectAsState()
     val groupChannelOrder by uiSettings.groupChannelOrder.collectAsState()
     val folderItemOrder by uiSettings.folderItemOrder.collectAsState()
@@ -215,63 +221,126 @@ fun SettingsScreen(
     // replaced when a remote sync changes that same field mid-edit.
     var promptEditorKind by remember { mutableStateOf<AiSettings.PromptKind?>(null) }
 
-    Column(modifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+    BoxWithConstraints(modifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+    // Below the rail's width Settings is a list, and a page opens under the header.
+    val wide = maxWidth >= 720.dp
+    Column(modifier = Modifier.fillMaxSize()) {
+        val visibleTabs = buildList {
+            // General holds the pages that open from Settings (apps, the
+            // sidebar); Appearance only how things look.
+            add(SettingsPage.Appearance)
+            add(SettingsPage.General)
+            add(SettingsPage.Home)
+            add(SettingsPage.Chats)
+            // Always: what notifies the owner is said here on every device.
+            add(SettingsPage.Notifications)
+            add(SettingsPage.Ai)
+            // Under AI, and its own page: many will want it off, which is
+            // how it starts.
+            add(SettingsPage.Orrery)
+            if (isCallsSupported && callController != null) add(SettingsPage.Calls)
+            // Where there is a keyboard to press them on.
+            if (!io.nisfeb.talon.ui.isTouchPrimary) add(SettingsPage.Shortcuts)
+            add(SettingsPage.Node)
+            // Beta and power-user switches, kept apart from everyday ones.
+            add(SettingsPage.Experimental)
+            add(SettingsPage.About)
+        }
+        val nav = remember { SettingsNav(visibleTabs, startOn, wide = wide) }
+        nav.visible = visibleTabs
+        nav.wide = wide
+        val safeTab = nav.resolve()
+        // A page opened from the list goes back to the list first. Registered
+        // here, after the shell's handler for the section, so it wins.
+        io.nisfeb.talon.ui.PlatformBackHandler(enabled = !wide && nav.page != null) { nav.back() }
+        val inPage = !wide && nav.page != null
+        val listScroll = rememberScrollState()
+        val reach by uiSettings.reach.collectAsState()
+        val fontSettings by uiSettings.fontSettings.collectAsState()
+        val orreryOn by (orrery?.enabled ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+        val callPolicy by (callController?.policy ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }).collectAsState()
+        val customName = remember(themeSettingsNow) { themeSettingsNow.active?.name }
+        val settingsValues = SettingsValues(
+            themeMode = customName ?: when (themeMode) {
+                ThemePreference.Mode.System -> "System"
+                ThemePreference.Mode.Light -> "Light"
+                ThemePreference.Mode.Dark -> "Dark"
+            },
+            density = density.name.lowercase(),
+            font = when (fontSettings.family) {
+                null -> "system font"
+                io.nisfeb.talon.ui.FontSettings.SERIF -> "serif font"
+                io.nisfeb.talon.ui.FontSettings.MONOSPACE -> "monospace font"
+                else -> "${fontSettings.family} font"
+            },
+            homeWidgets = homeLayout.widgets.size,
+            bubbles = chatBubbles,
+            quietHours = reach.quiet.takeIf { it.on }?.let { quietHoursText(it.fromMin, it.toMin, homeTwentyFourHour) },
+            aiOn = aiState.apiKey.isNotBlank(),
+            orreryOn = orreryOn,
+            callPolicy = callPolicy?.let {
+                if (it.mode == io.nisfeb.talon.call.CallPolicy.Mode.Allow) "Only people you allow" else "Anyone can call"
+            },
+            twentyFourHour = homeTwentyFourHour,
+            ship = relayConfig?.activePatp,
+            experimentalOn = if (powerFeaturesEnabled) 1 else 0,
+            version = io.nisfeb.talon.TalonBuild.versionName,
+            aiProvider = aiState.provider.label.substringBefore(" ("),
+        )
+        // Search: behind an icon on a phone, inline beside the title when wide.
+        // Back closes it before it leaves Settings (registered after the page's).
+        var searchOpen by remember { mutableStateOf(false) }
+        var query by remember { mutableStateOf("") }
+        fun closeSearch() { query = ""; searchOpen = false }
+        io.nisfeb.talon.ui.PlatformBackHandler(enabled = searchOpen || query.isNotEmpty()) { closeSearch() }
+        val results = searchSettings(query, visible = visibleTabs.toSet())
+        val searching = query.isNotBlank()
+        val phoneSearch = !wide && searchOpen
+        val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        androidx.compose.runtime.LaunchedEffect(phoneSearch) { if (phoneSearch) runCatching { searchFocus.requestFocus() } }
+        @Composable
+        fun SearchField(modifier: Modifier) = OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search settings") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            singleLine = true,
+            modifier = modifier.focusRequester(searchFocus),
+        )
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            io.nisfeb.talon.ui.NavIcon(onBack = onBack)
-            Text(
-                "Settings",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                modifier = Modifier.padding(start = 4.dp),
-            )
+            // Inside Settings a page has its own arrow, to the list.
+            CompositionLocalProvider(io.nisfeb.talon.ui.LocalNavRoot provides (io.nisfeb.talon.ui.LocalNavRoot.current && !inPage && !phoneSearch)) {
+                io.nisfeb.talon.ui.NavIcon(onBack = if (phoneSearch) ({ closeSearch() }) else if (inPage) ({ nav.back(); Unit }) else onBack)
+            }
+            if (phoneSearch) {
+                SearchField(Modifier.weight(1f).padding(start = 4.dp))
+            } else {
+                SettingsTitle(if (inPage) nav.resolve().label else "Settings", Modifier.padding(start = 4.dp))
+                Spacer(Modifier.weight(1f))
+                if (wide) SearchField(Modifier.width(280.dp).padding(end = 8.dp))
+                else IconButton(onClick = { searchOpen = true }) { Icon(Icons.Filled.Search, contentDescription = "Search settings") }
+            }
         }
         HorizontalDivider()
 
-        val visibleTabs = buildList {
-            // General holds the pages that open from Settings (apps, the
-            // sidebar); Appearance only how things look.
-            add(SettingsTab.Appearance)
-            add(SettingsTab.General)
-            add(SettingsTab.Home)
-            add(SettingsTab.Chats)
-            // Always: what notifies the owner is said here on every device.
-            add(SettingsTab.Notifications)
-            add(SettingsTab.Ai)
-            // Under AI, and its own page: many will want it off, which is
-            // how it starts.
-            add(SettingsTab.Orrery)
-            if (isCallsSupported && callController != null) add(SettingsTab.Calls)
-            // Where there is a keyboard to press them on.
-            if (!io.nisfeb.talon.ui.isTouchPrimary) add(SettingsTab.Shortcuts)
-            add(SettingsTab.Account)
-            // Beta and power-user switches, kept apart from everyday ones.
-            add(SettingsTab.Experimental)
-            add(SettingsTab.About)
-        }
-        var tab by remember {
-            mutableStateOf(
-                when {
-                    startOnLocalShip -> SettingsTab.Experimental
-                    startOnAi -> SettingsTab.Ai
-                    startOnOrrery -> SettingsTab.Orrery
-                    else -> SettingsTab.Appearance
-                },
-            )
-        }
-        val safeTab = if (tab in visibleTabs) tab else visibleTabs.first()
-
         @Composable
         fun Body(bodyModifier: Modifier) {
+            // The outer box is the page, which takes what the rail leaves;
+            // the column inside it is the reading width. A width limit on
+            // the page itself is overruled by the space it is given.
+            Box(modifier = bodyModifier.verticalScroll(rememberScrollState())) {
             Column(
-                modifier = bodyModifier
-                    .widthIn(max = 760.dp)
-                    .verticalScroll(rememberScrollState())
+                modifier = Modifier
+                    .testTag("SettingsBody")
+                    .widthIn(max = SettingsMaxWidth)
+                    .fillMaxWidth()
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(SettingsGap),
             ) {
-            if (safeTab == SettingsTab.General) {
+            if (safeTab == SettingsPage.General) {
             // ── Which sections show, and in what order ─────────────
             //
             // Drills into SidebarSettingsScreen. First thing on the
@@ -331,46 +400,34 @@ fun SettingsScreen(
                 )
             }
             }
-            if (safeTab == SettingsTab.Appearance) {
-            Text(
-                "Theme",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemePreference.Mode.values().forEach { mode ->
-                    FilterChip(
-                        selected = themeMode == mode,
-                        onClick = { themePreference.setMode(mode) },
-                        label = { Text(mode.label()) },
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-
+            if (safeTab == SettingsPage.Appearance) {
             // ── Density ─────────────────────────────────────────────
             // ── Custom themes ───────────────────────────────────────
-            Spacer(Modifier.height(8.dp))
             val themeSettings by uiSettings.themeSettings.collectAsState()
             var themeDraft by remember {
                 mutableStateOf<io.nisfeb.talon.ui.theme.CustomTheme?>(null)
             }
             val darkNow = MaterialTheme.colorScheme.background.luminance() < 0.5f
-            Text("Custom themes", style = MaterialTheme.typography.bodyMedium)
-            Text(
-                "Pick your own colors. Saved themes sync to your Groundwire node with " +
-                    "your other settings, so they follow you to every device.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
+            SettingsHeading("Theme")
+            SettingsHint("Your themes sync to all your devices.")
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
-                    selected = themeSettings.activeId == null,
-                    onClick = { uiSettings.setThemeSettings(themeSettings.copy(activeId = null)) },
-                    label = { Text("Built-in") },
-                )
+                // A custom theme is on when one is active; else the mode is.
+                ThemePreference.Mode.values().forEach { mode ->
+                    FilterChip(
+                        selected = themeSettings.activeId == null && themeMode == mode,
+                        onClick = {
+                            themePreference.setMode(mode)
+                            if (themeSettings.activeId != null) {
+                                uiSettings.setThemeSettings(themeSettings.copy(activeId = null))
+                            }
+                        },
+                        label = { Text(mode.label()) },
+                    )
+                }
                 themeSettings.themes.forEach { t ->
                     FilterChip(
                         selected = themeSettings.activeId == t.id,
@@ -378,15 +435,20 @@ fun SettingsScreen(
                         label = { Text(t.name) },
                     )
                 }
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        themeDraft = io.nisfeb.talon.ui.theme.CustomTheme.blank(
+                            dark = darkNow,
+                            id = kotlin.random.Random.nextLong().toString(36).trimStart('-'),
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    label = { Text("New theme") },
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                io.nisfeb.talon.ui.OutlinedButton(onClick = {
-                    themeDraft = io.nisfeb.talon.ui.theme.CustomTheme.blank(
-                        dark = darkNow,
-                        id = kotlin.random.Random.nextLong().toString(36).trimStart('-'),
-                    )
-                }) { Text("New theme") }
-                themeSettings.active?.let { t ->
+            themeSettings.active?.let { t ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     io.nisfeb.talon.ui.OutlinedButton(onClick = { themeDraft = t }) { Text("Edit") }
                     var deletingTheme by remember { mutableStateOf(false) }
                     TextButton(onClick = { deletingTheme = true }) { Text("Delete") }
@@ -421,10 +483,7 @@ fun SettingsScreen(
                     },
                 )
             }
-            Text(
-                "Density",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            )
+            SettingsHeading("Density")
             Text(
                 "Adjusts chat-list rows, message spacing, bubble padding, avatars, " +
                     "and text scale. Per-device.",
@@ -436,14 +495,11 @@ fun SettingsScreen(
                 bubbles = chatBubbles,
                 onSelect = { uiSettings.setDensity(it) },
             )
-            Spacer(Modifier.height(8.dp))
             FontSection(uiSettings)
-            Spacer(Modifier.height(8.dp))
             StickersSection(uiSettings)
-            Spacer(Modifier.height(8.dp))
 
             }
-            if (safeTab == SettingsTab.General) {
+            if (safeTab == SettingsPage.General) {
             // ── Ship naming ─────────────────────────────────────────
             val alwaysPatp by io.nisfeb.talon.ui.ShipNames.alwaysPatp.collectAsState()
             FeatureToggleRow(
@@ -478,7 +534,7 @@ fun SettingsScreen(
                 switchEnabled = !alwaysPatp,
             )
             }
-            if (safeTab == SettingsTab.Appearance) {
+            if (safeTab == SettingsPage.Appearance) {
             // ── Accent color ────────────────────────────────────────
             FeatureToggleRow(
                 label = "Custom accent color",
@@ -562,14 +618,10 @@ fun SettingsScreen(
                     io.nisfeb.talon.ui.AccentMode.Brand -> Unit
                 }
             }
-            Spacer(Modifier.height(4.dp))
 
             }
-            if (safeTab == SettingsTab.Chats) {
-            Text(
-                "Chat list order",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            )
+            if (safeTab == SettingsPage.Chats) {
+            SettingsHeading("Chat list order")
             Text(
                 "How channels sort under each group on the home list.",
                 style = MaterialTheme.typography.bodySmall,
@@ -595,7 +647,6 @@ fun SettingsScreen(
                     label = { Text("Host order") },
                 )
             }
-            Spacer(Modifier.height(8.dp))
 
             Text(
                 "How groups and folder contents sort at the top level. " +
@@ -623,10 +674,9 @@ fun SettingsScreen(
                     label = { Text("Most recent") },
                 )
             }
-            Spacer(Modifier.height(8.dp))
 
             }
-            if (safeTab == SettingsTab.General) {
+            if (safeTab == SettingsPage.General) {
             // Every time shown, not only the dial's: it sat under Home's
             // clock while the chats, search and calendar went their own way.
             Text(
@@ -646,19 +696,14 @@ fun SettingsScreen(
                     label = { Text("24-hour") },
                 )
             }
-            Spacer(Modifier.height(8.dp))
 
             }
             // A tab only where there is a keyboard to press them on.
-            if (safeTab == SettingsTab.Shortcuts) {
+            if (safeTab == SettingsPage.Shortcuts) {
                 KeybindsSection(uiSettings)
-                Spacer(Modifier.height(8.dp))
             }
-            if (safeTab == SettingsTab.Home) {
-            Text(
-                "Home",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            )
+            if (safeTab == SettingsPage.Home) {
+            SettingsHeading("Home")
             // One group so far. The home page has four panels and only
             // the dial has anything to set yet, so this is laid out as a
             // list of groups rather than a flat run of controls — the
@@ -714,14 +759,8 @@ fun SettingsScreen(
                 )
             }
             }
-            if (safeTab == SettingsTab.Account) {
-            Text(
-                "Your Groundwire is an instance of the Urbit operating system: a personal " +
-                    "server you own, which keeps your messages, contacts and apps. Groundwire " +
-                    "is how you reach it.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Spacer(Modifier.height(8.dp))
+            if (safeTab == SettingsPage.Node) {
+            SettingsHint("Your node is the server that keeps your messages, contacts and apps. From here you sign in on your other devices.")
             // ── Login QR generator ─────────────────────────────────
             // Lets the user build a `talon://login?...` QR for someone
             // else (assisted onboarding flow). Generation works on
@@ -748,19 +787,16 @@ fun SettingsScreen(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(4.dp))
 
             }
-            if (safeTab == SettingsTab.Experimental &&
+            if (safeTab == SettingsPage.Experimental &&
                 io.nisfeb.talon.ui.isLocalCometSupported && localShip.pierExists()
             ) {
                 LocalShipSection(localShip)
-                Spacer(Modifier.height(8.dp))
             }
-            if (safeTab == SettingsTab.Notifications) {
+            if (safeTab == SettingsPage.Notifications) {
             ReachSection(uiSettings)
             NotifyRulesSection(onSetAllGroupsNotify)
-            Spacer(Modifier.height(12.dp))
             // Said plainly, so a missed call is not how the owner learns it (B3-3).
             if (io.nisfeb.talon.ui.needsPushForBackgroundRing && noPush) {
                 Text(
@@ -773,31 +809,24 @@ fun SettingsScreen(
             if (relayConfig != null) ShipNotificationsRow(relayConfig)
             if (relayConfig != null && io.nisfeb.talon.ui.isRelayNotificationSetupNeeded) {
                 PhoneNotificationsRow(relayConfig)
-                Spacer(Modifier.height(8.dp))
             }
             if (relayConfig != null && io.nisfeb.talon.ui.isAppIconBadgeSupported) {
                 AppIconBadgeRow(relayConfig.settings)
-                Spacer(Modifier.height(8.dp))
             }
             if (notificationHealth != null) {
                 NotificationHealthPanel(
                     health = notificationHealth,
                     probe = systemNotificationProbe,
                 )
-                Spacer(Modifier.height(8.dp))
             }
 
             if (relayConfig != null) {
                 RelayRegistrationPanel(relayConfig)
-                Spacer(Modifier.height(8.dp))
             }
 
             }
-            if (safeTab == SettingsTab.Chats) {
-            Text(
-                "Messages",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            )
+            if (safeTab == SettingsPage.Chats) {
+            SettingsHeading("Messages")
             Text(
                 "Bubbles put yours on the right and theirs on the left. Rows put every message " +
                     "on the left under its author's name and time.",
@@ -825,12 +854,8 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(8.dp))
 
-            Text(
-                "Composer",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            )
+            SettingsHeading("Composer")
             FeatureToggleRow(
                 label = "Hide composer buttons",
                 description = "Hide the image / file / mic buttons next to the message field. " +
@@ -838,12 +863,8 @@ fun SettingsScreen(
                 enabled = hideComposerButtons,
                 onChange = { uiSettings.setHideComposerButtons(it) },
             )
-            Spacer(Modifier.height(4.dp))
 
-            Text(
-                "Swiping a message",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            )
+            SettingsHeading("Swiping a message")
             Text(
                 "In a direct message, or on a reply, a swipe always opens the thread.",
                 style = MaterialTheme.typography.bodySmall,
@@ -861,10 +882,9 @@ fun SettingsScreen(
                     label = { Text("Replies in its thread") },
                 )
             }
-            Spacer(Modifier.height(8.dp))
 
             }
-            if (safeTab == SettingsTab.Experimental) {
+            if (safeTab == SettingsPage.Experimental) {
             FeatureToggleRow(
                 label = "Power features",
                 description = "Unlocks `/poke <app> <mark> <json>` from any composer — " +
@@ -873,29 +893,23 @@ fun SettingsScreen(
                 enabled = powerFeaturesEnabled,
                 onChange = { uiSettings.setPowerFeaturesEnabled(it) },
             )
-            Spacer(Modifier.height(4.dp))
 
             }
-            if (safeTab == SettingsTab.Orrery) {
+            if (safeTab == SettingsPage.Orrery) {
                 OrrerySettingsSection(aiSettings, orrery, twentyFourHour = uiSettings.homeTwentyFourHour.collectAsState().value)
             }
-            if (safeTab == SettingsTab.Ai) {
+            if (safeTab == SettingsPage.Ai) {
             // Armillary and a row per feature. Web search comes with Armillary.
             AiSettingsSection(aiSettings, orrery, armillary)
 
             // What most people never need: what the assistant is told.
             val showPrompts = isAssistantSupported && aiFeatureEnabled(aiState, AiSettings.Feature.Agent)
             if (showPrompts) {
-                Spacer(Modifier.height(8.dp))
                 HorizontalDivider()
                 var advanced by remember { mutableStateOf(false) }
                 TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide advanced" else "Advanced") }
                 if (advanced) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Instructions",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    )
+                    SettingsHeading("Instructions")
                     Text(
                         "What the assistant and your loops are told to do. Changes apply on all your devices.",
                         style = MaterialTheme.typography.bodySmall,
@@ -926,22 +940,17 @@ fun SettingsScreen(
             }
 
             }
-            if (safeTab == SettingsTab.Notifications) {
+            if (safeTab == SettingsPage.Notifications) {
             }
-            if (safeTab == SettingsTab.Calls) {
+            if (safeTab == SettingsPage.Calls) {
             // Who may ring this ship. The policy lives in %trunk, not
             // here — this is only its editor, and any other app on the
             // ship sees the same lists.
             if (isCallsSupported && callController != null) {
                 CallPolicySection(callController)
                 CallServersSection(callController)
-                Spacer(Modifier.height(16.dp))
                 HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Microphone processing",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                )
+                SettingsHeading("Microphone processing")
                 Text(
                     "Cleanup applied to your mic on this device. Changes apply from your next call.",
                     style = MaterialTheme.typography.labelSmall,
@@ -969,7 +978,6 @@ fun SettingsScreen(
                 // No background ring on this platform — say so plainly
                 // rather than letting a missed call be the discovery.
                 if (!isBackgroundCallRingSupported) {
-                    Spacer(Modifier.height(8.dp))
                     Text(
                         "Incoming calls ring only while Groundwire is open.",
                         style = MaterialTheme.typography.bodySmall,
@@ -979,13 +987,11 @@ fun SettingsScreen(
             }
 
             }
-            if (safeTab == SettingsTab.Ai) {
+            if (safeTab == SettingsPage.Ai) {
             if (isAssistantSupported && aiState.loopsCanRun()) {
                 val autoSaveMemory by uiSettings.assistantAutoSaveMemory.collectAsState()
                 val voiceConfirmSend by uiSettings.voiceConfirmBeforeSend.collectAsState()
-                Spacer(Modifier.height(16.dp))
                 HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
                 Text("Assistant behavior", style = MaterialTheme.typography.bodyLarge)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1034,9 +1040,7 @@ fun SettingsScreen(
             // isLoopsSupported (Android via AlarmManager; desktop via the
             // while-open ticker — both true).
             if (isLoopsSupported && aiState.loopsCanRun()) {
-                Spacer(Modifier.height(16.dp))
                 HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1062,9 +1066,7 @@ fun SettingsScreen(
             }
             // Quick dictation runs the same agent as a loop, unattended.
             if (isQuickDictationSupported && (aiState.loopsCanRun() || aiState.orreryOn())) {
-                Spacer(Modifier.height(16.dp))
                 HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
                 Text("Quick dictation", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "Speak, and Groundwire hands it to orrery: a note, a todo, a message to send. A question " +
@@ -1096,35 +1098,33 @@ fun SettingsScreen(
                 io.nisfeb.talon.ui.QuickDictationButtons()
             }
             if (isDesktopMicPickerSupported && io.nisfeb.talon.ui.LocalDictation.current?.available == true) {
-                Spacer(Modifier.height(16.dp))
                 HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
                 DesktopMicrophoneSection(uiSettings = uiSettings)
             }
 
             }
-            if (safeTab == SettingsTab.About) {
+            if (safeTab == SettingsPage.About) {
             // First section of its tab: no leading divider.
-            Spacer(Modifier.height(8.dp))
             AboutSection(callController, mailRepo, updateState)
+            }
             }
             }
         }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            if (maxWidth >= 720.dp) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    SettingsRail(visibleTabs, safeTab) { tab = it }
-                    VerticalDivider()
-                    Body(Modifier.weight(1f).fillMaxHeight())
-                }
-            } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    SettingsTabRow(visibleTabs, safeTab) { tab = it }
-                    Body(Modifier.weight(1f).fillMaxWidth())
-                }
+        if (searching) {
+            SettingsSearchResults(results, Modifier.fillMaxSize()) { page -> nav.open(page); closeSearch() }
+        } else if (wide) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                SettingsRail(visibleTabs, safeTab) { nav.open(it) }
+                VerticalDivider()
+                Body(Modifier.weight(1f).fillMaxHeight())
             }
+        } else if (nav.page == null) {
+            SettingsList(visibleTabs, settingsValues, { nav.open(it) }, Modifier.fillMaxSize(), listScroll)
+        } else {
+            Body(Modifier.fillMaxSize())
         }
+    }
     }
 }
 
@@ -1135,16 +1135,12 @@ private fun AboutSection(
     updateState: io.nisfeb.talon.update.UpdateState? = null,
 ) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    Text(
-        "About",
-        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-    )
+    SettingsHeading("About")
     Text(
         "Groundwire — Compose Multiplatform Urbit chat client.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Spacer(Modifier.height(8.dp))
 
     AboutRow(
         label = "Version",
@@ -1185,7 +1181,6 @@ private fun AboutSection(
         )
     }
 
-    Spacer(Modifier.height(8.dp))
     if (updateState != null) {
         val updateStatus by updateState.status.collectAsState()
         val latestManifest by updateState.latestManifest.collectAsState()
@@ -1215,7 +1210,6 @@ private fun AboutSection(
                 dismissible = false,
                 horizontalPadding = 0.dp,
             )
-            Spacer(Modifier.height(4.dp))
         }
         if (updateState.canCheck &&
             effectiveStatus !is io.nisfeb.talon.update.UpdateStatus.Downloading &&
@@ -1337,9 +1331,8 @@ internal fun aiFeatureEnabled(state: AiSettings.Config, feature: AiSettings.Feat
 private fun ReachSection(uiSettings: io.nisfeb.talon.ui.UiSettings) {
     val reach by uiSettings.reach.collectAsState()
     fun set(r: io.nisfeb.talon.ui.ReachSettings) = uiSettings.setReach(r)
-    Text("Who can reach you", style = MaterialTheme.typography.titleMedium)
-    Spacer(Modifier.height(8.dp))
-    Text("Who can message you", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+    SettingsHeading("Who can reach you")
+    SettingsHeading("Who can message you")
     Text(
         if (reach.whoCanMessage == io.nisfeb.talon.ui.WhoCanMessage.Anyone) "Anyone can send you a request. You're told, and you choose whether to answer."
         else "Only people you've added notify you. Anyone else's message waits under Requests, without a notification, and they aren't told.",
@@ -1358,7 +1351,6 @@ private fun ReachSection(uiSettings: io.nisfeb.talon.ui.UiSettings) {
             label = { Text("People I've added") },
         )
     }
-    Spacer(Modifier.height(8.dp))
     // Set here, the zone and its offset go with it, for the relay and the ship, which have no clock of yours.
     fun quiet(q: io.nisfeb.talon.ui.QuietHours) = set(reach.copy(quiet = q.onThisClock()))
     FeatureToggleRow(
@@ -1384,10 +1376,8 @@ private fun ReachSection(uiSettings: io.nisfeb.talon.ui.UiSettings) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Spacer(Modifier.height(8.dp))
     BlockedPeopleSection()
     HorizontalDivider()
-    Spacer(Modifier.height(8.dp))
 }
 
 /** Who is blocked from reaching you, chats and calls both ([io.nisfeb.talon.ui.ShipBlocking]). */
@@ -1408,7 +1398,6 @@ private fun BlockedPeopleSection() {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Spacer(Modifier.height(16.dp))
 }
 
 @Composable
@@ -1422,17 +1411,14 @@ private fun CallPolicySection(controller: io.nisfeb.talon.call.CallController) {
     val allowOnly = current.mode == io.nisfeb.talon.call.CallPolicy.Mode.Allow
 
     // First section of the Calls tab: no leading divider.
-    Spacer(Modifier.height(8.dp))
     Column {
-        Text("Who can call you", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(4.dp))
+        SettingsHeading("Who can call you")
         Text(
             "Your Groundwire node decides this, so it applies to every device you're " +
                 "signed in on — and to any other app sharing your call setup.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(8.dp))
         FeatureToggleRow(
             label = "Only people on my list",
             description = if (allowOnly) {
@@ -1499,12 +1485,9 @@ private fun CallServersSection(controller: io.nisfeb.talon.call.CallController) 
     val candidate = url.trim()
     val valid = candidate.startsWith("stun:") || candidate.startsWith("turn:")
 
-    Spacer(Modifier.height(16.dp))
     HorizontalDivider()
-    Spacer(Modifier.height(8.dp))
     Column {
-        Text("Call servers", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(4.dp))
+        SettingsHeading("Call servers")
         Text(
             "How a one-to-one call finds a path between you when you're " +
                 "on different networks. Stored on your Groundwire node, so it's the " +
@@ -1513,7 +1496,6 @@ private fun CallServersSection(controller: io.nisfeb.talon.call.CallController) 
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(8.dp))
         if (servers.isEmpty()) {
             // Not a cosmetic state: with no servers, every call off the
             // local network fails, and it used to do so silently.
@@ -1545,7 +1527,6 @@ private fun CallServersSection(controller: io.nisfeb.talon.call.CallController) 
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = url,
             onValueChange = { url = it },
@@ -1622,9 +1603,7 @@ private fun ShipListEditor(
     val candidate = landed ?: draft.trim().let { if (it.startsWith("~")) it else "~$it" }
     val valid = landed != null
 
-    Spacer(Modifier.height(12.dp))
     Text(title, style = MaterialTheme.typography.labelLarge)
-    Spacer(Modifier.height(4.dp))
     if (ships.isEmpty()) {
         Text(
             empty,
@@ -1737,10 +1716,7 @@ private fun NotificationHealthPanel(
     // panel's purpose.
     val systemState = probe.snapshot()
 
-    Text(
-        "Delivery check",
-        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-    )
+    SettingsHeading("Delivery check")
     Text(
         "If something below looks wrong, real-time delivery may be " +
             "degraded — restart Groundwire, check your network, or look " +
@@ -1951,10 +1927,7 @@ private fun RelayRegistrationPanel(config: RelayPanelConfig) {
     var codePrompt by remember(config.activePatp) { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
 
-    Text(
-        "Background delivery",
-        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-    )
+    SettingsHeading("Background delivery")
     Text(
         if (io.nisfeb.talon.ui.isRelayNotificationSetupNeeded) {
             "With the app closed, this ${io.nisfeb.talon.ui.iosDeviceName} hears from your Groundwire node only " +
@@ -2115,33 +2088,10 @@ private fun RelayRegistrationPanel(config: RelayPanelConfig) {
     }
 
     if (codePrompt) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { if (!working) codePrompt = false },
-            title = { Text("Register with relay") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Paste this Groundwire node's access code (+code). The relay logs in once " +
-                            "to derive a session cookie, then forgets the " +
-                            "access code. See the design doc for full security " +
-                            "details.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    OutlinedTextField(
-                        value = code,
-                        onValueChange = { code = it },
-                        label = { Text("Access code") },
-                        singleLine = true,
-                        visualTransformation =
-                            androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !working && code.isNotBlank(),
-                    onClick = {
+            title = "Register with relay",
+            confirm = DialogAction("Register", enabled = !working && code.isNotBlank()) {
                         working = true
                         status = "Registering…"
                         val codeSnapshot = code
@@ -2162,13 +2112,26 @@ private fun RelayRegistrationPanel(config: RelayPanelConfig) {
                             working = false
                         }
                     },
-                ) { Text("Register") }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !working,
-                    onClick = { codePrompt = false; code = "" },
-                ) { Text("Cancel") }
+            cancel = DialogAction("Cancel", enabled = !working) { codePrompt = false; code = "" },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste this Groundwire node's access code (+code). The relay logs in once " +
+                            "to derive a session cookie, then forgets the " +
+                            "access code. See the design doc for full security " +
+                            "details.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it },
+                        label = { Text("Access code") },
+                        singleLine = true,
+                        visualTransformation =
+                            androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             },
         )
     }
@@ -2227,10 +2190,7 @@ private fun SystemPromptEditorDialog(
                 Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                SettingsHeading(title)
                 Text(
                     "What the AI is told to do. Change it to change how it behaves, " +
                         "or reset to the built-in default. Changes apply on all your devices.",
@@ -2258,28 +2218,12 @@ private fun SystemPromptEditorDialog(
     }
 }
 
-/** Settings groups. Order here is the rail / tab-row order. */
-private enum class SettingsTab(val label: String) {
-    Appearance("Appearance"),
-    General("General"),
-    Home("Home"),
-    Chats("Chats"),
-    Notifications("Notifications"),
-    Ai("AI"),
-    Orrery("Assistant"),
-    Calls("Calls"),
-    Shortcuts("Keyboard shortcuts"),
-    Account("Urbit"),
-    Experimental("Experimental"),
-    About("About"),
-}
-
 /** Vertical tab rail — wide layouts (desktop, tablet, landscape). */
 @Composable
 private fun SettingsRail(
-    tabs: List<SettingsTab>,
-    selected: SettingsTab,
-    onSelect: (SettingsTab) -> Unit,
+    tabs: List<SettingsPage>,
+    selected: SettingsPage,
+    onSelect: (SettingsPage) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -2312,22 +2256,6 @@ private fun SettingsRail(
             }
         }
     }
-}
-
-/** Horizontal tabs for narrow layouts (phone portrait): they scroll
- *  while two fit side by side, and are a dropdown below that. */
-@Composable
-private fun SettingsTabRow(
-    tabs: List<SettingsTab>,
-    selected: SettingsTab,
-    onSelect: (SettingsTab) -> Unit,
-) {
-    io.nisfeb.talon.ui.AdaptiveTabRow(
-        labels = tabs.map { it.label },
-        selected = tabs.indexOf(selected).coerceAtLeast(0),
-        onSelect = { onSelect(tabs[it]) },
-        scrollable = true,
-    )
 }
 
 /** A hex field with a swatch; tapping the swatch opens a colour wheel under the row. */
@@ -2503,7 +2431,7 @@ private fun CustomThemeEditor(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Preview", style = MaterialTheme.typography.titleSmall)
+                            SettingsHeading("Preview")
                             androidx.compose.material3.Surface(
                                 color = MaterialTheme.colorScheme.surface,
                                 contentColor = MaterialTheme.colorScheme.onSurface,
@@ -2672,7 +2600,7 @@ private fun FontSection(uiSettings: io.nisfeb.talon.ui.UiSettings) {
     // Why a picked file never reached the installer: it said nothing.
     var pickProblem by remember { mutableStateOf<String?>(null) }
     val files = repo?.files ?: io.nisfeb.talon.ui.FontFiles.default
-    Text("Font", style = MaterialTheme.typography.bodyMedium)
+    SettingsHeading("Font")
     Text(
         "Set on all your devices. A font you add is kept on your Groundwire node, private to you, and your other devices fetch it. A .ttf or .otf added through your node's grubbery page is offered too.",
         style = MaterialTheme.typography.labelSmall,
@@ -2730,8 +2658,7 @@ private fun FontSection(uiSettings: io.nisfeb.talon.ui.UiSettings) {
             onDismiss = { removing = null },
         )
     }
-    Spacer(Modifier.height(8.dp))
-    Text("${if (io.nisfeb.talon.ui.isWholeWindowZoom) "Zoom" else "Text size"} · ${(scale * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
+    SettingsHeading("${if (io.nisfeb.talon.ui.isWholeWindowZoom) "Zoom" else "Text size"} · ${(scale * 100).toInt()}%")
     Text(
         "On this device only.",
         style = MaterialTheme.typography.labelSmall,
@@ -2906,10 +2833,7 @@ private fun StickersSection(uiSettings: UiSettings) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "Stickers",
-            style = MaterialTheme.typography.titleSmall,
-        )
+        SettingsHeading("Stickers")
         Text(
             if (packs.isEmpty()) "No sticker packs installed yet."
             else "${packs.size} ${if (packs.size == 1) "pack" else "packs"} installed (synced across your devices).",
@@ -3063,10 +2987,7 @@ internal fun DesktopMicrophoneSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            "Microphone",
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        )
+        SettingsHeading("Microphone")
         Text(
             "Input device used for built-in voice dictation on this computer. Falls back to the system default if unplugged.",
             style = MaterialTheme.typography.bodySmall,

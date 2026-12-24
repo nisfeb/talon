@@ -84,24 +84,11 @@ fun McpToolsInspectorDialog(
 ) {
     val allConfigs = remember(configured) { McpServerConfig.withShipDefault(configured) }
     val byId = remember(servers) { servers.associateBy { it.config.id } }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("MCP Tools & Servers")
-                IconButton(
-                    tip = "Refresh MCP servers",
-                    enabled = !refreshing,
-                    onClick = onRefresh,
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh MCP servers")
-                }
-            }
-        },
+        title = null,
+        confirm = null,
+        cancel = DialogAction("Close") { onDismiss() },
         text = {
             Column(
                 modifier = Modifier
@@ -110,6 +97,20 @@ fun McpToolsInspectorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("MCP Tools & Servers", style = MaterialTheme.typography.titleLarge)
+                    IconButton(
+                        tip = "Refresh MCP servers",
+                        enabled = !refreshing,
+                        onClick = onRefresh,
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh MCP servers")
+                    }
+                }
                 if (refreshing) {
                     Text(
                         "Refreshing connected servers…",
@@ -250,9 +251,6 @@ fun McpToolsInspectorDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
         },
     )
 }
@@ -514,9 +512,13 @@ fun McpServersSettingsSection(
 
     // One-time sticky opt-in confirmation when first enabling Loops or Voice for a server.
     pendingApprove?.let { (srv, surface) ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { pendingApprove = null },
-            title = { Text("Enable ${srv.name} in ${surface.name}?") },
+            title = "Enable ${srv.name} in ${surface.name}?",
+            confirm = DialogAction("Approve") {
+                        saveServer(srv.approveAndEnable(surface))
+                        pendingApprove = null
+                    },
             text = {
                 val note = when (surface) {
                     McpSurface.Voice -> "Tools from \"${srv.name}\" will be available in voice mode (requiring phone unlock when locked). Once approved, this setting sticks and won't ask again."
@@ -524,17 +526,6 @@ fun McpServersSettingsSection(
                     McpSurface.Assistant -> "Tools from \"${srv.name}\" will be available in the Assistant."
                 }
                 Text(note)
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        saveServer(srv.approveAndEnable(surface))
-                        pendingApprove = null
-                    },
-                ) { Text("Approve") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingApprove = null }) { Text("Cancel") }
             },
         )
     }
@@ -810,9 +801,10 @@ internal fun McpServerEditDialog(
         secretStore = secretStore,
     )
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Add MCP server" else "Edit MCP server") },
+        title = if (initial == null) "Add MCP server" else "Edit MCP server",
+        confirm = DialogAction("Save", enabled = valid) { onSave(buildAndPersistSecrets()) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -941,15 +933,6 @@ internal fun McpServerEditDialog(
                     )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = valid,
-                onClick = { onSave(buildAndPersistSecrets()) },
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }
@@ -1130,9 +1113,11 @@ internal fun McpOAuthFlowDialog(
         }
     }
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Sign in to ${server.name}") },
+        title = "Sign in to ${server.name}",
+        confirm = if (error != null) DialogAction("Retry") { attempt++ } else null,
+        cancel = DialogAction(if (error != null) "Close" else "Cancel") { onDismiss() },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -1177,18 +1162,6 @@ internal fun McpOAuthFlowDialog(
                     ) { Text("Complete sign-in") }
                 }
             }
-        },
-        confirmButton = {
-            if (error != null) {
-                Button(onClick = { attempt++ }) { Text("Retry") }
-            } else {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        },
-        dismissButton = if (error != null) {
-            { TextButton(onClick = onDismiss) { Text("Close") } }
-        } else {
-            null
         },
     )
 }

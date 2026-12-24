@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.hasSetTextAction
@@ -250,6 +251,55 @@ class AppShellTest {
         assertEquals(talonColors(false).surface, card, "this test means the light theme")
     }
 
+    // The list fills after its first frame, and Unread is put in before All.
+    // A narrow strip stays anchored on All and hid the left of it ("nread").
+    @Test
+    fun `the Unread chip is whole when it arrives on a narrow folder strip`() = app(density = 0.8f, seed = {
+        messages().upsert(MessageEntity("~nec", "170141184501", "~nec", 99_000, """[{"inline":["hello"]}]""", "/chat"))
+        unreads().upsert(io.nisfeb.talon.data.UnreadEntity("~nec", count = 15, notifyCount = 0, recencyMs = 99_000))
+    }) {
+        waitUntil(timeoutMillis = 20_000) { showing("Unread") }
+        waitForIdle()
+        val chip = onAllNodesWithText("Unread", useUnmergedTree = true).onFirst().fetchSemanticsNode()
+        assertEquals(chip.size.width.toFloat(), chip.boundsInRoot.width, 0.5f, "the word is not cut at the strip's edge")
+    }
+
+    @Test
+    fun `the Unread tab's total is the sidebar's Chats badge, with a muted chat, a blocked one and a group`() = app(
+        seed = {
+            groups().upsertGroups(listOf(io.nisfeb.talon.data.GroupEntity("~bus/crew", "The Crew", null)))
+            groups().upsertChannelGroups(listOf("general", "random").map { io.nisfeb.talon.data.ChannelGroupEntity("chat/~bus/$it", "~bus/crew", title = it) })
+            suspend fun say(whom: String, author: String, at: Long, unread: Int) {
+                messages().upsert(MessageEntity(whom, "$at", author, at, """[{"inline":["hello"]}]""", "/chat"))
+                unreads().upsert(io.nisfeb.talon.data.UnreadEntity(whom, count = unread, notifyCount = 0, recencyMs = at))
+            }
+            say("~nec", "~nec", 90_000, 2)
+            // Muted: its own notifications are off, its unread still counts.
+            say("~wes", "~wes", 91_000, 3)
+            notifyPrefs().upsert(io.nisfeb.talon.data.NotifyPreferenceEntity("~wes", io.nisfeb.talon.data.NotifyLevel.NONE))
+            // Blocked: the author is on the ship's blocked list.
+            say("~dev", "~dev", 92_000, 4)
+            say("chat/~bus/general", "~bus", 93_000, 5)
+            say("chat/~bus/random", "~bus", 94_000, 6)
+        },
+        setup = { scries["chat/blocked"] = """["~dev"]""" },
+    ) {
+        waitUntil(timeoutMillis = 20_000) { showing("New in ") }
+        val said = Regex("(\\d+) unread")
+        fun androidx.compose.ui.semantics.SemanticsNode.cd() =
+            if (androidx.compose.ui.semantics.SemanticsProperties.ContentDescription in config) config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription] else emptyList()
+        fun numbers(node: androidx.compose.ui.semantics.SemanticsNode) =
+            (node.cd() +
+                node.children.flatMap { it.cd() })
+                .mapNotNull { said.find(it)?.groupValues?.get(1)?.toInt() }
+        val chip = onAllNodes(androidx.compose.ui.test.hasText("Unread") and androidx.compose.ui.test.hasClickAction())
+            .fetchSemanticsNodes().flatMap(::numbers)
+        val side = onAllNodes(androidx.compose.ui.test.hasContentDescription("Chats, ", substring = true))
+            .fetchSemanticsNodes().flatMap(::numbers)
+        assertEquals(listOf(20), chip.distinct(), "the Unread tab counts every unread chat")
+        assertEquals(listOf(20), side.distinct(), "the sidebar's Chats badge says the same")
+    }
+
     /** The node of [item] on the sidebar: its label, or its icon where only icons show. */
     private fun ComposeUiTest.chosen(item: String) =
         onAllNodes(androidx.compose.ui.test.hasContentDescription(item, substring = true) and isSelected())
@@ -424,6 +474,77 @@ class AppShellTest {
         waitUntil(timeoutMillis = 5_000) { present("New message") }
     }
 
+    // Settings opened from another screen lands on the page that screen
+    // asked for, at a phone's width and a desktop's. The Android shell
+    // and the top-up and local-ship ways in are not driven here: they
+    // set the same settingsStart, and SettingsDeepLinkGuardTest pins that.
+    private fun ComposeUiTest.openPlace(name: String) {
+        if (present(name)) onNodeWithContentDescription(name).performClick() else { tap("More"); tap(name) }
+    }
+
+    @Test
+    fun `the assistant's key prompt opens Settings on AI`() {
+        for (w in listOf(390.dp, 1200.dp)) app(width = w) {
+            openPlace("Assistant")
+            waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
+            tap("Open AI settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
+            assertTrue(!showing("Density") && !showing("Enable Groundwire Assistant"), "AI, not Appearance or Assistant, at $w")
+        }
+    }
+
+    @Test
+    fun `Orrery's set-up prompt opens Settings on Assistant`() {
+        for (w in listOf(390.dp, 1200.dp)) app(width = w) {
+            openPlace("Orrery")
+            waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
+            tap("Open Orrery settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
+            assertTrue(!showing("Density"), "not Appearance, at $w")
+        }
+    }
+
+    // Settings is not one of the bar's four places, so its list keeps its
+    // arrow (out of Settings) and a page's arrow goes to the list.
+    @Test
+    fun `on a phone Settings opens on its list, a page's arrow goes to it, and the list's leaves`() = app(width = 390.dp) {
+        openPlace("Settings")
+        waitUntil(timeoutMillis = 5_000) { showing("Always on") }
+        tap("Appearance")
+        waitUntil(timeoutMillis = 5_000) { showing("Density") }
+        assertTrue(present("Back"), "a page goes back to the list")
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Always on") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { !showing("Always on") }
+    }
+
+    @Test
+    fun `a deep link opens the page, and Back goes to the list, not out of Settings`() = app(width = 390.dp) {
+        openPlace("Assistant")
+        waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
+        tap("Open AI settings")
+        waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Always on") }
+        assertTrue(!present("New message"), "still in Settings")
+    }
+
+    @Test
+    fun `Settings opened from the menu afterwards does not remember the earlier page`() {
+        for (w in listOf(390.dp, 1200.dp)) app(width = w) {
+            openPlace("Orrery")
+            waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
+            tap("Open Orrery settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
+            openPlace("Chats")
+            waitUntil(timeoutMillis = 5_000) { present("New message") }
+            openPlace("Settings")
+            waitUntil(timeoutMillis = 5_000) { (if (w < 720.dp) showing("Always on") else showing("Density")) }
+            assertTrue(!showing("Turning it on lets:"), "the earlier page is gone, at $w")
+        }
+    }
+
     @Test
     fun `Edit menu, from More, opens the menu's settings over Settings`() = app(width = 600.dp) {
         tap("More")
@@ -459,8 +580,9 @@ class AppShellTest {
             width.value = 600.dp
             waitUntil(timeoutMillis = 5_000) { barShown() }
             assertTrue(!present("Chats"), "the sidebar gave way to the bar")
-            // The tab chosen inside it, not only the section.
-            assertTrue(onAllNodes(hasText("Notifications") and isSelected()).fetchSemanticsNodes().isNotEmpty(), "still where it was in Settings")
+            // The page chosen inside it, not only the section: a phone's width
+            // shows it under its own arrow to the list, where there is no rail.
+            assertTrue(present("Back") && !showing("Always on"), "still on the page it was on in Settings")
             width.value = 1000.dp
             waitUntil(timeoutMillis = 5_000) { present("Chats") && !barShown() }
             assertTrue(onAllNodes(hasText("Notifications") and isSelected()).fetchSemanticsNodes().isNotEmpty())
@@ -672,6 +794,153 @@ class AppShellTest {
         waitForIdle()
         assertTrue(ship.requests.none { "location" in it } && ship.scried.none { "location" in it }, ship.requests.toString())
         assertTrue(!showing("sharing where"))
+    }
+
+    // Two suggestions of Orrery's, answered from Home. The ship keeps what
+    // it was told, as the real one does, so a later read agrees. A POST to
+    // /api/actions/<id> with {"status":..} is what orrery's own parser
+    // (api actions, status and optional note) takes.
+    private fun FakeShip.suggestions() {
+        val status = java.util.concurrent.ConcurrentHashMap(mapOf("a1" to "proposed", "a2" to "proposed"))
+        answerApi = { method, path, body ->
+            when {
+                path == "/apps/orrery/api/state" -> "{}"
+                path == "/apps/orrery/api/version" -> """{"version":130}"""
+                path == "/apps/orrery/api/actions" ->
+                    """[{"id":"a1","kind":"message","title":"Tell Theo the fleece arrived","status":"${status["a1"]}"},""" +
+                        """{"id":"a2","kind":"event","title":"Work day, Saturday","status":"${status["a2"]}"}]"""
+                method == "POST" && path.startsWith("/apps/orrery/api/actions/") -> {
+                    val id = path.substringAfterLast('/')
+                    status[id] = Regex("\"status\":\"(\\w+)\"").find(body)?.groupValues?.get(1) ?: "proposed"
+                    """{"ok":true}"""
+                }
+                else -> null
+            }
+        }
+    }
+
+    private fun ComposeUiTest.goTo(place: String) {
+        waitUntil(timeoutMillis = 10_000) { present(place) }
+        onNodeWithContentDescription(place).performClick()
+    }
+
+    // The sidebar row says its count: "Orrery, 2 unread".
+    private fun ComposeUiTest.openOrreryCounted() {
+        val row = hasContentDescription("Orrery", substring = true) and androidx.compose.ui.test.hasClickAction()
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+        onAllNodes(row).onFirst().performClick()
+    }
+
+    private fun ComposeUiTest.suggestionsOnHome() {
+        goTo("Home")
+        waitUntil(timeoutMillis = 10_000) { showing("Tell Theo the fleece arrived") && present("Approve Tell Theo the fleece arrived") }
+    }
+
+    private fun FakeShip.answers(id: String) = api.filter { it.startsWith("POST /apps/orrery/api/actions/$id ") }
+
+    @Test
+    fun `Approve on Home reaches the ship, and every screen agrees`() = app(ai = orreryOn, setup = { suggestions() }) { ship ->
+        suggestionsOnHome()
+        assertTrue(present("Orrery, 2 unread"), "the sidebar's Orrery count is 2")
+        onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+        waitUntil(timeoutMillis = 10_000) { ship.answers("a1").isNotEmpty() }
+        assertEquals(listOf("POST /apps/orrery/api/actions/a1 {\"status\":\"approved\"}"), ship.answers("a1"))
+        waitUntil(timeoutMillis = 10_000) { !present("Approve Tell Theo the fleece arrived") }
+        assertTrue(present("Approve Work day, Saturday"), "the other is still asked")
+        waitUntil(timeoutMillis = 10_000) { !present("Orrery, 2 unread") && present("Orrery, 1 unread") }
+        openOrreryCounted()
+        waitUntil(timeoutMillis = 10_000) { showing("Tell Theo the fleece arrived") && showing("Work day, Saturday") }
+        assertTrue(showing("Approved"), "Actions lists it as approved")
+        assertEquals(1, onAllNodesWithText("Approve").fetchSemanticsNodes().size, "only the other waits on the owner")
+    }
+
+    @Test
+    fun `Reject on Home sends dismissed, and the action is gone everywhere`() = app(ai = orreryOn, setup = { suggestions() }) { ship ->
+        suggestionsOnHome()
+        onNodeWithContentDescription("Reject Work day, Saturday").performClick()
+        waitUntil(timeoutMillis = 10_000) { ship.answers("a2").isNotEmpty() }
+        assertEquals(listOf("POST /apps/orrery/api/actions/a2 {\"status\":\"dismissed\"}"), ship.answers("a2"))
+        waitUntil(timeoutMillis = 10_000) { !present("Reject Work day, Saturday") }
+        openOrreryCounted()
+        waitUntil(timeoutMillis = 10_000) { showing("Tell Theo the fleece arrived") }
+        assertTrue(!showing("Work day, Saturday"), "gone from the Actions page too")
+    }
+
+    @Test
+    fun `Approve and Reject on Home each send their own status, and nothing else is answered`() = app(ai = orreryOn, setup = { suggestions() }) { ship ->
+        suggestionsOnHome()
+        onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+        onNodeWithContentDescription("Reject Work day, Saturday").performClick()
+        waitUntil(timeoutMillis = 10_000) { ship.answers("a1").isNotEmpty() && ship.answers("a2").isNotEmpty() }
+        val posts = ship.requests.filter { "POST" in it && "/apps/orrery/api/actions/" in it }
+        assertEquals(1, posts.count { "/actions/a1" in it }, posts.toString())
+        assertEquals(1, posts.count { "/actions/a2" in it }, posts.toString())
+        assertEquals(listOf("POST /apps/orrery/api/actions/a1 {\"status\":\"approved\"}"), ship.answers("a1"))
+        assertEquals(listOf("POST /apps/orrery/api/actions/a2 {\"status\":\"dismissed\"}"), ship.answers("a2"))
+        assertEquals(2, posts.size, "no other write: $posts")
+    }
+
+    @Test
+    fun `a refused answer puts the suggestion back and says why on Home and on Actions`() = app(ai = orreryOn, setup = {
+        suggestions()
+        answerApiStatus = { method, path, _ ->
+            if (method == "POST" && path == "/apps/orrery/api/actions/a1") io.ktor.http.HttpStatusCode.Conflict to """{"error":"already answered"}""" else null
+        }
+    }) { _ ->
+        suggestionsOnHome()
+        onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+        val line = "Orrery did not take that answer"
+        waitUntil(timeoutMillis = 10_000) { showing(line) }
+        waitUntil(timeoutMillis = 10_000) { present("Approve Tell Theo the fleece arrived") }
+        waitUntil(timeoutMillis = 10_000) { present("Orrery, 2 unread") }
+        openOrreryCounted()
+        waitUntil(timeoutMillis = 10_000) { showing(line) }
+    }
+
+    @Test
+    fun `a ship that does not answer puts it back with the try-again line`() = app(ai = orreryOn, setup = {
+        suggestions()
+        answerApiOther = { method, path ->
+            if (method == "POST" && path == "/apps/orrery/api/actions/a1") io.ktor.http.HttpStatusCode.BadGateway to "bad gateway" else null
+        }
+    }) { _ ->
+        suggestionsOnHome()
+        onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+        waitUntil(timeoutMillis = 10_000) { showing("Your Groundwire node did not answer, so that answer was not given. Try it again.") }
+        waitUntil(timeoutMillis = 10_000) { present("Approve Tell Theo the fleece arrived") }
+    }
+
+    @Test
+    fun `leaving Home right after Approve still sends it`() = app(ai = orreryOn, setup = { suggestions() }) { ship ->
+        suggestionsOnHome()
+        onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+        goTo("Chats")
+        waitUntil(timeoutMillis = 10_000) { ship.answers("a1").isNotEmpty() }
+        assertEquals(1, ship.answers("a1").size)
+        // The write is on the repo's scope: a refusal found after Home was
+        // left still puts the row back, and Home says why on its return.
+        ship.answerApiStatus = { method, path, _ ->
+            if (method == "POST" && path == "/apps/orrery/api/actions/a2") io.ktor.http.HttpStatusCode.Conflict to """{"error":"already answered"}""" else null
+        }
+        goTo("Home")
+        waitUntil(timeoutMillis = 10_000) { present("Approve Work day, Saturday") }
+        onNodeWithContentDescription("Approve Work day, Saturday").performClick()
+        goTo("Chats")
+        waitUntil(timeoutMillis = 10_000) { ship.api.any { it.startsWith("POST /apps/orrery/api/actions/a2 ") } }
+        goTo("Home")
+        waitUntil(timeoutMillis = 10_000) { showing("Orrery did not take that answer") && present("Approve Work day, Saturday") }
+    }
+
+    @Test
+    fun `two taps on Approve send one answer`() = app(ai = orreryOn, setup = { suggestions() }) { ship ->
+        suggestionsOnHome()
+        val button = onNodeWithContentDescription("Approve Tell Theo the fleece arrived")
+        button.performClick()
+        runCatching { button.performClick() }
+        waitUntil(timeoutMillis = 10_000) { ship.answers("a1").isNotEmpty() }
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        assertEquals(1, ship.answers("a1").size)
     }
 
     @Test
@@ -1285,14 +1554,19 @@ class AppShellTest {
         waitUntil(timeoutMillis = 10_000) { showing("\"Standup, moved\" was not saved: no repeating event has an occurrence there") }
     }
 
+    /** The task list's one add button, then the form's name and Save. */
+    private fun ComposeUiTest.addTaskThroughForm(name: String) {
+        onNodeWithText("Add task").performClick()
+        field("Name").performTextInput(name)
+        onAllNodesWithText("Save")[0].performClick()
+    }
+
     /** A task typed into the calendar's task list and added. */
     private fun ComposeUiTest.addTask(name: String) {
         // The calendar's own way to its tasks, not the menu's Tasks entry before it.
         onAllNodesWithContentDescription("Tasks").onLast().performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Open") }
-        onNodeWithContentDescription("New task").performClick()
-        field("New task").performTextInput(name)
-        onNodeWithContentDescription("Add task").performClick()
+        addTaskThroughForm(name)
     }
 
     // A user, 2026-11-17: "I would love to be able to click the todo icon
@@ -1301,18 +1575,16 @@ class AppShellTest {
     @Test
     fun `Tasks in the menu opens the task list, a task is added there, and the menu leaves it`() = app(setup = withCalendar()) { ship ->
         onNodeWithContentDescription("Tasks").performClick()
-        waitUntil(timeoutMillis = 10_000) { present("New task") }
+        waitUntil(timeoutMillis = 10_000) { showing("Add task") }
         assertTrue(!showing("Standup"), "the task list, not the month")
-        onNodeWithContentDescription("New task").performClick()
-        field("New task").performTextInput("Buy bread")
-        onNodeWithContentDescription("Add task").performClick()
+        addTaskThroughForm("Buy bread")
         waitUntil(timeoutMillis = 10_000) { ship.requests.any { it.endsWith("/calendar.calendar") } }
         // The calendar is its own entry still, on its month.
         onNodeWithContentDescription("Calendar").performClick()
         waitUntil(timeoutMillis = 10_000) { showing("Standup") }
         // Two are named Tasks on the calendar: the menu's is the first.
         onAllNodesWithContentDescription("Tasks")[0].performClick()
-        waitUntil(timeoutMillis = 10_000) { present("New task") && !showing("Standup") }
+        waitUntil(timeoutMillis = 10_000) { showing("Add task") && !showing("Standup") }
         onNodeWithContentDescription("Chats").performClick()
         home()
     }
@@ -1325,7 +1597,7 @@ class AppShellTest {
         app(ui = ui, width = 600.dp, setup = withCalendar()) {
             // Where the drawer and a saved tab land.
             ui.setActiveRailTab(RailTab.Tasks)
-            waitUntil(timeoutMillis = 10_000) { present("New task") }
+            waitUntil(timeoutMillis = 10_000) { showing("Add task") }
             tap("Chats")
             waitUntil(timeoutMillis = 5_000) { present("New message") }
             // The Calendar tab, the same.
@@ -1380,7 +1652,7 @@ class AppShellTest {
         setup = withCalendar { refuseLater = { if ("Refused tea" in it) "the event could not be read: its name, kind, start or rule" else null } },
     ) { ship ->
         openCalendar()
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Also post to a chat") }
         field("Name").performTextInput("Refused tea")
         onNodeWithText("Also post to a chat…").performScrollTo().performClick()
@@ -1561,7 +1833,9 @@ class AppShellTest {
         assertTrue("call" !in edited, "Keep leaves meta alone")
 
         // A new event on the local calendar: no Meet offered, and an email refused.
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Time zone, reminders, guests") }
+        onNodeWithText("Time zone, reminders, guests").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Video call") }
         assertTrue(!showing("Google Meet") && !showing("Keep the current link"))
         field("Name").performTextInput("Tea")
@@ -2126,7 +2400,7 @@ class AppShellTest {
     fun `Escape leaves the login QR for the Settings it was opened from`() = app {
         onNodeWithContentDescription("Settings").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
-        onNodeWithText("Urbit").performClick()
+        onNodeWithText("Your node").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Login QR generator") }
         onNodeWithText("Login QR generator").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Generate Login QR") }
@@ -2523,7 +2797,16 @@ class AppShellTest {
             waitUntil(timeoutMillis = 5_000) { showing("This channel") && showing("2 members") }
             onNode(androidx.compose.ui.test.hasScrollToNodeAction() and androidx.compose.ui.test.hasAnyDescendant(hasText("This channel"))).performScrollToNode(hasText("Moderation"))
             onNodeWithText("Moderation").performClick()
+            // The short page: picture, name and about, then rows.
+            waitUntil(timeoutMillis = 5_000) { showing("Change picture") && showing("Requests") }
+            assertTrue(!showing("Requests · 1"), "the list is a tap in")
+            onNodeWithText("Requests").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Requests · 1") }
+            // Back leaves the page for the short page, and the next Back leaves the screen for the group.
+            onAllNodesWithContentDescription("Back").onLast().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Change picture") }
+            onAllNodesWithContentDescription("Back").onLast().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("This channel") }
         }
     }
 
@@ -4150,7 +4433,7 @@ class AppShellTest {
             onNodeWithContentDescription("More").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Tasks") }
             onNodeWithText("Tasks").performClick()
-            waitUntil(timeoutMillis = 10_000) { present("New task") }
+            waitUntil(timeoutMillis = 10_000) { showing("Add task") }
         }
     }
 
@@ -4370,4 +4653,3 @@ class AppShellTest {
         }
     }
 }
-

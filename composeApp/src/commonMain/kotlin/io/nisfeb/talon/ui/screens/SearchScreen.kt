@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.shipHandle
 import androidx.compose.material.icons.filled.Search
@@ -20,7 +22,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import io.nisfeb.talon.ui.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -672,12 +673,11 @@ private fun ParsedFilterChips(filter: io.nisfeb.talon.ui.SearchFilter) {
  *  understands. Keep in sync with parseSearchFilter. */
 @Composable
 private fun SearchSyntaxDialog(onDismiss: () -> Unit) {
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        confirmButton = {
-            io.nisfeb.talon.ui.TextButton(onClick = onDismiss) { Text("Got it") }
-        },
-        title = { Text("Advanced search") },
+        title = "Advanced search",
+        confirm = DialogAction("Got it") { onDismiss() },
+        cancel = null,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SyntaxRow("from:~address", "messages from one person")

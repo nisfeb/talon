@@ -94,9 +94,12 @@ fun ShipAppInstallDialog(
     /** Where the link has a page of its own elsewhere, opening that instead. */
     onOpenElsewhere: (() -> Unit)? = null,
 ) {
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = { if (!installing) onDismiss() },
-        title = { Text("Install $app?") },
+        title = "Install $app?",
+        confirm = DialogAction(if (installing) "Installing…" else "Install", enabled = !installing) { onInstall() },
+        cancel = DialogAction("Not now", enabled = !installing) { onDismiss() },
+        secondary = listOfNotNull(onOpenElsewhere?.let { DialogAction("Open in browser", enabled = !installing) { it() } }),
         text = {
             Text(
                 error
@@ -107,17 +110,6 @@ fun ShipAppInstallDialog(
                         pitch
                     },
             )
-        },
-        confirmButton = {
-            TextButton(onClick = onInstall, enabled = !installing) {
-                Text(if (installing) "Installing…" else "Install")
-            }
-        },
-        dismissButton = {
-            androidx.compose.foundation.layout.Row {
-                onOpenElsewhere?.let { TextButton(onClick = it, enabled = !installing) { Text("Open in browser") } }
-                TextButton(onClick = onDismiss, enabled = !installing) { Text("Not now") }
-            }
         },
     )
 }

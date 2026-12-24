@@ -27,9 +27,12 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.OpenInFull
@@ -125,6 +128,9 @@ object TalonIconSources {
         "Forward" to Icons.AutoMirrored.Filled.Forward,
         "ScreenShare" to Icons.AutoMirrored.Filled.ScreenShare,
         "StopScreenShare" to Icons.AutoMirrored.Filled.StopScreenShare,
+        "Flag" to Icons.Filled.Flag,
+        "FormatQuote" to Icons.Filled.FormatQuote,
+        "Article" to Icons.AutoMirrored.Filled.Article,
         "VolumeUp" to Icons.AutoMirrored.Filled.VolumeUp,
     )
 }

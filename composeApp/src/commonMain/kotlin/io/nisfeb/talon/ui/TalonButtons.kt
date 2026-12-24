@@ -65,11 +65,14 @@ fun ChoiceButton(
     selected: Boolean,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    shape: Shape = MaterialTheme.shapes.small,
     content: @Composable RowScope.() -> Unit,
 ) = OutlinedButton(
     onClick = onClick,
-    modifier = Modifier.semantics { this.selected = selected },
+    modifier = modifier.semantics { this.selected = selected },
     enabled = enabled,
+    shape = shape,
     colors = if (selected) ButtonDefaults.outlinedButtonColors(
         containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.accentInk,
         // Still the chosen one while it waits.
@@ -149,12 +152,13 @@ fun ConfirmDestructive(
     dismiss: String = "Cancel",
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-) = androidx.compose.material3.AlertDialog(
+) = TalonDialog(
     onDismissRequest = onDismiss,
-    title = { androidx.compose.material3.Text(title) },
+    title = title,
+    confirm = null,
+    cancel = DialogAction(dismiss, onClick = onDismiss),
+    danger = DialogAction(confirm) { onDismiss(); onConfirm() },
     text = { androidx.compose.material3.Text(text) },
-    confirmButton = { DestructiveTextButton(onClick = { onDismiss(); onConfirm() }) { androidx.compose.material3.Text(confirm) } },
-    dismissButton = { TextButton(onClick = onDismiss) { androidx.compose.material3.Text(dismiss) } },
 )
 
 /**

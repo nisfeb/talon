@@ -24,6 +24,11 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -48,6 +53,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import io.nisfeb.talon.ui.Button
+import io.nisfeb.talon.ui.OutlinedButton
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -82,6 +89,7 @@ import androidx.compose.foundation.shape.CircleShape
 import io.nisfeb.talon.calendar.CalendarAvailability
 import io.nisfeb.talon.calendar.CalendarRepo
 import io.nisfeb.talon.calendar.CalendarRow
+import io.nisfeb.talon.calendar.CalendarTask
 import io.nisfeb.talon.calendar.agenda
 import io.nisfeb.talon.calendar.agendaDay
 import io.nisfeb.talon.calendar.agendaHeading
@@ -101,6 +109,15 @@ import io.nisfeb.talon.ui.HomePlace
 import io.nisfeb.talon.ui.HomeWidget
 import io.nisfeb.talon.ui.HomeWidgetKind
 import io.nisfeb.talon.ui.columnPitch
+import io.nisfeb.talon.ui.homeStacks
+import io.nisfeb.talon.ui.listed
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import io.nisfeb.talon.ui.HOME_ROW_RANGE
+import io.nisfeb.talon.ui.NotificationDot
+import io.nisfeb.talon.ui.NotificationBadge
+import io.nisfeb.talon.ui.Avatar
+import io.nisfeb.talon.ui.stackedOrder
 import io.nisfeb.talon.ui.droppedAt
 import io.nisfeb.talon.ui.keepEdgeGesture
 import io.nisfeb.talon.ui.resizedRows
@@ -202,6 +219,10 @@ fun HomeScreen(
     /** The analyst's open actions, for the New widget. */
     actions: List<io.nisfeb.talon.ui.NewAction> = emptyList(),
     onOpenAction: (String) -> Unit = {},
+    /** Approve (true) or reject a suggestion in place. Null shows no buttons, as in a host without Orrery. */
+    onAnswerAction: ((id: String, approve: Boolean) -> Unit)? = null,
+    /** Why Orrery's last answer did not take, from the same repo the Actions page reads. */
+    answerProblem: String? = null,
     onOpenConversation: (whom: String) -> Unit,
     onOpenChats: () -> Unit,
     onOpenMailThread: (threadId: String) -> Unit,
@@ -267,9 +288,16 @@ fun HomeScreen(
     // on a phone with a notch it ran up under the clock. A parent that
     // has already padded consumes the inset, so this adds nothing there.
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        val placedWidgets = remember(layout) {
-            layout.shown.sortedWith(compareBy({ it.row }, { it.col }))
+        // Under a phone's width the page is one column, in reading order.
+        // Drawn that way only: `real`, below, is the stored widget, so
+        // arranging from here never writes the stacked coordinates.
+        val stacked = homeStacks(maxWidth.value)
+        val placedWidgets = remember(layout, stacked) {
+            if (stacked) stackedOrder(layout.widgets)
+            else layout.shown.sortedWith(compareBy({ it.row }, { it.col }))
         }
+        // A drag cut off by the page narrowing has no overlay left to end it.
+        LaunchedEffect(stacked) { if (stacked) drag = null }
         val guideBand = MaterialTheme.colorScheme.primary.copy(alpha = 0.030f)
         val guideLine = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f)
         // Worked out from the width the page already has rather than
@@ -332,13 +360,14 @@ fun HomeScreen(
             HomeGrid(
                 widgets = placedWidgets,
                 gap = GRID_GAP,
+                stacked = stacked,
                 modifier = Modifier
                     .fillMaxWidth()
                     // One lattice over the whole page now, because every
                     // widget sits on the same grid rather than in a row
                     // of its own working out.
                     .then(
-                        if (!editing) Modifier else Modifier.drawWithContent {
+                        if (!editing || stacked) Modifier else Modifier.drawWithContent {
                             drawContent()
                             val gap = GRID_GAP.toPx()
                             val colWidth = (size.width - gap * (HOME_COLUMNS - 1)) / HOME_COLUMNS
@@ -363,7 +392,7 @@ fun HomeScreen(
                     ),
             ) { widget ->
                 // The widget as it is drawn, and the widget as it is
-                // stored. On a narrow window they differ: everything is
+                // stored. On a narrow window they differ ([stackedOrder]): everything is
                 // laid out full width in reading order, and editing has
                 // to write to what is stored or a phone would flatten
                 // the arrangement made on a desktop.
@@ -377,7 +406,9 @@ fun HomeScreen(
                 }
                 Box(
                     Modifier
-                        .fillMaxSize()
+                        // Stacked, a widget is as tall as what it holds, so the
+                        // page reads as a column of cards, not a column of gaps.
+                        .then(if (stacked) Modifier else Modifier.fillMaxSize())
                         .zIndex(if (held) 1f else 0f)
                         .graphicsLayer {
                             drag?.takeIf { it.kind == widget.kind }?.let {
@@ -433,10 +464,13 @@ fun HomeScreen(
                         onOpenInvites = onOpenInvites,
                         actions = actions,
                         onOpenAction = onOpenAction,
+                        onAnswerAction = onAnswerAction,
+                        answerProblem = answerProblem,
                         onLongPress = { editing = true },
                     )
 
                     if (editing) {
+                      if (!stacked) {
                         // The move surface sits over the whole widget
                         // and the grips sit over that. Overlapping
                         // siblings hit-test topmost first, so a grip
@@ -479,9 +513,11 @@ fun HomeScreen(
                                     }
                                 },
                         )
+                      }
                         if (!held) {
                             ResizeHandles(
                                 widget = real,
+                                grips = !stacked,
                                 cellWidthPx = colPitch,
                                 onResize = resizeTo,
                                 onRemove = { resizeTo(real.copy(visible = false)) },
@@ -506,6 +542,7 @@ fun HomeScreen(
 private fun HomeGrid(
     widgets: List<HomeWidget>,
     gap: androidx.compose.ui.unit.Dp,
+    stacked: Boolean = false,
     modifier: Modifier = Modifier,
     cell: @Composable (HomeWidget) -> Unit,
 ) {
@@ -529,12 +566,27 @@ private fun HomeGrid(
             // A square widget is as wide as it is tall, whatever its
             // columns come to on this window.
             val side = minOf(cellW, cellH)
-            m.measure(
+            if (stacked && !w.kind.square) {
+                // A list is as long as the rows it was asked for, which a
+                // height chosen on a desktop knows nothing of. The tallest
+                // widget there is still caps it, and it scrolls past that.
+                val cap = if (w.kind.listed) HOME_ROW_RANGE.last * unitPx else cellH
+                m.measure(androidx.compose.ui.unit.Constraints(cellW, cellW, 0, cap))
+            } else m.measure(
                 androidx.compose.ui.unit.Constraints.fixed(
                     width = if (w.kind.square) side else cellW,
                     height = if (w.kind.square) side else cellH,
                 ),
             )
+        }
+        if (stacked) {
+            // One column, each card under the one before at its own height.
+            // The widget's rows only cap it; they are not space to leave empty.
+            val total = placeables.sumOf { it.height + gapPx }
+            return@Layout layout(width, (total - gapPx).coerceAtLeast(0)) {
+                var y = 0
+                placeables.forEach { p -> p.place(0, y); y += p.height + gapPx }
+            }
         }
         val height = widgets.maxOfOrNull { it.bottom * unitPx } ?: 0
         layout(width, height.coerceAtLeast(0)) {
@@ -572,6 +624,9 @@ private val DIAL_CHROME = 34.dp
  *  nearly the whole of the smallest cell, which is what left the
  *  smallest dial a dot and made the next one look twice its size. */
 private const val DIAL_CHROME_SHARE = 0.22f
+
+/** The height of the "no location" hint, two lines of the small label. More lines come out of the dial too, see its weight. */
+private val NO_PLACE_HINT = 32.dp
 
 /**
  * How big the dial may be in a clock widget [rows] units tall.
@@ -617,6 +672,8 @@ private val HANDLE = 26.dp
 @Composable
 private fun BoxScope.ResizeHandles(
     widget: HomeWidget,
+    /** False on a stacked page, where a size or a place has no meaning: only remove is offered. */
+    grips: Boolean,
     cellWidthPx: Float,
     onResize: (HomeWidget) -> Unit,
     onRemove: () -> Unit,
@@ -651,6 +708,7 @@ private fun BoxScope.ResizeHandles(
     // it holds just the columns that height covers.
     val square = widget.kind.square
     fun squared(rows: Int) = widget.copy(rows = rows, span = squareSpan(rows, rowUnitPx, startCell))
+    if (grips) {
     if (!square) {
         Grip(
             Modifier.align(Alignment.CenterEnd),
@@ -692,6 +750,8 @@ private fun BoxScope.ResizeHandles(
                 ),
             )
         }
+    }
+
     }
 
     // The corner on a Box of its own: on desktop the tip wraps the button
@@ -781,7 +841,7 @@ private fun Grip(
 /** What each widget is called, wherever one needs naming. */
 fun title(kind: HomeWidgetKind): String = when (kind) {
     HomeWidgetKind.CLOCK -> "Clock and weather"
-    HomeWidgetKind.NEEDS -> "New"
+    HomeWidgetKind.NEEDS -> "Needs you"
     HomeWidgetKind.MESSAGES -> "Chat"
     HomeWidgetKind.MAIL -> "Mail"
     HomeWidgetKind.CALENDAR -> "Today"
@@ -819,12 +879,15 @@ private fun WidgetBody(
     onOpenInvites: () -> Unit,
     actions: List<io.nisfeb.talon.ui.NewAction>,
     onOpenAction: (String) -> Unit,
+    onAnswerAction: ((String, Boolean) -> Unit)?,
+    answerProblem: String?,
     onLongPress: () -> Unit,
 ) {
     when (widget.kind) {
         HomeWidgetKind.NEEDS -> NewPanel(
             recent, unreadBy, mail, invites, actions, contacts, ourShip, widget,
-            onOpenConversation, onOpenMailThread, onOpenInvites, onOpenAction, onLongPress,
+            onOpenConversation, onOpenMailThread, onOpenInvites, onOpenAction,
+            onAnswerAction, answerProblem, onLongPress,
         )
         HomeWidgetKind.CLOCK -> ClockWeatherPanel(
             dialSizeFor(widget.rows),
@@ -894,7 +957,8 @@ private fun Panel(
     ) {
         Column(Modifier.padding(vertical = 10.dp)) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, bottom = 4.dp),
+                // As tall as a link button's touch target, so a card without one is no shorter.
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, bottom = 4.dp).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -941,8 +1005,11 @@ private fun QuickRow(
     strong: Boolean,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
+    lineMaxLines: Int = 1,
+    avatar: (@Composable () -> Unit)? = null,
+    badge: @Composable () -> Unit = {},
 ) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             // Combined rather than a long-press detector over the top:
@@ -951,34 +1018,41 @@ private fun QuickRow(
             // arrange the page and then walk off it.
             .combinedClickableWithSecondary(onClick = onClick, onLongClick = onLongPress)
             .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (at > 0) {
+        // The name beside it says who: the initials are not read out too.
+        if (avatar != null) Box(Modifier.clearAndSetSemantics { testTag = "homeAvatar" }) { avatar() }
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    shortRelativeTime(at, nowMs()),
+                    title,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (at > 0) {
+                    Text(
+                        shortRelativeTime(at, nowMs()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (line.isNotBlank()) {
+                Text(
+                    line,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = lineMaxLines,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (line.isNotBlank()) {
-            Text(
-                line,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        badge()
     }
 }
 
@@ -1003,19 +1077,28 @@ private fun ChatsPanel(
     onLongPress: () -> Unit,
 ) {
     val blocked = io.nisfeb.talon.ui.currentBlockedShips()
-    Panel(title(HomeWidgetKind.MESSAGES), TalonIcons.Chat, "All chats" to onAll) {
+    Panel(title(HomeWidgetKind.MESSAGES), TalonIcons.Chat, "All chats" to onAll, scrollable = true) {
         if (recent.isEmpty()) {
             Empty("Nothing yet.")
         } else {
             recent.forEach { m ->
-                val unread = (unreadBy[m.whom]?.count ?: 0) > 0
+                val unread = unreadBy[m.whom]?.count ?: 0
                 QuickRow(
                     title = contacts.conversationLabel(m.whom),
                     line = preview(m, contacts, ourShip, blocked),
                     at = m.sentMs,
-                    strong = unread,
+                    strong = unread > 0,
                     onClick = { onOpen(m.whom) },
                     onLongPress = onLongPress,
+                    avatar = {
+                        Avatar(
+                            label = contacts.avatarLabel(m.whom),
+                            url = contacts.conversationAvatar(m.whom),
+                            colorHex = contacts.conversationColor(m.whom),
+                            size = 32.dp,
+                        )
+                    },
+                    badge = { NotificationBadge(unread) },
                 )
             }
         }
@@ -1049,7 +1132,7 @@ private fun MailPanel(
     // rather than sitting empty as though there were no mail.
     val availability = mail?.availability?.collectAsState()?.value
     val page = mail?.page?.collectAsState()?.value
-    Panel("Mail", Icons.Filled.MailOutline, ("Inbox" to onAll).takeIf { mail != null }) {
+    Panel("Mail", Icons.Filled.MailOutline, ("Inbox" to onAll).takeIf { mail != null }, scrollable = true) {
         when {
             mail == null || availability == MailAvailability.NO_GRUBBERY ||
                 availability == MailAvailability.NOT_FETCHED ->
@@ -1069,6 +1152,16 @@ private fun MailPanel(
                     strong = row.unread,
                     onClick = { onOpen(row.id) },
                     onLongPress = onLongPress,
+                    avatar = {
+                        Avatar(
+                            label = contacts.conversationLabel(row.from),
+                            url = contacts.conversationAvatar(row.from),
+                            colorHex = contacts.conversationColor(row.from),
+                            size = 32.dp,
+                        )
+                    },
+                    // The listing says a thread is unread, not how much of it is.
+                    badge = { if (row.unread) NotificationDot() },
                 )
             }
         }
@@ -1106,6 +1199,10 @@ private fun ClockWeatherPanel(
     val sky = remember(nowMsState / 60_000, place, weather) {
         skyFor(nowMsState, place, weather)
     }
+    // Without a place the card says why under the location line, two
+    // lines of it on a phone. The dial gives up that much of its height
+    // so the hint is read whole rather than cut off by the card.
+    val maxDial = if (place == null) (maxDial - NO_PLACE_HINT).coerceAtLeast(0.dp) else maxDial
     Surface(
         color = onChatPicture(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)),
         shape = RoundedCornerShape(10.dp),
@@ -1140,7 +1237,9 @@ private fun ClockWeatherPanel(
                 fahrenheit = fahrenheit,
                 twentyFourHour = twentyFourHour,
                 maxSize = maxDial,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                // Measured last, so the words under it are whole however
+                // many lines the font and text size make of them.
+                modifier = Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 12.dp),
             )
             below.forEach { line ->
                 Text(
@@ -1398,11 +1497,12 @@ private fun CalendarPanel(
 
             else -> {
                 val zone = zoneFor(zoneId)
-                // Tasks have their own lines below; the window's copy of a
-                // dated one would say the same thing twice.
-                val shown = remember(rows, range, tick, zoneId) { agenda(rows.filter { !it.isTask }, range, tick, zone) }
+                // Tasks are planned below; the window's copy of a dated one
+                // would say the same thing twice.
+                val plan = remember(rows, tasks, range, tick, zoneId) {
+                    io.nisfeb.talon.calendar.todayPlan(rows.filter { !it.isTask }, tasks, range, tick, zone)
+                }
                 val today = Instant.fromEpochMilliseconds(tick).toLocalDateTime(zone).date
-                val due = remember(tasks, range, tick, zoneId) { tasksInRange(tasks, range, tick, zone) }
                 tickError?.let {
                     Text(
                         it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
@@ -1416,13 +1516,12 @@ private fun CalendarPanel(
                         modifier = Modifier.fillMaxWidth().clickable { onOpen?.invoke() }.padding(horizontal = 14.dp, vertical = 4.dp),
                     )
                 }
-                if (shown.isEmpty() && due.isEmpty()) {
+                if (plan.timed.isEmpty() && plan.undated.isEmpty()) {
                     if (offers == 0) Empty(if (range == CalendarRange.NEXT_ONLY) "Nothing coming up." else "Nothing scheduled.")
                 } else {
-                    val calColors = calendars.associate { it.id to it.color }
-                    due.forEach { t ->
+                    val calendarColour = io.nisfeb.talon.calendar.rememberCalendarColours(calendars)
+                    val taskRow: @Composable (CalendarTask, Boolean) -> Unit = { t, late ->
                         val dueDay = t.dueDate(zone)
-                        val late = t.overdue(tick, zone)
                         Row(
                             Modifier.fillMaxWidth().combinedClickableWithSecondary(onClick = onOpen ?: {}, onLongClick = onLongPress).padding(start = 6.dp, end = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1458,28 +1557,60 @@ private fun CalendarPanel(
                     // event of tomorrow reads as tomorrow's at a glance.
                     // Anything already running counts as today's.
                     var lastDay: LocalDate? = null
-                    shown.forEach { row ->
-                        val starts = row.bounds(zone).first
-                        val day = agendaDay(starts, tick, zone)
-                        if (lastDay != null && day != lastDay) {
-                            HorizontalDivider(
-                                Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            )
+                    plan.timed.forEach { line ->
+                        when (line) {
+                            is io.nisfeb.talon.calendar.TodayLine.Event -> {
+                                val row = line.row
+                                val starts = row.bounds(zone).first
+                                val day = agendaDay(starts, tick, zone)
+                                if (lastDay != null && day != lastDay) {
+                                    HorizontalDivider(
+                                        Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                    )
+                                }
+                                lastDay = day
+                                EventRow(
+                                    row = row,
+                                    whenLabel = whenLabel(row, tick, zone, twentyFourHour),
+                                    colour = calendarColour(row.cal, row.color),
+                                    ongoing = starts <= tick,
+                                    past = line.past,
+                                    onClick = onOpen ?: {},
+                                    onLongPress = onLongPress,
+                                )
+                            }
+                            is io.nisfeb.talon.calendar.TodayLine.Task -> taskRow(line.task, line.late)
+                            io.nisfeb.talon.calendar.TodayLine.Now -> {
+                                val local = Instant.fromEpochMilliseconds(tick).toLocalDateTime(zone)
+                                NowLine(SkyClock.clockLabel(local.hour * 60 + local.minute, twentyFourHour))
+                            }
                         }
-                        lastDay = day
-                        EventRow(
-                            row = row,
-                            whenLabel = whenLabel(row, tick, zone, twentyFourHour),
-                            colour = calendarHexColor(row.color ?: calColors[row.cal]),
-                            ongoing = starts <= tick,
-                            onClick = onOpen ?: {},
-                            onLongPress = onLongPress,
+                    }
+                    if (plan.timed.isNotEmpty() && plan.undated.isNotEmpty()) {
+                        HorizontalDivider(
+                            Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                         )
                     }
+                    plan.undated.forEach { t -> taskRow(t, t.overdue(tick, zone)) }
                 }
             }
         }
+    }
+}
+
+/** The line at the current time in Today's list: the time, then a rule. */
+@Composable
+private fun NowLine(label: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "Now, $label" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.accentInk)
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.accentInk)
     }
 }
 
@@ -1489,6 +1620,8 @@ private fun EventRow(
     whenLabel: String,
     colour: Color?,
     ongoing: Boolean,
+    /** Ended earlier today: drawn quieter, above the line for now. */
+    past: Boolean = false,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -1510,6 +1643,7 @@ private fun EventRow(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontWeight = if (ongoing) FontWeight.SemiBold else FontWeight.Normal,
                 ),
+                color = if (past) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1557,7 +1691,8 @@ internal fun whenLabel(row: CalendarRow, nowMs: Long, zone: TimeZone, twentyFour
     val start = at(row.l)
     val end = at(row.r)
     return when {
-        row.l <= nowMs -> "Now · until ${clock(end)}"
+        row.l <= nowMs && row.r > nowMs -> "Now · until ${clock(end)}"
+        // Over, and shown above the line: its own hours, not "Now".
         start.date == at(nowMs).date -> "${clock(start)}–${clock(end)}"
         else -> "${dayLabel(start)} · ${clock(start)}"
     }
@@ -1583,6 +1718,7 @@ internal fun calendarHexColor(s: String?): Color? {
  * addressed to anybody in particular, and a panel that called all of
  * it a thing waiting on you would be wrong about most of its rows.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NewPanel(
     recent: List<io.nisfeb.talon.data.MessageEntity>,
@@ -1597,6 +1733,8 @@ private fun NewPanel(
     onOpenMailThread: (String) -> Unit,
     onOpenInvites: () -> Unit,
     onOpenAction: (String) -> Unit,
+    onAnswerAction: ((String, Boolean) -> Unit)?,
+    answerProblem: String?,
     onLongPress: () -> Unit,
 ) {
     val page = mail?.page?.collectAsState()?.value
@@ -1617,29 +1755,76 @@ private fun NewPanel(
             actions = actions,
         )
     }
-    Panel("New", Icons.Filled.Notifications) {
+    Panel(title(HomeWidgetKind.NEEDS), Icons.Filled.Notifications, scrollable = true) {
+        // The repo's own line, as the Actions page shows it. It stays
+        // until the next answer, as it does there.
+        if (answerProblem != null) {
+            Text(
+                answerProblem,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            )
+        }
         if (rows.isEmpty()) {
-            Empty("Nothing new.")
+            Empty("Nothing needs you.")
         } else {
             rows.forEach { row ->
-                QuickRow(
-                    title = row.title,
-                    line = row.line,
-                    at = row.atMs,
-                    // A mention is the one row here that somebody was
-                    // addressed by name for, so it is the one that
-                    // carries any weight.
-                    strong = row.kind == io.nisfeb.talon.ui.NewKind.MENTION,
-                    onClick = {
-                        when (row.kind) {
-                            io.nisfeb.talon.ui.NewKind.MAIL -> onOpenMailThread(row.target)
-                            io.nisfeb.talon.ui.NewKind.INVITE -> onOpenInvites()
-                            io.nisfeb.talon.ui.NewKind.ACTION -> onOpenAction(row.target)
-                            else -> onOpenConversation(row.target)
+                val answerId = row.answerId.takeIf { onAnswerAction != null }
+                // Words and buttons share a line while the words keep a
+                // readable width, and the buttons drop under them when
+                // they would not. Eight dip clear all round, so a thumb
+                // aimed at one lands on that one.
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f).widthIn(min = 240.dp)) {
+                        QuickRow(
+                            title = row.title,
+                            line = row.line,
+                            at = row.atMs,
+                            // A mention is the one row here that somebody was
+                            // addressed by name for, so it is the one that
+                            // carries any weight.
+                            strong = row.kind == io.nisfeb.talon.ui.NewKind.MENTION,
+                            onClick = {
+                                when (row.kind) {
+                                    io.nisfeb.talon.ui.NewKind.MAIL -> onOpenMailThread(row.target)
+                                    io.nisfeb.talon.ui.NewKind.INVITE -> onOpenInvites()
+                                    io.nisfeb.talon.ui.NewKind.ACTION -> onOpenAction(row.target)
+                                    else -> onOpenConversation(row.target)
+                                }
+                            },
+                            onLongPress = onLongPress,
+                            lineMaxLines = if (answerId != null) 3 else 1,
+                        )
+                    }
+                    if (answerId != null) {
+                        // Outside the tap-to-open area. The repo takes the
+                        // row off the list at once and puts it back if the
+                        // ship refuses, so nothing is held here.
+                        val tight = PaddingValues(horizontal = 10.dp)
+                        Row(
+                            Modifier.padding(start = 14.dp, end = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { onAnswerAction?.invoke(answerId, true) },
+                                contentPadding = tight,
+                                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Approve ${row.title}" },
+                            ) { Text("Approve", style = MaterialTheme.typography.labelMedium) }
+                            OutlinedButton(
+                                onClick = { onAnswerAction?.invoke(answerId, false) },
+                                contentPadding = tight,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                                    .semantics { contentDescription = "Reject ${row.title}" },
+                            ) { Text("Reject", style = MaterialTheme.typography.labelMedium) }
                         }
-                    },
-                    onLongPress = onLongPress,
-                )
+                    }
+                }
             }
         }
     }
@@ -1666,7 +1851,7 @@ private fun StatusPanel(
     val rows = remember(statuses, widget.pinned, widget.count, ourShip) {
         statusRows(statuses, widget.pinned, widget.count, ourShip)
     }
-    Panel("Statuses", Icons.Filled.Star, "All" to onAll) {
+    Panel("Statuses", Icons.Filled.Star, "All" to onAll, scrollable = true) {
         if (rows.isEmpty()) {
             Empty("No statuses yet.")
         } else {

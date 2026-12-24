@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.util.formatMonthDayClock
 
@@ -19,7 +21,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -187,9 +188,10 @@ internal fun FolderNameDialog(
     onConfirm: (String) -> Unit,
 ) {
     var name by remember(initial) { mutableStateOf(initial) }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = title,
+        confirm = DialogAction("Save", enabled = name.isNotBlank()) { onConfirm(name) },
         text = {
             OutlinedTextField(
                 value = name,
@@ -197,15 +199,6 @@ internal fun FolderNameDialog(
                 singleLine = true,
                 placeholder = { Text("Folder name") },
             )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(name) },
-                enabled = name.isNotBlank(),
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }
