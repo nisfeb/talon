@@ -759,6 +759,21 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// The one Mac executable the Compose plugin leaves unsigned in a jar: see the
+// script. Only where the release is signed, and before the .dmg is made.
+if (!System.getenv("APPLE_SIGNING_IDENTITY").isNullOrBlank()) {
+    tasks.matching { it.name == "createReleaseDistributable" }.configureEach {
+        val script = rootProject.file("scripts/sign-macos-helpers.sh").path
+        val entitlements = project.file("macos-entitlements.plist").path
+        val app = layout.buildDirectory.dir("compose/binaries/main-release/app/Talon.app")
+        doLast {
+            val exit = ProcessBuilder("bash", script, app.get().asFile.path, entitlements)
+                .inheritIO().start().waitFor()
+            check(exit == 0) { "sign-macos-helpers.sh failed with $exit" }
+        }
+    }
+}
+
 // ─── Native-lib slimming for the desktop release distributable ───
 //
 // DJL's onnxruntime-engine + huggingface tokenizers ship single fat
