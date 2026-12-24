@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.util.formatMonthDayYear
@@ -22,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -356,23 +357,19 @@ fun GalleryPostScreen(
     }
 
     if (confirmDelete) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete post?") },
-            text = { Text("This is permanent.") },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+            title = "Delete post?",
+            confirm = null,
+            danger = DialogAction("Delete") {
                     confirmDelete = false
                     scope.launch {
                         runCatching { repo.delete(whom, anchorId) }
                             .onSuccess { onBack() }
                             .onFailure { actionError = "Couldn't delete — check your connection." }
                     }
-                }) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
-            },
+                },
+            text = { Text("This is permanent.") },
         )
     }
 }

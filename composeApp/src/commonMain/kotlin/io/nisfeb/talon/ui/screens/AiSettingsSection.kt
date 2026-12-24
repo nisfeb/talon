@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
 import io.nisfeb.talon.ui.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -163,7 +164,6 @@ fun AiSettingsSection(
     }
 
     // ── Features ───────────────────────────────────────────────
-    Spacer(Modifier.height(12.dp))
     HorizontalDivider()
     Heading("Features")
     // Why a feature that is on does nothing yet, in one line, or null.
@@ -246,7 +246,7 @@ fun OrrerySettingsSection(
     } else {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Groundwire Assistant", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                SettingsHeading("Groundwire Assistant")
                 Quiet(if (busy) "Turning it off." else "On, for all your devices.")
             }
             Switch(
@@ -259,18 +259,10 @@ fun OrrerySettingsSection(
     }
     note?.let { Quiet(it, error = true) }
     if (confirmOff) {
-        androidx.compose.material3.AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmOff = false },
-            title = { Text("Turn the assistant off?") },
-            text = {
-                Text(
-                    "On all your devices, Groundwire stops reading and sending, and your Groundwire node stops reading your chats " +
-                        "and email and writing your brief. Each device's key to Orrery is taken back. What Orrery " +
-                        "already wrote down stays on your node until you delete it there.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
+            title = "Turn the assistant off?",
+            confirm = DialogAction("Turn off") {
                     confirmOff = false
                     busy = true
                     scope.launch {
@@ -281,20 +273,24 @@ fun OrrerySettingsSection(
                         }
                         busy = false
                     }
-                }) { Text("Turn off") }
+                },
+            cancel = DialogAction("Keep it on") { confirmOff = false },
+            text = {
+                Text(
+                    "On all your devices, Groundwire stops reading and sending, and your Groundwire node stops reading your chats " +
+                        "and email and writing your brief. Each device's key to Orrery is taken back. What Orrery " +
+                        "already wrote down stays on your node until you delete it there.",
+                )
             },
-            dismissButton = { TextButton(onClick = { confirmOff = false }) { Text("Keep it on") } },
         )
     }
     if (!on) return
 
-    Spacer(Modifier.height(12.dp))
     HorizontalDivider()
     if (orrery == null) Quiet("Sign in to a Groundwire node to set Orrery up.")
     if (orrery != null) ReadingRow(orrery, orreryHere, spend[AiFeature.OrreryTriage.name])
     if (orrery != null && orreryHere) EveningReminderRow(orrery)
     if (orrery != null && orreryHere) PauseProactiveRow(orrery, twentyFourHour)
-    Spacer(Modifier.height(12.dp))
     HorizontalDivider()
     // Until the owner flips it here, the decision model is what this device had.
     DecisionRow(profile, profile.jev ?: decide.on, spend[AiSpend.JEV]) { v -> edit { it.copy(jev = v) } }
@@ -315,10 +311,9 @@ private fun EveningReminderRow(orrery: OrreryRepo) {
     var problem by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { orrery.reviewAt().onSuccess { at = it }.onFailure { problem = "Your Groundwire node did not say when it reminds you." } }
-    Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Evening review reminder", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+            SettingsHeading("Evening review reminder")
             Quiet(
                 when {
                     at == null && problem != null -> ""
@@ -376,9 +371,8 @@ private fun PauseProactiveRow(orrery: OrreryRepo, twentyFourHour: Boolean) {
     val pauseLine = remember(pause, clock, twentyFourHour) {
         io.nisfeb.talon.orrery.pauseStatusLine(pause, clock, kotlinx.datetime.TimeZone.currentSystemDefault(), twentyFourHour = twentyFourHour)
     }
-    Spacer(Modifier.height(12.dp))
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Pause Orrery", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+        SettingsHeading("Pause Orrery")
         val statusText = when {
             pauseLine != null -> "$pauseLine. Briefs, nudges, evening review and generator passes are held; passive readers stay on."
             pause != null -> "Active. Pause for 2 or 8 hours to hold briefs, nudges, evening review and generator passes; resumes automatically."
@@ -461,7 +455,7 @@ private fun OrreryAbout(folded: Boolean) {
 
 @Composable
 private fun Heading(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(top = 4.dp))
+    SettingsHeading(text)
 }
 
 @Composable
@@ -752,12 +746,10 @@ private fun ArmillaryLines(p: AiProvider, repo: ArmillaryRepo?) {
         onDismiss = { buying = false; subscribing = null },
         onBuy = { rail, plan, amountMicro -> buying = false; subscribing = null; buy(rail, plan, amountMicro) },
     )
-    if (confirmCancel) AlertDialog(
+    if (confirmCancel) TalonDialog(
         onDismissRequest = { confirmCancel = false },
-        title = { Text("Cancel the subscription?") },
-        text = { Text("It keeps running until the end of the period you have paid for. Your balance stays as it is.") },
-        confirmButton = {
-            TextButton(onClick = {
+        title = "Cancel the subscription?",
+        confirm = DialogAction("Cancel it") {
                 confirmCancel = false
                 note = null
                 scope.launch {
@@ -765,17 +757,16 @@ private fun ArmillaryLines(p: AiProvider, repo: ArmillaryRepo?) {
                         ?.onSuccess { note = "Asked your Groundwire node to stop it renewing. The account says so once the vendor confirms." to false }
                         ?.onFailure { note = keyProblemLine(it) to true }
                 }
-            }) { Text("Cancel it") }
-        },
-        dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text("Keep it") } },
+            },
+        cancel = DialogAction("Keep it") { confirmCancel = false },
+        text = { Text("It keeps running until the end of the period you have paid for. Your balance stays as it is.") },
     )
     if (confirmDelete) account?.let { a ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete your Armillary account?") },
-            text = { Text(deleteAccountWarning(a)) },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+            title = "Delete your Armillary account?",
+            confirm = null,
+            danger = DialogAction("Delete account") {
                     confirmDelete = false
                     note = null
                     // A deletion the ship took takes this card with it; the
@@ -785,9 +776,9 @@ private fun ArmillaryLines(p: AiProvider, repo: ArmillaryRepo?) {
                             ?.onSuccess { answer -> deleteRefusedLine(answer, a.vendor)?.let { note = it to true } }
                             ?.onFailure { note = keyProblemLine(it) to true }
                     }
-                }) { Text("Delete account") }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep it") } },
+                },
+            cancel = DialogAction("Keep it") { confirmDelete = false },
+            text = { Text(deleteAccountWarning(a)) },
         )
     }
 }
@@ -918,9 +909,17 @@ private fun TopUpSheet(
     var amount by remember { mutableStateOf("") }
     val custom = dollarsToMicro(amount)
     val chosen = subscribing != null || size != null || (custom != null && custom >= minMicro)
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (subscribing != null) "Subscribe" else "Top up") },
+        title = if (subscribing != null) "Subscribe" else "Top up",
+        confirm = DialogAction("Continue", enabled = chosen) {
+                when {
+                    subscribing != null -> onBuy("stripe", subscribing.id, null)
+                    size != null -> onBuy(rail, size!!.id, null)
+                    else -> onBuy(rail, null, custom)
+                }
+            },
+        cancel = DialogAction("Not now") { onDismiss() },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (subscribing != null) {
@@ -952,16 +951,6 @@ private fun TopUpSheet(
                 }
             }
         },
-        confirmButton = {
-            TextButton(enabled = chosen, onClick = {
-                when {
-                    subscribing != null -> onBuy("stripe", subscribing.id, null)
-                    size != null -> onBuy(rail, size!!.id, null)
-                    else -> onBuy(rail, null, custom)
-                }
-            }) { Text("Continue") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Not now") } },
     )
 }
 
@@ -1162,7 +1151,7 @@ private fun plural(n: Int, one: String) = "$n $one" + if (n == 1) "" else "s"
 private fun StartWithArmillary(onStart: () -> Unit) {
     androidx.compose.material3.Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Turn on AI", style = MaterialTheme.typography.titleSmall)
+            SettingsHeading("Turn on AI")
             Text(
                 pitchFeatures(isAssistantSupported, isQuickDictationSupported, isCallRecordingSupported) + ", paid as you go from a few dollars. " +
                     "Armillary buys the models for you through your own Groundwire node: no accounts to make and no keys " +
@@ -1366,7 +1355,6 @@ private fun MoreOrreryRow(orrery: OrreryRepo, inApp: Boolean) {
     val shipUrl = io.nisfeb.talon.ui.LocalShipUrl.current
     // In the app, signed in: the browser asked for the access key.
     val open = if (shipUrl != null) io.nisfeb.talon.ui.rememberShipPage(shipUrl, page, "Orrery", inApp) else ({ runCatching { uri.openUri(page) }; Unit })
-    Spacer(Modifier.height(12.dp))
     HorizontalDivider()
     Row(Modifier.fillMaxWidth().clickable { open() }, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {

@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -336,7 +338,7 @@ fun MailComposer(
         }
         HorizontalDivider()
 
-        Column(
+        io.nisfeb.talon.ui.FormColumn(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -514,23 +516,11 @@ fun MailComposer(
 
     oversize?.let { big ->
         val kb = big.bytes.size / 1024
-        androidx.compose.material3.AlertDialog(
+        TalonDialog(
             onDismissRequest = { oversize = null },
-            title = { Text("Too big to attach") },
-            text = {
-                Text(
-                    "${big.displayName} is ${if (kb >= 1024) "${kb / 1024} MB" else "$kb KB"}, and a mail " +
-                        "carries $MAIL_CAP at most. Your Groundwire node can hold it instead, " +
-                        "and the message carries a link to it. Anyone who has the link can open it, " +
-                        "including people the message was not sent to.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = !sending,
-                    onClick = {
-                        val put = upload ?: return@Button
+            title = "Too big to attach",
+            confirm = DialogAction("Store it and link", enabled = !sending) {
+                        val put = upload ?: return@DialogAction
                         oversize = null
                         sending = true
                         progress = "Storing ${big.displayName}"
@@ -548,10 +538,14 @@ fun MailComposer(
                             sending = false
                         }
                     },
-                ) { Text("Store it and link") }
-            },
-            dismissButton = {
-                TextButton(onClick = { oversize = null }) { Text("Cancel") }
+            text = {
+                Text(
+                    "${big.displayName} is ${if (kb >= 1024) "${kb / 1024} MB" else "$kb KB"}, and a mail " +
+                        "carries $MAIL_CAP at most. Your Groundwire node can hold it instead, " +
+                        "and the message carries a link to it. Anyone who has the link can open it, " +
+                        "including people the message was not sent to.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             },
         )
     }

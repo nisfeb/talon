@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.DatePicker
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.selectedLook
@@ -69,7 +71,6 @@ import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.TextButton
 import io.nisfeb.talon.ui.TimeInput
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -85,6 +86,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -109,6 +113,9 @@ import io.nisfeb.talon.calendar.rsvpBody
 import io.nisfeb.talon.calendar.splitBody
 import io.nisfeb.talon.calendar.CalendarRepo
 import io.nisfeb.talon.calendar.CalendarRow
+import io.nisfeb.talon.calendar.CellStyle
+import io.nisfeb.talon.calendar.cellStyle
+import io.nisfeb.talon.calendar.cellSummary
 import io.nisfeb.talon.calendar.CalendarTask
 import io.nisfeb.talon.calendar.Shares
 import io.nisfeb.talon.calendar.SyncConflict
@@ -360,8 +367,8 @@ fun CalendarScreen(
         visible.forEach { r -> daysOf(r, zone).forEach { d -> m.getOrPut(d) { mutableListOf() }.add(r) } }
         m
     }
-    val calColors = remember(calendars) { calendars.associate { it.id to it.color } }
-    fun colourOf(r: CalendarRow) = calendarHexColor(r.color ?: calColors[r.cal])
+    val calendarColour = io.nisfeb.talon.calendar.rememberCalendarColours(calendars)
+    fun colourOf(r: CalendarRow) = calendarColour(r.cal, r.color)
 
     val readOnlyNote = "That calendar is shared with you read-only; its host makes the changes."
     fun openNew() {
@@ -562,11 +569,6 @@ fun CalendarScreen(
     // calendar's own copy arrives. The write belongs to the repo, so
     // leaving this screen does not lose it.
     val pendingTasks by repo.pendingTasks.collectAsState()
-    fun addTask(name: String, due: LocalDate?, cal: String?, note: String = "") {
-        // A refusal is said by [unheard] while this screen is open, and
-        // kept for its next opening if it has gone.
-        repo.addTask(EventDraft(name = name, note = note, cat = EventCat.TODO, date = due ?: today, due = due, cal = cal, tags = tagFilter.toList())) { status = it }
-    }
     fun openNewTask(
         name: String = "",
         due: LocalDate? = null,
@@ -601,6 +603,9 @@ fun CalendarScreen(
         year = selected.year; month = selected.month.number
     }
     val title = if (showTasks) "Tasks" else "${MonthNames.ENGLISH_ABBREVIATED.names[month - 1]} $year"
+    val viewSwitch: @Composable (Modifier) -> Unit = { m ->
+        io.nisfeb.talon.ui.ViewSwitch(listOf("Month", "Week"), if (weekView) 1 else 0, { repo.weekView.value = it == 1 }, m)
+    }
     val monthSteps: @Composable () -> Unit = {
         if (!showTasks) {
             io.nisfeb.talon.ui.IconButton(tip = if (weekView) "Previous week" else "Previous month", onClick = { if (weekView) step(-7) else if (month == 1) { month = 12; year -= 1 } else month -= 1 }) {
@@ -610,7 +615,8 @@ fun CalendarScreen(
             io.nisfeb.talon.ui.IconButton(tip = if (weekView) "Next week" else "Next month", onClick = { if (weekView) step(7) else if (month == 12) { month = 1; year += 1 } else month += 1 }) {
                 Icon(Icons.Filled.KeyboardArrowRight, contentDescription = if (weekView) "Next week" else "Next month")
             }
-            TextButton(onClick = { repo.weekView.value = !weekView }) { Text(if (weekView) "Month" else "Week") }
+            // Beside Today on a desktop; a phone gives it a line of its own under the chips.
+            if (!narrow) viewSwitch(Modifier.padding(horizontal = 4.dp))
         }
     }
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -668,7 +674,7 @@ fun CalendarScreen(
                         onClick = { repo.setHidden(c.id, c.id !in hidden) },
                         label = { Text(c.name.ifBlank { c.id }) },
                         leadingIcon = {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(calendarHexColor(c.color) ?: MaterialTheme.colorScheme.primary))
+                            Box(Modifier.testTag("cal-dot-${c.id}").size(10.dp).clip(CircleShape).background(calendarColour(c.id, c.color)))
                         },
                     )
                 }
@@ -713,6 +719,7 @@ fun CalendarScreen(
                 }
             }
         }
+        if (narrow && !showTasks) viewSwitch(Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
         if (narrow) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, bottom = 2.dp),
@@ -734,10 +741,8 @@ fun CalendarScreen(
                     ?.map { t -> pendingTicks[t.id]?.let { t.copy(done = it) } ?: t },
                 today = today,
                 nowMs = clock,
-                calendars = calendars.filter { it.id !in hidden && it.id !in readOnly },
-                defaultCal = newEventCalendar(),
                 readOnly = readOnly,
-                colourOf = { t -> calendarHexColor(t.color ?: calColors[t.cal]) },
+                colourOf = { t -> calendarColour(t.cal, t.color) },
                 status = status ?: error,
                 onTick = ::tick,
                 onOpen = { t ->
@@ -746,9 +751,7 @@ fun CalendarScreen(
                     view(CalendarRow(id = t.id, cal = t.cal, meta = t.meta, cat = "todo", kind = "todo", all = true, l = dayMs, r = dayMs, done = t.done, priority = t.priority))
                 },
                 pending = pendingTasks,
-                onAdd = ::addTask,
                 onNewTask = { openNewTask() },
-                onMore = ::openNewTask,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             return@Column
@@ -763,43 +766,88 @@ fun CalendarScreen(
                     )
                 }
             }
+            Column(Modifier.testTag("month-grid").then(if (fill) Modifier.weight(1f) else Modifier)) {
             grid.chunked(7).forEach { week ->
                 Row(Modifier.fillMaxWidth().then(if (fill) Modifier.weight(1f) else Modifier).padding(horizontal = 8.dp)) {
                     week.forEach { d ->
                         val inMonth = d.month.number == month
                         val isSel = d == selected
                         val dayRows = byDay[d].orEmpty()
-                        Column(
+                        BoxWithConstraints(
                             Modifier
                                 .weight(1f)
                                 // Beside the day list the grid fills its pane; above it, cells keep their shape.
                                 .then(if (fill) Modifier.fillMaxHeight() else Modifier.aspectRatio(0.9f))
                                 .padding(1.dp)
-                                .selectedLook(isSel, RoundedCornerShape(6.dp), rest = if (d == today) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                                .testTag("month-cell-$d")
+                                .selectedLook(isSel, RoundedCornerShape(6.dp))
                                 .clickable { selected = d },
-                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(
-                                "${d.day}",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (d == today) FontWeight.SemiBold else FontWeight.Normal,
-                                ),
-                                color = if (inMonth) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                            dayRows.take(3).forEach { r ->
-                                Box(
-                                    Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 1.dp)
-                                        .height(4.dp).clip(RoundedCornerShape(2.dp))
-                                        .background((colourOf(r) ?: MaterialTheme.colorScheme.primary).copy(alpha = if (r.done) 0.3f else 1f)),
-                                )
-                            }
-                            if (dayRows.size > 3) {
-                                Text("+${dayRows.size - 3}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // Names where there is room to read them, a dot for each event where not.
+                            val style = cellStyle(maxWidth.value)
+                            val names = style == CellStyle.Names
+                            val room = ((maxHeight.value - 24f - 14f) / 16f).toInt()
+                            val summary = cellSummary(style, dayRows, room)
+                            Column(Modifier.fillMaxSize(), horizontalAlignment = if (names) Alignment.Start else Alignment.CenterHorizontally) {
+                                val inkColour = if (inMonth) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                // Today is a filled number, not a filled cell.
+                                if (d == today) {
+                                    Box(
+                                        Modifier.padding(2.dp).testTag("month-today").size(22.dp).clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                            .semantics { stateDescription = "Today" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            "${d.day}",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        "${d.day}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = inkColour,
+                                        modifier = Modifier.padding(horizontal = 6.dp).padding(top = 4.dp, bottom = 2.dp).height(18.dp),
+                                    )
+                                }
+                                if (names) {
+                                    summary.shown.forEach { r ->
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 1.dp).height(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(colourOf(r).copy(alpha = if (r.done) 0.3f else 1f)))
+                                            Text(
+                                                r.name.ifBlank { "(untitled)" },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                color = if (r.done) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(start = 3.dp),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        summary.shown.forEach { r ->
+                                            Box(Modifier.testTag("month-dot").size(5.dp).clip(CircleShape).background(colourOf(r).copy(alpha = if (r.done) 0.3f else 1f)))
+                                        }
+                                    }
+                                }
+                                if (summary.more > 0) {
+                                    Text(
+                                        "+${summary.more}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = if (names) 6.dp else 0.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
             }
         }
         // The selected day's events: under the grid, or beside a month where the window has room.
@@ -818,7 +866,6 @@ fun CalendarScreen(
                 if (unanswered > 0) {
                     TextButton(onClick = { managing = true }) { Text("$unanswered invitation" + if (unanswered == 1) "" else "s") }
                 }
-                io.nisfeb.talon.ui.IconButton(tip = "New event", onClick = ::openNew) { Icon(Icons.Filled.Add, contentDescription = "New event") }
             }
             status?.let {
                 if (it.endsWith("…")) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
@@ -861,7 +908,7 @@ fun CalendarScreen(
                                 if (r.isTask) {
                                     Checkbox(checked = r.done, onCheckedChange = { tick(r.id, it) }, enabled = r.cal !in readOnly, modifier = Modifier.size(24.dp))
                                 }
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(colourOf(r) ?: MaterialTheme.colorScheme.primary))
+                                Box(Modifier.testTag("event-dot-${r.id}").size(10.dp).clip(CircleShape).background(colourOf(r)))
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         r.name.ifBlank { "(untitled)" }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -929,9 +976,11 @@ fun CalendarScreen(
         // handler again: urb:// and talon:// links in the place or the note
         // went to the system instead of to Talon. The app's goes in with it.
         val links = androidx.compose.ui.platform.LocalUriHandler.current
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { viewing = null },
-            title = { Text(r.name.ifBlank { "(untitled)" }) },
+            title = r.name.ifBlank { "(untitled)" },
+            confirm = if (readOnlyHere) null else DialogAction("Edit") { viewing = null; openRow(r) },
+            cancel = DialogAction("Close") { viewing = null },
             text = {
               androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides links) {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1017,7 +1066,7 @@ fun CalendarScreen(
                     }
                     if (r.tags.isNotEmpty()) Text(r.tags.joinToString(" ") { "#$it" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(colourOf(r) ?: MaterialTheme.colorScheme.primary))
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(colourOf(r)))
                         Text(
                             (calName ?: r.cal) + if (readOnlyHere) " · shared with you, read-only" else "",
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1107,15 +1156,6 @@ fun CalendarScreen(
                 }
               }
             },
-            // Filled, like Save in the editor: it is the one thing this
-            // window is for, and it read as another of the eight text
-            // buttons above it.
-            confirmButton = {
-                if (!readOnlyHere) {
-                    Button(onClick = { viewing = null; openRow(r) }) { Text("Edit") }
-                }
-            },
-            dismissButton = { TextButton(onClick = { viewing = null }) { Text("Close") } },
         )
     }
     sharingRow?.let { r ->
@@ -1135,9 +1175,13 @@ fun CalendarScreen(
         // A word name stands for its ship here too; what resolves to nobody stays as typed and is refused below.
         val ships = to.split(',').map { it.trim() }.filter { it.isNotEmpty() }
             .map { io.nisfeb.talon.ui.NameToShip.one(it) ?: io.nisfeb.talon.urbit.normalisePatp(it) }
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { mailingRow = null },
-            title = { Text("Mail the event") },
+            title = "Mail the event",
+            confirm = DialogAction("Send", enabled = ships.isNotEmpty() && ships.all { isValidPatp(it) }) {
+                    mailingRow = null
+                    say("Mailing the invite…", "The mail did not go.") { mailEvent(r, ships) }
+                },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("The invite goes as text with an .ics file any calendar imports.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1145,13 +1189,6 @@ fun CalendarScreen(
                     io.nisfeb.talon.ui.ShipSuggestions(to, onPick = { to = it }, separator = ", ")
                 }
             },
-            confirmButton = {
-                TextButton(enabled = ships.isNotEmpty() && ships.all { isValidPatp(it) }, onClick = {
-                    mailingRow = null
-                    say("Mailing the invite…", "The mail did not go.") { mailEvent(r, ships) }
-                }) { Text("Send") }
-            },
-            dismissButton = { TextButton(onClick = { mailingRow = null }) { Text("Cancel") } },
         )
     }
     editing?.let { (id, draft) ->
@@ -1445,17 +1482,44 @@ private fun EventEditor(
     // Keyed on it: a refusal that comes back before a frame reopens this
     // editor without it ever leaving the screen, and the why was lost.
     var problem by remember(failed) { mutableStateOf(failed) }
-    val time = rememberTimePickerState(initialHour = initial.minuteOfDay / 60, initialMinute = initial.minuteOfDay % 60, is24Hour = twentyFourHour)
     val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
     // A tap outside closes it only while nothing has changed: a slip of
     // the thumb lost a half-written event. Cancel always closes it.
-    val untouched = d == initial && zoneText == initial.zone.orEmpty() &&
-        time.hour * 60 + time.minute == initial.minuteOfDay
+    val untouched = d == initial && zoneText == initial.zone.orEmpty()
+    // Zone, reminders, guests and a call are folded away until they are set.
+    // An event that has any of them, or a refusal about them, opens it.
+    val hasMore = d.zone != null || zoneText.isNotBlank() || (d.cat != EventCat.TODO && !d.alarms.isNullOrEmpty()) ||
+        d.guests?.isNotBlank() == true || (d.cat == EventCat.TIMED && d.call != null && d.call != VideoCall.NONE) ||
+        (d.cat != EventCat.TODO && (!guestText(d.otherMeta).isNullOrBlank() || callOf(d.otherMeta) != VideoCall.NONE))
+    var more by remember { mutableStateOf(existing && hasMore) }
+    LaunchedEffect(problem) {
+        val said = problem
+        if (said != null && ("zone" in said || "uest" in said || "Meet" in said)) more = true
+    }
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = { if (untouched) onDismiss() },
-        title = { Text(if (d.cat == EventCat.TODO) (if (existing) "Edit task" else "New task") else if (existing) "Edit event" else "New event") },
+        title = if (d.cat == EventCat.TODO) (if (existing) "Edit task" else "New task") else if (existing) "Edit event" else "New event",
+        confirm = DialogAction("Save") {
+                val ready = d.copy(cal = if (keepsCalendar) initial.cal else d.cal)
+                problem = when {
+                    ready.name.isBlank() -> "A name is needed."
+                    ready.repeats && ready.rawKind == null && ready.repeat == Repeat.WEEKLY && ready.weekdays.isEmpty() -> "Pick the weekdays."
+                    ready.cat == EventCat.TIMED && zoneText.isNotBlank() && zoneText.trim() !in zones -> "That zone is not one the calendar knows."
+                    (ready.cat == EventCat.TIMED || ready.cat == EventCat.ALLDAY) && ready.guests != null ->
+                        guestsProblem(ready.otherMeta, ready.guests, google = calendars.firstOrNull { it.id == ready.cal }?.kind == "google")
+                    else -> null
+                } ?: when {
+                    ready.cat == EventCat.TIMED && ready.call == VideoCall.MEET && calendars.firstOrNull { it.id == ready.cal }?.kind != "google" ->
+                        "Google Meet needs a calendar linked to Google"
+                    else -> null
+                }
+                if (problem == null) onSave(ready, editScope)
+            },
+        cancel = DialogAction("Cancel") { onDismiss() },
+        secondary = listOfNotNull(if (recurringOccurrence && onSkip != null) DialogAction("Skip this one") { onSkip() } else null),
+        danger = onDelete?.let { del -> DialogAction(if (recurringOccurrence) "Delete series" else "Delete") { del() } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -1516,11 +1580,19 @@ private fun EventEditor(
                     }
                 }
                 if (d.cat == EventCat.TIMED) {
-                    TimeInput(state = time)
-                    OutlinedTextField(
-                        value = d.durMin.toString(), onValueChange = { v -> v.toIntOrNull()?.let { d = d.copy(durMin = it) } },
-                        label = { Text("Minutes") }, singleLine = true,
-                    )
+                    // Starts moves Ends with it, keeping the length. Ends sets the
+                    // length. Nothing else changes it, so an event of 50 hours
+                    // edited by name only is sent with the same length.
+                    val endDays = io.nisfeb.talon.calendar.endDayOffset(d.minuteOfDay, d.durMin)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        io.nisfeb.talon.ui.ClockTimeButton(d.minuteOfDay, { d = d.copy(minuteOfDay = it) }, label = "Starts", twentyFourHour = twentyFourHour, typed = true)
+                        io.nisfeb.talon.ui.ClockTimeButton(
+                            io.nisfeb.talon.calendar.endMinute(d.minuteOfDay, d.durMin),
+                            { d = d.copy(durMin = io.nisfeb.talon.calendar.durationFor(d.minuteOfDay, it)) },
+                            label = "Ends", twentyFourHour = twentyFourHour, typed = true,
+                        )
+                        if (endDays > 0) Text(if (endDays == 1) "next day" else "$endDays days on", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 if (d.cat == EventCat.ALLDAY) {
                     OutlinedTextField(
@@ -1528,25 +1600,9 @@ private fun EventEditor(
                         label = { Text("Days") }, singleLine = true,
                     )
                 }
-                if (d.cat == EventCat.TIMED) {
-                    // The zone the times are in: the calendar's unless named.
-                    OutlinedTextField(
-                        value = zoneText,
-                        onValueChange = { zoneText = it; d = d.copy(zone = it.trim().takeIf { z -> z.isNotEmpty() && z in zones }) },
-                        label = { Text("Zone") }, placeholder = { Text("the calendar's own") }, singleLine = true,
-                        isError = zoneText.isNotBlank() && zoneText.trim() !in zones,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    val q = zoneText.trim()
-                    if (q.length >= 2 && q !in zones) {
-                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            zones.filter { it.contains(q, ignoreCase = true) }.take(3).forEach { z ->
-                                FilterChip(selected = false, onClick = { zoneText = z; d = d.copy(zone = z) }, label = { Text(z) })
-                            }
-                        }
-                    }
-                }
-                if (d.cat == EventCat.TIMED || d.cat == EventCat.ALLDAY) if (d.rawKind != null) {
+                // One condition, not an if inside an if: Compose lost its place
+                // after that, and a task got a second Note where its Tags go.
+                if ((d.cat == EventCat.TIMED || d.cat == EventCat.ALLDAY) && d.rawKind != null) {
                     Text(
                         "Repeats by an imported rule (${d.rawKind}), kept as it is. Everything else here can change.",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1603,6 +1659,40 @@ private fun EventEditor(
                         }
                     }
                 }
+                OutlinedTextField(value = d.location, onValueChange = { d = d.copy(location = it) }, label = { Text("Place") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                val moreSummary = listOfNotNull(
+                    (d.zone ?: zoneText.trim().takeIf { it.isNotEmpty() })?.let { "Zone $it" },
+                    d.alarms?.takeIf { d.cat != EventCat.TODO && it.isNotEmpty() }?.let { a ->
+                        if (a.size == 1) "Reminder " + io.nisfeb.talon.calendar.alarmLabel(a[0], zone, twentyFourHour, untimed = d.cat != EventCat.TIMED)
+                        else "${a.size} reminders"
+                    },
+                    (d.guests ?: guestText(d.otherMeta)).takeIf { !it.isNullOrBlank() }?.let { "Guests" },
+                    (d.call ?: callOf(d.otherMeta)).takeIf { d.cat == EventCat.TIMED && it != VideoCall.NONE }?.let { "Video call" },
+                ).joinToString(", ").ifEmpty { null }
+                val ownEvent = !isCopy(d.otherMeta)
+                // The fold is drawn only when one of its parts applies to this kind.
+                val hasMore = d.cat == EventCat.TIMED ||
+                    (d.alarms != null && d.cat != EventCat.TODO) ||
+                    (meetings && ownEvent && d.cat == EventCat.ALLDAY)
+                if (hasMore) io.nisfeb.talon.ui.MoreRow("Time zone, reminders, guests", moreSummary, more, { more = !more }) {
+                if (d.cat == EventCat.TIMED) {
+                    // The zone the times are in: the calendar's unless named.
+                    OutlinedTextField(
+                        value = zoneText,
+                        onValueChange = { zoneText = it; d = d.copy(zone = it.trim().takeIf { z -> z.isNotEmpty() && z in zones }) },
+                        label = { Text("Zone") }, placeholder = { Text("the calendar's own") }, singleLine = true,
+                        isError = zoneText.isNotBlank() && zoneText.trim() !in zones,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val q = zoneText.trim()
+                    if (q.length >= 2 && q !in zones) {
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            zones.filter { it.contains(q, ignoreCase = true) }.take(3).forEach { z ->
+                                FilterChip(selected = false, onClick = { zoneText = z; d = d.copy(zone = z) }, label = { Text(z) })
+                            }
+                        }
+                    }
+                }
                 // Reminders, where the calendar keeps them. A task's are
                 // kept as they are and not shown: they are relative to a
                 // start a task does not have.
@@ -1633,11 +1723,9 @@ private fun EventEditor(
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                OutlinedTextField(value = d.location, onValueChange = { d = d.copy(location = it) }, label = { Text("Place") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 // Guests and a video call, as the calendar's page has them;
                 // not on a copy of another ship's event, whose host keeps them.
                 val google = calendars.firstOrNull { it.id == d.cal }?.kind == "google"
-                val ownEvent = !isCopy(d.otherMeta)
                 if (meetings && ownEvent && (d.cat == EventCat.TIMED || d.cat == EventCat.ALLDAY)) {
                     val guests = d.guests ?: guestText(d.otherMeta)
                     OutlinedTextField(
@@ -1662,6 +1750,7 @@ private fun EventEditor(
                             FilterChip(selected = shown == c, onClick = { d = d.copy(call = c) }, label = { Text(c.label) })
                         }
                     }
+                }
                 }
                 OutlinedTextField(value = d.note, onValueChange = { d = d.copy(note = it) }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                 var tagText by remember { mutableStateOf(d.tags.joinToString(", ")) }
@@ -1732,33 +1821,8 @@ private fun EventEditor(
                     }
                 }
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                if (onDelete != null || onSkip != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (recurringOccurrence && onSkip != null) TextButton(onClick = onSkip) { Text("Skip this one") }
-                        if (onDelete != null) TextButton(onClick = onDelete) { Text(if (recurringOccurrence) "Delete series" else "Delete") }
-                    }
-                }
             }
         },
-        confirmButton = {
-            Button(onClick = {
-                val ready = d.copy(minuteOfDay = time.hour * 60 + time.minute, cal = if (keepsCalendar) initial.cal else d.cal)
-                problem = when {
-                    ready.name.isBlank() -> "A name is needed."
-                    ready.repeats && ready.rawKind == null && ready.repeat == Repeat.WEEKLY && ready.weekdays.isEmpty() -> "Pick the weekdays."
-                    ready.cat == EventCat.TIMED && zoneText.isNotBlank() && zoneText.trim() !in zones -> "That zone is not one the calendar knows."
-                    (ready.cat == EventCat.TIMED || ready.cat == EventCat.ALLDAY) && ready.guests != null ->
-                        guestsProblem(ready.otherMeta, ready.guests, google = calendars.firstOrNull { it.id == ready.cal }?.kind == "google")
-                    else -> null
-                } ?: when {
-                    ready.cat == EventCat.TIMED && ready.call == VideoCall.MEET && calendars.firstOrNull { it.id == ready.cal }?.kind != "google" ->
-                        "Google Meet needs a calendar linked to Google"
-                    else -> null
-                }
-                if (problem == null) onSave(ready, editScope)
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
     if (pickingDate || pickingUntil) {
         val forUntil = pickingUntil
@@ -1825,6 +1889,7 @@ private fun CalendarsDialog(
     onEdit: (id: String, name: String, colour: String) -> Unit,
     onDelete: (id: String) -> Unit,
 ) {
+    val dialogColour = io.nisfeb.talon.calendar.rememberCalendarColours(calendars)
     var newName by remember { mutableStateOf("") }
     var newColour by remember { mutableStateOf("#1e3a5f") }
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -1835,9 +1900,11 @@ private fun CalendarsDialog(
     // The share whose Revoke was tapped once; a second tap revokes.
     var revoking by remember { mutableStateOf<Pair<String, String>?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Calendars") },
+        title = "Calendars",
+        confirm = DialogAction("Done") { onDismiss() },
+        cancel = null,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 status?.let {
@@ -1927,7 +1994,7 @@ private fun CalendarsDialog(
                             Modifier.fillMaxWidth().clickable { editingId = c.id; editName = c.name; editColour = c.color }.padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Box(Modifier.size(12.dp).clip(CircleShape).background(calendarHexColor(c.color) ?: MaterialTheme.colorScheme.primary))
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(dialogColour(c.id, c.color)))
                             Column(Modifier.weight(1f)) {
                                 Text(c.name.ifBlank { c.id })
                                 Text("${c.count} event${if (c.count == 1) "" else "s"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2051,7 +2118,6 @@ private fun CalendarsDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
     )
 }
 
@@ -2107,8 +2173,6 @@ private fun TasksView(
     today: LocalDate,
     /** The minute it is, for what is late; [today] is its date here. */
     nowMs: Long,
-    calendars: List<CalendarInfo>,
-    defaultCal: String?,
     readOnly: Set<String>,
     /** Added here and not yet answered; shown first, greyed. */
     pending: List<CalendarTask>,
@@ -2116,40 +2180,23 @@ private fun TasksView(
     status: String?,
     onTick: (id: String, done: Boolean) -> Unit,
     onOpen: (CalendarTask) -> Unit,
-    onAdd: (name: String, due: LocalDate?, cal: String?, note: String) -> Unit,
     /** Opens the full task creation dialog directly. */
     onNewTask: () -> Unit,
-    /** The full editor, for everything a task can carry, starting from what is typed. */
-    onMore: (name: String, due: LocalDate?, cal: String?, note: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var name by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var due by remember { mutableStateOf<LocalDate?>(null) }
-    var cal by remember(calendars, defaultCal) { mutableStateOf(defaultCal ?: calendars.firstOrNull()?.id) }
-    var picking by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(io.nisfeb.talon.calendar.TaskFilter.OPEN) }
-    // Writing a task and looking for one are both occasional; the list
-    // is what the screen is for. Each is a tap away and costs a row
-    // only while it is open.
-    var adding by remember { mutableStateOf(false) }
+    // Looking for a task is occasional; the list is what the screen is
+    // for. The search is a tap away and costs a row only while it is open.
+    // Adding has one control, the button below, and it opens the form.
     var searching by remember { mutableStateOf(false) }
-    val addFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     // Without this the field appears but stays inert until tapped.
-    LaunchedEffect(adding) { if (adding) addFocus.requestFocus() }
     LaunchedEffect(searching) { if (searching) searchFocus.requestFocus() }
-    fun add() {
-        val n = name.trim()
-        if (n.isEmpty()) return
-        onAdd(n, due, cal, note.trim())
-        name = ""; note = ""; due = null
-    }
     // The counts are of everything, so a filter that would show nothing
     // says so on its own chip rather than by emptying the screen. Worked
     // out when the tasks or the words change, in one walk over them:
-    // every keystroke in the new-task field recomposes this screen.
+    // every keystroke in the search field recomposes this screen.
     val all = tasks.orEmpty()
     val zone = TimeZone.currentSystemDefault()
     val counts = remember(all, query, nowMs) {
@@ -2184,12 +2231,6 @@ private fun TasksView(
                     )
                 }
             }
-            io.nisfeb.talon.ui.IconButton(tip = if (adding) "Close the new task" else "New task", onClick = { adding = !adding }) {
-                Icon(
-                    if (adding) Icons.Filled.Clear else Icons.Filled.Add,
-                    contentDescription = if (adding) "Close the new task" else "New task",
-                )
-            }
         }
         if (searching) {
             OutlinedTextField(
@@ -2204,40 +2245,6 @@ private fun TasksView(
                 },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).focusRequester(searchFocus),
             )
-        }
-        if (adding) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = name, onValueChange = { name = it }, placeholder = { Text("New task") }, singleLine = true,
-                    modifier = Modifier.weight(1f).focusRequester(addFocus),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { add() }),
-                )
-                TextButton(onClick = { picking = true }) { Text(due?.let { "${it.day} ${MonthNames.ENGLISH_ABBREVIATED.names[it.month.number - 1]}" } ?: "Due") }
-                io.nisfeb.talon.ui.IconButton(tip = "Add task", onClick = ::add, enabled = name.isNotBlank()) { Icon(Icons.Filled.Add, contentDescription = "Add task") }
-            }
-            // A description as soon as there is something to describe; the
-            // rest of what a task carries is one tap further, in the editor.
-            if (name.isNotBlank()) {
-                OutlinedTextField(
-                    value = note, onValueChange = { note = it }, placeholder = { Text("Description") },
-                    minLines = 1, maxLines = 4,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-                TextButton(
-                    onClick = { onMore(name.trim(), due, cal, note.trim()); name = ""; note = ""; due = null; adding = false },
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                ) { Text("More: place, tags, colour") }
-            }
-            // Which calendar it lands in: asked here, where it is being
-            // written, rather than kept on screen the rest of the time.
-            if (calendars.size > 1) {
-                LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(calendars, key = { it.id }) { c ->
-                        FilterChip(selected = cal == c.id, onClick = { cal = c.id }, label = { Text(c.name.ifBlank { c.id }) })
-                    }
-                }
-            }
         }
         status?.let {
             if (it.endsWith("…")) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
@@ -2255,7 +2262,7 @@ private fun TasksView(
             groupTasks(all.filter { it.inFilter(filter, nowMs, zone) && it.matches(query) }, nowMs, zone)
         }
         val empty = shown.isEmpty() && pending.isEmpty()
-        val emptyAddAction = empty && query.isBlank() && !adding && (all.isEmpty() || filter != io.nisfeb.talon.calendar.TaskFilter.DONE)
+        val emptyAddAction = empty && query.isBlank() && (all.isEmpty() || filter != io.nisfeb.talon.calendar.TaskFilter.DONE)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (empty) {
                 Column(
@@ -2317,7 +2324,7 @@ private fun TasksView(
                     }
                 }
             }
-            if (!adding && !emptyAddAction) {
+            if (!emptyAddAction) {
                 FloatingActionButton(
                     onClick = onNewTask,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
@@ -2333,19 +2340,6 @@ private fun TasksView(
                 }
             }
         }
-    }
-    if (picking) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = (due ?: today).atTime(0, 0).toInstant(TimeZone.UTC).toEpochMilliseconds())
-        DatePickerDialog(
-            onDismissRequest = { picking = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    due = state.selectedDateMillis?.let { Instant.fromEpochMilliseconds(it).toLocalDateTime(TimeZone.UTC).date }
-                    picking = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { due = null; picking = false }) { Text("No date") } },
-        ) { DatePicker(state = state) }
     }
 }
 

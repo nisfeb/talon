@@ -473,6 +473,77 @@ class AppShellTest {
         waitUntil(timeoutMillis = 5_000) { present("New message") }
     }
 
+    // Settings opened from another screen lands on the page that screen
+    // asked for, at a phone's width and a desktop's. The Android shell
+    // and the top-up and local-ship ways in are not driven here: they
+    // set the same settingsStart, and SettingsDeepLinkGuardTest pins that.
+    private fun ComposeUiTest.openPlace(name: String) {
+        if (present(name)) onNodeWithContentDescription(name).performClick() else { tap("More"); tap(name) }
+    }
+
+    @Test
+    fun `the assistant's key prompt opens Settings on AI`() {
+        for (w in listOf(390.dp, 1200.dp)) app(width = w) {
+            openPlace("Assistant")
+            waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
+            tap("Open AI settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
+            assertTrue(!showing("Density") && !showing("Enable Groundwire Assistant"), "AI, not Appearance or Assistant, at $w")
+        }
+    }
+
+    @Test
+    fun `Orrery's set-up prompt opens Settings on Assistant`() {
+        for (w in listOf(390.dp, 1200.dp)) app(width = w) {
+            openPlace("Orrery")
+            waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
+            tap("Open Orrery settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
+            assertTrue(!showing("Density"), "not Appearance, at $w")
+        }
+    }
+
+    // Settings is not one of the bar's four places, so its list keeps its
+    // arrow (out of Settings) and a page's arrow goes to the list.
+    @Test
+    fun `on a phone Settings opens on its list, a page's arrow goes to it, and the list's leaves`() = app(width = 390.dp) {
+        openPlace("Settings")
+        waitUntil(timeoutMillis = 5_000) { showing("Always on") }
+        tap("Appearance")
+        waitUntil(timeoutMillis = 5_000) { showing("Density") }
+        assertTrue(present("Back"), "a page goes back to the list")
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Always on") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { !showing("Always on") }
+    }
+
+    @Test
+    fun `a deep link opens the page, and Back goes to the list, not out of Settings`() = app(width = 390.dp) {
+        openPlace("Assistant")
+        waitUntil(timeoutMillis = 5_000) { showing("Open AI settings") }
+        tap("Open AI settings")
+        waitUntil(timeoutMillis = 5_000) { showing("Manage models in Armillary") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Always on") }
+        assertTrue(!present("New message"), "still in Settings")
+    }
+
+    @Test
+    fun `Settings opened from the menu afterwards does not remember the earlier page`() {
+        for (w in listOf(390.dp, 1200.dp)) app(width = w) {
+            openPlace("Orrery")
+            waitUntil(timeoutMillis = 5_000) { showing("Open Orrery settings") }
+            tap("Open Orrery settings")
+            waitUntil(timeoutMillis = 5_000) { showing("Turning it on lets:") }
+            openPlace("Chats")
+            waitUntil(timeoutMillis = 5_000) { present("New message") }
+            openPlace("Settings")
+            waitUntil(timeoutMillis = 5_000) { (if (w < 720.dp) showing("Always on") else showing("Density")) }
+            assertTrue(!showing("Turning it on lets:"), "the earlier page is gone, at $w")
+        }
+    }
+
     @Test
     fun `Edit menu, from More, opens the menu's settings over Settings`() = app(width = 600.dp) {
         tap("More")
@@ -508,8 +579,9 @@ class AppShellTest {
             width.value = 600.dp
             waitUntil(timeoutMillis = 5_000) { barShown() }
             assertTrue(!present("Chats"), "the sidebar gave way to the bar")
-            // The tab chosen inside it, not only the section.
-            assertTrue(onAllNodes(hasText("Notifications") and isSelected()).fetchSemanticsNodes().isNotEmpty(), "still where it was in Settings")
+            // The page chosen inside it, not only the section: a phone's width
+            // shows it under its own arrow to the list, where there is no rail.
+            assertTrue(present("Back") && !showing("Always on"), "still on the page it was on in Settings")
             width.value = 1000.dp
             waitUntil(timeoutMillis = 5_000) { present("Chats") && !barShown() }
             assertTrue(onAllNodes(hasText("Notifications") and isSelected()).fetchSemanticsNodes().isNotEmpty())
@@ -1453,14 +1525,19 @@ class AppShellTest {
         waitUntil(timeoutMillis = 10_000) { showing("\"Standup, moved\" was not saved: no repeating event has an occurrence there") }
     }
 
+    /** The task list's one add button, then the form's name and Save. */
+    private fun ComposeUiTest.addTaskThroughForm(name: String) {
+        onNodeWithText("Add task").performClick()
+        field("Name").performTextInput(name)
+        onAllNodesWithText("Save")[0].performClick()
+    }
+
     /** A task typed into the calendar's task list and added. */
     private fun ComposeUiTest.addTask(name: String) {
         // The calendar's own way to its tasks, not the menu's Tasks entry before it.
         onAllNodesWithContentDescription("Tasks").onLast().performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Open") }
-        onNodeWithContentDescription("New task").performClick()
-        field("New task").performTextInput(name)
-        onNodeWithContentDescription("Add task").performClick()
+        addTaskThroughForm(name)
     }
 
     // A user, 2026-11-17: "I would love to be able to click the todo icon
@@ -1469,18 +1546,16 @@ class AppShellTest {
     @Test
     fun `Tasks in the menu opens the task list, a task is added there, and the menu leaves it`() = app(setup = withCalendar()) { ship ->
         onNodeWithContentDescription("Tasks").performClick()
-        waitUntil(timeoutMillis = 10_000) { present("New task") }
+        waitUntil(timeoutMillis = 10_000) { showing("Add task") }
         assertTrue(!showing("Standup"), "the task list, not the month")
-        onNodeWithContentDescription("New task").performClick()
-        field("New task").performTextInput("Buy bread")
-        onNodeWithContentDescription("Add task").performClick()
+        addTaskThroughForm("Buy bread")
         waitUntil(timeoutMillis = 10_000) { ship.requests.any { it.endsWith("/calendar.calendar") } }
         // The calendar is its own entry still, on its month.
         onNodeWithContentDescription("Calendar").performClick()
         waitUntil(timeoutMillis = 10_000) { showing("Standup") }
         // Two are named Tasks on the calendar: the menu's is the first.
         onAllNodesWithContentDescription("Tasks")[0].performClick()
-        waitUntil(timeoutMillis = 10_000) { present("New task") && !showing("Standup") }
+        waitUntil(timeoutMillis = 10_000) { showing("Add task") && !showing("Standup") }
         onNodeWithContentDescription("Chats").performClick()
         home()
     }
@@ -1493,7 +1568,7 @@ class AppShellTest {
         app(ui = ui, width = 600.dp, setup = withCalendar()) {
             // Where the drawer and a saved tab land.
             ui.setActiveRailTab(RailTab.Tasks)
-            waitUntil(timeoutMillis = 10_000) { present("New task") }
+            waitUntil(timeoutMillis = 10_000) { showing("Add task") }
             tap("Chats")
             waitUntil(timeoutMillis = 5_000) { present("New message") }
             // The Calendar tab, the same.
@@ -1548,7 +1623,7 @@ class AppShellTest {
         setup = withCalendar { refuseLater = { if ("Refused tea" in it) "the event could not be read: its name, kind, start or rule" else null } },
     ) { ship ->
         openCalendar()
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Also post to a chat") }
         field("Name").performTextInput("Refused tea")
         onNodeWithText("Also post to a chat…").performScrollTo().performClick()
@@ -1729,7 +1804,9 @@ class AppShellTest {
         assertTrue("call" !in edited, "Keep leaves meta alone")
 
         // A new event on the local calendar: no Meet offered, and an email refused.
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("Time zone, reminders, guests") }
+        onNodeWithText("Time zone, reminders, guests").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Video call") }
         assertTrue(!showing("Google Meet") && !showing("Keep the current link"))
         field("Name").performTextInput("Tea")
@@ -2294,7 +2371,7 @@ class AppShellTest {
     fun `Escape leaves the login QR for the Settings it was opened from`() = app {
         onNodeWithContentDescription("Settings").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Appearance") }
-        onNodeWithText("Urbit").performClick()
+        onNodeWithText("Your node").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Login QR generator") }
         onNodeWithText("Login QR generator").performClick()
         waitUntil(timeoutMillis = 5_000) { showing("Generate Login QR") }
@@ -2671,7 +2748,16 @@ class AppShellTest {
             waitUntil(timeoutMillis = 5_000) { showing("This channel") && showing("2 members") }
             onNode(androidx.compose.ui.test.hasScrollToNodeAction() and androidx.compose.ui.test.hasAnyDescendant(hasText("This channel"))).performScrollToNode(hasText("Moderation"))
             onNodeWithText("Moderation").performClick()
+            // The short page: picture, name and about, then rows.
+            waitUntil(timeoutMillis = 5_000) { showing("Change picture") && showing("Requests") }
+            assertTrue(!showing("Requests · 1"), "the list is a tap in")
+            onNodeWithText("Requests").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Requests · 1") }
+            // Back leaves the page for the short page, and the next Back leaves the screen for the group.
+            onAllNodesWithContentDescription("Back").onLast().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Change picture") }
+            onAllNodesWithContentDescription("Back").onLast().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("This channel") }
         }
     }
 
@@ -4168,7 +4254,7 @@ class AppShellTest {
             onNodeWithContentDescription("More").performClick()
             waitUntil(timeoutMillis = 5_000) { showing("Tasks") }
             onNodeWithText("Tasks").performClick()
-            waitUntil(timeoutMillis = 10_000) { present("New task") }
+            waitUntil(timeoutMillis = 10_000) { showing("Add task") }
         }
     }
 

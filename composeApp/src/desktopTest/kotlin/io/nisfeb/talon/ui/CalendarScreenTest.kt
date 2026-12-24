@@ -1,6 +1,19 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -124,6 +137,15 @@ class CalendarScreenTest {
         }
     })
 
+    /** The theme the screen was drawn in, for a test that reads pixels. */
+    private var scheme: androidx.compose.material3.ColorScheme? = null
+
+    /** The middle pixel of what is tagged: a dot, so its own colour. */
+    private fun ComposeUiTest.dot(tag: String): androidx.compose.ui.graphics.Color {
+        val img = onNodeWithTag(tag, useUnmergedTree = true).captureToImage().toPixelMap()
+        return img[img.width / 2, img.height / 2]
+    }
+
     private val opened: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
 
     private fun calendar(
@@ -132,6 +154,10 @@ class CalendarScreenTest {
         ready: String = "Dentist",
         /** The app's own link handler, as the shells provide one; the platform's where null. */
         links: androidx.compose.ui.platform.UriHandler? = null,
+        /** The window's size in dp, where a test needs a phone or a wide desktop. */
+        widthDp: Int = 0,
+        heightDp: Int = 900,
+        dark: Boolean = false,
         block: ComposeUiTest.(CalendarRepo) -> Unit,
     ) {
         val scope = CoroutineScope(SupervisorJob())
@@ -140,11 +166,13 @@ class CalendarScreenTest {
         try {
             runComposeUiTest {
                 setContent {
-                    TalonTheme(darkTheme = false) {
+                    TalonTheme(darkTheme = dark) {
+                        scheme = androidx.compose.material3.MaterialTheme.colorScheme
                         androidx.compose.runtime.CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalUriHandler provides (links ?: androidx.compose.ui.platform.LocalUriHandler.current),
                         ) {
-                            CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, openPushTag = pushTag, onOpenedPush = { opened += "opened" })
+                            val size = if (widthDp > 0) androidx.compose.ui.Modifier.requiredSize(widthDp.dp, heightDp.dp) else androidx.compose.ui.Modifier
+                            CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, openPushTag = pushTag, onOpenedPush = { opened += "opened" }, modifier = size)
                         }
                     }
                 }
@@ -170,13 +198,13 @@ class CalendarScreenTest {
 
     @Test
     fun `a new event goes to the ship with what was typed, and Cancel sends nothing`() = calendar {
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
         onAllNodesWithText("Cancel")[0].performClick()
         waitForIdle()
         assertTrue(writes.isEmpty(), "cancelled")
 
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
         field("Name").performTextInput("Lunch with Bus")
         onAllNodesWithText("Save")[0].performClick()
@@ -192,6 +220,130 @@ class CalendarScreenTest {
             onAllNodesWithText("Lunch with Bus").fetchSemanticsNodes().size,
             "shown as often as an event the ship has, not twice",
         )
+    }
+
+    // ─── calendar colours ─────────────────────────────────────────
+
+    @Test
+    fun `colourless calendars show three different dots in the filter chips`() = calendar {
+        val dots = listOf("default", "~nec/work", "family").map { dot("cal-dot-$it") }
+        assertEquals(listOf(scheme!!.primary, scheme!!.secondary, scheme!!.tertiary), dots)
+        assertEquals(3, dots.toSet().size)
+    }
+
+    @Test
+    fun `a calendar with its own colour keeps it`() {
+        calendarsJson = """[{"id":"default","name":"Personal","color":"#112233"},{"id":"~nec/work","name":"Work"},{"id":"family","name":"Family"}]"""
+        calendar {
+            assertEquals(androidx.compose.ui.graphics.Color(0xFF112233), dot("cal-dot-default"))
+            // It used no slot: the next two take the first two.
+            assertEquals(scheme!!.primary, dot("cal-dot-~nec/work"))
+            assertEquals(scheme!!.secondary, dot("cal-dot-family"))
+        }
+    }
+
+    @Test
+    fun `an entry's own colour wins over its calendar's`() {
+        moreRows = """,{"id":"c1","cal":"default","meta":{"name":"Choir","color":"#ff0000"},"l":${soon + 4 * HOUR},"r":${soon + 5 * HOUR}}"""
+        calendar {
+            waitUntil(timeoutMillis = 5_000) { shows("Choir") }
+            assertEquals(androidx.compose.ui.graphics.Color(0xFFFF0000), dot("event-dot-c1"))
+            assertEquals(scheme!!.primary, dot("event-dot-e1"))
+            assertEquals(scheme!!.secondary, dot("event-dot-b1"))
+        }
+    }
+
+    @Test
+    fun `nothing is written to the ship for a fallback colour`() = calendar {
+        waitForIdle()
+        assertTrue(writes.isEmpty(), "no write: $writes")
+    }
+
+    // ─── the month ────────────────────────────────────────────────
+
+    private val todayDate: String get() = java.time.LocalDate.now().toString()
+
+    /** Whether [text] is drawn inside the month's cell for [date], not only in the day list. */
+    private fun ComposeUiTest.inCell(date: String, text: String) =
+        onAllNodes(hasText(text) and hasAnyAncestor(hasTestTag("month-cell-$date")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.inGrid(text: String) =
+        onAllNodes(hasText(text) and hasAnyAncestor(hasTestTag("month-grid")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** A cell that is not selected says nothing of it: a false would be read out on every day. */
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertNotSelected() =
+        assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+
+    /** A day other than today, in the month shown. */
+    private fun otherDay(): java.time.LocalDate = java.time.LocalDate.now().let { if (it.dayOfMonth >= 20) it.minusDays(3) else it.plusDays(3) }
+
+    /** The pixel near a cell's top-right, where no number or name is. */
+    private fun ComposeUiTest.cornerOf(date: java.time.LocalDate): androidx.compose.ui.graphics.Color {
+        val img = onNodeWithTag("month-cell-$date", useUnmergedTree = true).captureToImage().toPixelMap()
+        return img[img.width - 10, 10]
+    }
+
+    @Test
+    fun `a wide month names the day's events`() = calendar(widthDp = 1280) {
+        assertTrue(inCell(todayDate, "Standup"))
+        assertTrue(inCell(todayDate, "Dentist"))
+    }
+
+    @Test
+    fun `a day with more than fit says plus 2`() {
+        moreRows = (1..2).joinToString("") { n -> ",{\"id\":\"x$n\",\"cal\":\"default\",\"meta\":{\"name\":\"Extra $n\"},\"l\":${soon + (3 + n) * HOUR},\"r\":${soon + (4 + n) * HOUR}}" }
+        calendar(widthDp = 1280) {
+            assertTrue(inCell(todayDate, "+2"))
+        }
+    }
+
+    @Test
+    fun `a phone month draws one dot per event and no names`() {
+        moreRows = ",{\"id\":\"x1\",\"cal\":\"default\",\"meta\":{\"name\":\"Extra\"},\"l\":${soon + 4 * HOUR},\"r\":${soon + 5 * HOUR}}"
+        calendar(widthDp = 390) {
+            // Five events today: Dentist, Standup, Board meeting, Fencing lesson, Extra.
+            val dots = onAllNodes(hasTestTag("month-dot") and hasAnyAncestor(hasTestTag("month-cell-$todayDate")), useUnmergedTree = true).fetchSemanticsNodes().size
+            assertEquals(5, dots)
+            assertFalse(inGrid("Standup"))
+            assertFalse(inGrid("Dentist"))
+        }
+    }
+
+    @Test
+    fun `today is a filled number, not a filled cell`() = calendar(widthDp = 390) {
+        val primary = scheme!!.primary
+        // Today starts selected: pick another day so its cell is bare.
+        onNodeWithTag("month-cell-${otherDay()}", useUnmergedTree = true).performClick()
+        waitForIdle()
+        val num = onNodeWithTag("month-today", useUnmergedTree = true).captureToImage().toPixelMap()
+        assertEquals(primary, num[num.width / 2, 2], "the number sits on a primary circle")
+        assertEquals(cornerOf(java.time.LocalDate.now().plusDays(1)), cornerOf(java.time.LocalDate.now()), "today's cell has no fill of its own")
+    }
+
+    @Test
+    fun `the selected day takes selectedLook, and today stays unfilled when it is selected`() = calendar(widthDp = 390) {
+        val other = otherDay()
+        onNodeWithTag("month-cell-$other", useUnmergedTree = true).performClick()
+        waitForIdle()
+        onNodeWithTag("month-cell-$other").assertIsSelected()
+        onNodeWithTag("month-cell-$todayDate").assertNotSelected()
+        assertEquals(cornerOf(other.plusDays(1)), cornerOf(java.time.LocalDate.now()), "unselected, today's cell is bare")
+        // Selecting today leaves its number as it was.
+        onNodeWithTag("month-cell-$todayDate", useUnmergedTree = true).performClick()
+        waitForIdle()
+        onNodeWithTag("month-cell-$todayDate").assertIsSelected()
+        onNodeWithTag("month-today", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun `a selected other day and today are told apart without colour`() = calendar(widthDp = 390) {
+        val other = otherDay()
+        onNodeWithTag("month-cell-$other", useUnmergedTree = true).performClick()
+        waitForIdle()
+        onNodeWithTag("month-today", useUnmergedTree = true)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Today"))
+        onNodeWithTag("month-cell-$other").assertIsSelected()
+        onNodeWithTag("month-cell-$todayDate").assertNotSelected()
     }
 
     // ─── task priority ────────────────────────────────────────────
@@ -338,6 +490,9 @@ class CalendarScreenTest {
         val fmt = java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH)
         val now = java.time.YearMonth.now()
         assertTrue(shows(now.format(fmt)))
+        // Both views are on screen, Month chosen.
+        onNodeWithText("Month").assertIsSelected()
+        onNodeWithText("Week").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
         onNodeWithContentDescription("Next month").performClick()
         waitUntil(timeoutMillis = 5_000) { shows(now.plusMonths(1).format(fmt)) }
         onNodeWithContentDescription("Previous month").performClick()
@@ -345,6 +500,40 @@ class CalendarScreenTest {
         waitUntil(timeoutMillis = 5_000) { shows(now.minusMonths(1).format(fmt)) }
         onAllNodesWithText("Today")[0].performClick()
         waitUntil(timeoutMillis = 5_000) { shows(now.format(fmt)) }
+    }
+
+    @Test
+    fun `Week switches the grid and the arrows then step a week`() = calendar {
+        onNodeWithText("Week").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Next week") || onAllNodesWithContentDescription("Next week").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Week").assertIsSelected()
+        assertTrue(onAllNodesWithContentDescription("Next month").fetchSemanticsNodes().isEmpty())
+        val first = java.time.LocalDate.now()
+        onNodeWithContentDescription("Next week").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(first.plusWeeks(1).dayOfMonth.toString()).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Month").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Next month").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun `the choice survives leaving the screen and coming back`() = calendar { repo ->
+        onNodeWithText("Week").performClick()
+        waitForIdle()
+        assertTrue(repo.weekView.value, "the repo keeps it, so a new screen reads it")
+    }
+
+    @Test
+    fun `on a phone the switch has its own line under the chips, on a desktop it is in the bar`() {
+        calendar(widthDp = 390) {
+            val chips = onNodeWithText("Family").getUnclippedBoundsInRoot()
+            val sw = onNodeWithText("Week").getUnclippedBoundsInRoot()
+            assertTrue(sw.top >= chips.bottom, "under the chips: ${sw.top} vs ${chips.bottom}")
+        }
+        calendar(widthDp = 1280) {
+            val today = onAllNodesWithText("Today")[0].getUnclippedBoundsInRoot()
+            val sw = onNodeWithText("Week").getUnclippedBoundsInRoot()
+            assertTrue(sw.top < 60.dp && today.top < 60.dp, "both in the bar: ${sw.top}, ${today.top}")
+        }
     }
 
     // ─── one event, opened ─────────────────────────────────────────
@@ -442,7 +631,12 @@ class CalendarScreenTest {
         // day the series began.
         assertTrue(shows(io.nisfeb.talon.util.formatDate(kotlinx.datetime.LocalDate(lessonDay.year, lessonDay.monthValue, lessonDay.dayOfMonth))), "opens on today's lesson")
         if (scope != null) onNodeWithText(scope).performScrollTo().performClick()
+        // Starts is a button that opens the clock, which takes the hour typed.
+        onNode(hasText("Starts", substring = true)).performScrollTo().performClick()
+        waitForIdle()
         onNode(hasSetTextAction() and hasText("16")).performTextReplacement(hour)
+        onNodeWithText("OK").performClick()
+        waitForIdle()
         onAllNodesWithText("Save")[0].performClick()
     }
     private fun wallMs(d: java.time.LocalDate, h: Int) = d.atTime(h, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
@@ -532,6 +726,7 @@ class CalendarScreenTest {
             onNodeWithText("Close").performClick()
             newEvent()
             field("Name").performTextInput("Lunch with Bus")
+            unfold() // the reminders are folded away now
             chip("+ 30 min before")
             assertTrue(onAllNodesWithContentDescription("Remove 30 min before").fetchSemanticsNodes().size == 1)
             save()
@@ -629,7 +824,7 @@ class CalendarScreenTest {
     // ─── the new event form ────────────────────────────────────────
 
     private fun ComposeUiTest.newEvent() {
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
     }
 
@@ -656,9 +851,9 @@ class CalendarScreenTest {
             save()
             assertTrue("\"cal\":\"work\"" in wrote("Planning"), "the event went to the first")
             onNodeWithContentDescription("Tasks").performClick()
-            onNodeWithContentDescription("New task").performClick()
-            field("New task").performTextInput("File the report")
-            onNodeWithContentDescription("Add task").performClick()
+            onNodeWithText("Add task").performClick()
+            field("Name").performTextInput("File the report")
+            save()
             assertTrue("\"cal\":\"work\"" in wrote("File the report"), "the task went to the first")
             // And a read of the ship again does not undo the order.
             kotlinx.coroutines.runBlocking { repo.refreshAll() }
@@ -675,12 +870,13 @@ class CalendarScreenTest {
         try {
             runComposeUiTest {
                 setContent { TalonTheme(darkTheme = false) { CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, tasksOnly = true) } }
-                waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("New task").fetchSemanticsNodes().isNotEmpty() }
+                waitUntil(timeoutMillis = 5_000) { shows("Add task") }
                 assertTrue(onAllNodesWithContentDescription("Month").fetchSemanticsNodes().isEmpty(), "no way to the month: the Calendar entry is that")
                 assertTrue(onAllNodesWithContentDescription("Tasks").fetchSemanticsNodes().isEmpty())
-                onNodeWithContentDescription("New task").performClick()
-                field("New task").performTextInput("Water the plants")
-                onNodeWithContentDescription("Add task").performClick()
+                onNodeWithText("Add task").performClick()
+                waitUntil(timeoutMillis = 5_000) { shows("New task") }
+                field("Name").performTextInput("Water the plants")
+                save()
                 assertTrue("Water the plants" in wrote("Water the plants"))
             }
         } finally {
@@ -767,10 +963,39 @@ class CalendarScreenTest {
     fun `a zone the calendar does not know is refused`() = calendar {
         newEvent()
         field("Name").performTextInput("Call with Nec")
+        unfold() // the zone is folded away now
         field("Zone").performScrollTo().performTextInput("Mars/Olympus")
         save()
         waitUntil(timeoutMillis = 5_000) { shows("That zone is not one the calendar knows.") }
         assertTrue(writes.isEmpty())
+    }
+
+    @Test
+    fun `a zone that is refused opens the fold, folded or not`() = calendar {
+        newEvent()
+        field("Name").performTextInput("Call with Nec")
+        unfold()
+        field("Zone").performScrollTo().performTextInput("Mars/Olympus")
+        onNodeWithContentDescription("Fold Time zone, reminders, guests").performScrollTo().performClick()
+        save()
+        waitUntil(timeoutMillis = 5_000) { shows("That zone is not one the calendar knows.") }
+        assertTrue(onAllNodes(hasSetTextAction() and hasText("Zone")).fetchSemanticsNodes().isNotEmpty(), "the zone is shown again")
+    }
+
+    @Test
+    fun `a new event shows Starts and Ends, and no Minutes`() = calendar {
+        newEvent()
+        assertTrue(onAllNodesWithText("Starts", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(onAllNodesWithText("Ends", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(onAllNodesWithText("Minutes").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `zone and reminders are folded until opened, and the fold says what is set`() = calendar {
+        newEvent()
+        assertTrue(onAllNodes(hasSetTextAction() and hasText("Zone")).fetchSemanticsNodes().isEmpty(), "folded")
+        unfold()
+        assertTrue(onAllNodes(hasSetTextAction() and hasText("Zone")).fetchSemanticsNodes().isNotEmpty(), "unfolded")
     }
 
     @Test
@@ -796,13 +1021,56 @@ class CalendarScreenTest {
     }
 
     @Test
-    fun `a task added in the list goes to the ship, due when asked`() = calendar {
+    fun `a task added through the form goes to the ship`() = calendar {
         tasks()
-        onNodeWithContentDescription("New task").performClick()
-        onNode(hasSetTextAction() and hasText("New task")).performTextInput("Water the plants")
-        onNodeWithContentDescription("Add task").performClick()
+        onNodeWithText("Add task").performClick()
+        field("Name").performTextInput("Water the plants")
+        save()
         waitUntil(timeoutMillis = 5_000) { writes.any { "Water the plants" in it.second } }
         assertTrue(sentMatching("todo"), writes.toString())
+    }
+
+    // A task has no zone, no reminders and no guests: its fold would open
+    // to nothing, so the row is not drawn.
+    @Test
+    fun `a task and a yearly date have no empty fold of zone, reminders and guests`() = calendar {
+        newEvent()
+        assertTrue(shows("Time zone, reminders, guests"), "a timed event keeps it")
+        chip("Task")
+        waitUntil(timeoutMillis = 5_000) { !shows("Time zone, reminders, guests") }
+        chip("A date each year")
+        waitForIdle()
+        assertTrue(!shows("Time zone, reminders, guests"), "a yearly date has nothing to fold")
+        chip("Task")
+        waitForIdle()
+        for (one in listOf("Note", "Tags, comma separated", "Place")) assertEquals(1, onAllNodesWithText(one).fetchSemanticsNodes().size, one)
+        chip("At a time")
+        waitUntil(timeoutMillis = 5_000) { shows("Time zone, reminders, guests") }
+    }
+
+    // The inline row is gone, the form is the one way in.
+    @Test
+    fun `one control makes a new event, on a phone and on a desktop`() {
+        for (w in listOf(390, 1280)) calendar(widthDp = w) {
+            assertEquals(1, onAllNodesWithContentDescription("New event").fetchSemanticsNodes().size, "at $w dp")
+        }
+    }
+
+    @Test
+    fun `Tasks has one add control, and it opens the full form with the name focused`() = calendar {
+        tasks()
+        waitUntil(timeoutMillis = 5_000) { shows("Buy milk") }
+        assertEquals(1, onAllNodesWithText("Add task").fetchSemanticsNodes().size)
+        assertTrue(onAllNodesWithContentDescription("New task").fetchSemanticsNodes().isEmpty(), "no second add in the header")
+        assertTrue(onAllNodesWithContentDescription("Add task").fetchSemanticsNodes().isEmpty())
+        onNodeWithText("Add task").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("New task") }
+        field("Name").assertIsFocused()
+        // A task the ship refuses is said, not lost: the same editor, the same refusal as an event's.
+        refuse = true
+        field("Name").performTextInput("Water the plants")
+        save()
+        waitUntil(timeoutMillis = 5_000) { shows("did not take") }
     }
 
     @Test
@@ -1006,7 +1274,7 @@ class CalendarScreenTest {
     // A slip of the thumb outside the dialog lost a half-written event.
     @Test
     fun `a dismiss closes the editor only while nothing was written in it`() = calendar {
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
         field("Name").performTextInput("Lunch with Bus")
         tapOutside()
@@ -1015,7 +1283,7 @@ class CalendarScreenTest {
         waitForIdle()
         assertTrue(!shows("Repeats"), "Cancel still closes it")
 
-        onAllNodesWithContentDescription("New event")[0].performClick()
+        onNodeWithContentDescription("New event").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Repeats") }
         tapOutside()
         assertTrue(!shows("Repeats"), "nothing written: it closes")
@@ -1123,5 +1391,11 @@ class CalendarScreenTest {
         onAllNodesWithText("Add").let { it[it.fetchSemanticsNodes().size - 1] }.performScrollTo().performClick()
         val body = wrote("add-calendar")
         assertTrue("\"id\":\"family-2\"" in body && "\"name\":\"Family\"" in body, body)
+    }
+
+    /** Opens the fold that holds the zone, reminders and guests. */
+    private fun ComposeUiTest.unfold() {
+        onNodeWithText("Time zone, reminders, guests").performScrollTo().performClick()
+        waitForIdle()
     }
 }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -208,17 +207,17 @@ private fun LiveMapDialog(ship: String, who: String, onDone: () -> Unit) {
     LaunchedEffect(s == null) { if (s == null) onDone() }
     if (s == null) return
     val open = rememberOpenInMaps()
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDone,
-        title = { Text("Where $who is") },
+        title = "Where $who is",
+        confirm = DialogAction("Close") { onDone() },
+        cancel = DialogAction("Open in Maps") { open(s.lat, s.lon) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LiveMapView(s.lat, s.lon, s.accuracyM, Modifier.fillMaxWidth().height(360.dp))
                 Text(inboundDetail(s, nowMs()), style = MaterialTheme.typography.bodySmall, color = if (s.lateByMs != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { TextButton(onClick = onDone) { Text("Close") } },
-        dismissButton = { TextButton(onClick = { open(s.lat, s.lon) }) { Text("Open in Maps") } },
     )
 }
 
@@ -271,9 +270,26 @@ internal fun ShareLocationDialog(ships: List<String>, title: String, exactFirst:
     }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDone,
-        title = { Text(title) },
+        title = title,
+        confirm = DialogAction("Share", enabled = !busy) {
+                busy = true
+                problem = null
+                scope.launch {
+                    // The phone sends only while "Send where I am" is on: turned on here, its prompts with it.
+                    if (!readyToShare(sending)) {
+                        problem = "Groundwire needs location access all the time to send where you are."
+                        busy = false
+                        return@launch
+                    }
+                    // The ship's answer lands where the share shows: no waiting on it here.
+                    val checking = checkIn && length == ShareLength.Home && canCheckIn
+                    val auto = checking && canAutoCheckIn && autoBy
+                    live.share(ships, length, exact, byMs = if (checking && !auto) io.nisfeb.talon.orrery.nextAtMinute(byMin, nowMs()) else null, autoBy = auto, group = group)
+                    onDone()
+                }
+            },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ShareLength.entries.filter { it != ShareLength.Always || canAlways }.forEach { l ->
@@ -327,26 +343,6 @@ internal fun ShareLocationDialog(ships: List<String>, title: String, exactFirst:
                 problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = {
-            TextButton(enabled = !busy, onClick = {
-                busy = true
-                problem = null
-                scope.launch {
-                    // The phone sends only while "Send where I am" is on: turned on here, its prompts with it.
-                    if (!readyToShare(sending)) {
-                        problem = "Groundwire needs location access all the time to send where you are."
-                        busy = false
-                        return@launch
-                    }
-                    // The ship's answer lands where the share shows: no waiting on it here.
-                    val checking = checkIn && length == ShareLength.Home && canCheckIn
-                    val auto = checking && canAutoCheckIn && autoBy
-                    live.share(ships, length, exact, byMs = if (checking && !auto) io.nisfeb.talon.orrery.nextAtMinute(byMin, nowMs()) else null, autoBy = auto, group = group)
-                    onDone()
-                }
-            }) { Text("Share") }
-        },
-        dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } },
     )
 }
 

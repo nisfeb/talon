@@ -1519,7 +1519,7 @@ private fun CalendarPanel(
                 if (plan.timed.isEmpty() && plan.undated.isEmpty()) {
                     if (offers == 0) Empty(if (range == CalendarRange.NEXT_ONLY) "Nothing coming up." else "Nothing scheduled.")
                 } else {
-                    val calColors = calendars.associate { it.id to it.color }
+                    val calendarColour = io.nisfeb.talon.calendar.rememberCalendarColours(calendars)
                     val taskRow: @Composable (CalendarTask, Boolean) -> Unit = { t, late ->
                         val dueDay = t.dueDate(zone)
                         Row(
@@ -1573,7 +1573,7 @@ private fun CalendarPanel(
                                 EventRow(
                                     row = row,
                                     whenLabel = whenLabel(row, tick, zone, twentyFourHour),
-                                    colour = calendarHexColor(row.color ?: calColors[row.cal]),
+                                    colour = calendarColour(row.cal, row.color),
                                     ongoing = starts <= tick,
                                     past = line.past,
                                     onClick = onOpen ?: {},

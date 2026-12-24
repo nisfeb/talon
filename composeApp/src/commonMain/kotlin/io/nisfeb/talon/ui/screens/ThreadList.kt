@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.icons.TalonIcons
 import androidx.compose.material.icons.filled.Edit
 import io.nisfeb.talon.ui.ChatBackdrop
@@ -42,7 +44,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -628,17 +629,10 @@ fun ThreadList(
     }
 
     pendingReport?.let { target ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { pendingReport = null },
-            title = { Text("Report message?") },
-            text = {
-                Text(
-                    "Sends this message to the group's admins for review. " +
-                        "They'll see who reported it.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
+            title = "Report message?",
+            confirm = DialogAction("Report") {
                     val t = target
                     pendingReport = null
                     val flag = contactMap.groupOfChannel(whom)
@@ -655,12 +649,12 @@ fun ThreadList(
                             }
                         }
                     }
-                }) { Text("Report") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingReport = null }) {
-                    Text("Cancel")
-                }
+                },
+            text = {
+                Text(
+                    "Sends this message to the group's admins for review. " +
+                        "They'll see who reported it.",
+                )
             },
         )
     }
@@ -751,9 +745,10 @@ private fun EditThreadMessageDialog(
     }
     // Bring the keyboard up as the dialog appears.
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit message") },
+        title = "Edit message",
+        confirm = DialogAction(if (saving) "Saving…" else "Save", enabled = value.text.isNotBlank() && !saving) { onSave(value.text.trim()) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -764,15 +759,6 @@ private fun EditThreadMessageDialog(
                 failure?.let { io.nisfeb.talon.ui.ProblemLine(it) }
             }
         },
-        confirmButton = {
-            TextButton(
-                onClick = { onSave(value.text.trim()) },
-                enabled = value.text.isNotBlank() && !saving,
-            ) {
-                Text(if (saving) "Saving…" else "Save")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

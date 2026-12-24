@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +21,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -303,28 +304,20 @@ fun NoteScreen(
     }
 
     if (conflict) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { conflict = false },
-            title = { Text("Couldn't save") },
+            title = "Couldn't save",
+            confirm = DialogAction("OK") { conflict = false },
+            cancel = null,
             text = { Text(io.nisfeb.talon.urbit.NotesRepo.NOTE_CHANGED) },
-            confirmButton = { TextButton(onClick = { conflict = false }) { Text("OK") } },
         )
     }
 
     if (confirmPublish) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmPublish = false },
-            title = { Text("Publish to the web?") },
-            text = {
-                Text(
-                    "This puts a copy of the note on the public internet, " +
-                        "served from your Groundwire node. Anyone with the link can read " +
-                        "it — no Urbit account needed, and search engines may " +
-                        "index it. You can unpublish at any time.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
+            title = "Publish to the web?",
+            confirm = DialogAction("Publish") {
                     confirmPublish = false
                     actionError = null
                     scope.launch {
@@ -335,21 +328,24 @@ fun NoteScreen(
                                 "Couldn't publish — check your connection and try again."
                         }
                     }
-                }) { Text("Publish") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmPublish = false }) { Text("Cancel") }
+                },
+            text = {
+                Text(
+                    "This puts a copy of the note on the public internet, " +
+                        "served from your Groundwire node. Anyone with the link can read " +
+                        "it — no Urbit account needed, and search engines may " +
+                        "index it. You can unpublish at any time.",
+                )
             },
         )
     }
 
     if (confirmDelete) {
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete note?") },
-            text = { Text("This removes it for everyone in the notebook.") },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+            title = "Delete note?",
+            confirm = null,
+            danger = DialogAction("Delete") {
                     confirmDelete = false
                     actionError = null
                     scope.launch {
@@ -359,11 +355,8 @@ fun NoteScreen(
                             actionError = "Couldn't delete — check your connection."
                         }
                     }
-                }) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
-            },
+                },
+            text = { Text("This removes it for everyone in the notebook.") },
         )
     }
 }
