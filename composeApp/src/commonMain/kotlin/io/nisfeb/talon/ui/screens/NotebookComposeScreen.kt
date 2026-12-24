@@ -6,6 +6,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +68,8 @@ fun NotebookComposeScreen(
     initialImage: String = "",
     initialBody: String = "",
     originalSentMs: Long = 0L,
+    /** The platform picker; tests pass their own. */
+    pick: (suspend () -> io.nisfeb.talon.util.PickedImage?)? = null,
 ) {
     val fieldFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
@@ -94,7 +100,10 @@ fun NotebookComposeScreen(
     // dirty and falls through once clean or confirmed.
     io.nisfeb.talon.ui.PlatformBackHandler(enabled = dirty) { confirmDiscard = true }
 
-    val pickImage = rememberImagePicker()
+    val platformPick = rememberImagePicker()
+    val pickImage = pick ?: platformPick
+    // A cover is uploaded; a link is the second way, shown on request.
+    var linking by remember { mutableStateOf(false) }
     val onPickCover: () -> Unit = {
         scope.launch {
             val picked = runCatching { pickImage() }
@@ -196,21 +205,36 @@ fun NotebookComposeScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
             )
+            if (imageUrl.isNotBlank()) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = "Cover image",
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)),
+                )
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                OutlinedButton(
+                    enabled = !uploading,
+                    onClick = onPickCover,
+                ) { Text(if (imageUrl.isBlank()) "Upload cover image" else "Replace") }
+                if (imageUrl.isNotBlank()) {
+                    TextButton(enabled = !uploading, onClick = { imageUrl = "" }) { Text("Remove") }
+                }
+                if (!linking) {
+                    TextButton(onClick = { linking = true }) { Text("Use a link instead") }
+                }
+            }
+            if (linking) {
                 OutlinedTextField(
                     value = imageUrl,
                     onValueChange = { imageUrl = it },
                     label = { Text("Cover image URL (optional)") },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedButton(
-                    enabled = !uploading,
-                    onClick = onPickCover,
-                ) { Text("Upload") }
             }
             if (uploading) {
                 Row(

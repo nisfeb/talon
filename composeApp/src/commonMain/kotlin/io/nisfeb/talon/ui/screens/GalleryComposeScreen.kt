@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.submitOnCmdEnter
 import androidx.compose.material3.Text
+import io.nisfeb.talon.ui.OutlinedButton
 import io.nisfeb.talon.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -69,6 +70,8 @@ fun GalleryComposeScreen(
     onBack: () -> Unit,
     onPosted: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The platform picker; tests pass their own. */
+    pick: (suspend () -> io.nisfeb.talon.util.PickedImage?)? = null,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -110,7 +113,8 @@ fun GalleryComposeScreen(
     // NotebookComposeScreen.
     io.nisfeb.talon.ui.PlatformBackHandler(enabled = dirty) { confirmDiscard = true }
 
-    val pickImage = rememberImagePicker()
+    val platformPick = rememberImagePicker()
+    val pickImage = pick ?: platformPick
     val onPickImage: () -> Unit = {
         scope.launch {
             val picked = runCatching { pickImage() }
@@ -235,11 +239,11 @@ fun GalleryComposeScreen(
         ) {
             when (tab) {
                 GalleryTab.Image -> {
-                    TextButton(
+                    OutlinedButton(
                         enabled = !uploading,
                         onClick = onPickImage,
                     ) {
-                        Text(if (imageSrc == null) "Pick image" else "Replace image")
+                        Text(if (imageSrc == null) "Upload image" else "Replace image")
                     }
                     imageSrc?.let { src ->
                         Text(
