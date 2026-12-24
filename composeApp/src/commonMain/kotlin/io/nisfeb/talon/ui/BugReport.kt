@@ -81,9 +81,31 @@ fun ReportBugDialog(mail: MailRepo?, about: List<Pair<String, String>>, onDismis
     val canSend = mail != null && availability == MailAvailability.PRESENT
     fun report() = bugReport(text, about, logs.takeIf { withLogs })
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (sent) "Report sent" else "Report a bug") },
+        title = if (sent) "Report sent" else "Report a bug",
+        confirm = when {
+            sent -> DialogAction("Close") { onDismiss() }
+            canSend -> DialogAction("Send", enabled = text.isNotBlank() && stage == null) {
+                val r = report()
+                problem = null
+                val job = mail!!.sendMessage(
+                    Draft(id = newDraftId(), to = listOf(BUG_REPORT_TO), subject = r.subject, body = r.body),
+                    listOfNotNull(r.logs?.let { MailRepo.Outgoing(it, BUG_REPORT_LOG_FILE, "text/plain") }),
+                ) { stage = it }
+                scope.launch {
+                    val why = job.await()
+                    if (why == null) sent = true else problem = why
+                }
+            }
+            else -> DialogAction("Copy report", enabled = text.isNotBlank()) {
+                val r = report()
+                val whole = r.subject + "\n\n" + r.body + (r.logs?.let { "\n\n" + it.decodeToString() } ?: "")
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(whole))
+                copied = true
+            }
+        },
+        cancel = if (sent) null else DialogAction("Cancel") { onDismiss() },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (sent) {
@@ -123,29 +145,5 @@ fun ReportBugDialog(mail: MailRepo?, about: List<Pair<String, String>>, onDismis
                 if (copied) Quiet("Copied.")
             }
         },
-        confirmButton = {
-            when {
-                sent -> TextButton(onClick = onDismiss) { Text("Close") }
-                canSend -> Button(enabled = text.isNotBlank() && stage == null, onClick = {
-                    val r = report()
-                    problem = null
-                    val job = mail!!.sendMessage(
-                        Draft(id = newDraftId(), to = listOf(BUG_REPORT_TO), subject = r.subject, body = r.body),
-                        listOfNotNull(r.logs?.let { MailRepo.Outgoing(it, BUG_REPORT_LOG_FILE, "text/plain") }),
-                    ) { stage = it }
-                    scope.launch {
-                        val why = job.await()
-                        if (why == null) sent = true else problem = why
-                    }
-                }) { Text("Send") }
-                else -> TextButton(enabled = text.isNotBlank(), onClick = {
-                    val r = report()
-                    val whole = r.subject + "\n\n" + r.body + (r.logs?.let { "\n\n" + it.decodeToString() } ?: "")
-                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(whole))
-                    copied = true
-                }) { Text("Copy report") }
-            }
-        },
-        dismissButton = { if (!sent) TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

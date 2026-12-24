@@ -17,6 +17,12 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTouchInput
@@ -105,7 +111,7 @@ class LoginScreenTest {
 
     private fun ComposeUiTest.connect(url: String, code: String) {
         onNodeWithText("Node address").performTextInput(url)
-        onNodeWithText("Access code (+code)").performTextInput(code)
+        onNodeWithText("Access code").performTextInput(code)
         onNodeWithText("Connect").performClick()
     }
 
@@ -129,12 +135,12 @@ class LoginScreenTest {
     @Test
     fun `backing out of the scanner keeps what was typed`() = login(scanCancels = true) { _ ->
         onNodeWithText("Node address").performTextInput("zod.example.com")
-        onNodeWithText("Access code (+code)").performTextInput("lidlut-tabwed")
-        onNodeWithText("Scan QR").performClick()
+        onNodeWithText("Access code").performTextInput("lidlut-tabwed")
+        onNodeWithText("Scan a sign-in code").performClick()
         waitForIdle()
         assertEquals("zod.example.com", typed("Node address"))
         // Shown as dots; the field still holds the code.
-        assertEquals("•".repeat("lidlut-tabwed".length), typed("Access code (+code)"))
+        assertEquals("•".repeat("lidlut-tabwed".length), typed("Access code"))
         assertEquals("lidlut-tabwed", LoginDraft.code.value)
     }
 
@@ -219,7 +225,7 @@ class LoginScreenTest {
     @Test
     fun `a scanned QR fills the form, and Connect uses it`() =
         login(qr = TalonLoginUri.Payload("https://bus.example.com", "sampel-code")) { loggedIn ->
-            onNodeWithText("Scan QR").performClick()
+            onNodeWithText("Scan a sign-in code").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("QR scanned") }
             onNodeWithText("Connect").performClick()
             waitUntil(timeoutMillis = 5_000) { loggedIn.isNotEmpty() }
@@ -227,8 +233,9 @@ class LoginScreenTest {
         }
 
     @Test
-    fun `no scanner, no Scan button, and no local ship, no offer to run one`() = login { _ ->
-        assertTrue(!shows("Scan QR") && !shows("Run one on this computer"))
+    fun `with no scanner the fields come first and there is no scan button`() = login { _ ->
+        assertTrue(onNodeWithText("Node address").getBoundsInRoot().top < onNodeWithText("Connect").getBoundsInRoot().top, "fields, then Connect")
+        assertTrue(!shows("Scan") && !shows("Run one on this computer"))
     }
 
     @Test
@@ -253,10 +260,54 @@ class LoginScreenTest {
     @Test
     fun `Enter in the code signs in`() = login { loggedIn ->
         onNodeWithText("Node address").performTextInput("zod.example.com")
-        onNodeWithText("Access code (+code)").performTextInput("lidlut-tabwed")
-        onNodeWithText("Access code (+code)").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+        onNodeWithText("Access code").performTextInput("lidlut-tabwed")
+        onNodeWithText("Access code").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
         waitUntil(timeoutMillis = 5_000) { loggedIn.isNotEmpty() }
         assertEquals(listOf("~zod"), loggedIn)
     }
-}
 
+    @Test
+    fun `with a scanner the sign-in leads with scanning`() = login(qr = TalonLoginUri.Payload("https://bus.example.com", "sampel-code")) { _ ->
+        val scan = onNodeWithText("Scan a sign-in code").getBoundsInRoot()
+        val or = onNodeWithText("or").getBoundsInRoot()
+        val node = onNodeWithText("Node address").getBoundsInRoot()
+        assertTrue(scan.top < or.top && or.top < node.top, "scan, then or, then the fields: $scan $or $node")
+        assertTrue(node.top < onNodeWithText("Connect").getBoundsInRoot().top, "Connect last")
+        // Scan is the filled button and Connect the outlined one.
+        fun inside(text: String) = onNode(androidx.compose.ui.test.hasText(text) and androidx.compose.ui.test.hasClickAction())
+            .captureToImage().toPixelMap().let { it[6, it.height / 2] }
+        val filled = inside("Scan a sign-in code")
+        val outlined = inside("Connect")
+        assertTrue(kotlin.math.abs(filled.red - outlined.red) + kotlin.math.abs(filled.green - outlined.green) + kotlin.math.abs(filled.blue - outlined.blue) > 0.3f, "Connect is not drawn like Scan: $filled $outlined")
+    }
+
+    @Test
+    fun `the access code says what it is and where it comes from`() = login { _ ->
+        onNodeWithText("The code that signs you in", substring = true).assertIsDisplayed()
+        assertTrue(shows("+code"))
+        assertTrue(!shows("Access code (+code)"))
+        onNodeWithText("Access code").assertIsDisplayed()
+    }
+
+    @Test
+    fun `at 1_5 text scale on 320dp nothing is cut`() = runComposeUiTest {
+        LoginDraft.clear()
+        setContent {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, 1.5f)) {
+                TalonTheme(darkTheme = false) {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(320.dp, 640.dp)) {
+                        LoginScreen(
+                            session = UrbitSession(HttpClient(MockEngine { respondOk() }), store), onLoggedIn = {},
+                            qrScanIntegration = { _ -> { } },
+                        )
+                    }
+                }
+            }
+        }
+        for (t in listOf("Scan a sign-in code", "Node address", "Access code", "Connect")) onNodeWithText(t).performScrollTo().assertIsDisplayed()
+        val lines = mutableListOf<TextLayoutResult>()
+        onNodeWithText("The code that signs you in", substring = true).performScrollTo().assertIsDisplayed()
+        onNodeWithText("The code that signs you in", substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+        assertTrue(lines.isNotEmpty() && !lines.first().hasVisualOverflow, "the access code's line is whole")
+    }
+}

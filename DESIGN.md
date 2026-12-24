@@ -160,6 +160,28 @@ shapes. Not yet generated.
 If refreshing the icon, regenerate all density variants from the 1024 masters
 using ImageMagick `-filter Lanczos` and the density ratios above.
 
+## Calendar colours
+
+A calendar with no colour of its own (blank, or anything but `#rrggbb`) takes `primary`, `secondary` and `tertiary` from the theme in turn, in the order the ship lists its colourless calendars, then goes round again. A calendar that has a colour keeps it and uses no slot. An entry's own colour wins over its calendar's. The colour is only drawn, never written to the ship, so it follows the theme. See `rememberCalendarColours`.
+
+### The month
+
+Cells 96dp wide or more name the day's events (one line each, a 3dp bar in the entry's colour, as many as the cell's height allows up to four, the rest counted as "+N"). Narrower cells draw one 5dp dot for each event, up to six. Today is a filled number (`primary` circle, `onPrimary` digits, said as "Today" to a screen reader), never a filled cell, and the selected day takes `selectedLook`. Month and Week are a `ViewSwitch`: both always on screen, the chosen one drawn as everything selected is, on its own line under the filter chips on a phone and in the bar beside Today on a desktop. See `MonthCell.kt`.
+
+## Settings rhythm
+
+A Settings page has one heading, `SettingsHeading` (titleSmall, SemiBold, not the accent: a heading is not a link), and one caption under it, `SettingsHint`. Blocks are spaced by `SettingsGap` (16dp), which the page's column applies between its children, so a page does not set a `Spacer` of its own. The column reads no wider than `SettingsMaxWidth` (640dp). `SettingsRhythmGuardTest` fails the build for a hand-styled heading or a literal spacer in Settings code. The page that was "Urbit" is "Your node".
+
+## Dialogs
+
+Every dialog is a `TalonDialog`, never a direct `AlertDialog(`. Its buttons run, left to right: a red `danger` action at the start, a gap of at least 24dp, `secondary` choices as text, `Cancel` as text, then the one filled main button. A destructive confirm (delete, kick) is the `danger` action with no main button, so the filled button is never red. A row too narrow for its buttons moves a whole button down and never cuts a label. `DialogOrderGuardTest` fails the build for a direct `AlertDialog(` outside its short list of files that wait for their own redesign.
+
+## Forms
+
+A form's fields are never wider than `FORM_MAX_WIDTH` (640dp) and share one column, so they are equal within a form. A form's scroll area fills the window, so its scrollbar stays at the window's edge, and `FormColumn` centres the 640dp column in it.
+
+A timed event is asked for by `Starts` and `Ends`, not by a length in minutes. Moving Starts moves Ends with it and keeps the length. Only Ends changes the length, so an event edited by name alone is sent with the length it had. An end before the start means the next day. Time zone, reminders, guests and a video call sit in one `MoreRow` that is folded for a new event and open for one that has any of them. See `EventTimes.kt`.
+
 ## How to extend
 
 1. **Needing a new semantic color?** Add it to both `LightColors` and

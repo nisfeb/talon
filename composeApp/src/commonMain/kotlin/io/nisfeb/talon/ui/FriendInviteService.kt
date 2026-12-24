@@ -52,6 +52,11 @@ sealed class InviteRecipient {
         val dedupeKey: String get() = "phone:$e164"
     }
 
+    /** An address already on Groundwire: nothing to invite them to, so the card opens a chat. */
+    data class Ship(val ship: String) : InviteRecipient() {
+        val dedupeKey: String get() = "ship:$ship"
+    }
+
     data class Invalid(val reason: String) : InviteRecipient()
 }
 
@@ -152,6 +157,16 @@ fun classifyInviteRecipient(raw: String): InviteRecipient {
         else InviteRecipient.Invalid("Enter a valid email address (e.g. friend@example.com).")
     }
 
+    // A ship's name, with its tilde or without it. A lone word such as
+    // "zod" is a word, not a ship, so a bare one needs a hyphen.
+    if (cleaned.startsWith("~")) {
+        return if (io.nisfeb.talon.urbit.isValidPatp(cleaned)) InviteRecipient.Ship(cleaned)
+        else InviteRecipient.Invalid("That isn't a ship's name. Enter an email address, phone number or ~address.")
+    }
+    if ('-' in cleaned && cleaned.all { it.isLetter() || it == '-' } && io.nisfeb.talon.urbit.isValidPatp("~$cleaned")) {
+        return InviteRecipient.Ship("~$cleaned")
+    }
+
     val e164 = normalizePhoneToE164(cleaned)
     if (e164 != null) {
         return InviteRecipient.Phone(e164 = e164, display = cleaned)
@@ -165,6 +180,20 @@ fun classifyInviteRecipient(raw: String): InviteRecipient {
             "Enter an email address or phone number (e.g. friend@example.com or +1 555-234-5678)."
         },
     )
+}
+
+/**
+ * The one line under the invite field: what the button will do for the
+ * value typed, or why it will not. Null for nothing typed.
+ */
+fun inviteHelper(recipient: InviteRecipient, portalSignedIn: Boolean): String? = when (recipient) {
+    InviteRecipient.Empty -> null
+    is InviteRecipient.Email -> "Opens an email to ${recipient.address}"
+    is InviteRecipient.Phone ->
+        if (portalSignedIn) "Sends \"${InfinitumSmsInviteClient.MESSAGE_WAITING_TEXT}\" via Infinitum SMS to ${recipient.e164}"
+        else "Opens a text to ${recipient.e164}"
+    is InviteRecipient.Ship -> "Opens a chat with ${recipient.ship}"
+    is InviteRecipient.Invalid -> recipient.reason
 }
 
 /**

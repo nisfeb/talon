@@ -61,6 +61,9 @@ fun isShipSlow(t: Throwable): Boolean =
  */
 private val SHIP_DOWN = Regex("""^(?:(?:channel (?:PUT|SSE)|scry \S+|thread \S+|[A-Z]+ /\S*): |login )HTTP 50[234]$""")
 
+/** "scry <app><path>: HTTP 404" or "HTTP 500": the ship has no such app or path. */
+private val SCRY_MISSING = Regex("""^scry \S+: HTTP (?:404|500)$""")
+
 /**
  * A failure as the person is told it: [line] in words, the error whole in
  * [details] behind "Copy error details", and [calm] where the ship was
@@ -90,6 +93,12 @@ fun problemOf(what: String, err: Throwable): Problem {
 }
 
 /**
+ * A [line] already in words, as a [Problem]: the words are kept, and
+ * [cause] becomes the details behind "Details".
+ */
+fun problemOfLine(line: String, cause: Throwable? = null): Problem = Problem(line, cause?.let(::errorDetailsOf))
+
+/**
  * The calm line over a chat while [queued] writes wait for the ship, in
  * the words vere's healthz gives: busy, down, or out of reach; slow when
  * it has not said, or says it is idle.
@@ -115,6 +124,8 @@ internal fun readableReason(message: String?): String? {
     val first = message?.lineSequence()?.firstOrNull()?.trim().orEmpty()
     // The internal path never reaches the line: said as what it means.
     if (SHIP_DOWN.matches(first)) return "your Groundwire node is down or out of reach"
+    // A path its agent does not serve, or is not installed: not "something went wrong".
+    if (SCRY_MISSING.matches(first)) return "your Groundwire node does not have that."
     val technical = first.isEmpty() || first.length > 160 ||
         listOf("://", "Exception", "{", "<", "[url=").any { it in first }
     return first.takeUnless { technical }

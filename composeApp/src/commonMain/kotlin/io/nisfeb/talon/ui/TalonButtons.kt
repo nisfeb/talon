@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.ui.theme.accentInk
 import io.nisfeb.talon.ui.theme.selectedTint
 
@@ -39,6 +40,11 @@ fun Button(
     content: @Composable RowScope.() -> Unit,
 ) = androidx.compose.material3.Button(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
 
+/** Material's outline is one shade off a dark card, so the button read as bare text. */
+@Composable
+private fun quietOutline(enabled: Boolean) =
+    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 1f else DISABLED_STRENGTH))
+
 @Composable
 fun OutlinedButton(
     onClick: () -> Unit,
@@ -47,7 +53,7 @@ fun OutlinedButton(
     shape: Shape = MaterialTheme.shapes.small,
     colors: ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.accentInk),
     elevation: ButtonElevation? = null,
-    border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled),
+    border: BorderStroke? = quietOutline(enabled),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null,
     content: @Composable RowScope.() -> Unit,
@@ -59,18 +65,21 @@ fun ChoiceButton(
     selected: Boolean,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    shape: Shape = MaterialTheme.shapes.small,
     content: @Composable RowScope.() -> Unit,
 ) = OutlinedButton(
     onClick = onClick,
-    modifier = Modifier.semantics { this.selected = selected },
+    modifier = modifier.semantics { this.selected = selected },
     enabled = enabled,
+    shape = shape,
     colors = if (selected) ButtonDefaults.outlinedButtonColors(
         containerColor = MaterialTheme.selectedTint, contentColor = MaterialTheme.accentInk,
         // Still the chosen one while it waits.
         disabledContainerColor = MaterialTheme.selectedTint.copy(alpha = DISABLED_STRENGTH),
     )
     else ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.accentInk),
-    border = if (selected) selectedOutline(if (enabled) 1f else DISABLED_STRENGTH) else ButtonDefaults.outlinedButtonBorder(enabled),
+    border = if (selected) selectedOutline(if (enabled) 1f else DISABLED_STRENGTH) else quietOutline(enabled),
     content = content,
 )
 
@@ -143,12 +152,13 @@ fun ConfirmDestructive(
     dismiss: String = "Cancel",
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-) = androidx.compose.material3.AlertDialog(
+) = TalonDialog(
     onDismissRequest = onDismiss,
-    title = { androidx.compose.material3.Text(title) },
+    title = title,
+    confirm = null,
+    cancel = DialogAction(dismiss, onClick = onDismiss),
+    danger = DialogAction(confirm) { onDismiss(); onConfirm() },
     text = { androidx.compose.material3.Text(text) },
-    confirmButton = { DestructiveTextButton(onClick = { onDismiss(); onConfirm() }) { androidx.compose.material3.Text(confirm) } },
-    dismissButton = { TextButton(onClick = onDismiss) { androidx.compose.material3.Text(dismiss) } },
 )
 
 /**

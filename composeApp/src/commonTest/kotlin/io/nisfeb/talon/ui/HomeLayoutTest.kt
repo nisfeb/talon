@@ -124,6 +124,71 @@ class HomeLayoutTest {
         assertEquals(many.take(HOME_PINNED_MAX), w.pinned, "order is the order they were pinned")
     }
 
+
+    // ─── the default page: Today first ─────────────────────────────
+
+    /** What the default page was before Today came first, as it was stored. */
+    private val oldDefault = """{"widgets":[
+        {"kind":"CLOCK","col":0,"row":0,"span":5,"rows":9},
+        {"kind":"NEEDS","count":5,"col":0,"row":9,"span":5,"rows":6},
+        {"kind":"MESSAGES","count":5,"col":5,"row":0,"span":7,"rows":5},
+        {"kind":"MAIL","count":5,"col":5,"row":5,"span":7,"rows":4},
+        {"kind":"CALENDAR","col":0,"row":15,"span":5,"rows":4},
+        {"kind":"ASSISTANT","col":9,"row":9,"span":3,"rows":3},
+        {"kind":"STATUS","visible":false,"count":5,"col":5,"row":9,"span":7,"rows":4}],
+        "version":5}"""
+
+    @Test
+    fun `the default reads Today, Needs you, Chat, Mail, then the dial`() {
+        val order = HomeLayout.DEFAULT.shown.sortedWith(compareBy({ it.row }, { it.col })).map { it.kind }
+        assertEquals(
+            listOf(
+                HomeWidgetKind.CALENDAR, HomeWidgetKind.NEEDS, HomeWidgetKind.MESSAGES,
+                HomeWidgetKind.MAIL, HomeWidgetKind.CLOCK,
+            ),
+            order.take(5),
+        )
+        val today = HomeLayout.DEFAULT[HomeWidgetKind.CALENDAR]
+        assertEquals(0 to 0, today.col to today.row)
+    }
+
+    @Test
+    fun `the dial in the default is a card, and can still be made big`() {
+        val dial = HomeLayout.DEFAULT[HomeWidgetKind.CLOCK]
+        assertTrue(dial.rows <= 5, "a small card: ${dial.rows} rows")
+        assertEquals(12, HomeLayout.DEFAULT.with(dial.copy(rows = 12))[HomeWidgetKind.CLOCK].rows)
+        assertTrue(io.nisfeb.talon.ui.screens.dialSizeFor(12) > io.nisfeb.talon.ui.screens.dialSizeFor(dial.rows))
+    }
+
+    @Test
+    fun `the default has no overlaps and survives a round trip`() {
+        val shown = HomeLayout.DEFAULT.shown
+        for (i in shown.indices) for (j in i + 1 until shown.size) {
+            assertTrue(!overlaps(shown[i], shown[j]), "${shown[i].kind} sits on ${shown[j].kind}")
+        }
+        assertEquals(HomeLayout.DEFAULT.widgets, HomeLayoutCodec.decode(HomeLayoutCodec.encode(HomeLayout.DEFAULT)).widgets)
+    }
+
+    @Test
+    fun `a page stored from the old default is still the old default`() {
+        val back = HomeLayoutCodec.decode(oldDefault)
+        fun w(k: HomeWidgetKind) = back[k].let { listOf(it.col, it.row, it.span, it.rows, it.count) to it.visible }
+        assertEquals(listOf(0, 0, 5, 9, 5) to true, w(HomeWidgetKind.CLOCK))
+        assertEquals(listOf(0, 9, 5, 6, 5) to true, w(HomeWidgetKind.NEEDS))
+        assertEquals(listOf(5, 0, 7, 5, 5) to true, w(HomeWidgetKind.MESSAGES))
+        assertEquals(listOf(5, 5, 7, 4, 5) to true, w(HomeWidgetKind.MAIL))
+        assertEquals(listOf(0, 15, 5, 4, 5) to true, w(HomeWidgetKind.CALENDAR))
+        assertEquals(listOf(9, 9, 3, 3, 5) to true, w(HomeWidgetKind.ASSISTANT))
+        assertEquals(listOf(5, 9, 7, 4, 5) to false, w(HomeWidgetKind.STATUS))
+        assertEquals(HOME_LAYOUT_VERSION, 5, "no version bump, so no migration runs on a stored page")
+    }
+
+    @Test
+    fun `a blank or corrupt store reads as the new default`() {
+        assertEquals(HomeLayout.DEFAULT, HomeLayoutCodec.decode(""))
+        assertEquals(HomeLayout.DEFAULT, HomeLayoutCodec.decode("{not json"))
+        assertEquals(0 to 0, HomeLayoutCodec.decode("")[HomeWidgetKind.CALENDAR].let { it.col to it.row })
+    }
 }
 
 class HomeResizeTest {
@@ -371,5 +436,34 @@ class NeedsWidgetArrivalTest {
         assertEquals(1, squareSpan(3, 40f, 0f))
         assertEquals(1, HomeWidget(HomeWidgetKind.ASSISTANT, span = 1).sane().span, "a square widget may be one column")
         assertEquals(HOME_SPAN_RANGE.first, HomeWidget(HomeWidgetKind.MAIL, span = 1).sane().span, "the others keep their floor")
+    }
+
+    @Test
+    fun `the default page is pinned, every widget's place and size`() {
+        val d = HomeLayout.DEFAULT
+        assertEquals(HOME_LAYOUT_VERSION, d.version)
+        fun w(k: HomeWidgetKind) = d[k].let { listOf(it.visible, it.col, it.row, it.span, it.rows, it.count) }
+        assertEquals(listOf(true, 0, 0, 6, 14, 5), w(HomeWidgetKind.CALENDAR))
+        assertEquals(listOf(true, 6, 0, 6, 7, 5), w(HomeWidgetKind.NEEDS))
+        assertEquals(listOf(true, 6, 7, 6, 6, 5), w(HomeWidgetKind.MESSAGES))
+        assertEquals(listOf(true, 6, 13, 6, 5, 5), w(HomeWidgetKind.MAIL))
+        assertEquals(listOf(true, 0, 14, 6, 4, 5), w(HomeWidgetKind.CLOCK))
+        assertEquals(listOf(true, 0, 18, 3, 3, 5), w(HomeWidgetKind.ASSISTANT))
+        assertEquals(listOf(false, 6, 18, 6, 4, 5), w(HomeWidgetKind.STATUS))
+        assertEquals(HomeWidgetKind.entries.size, d.widgets.size)
+    }
+
+    @Test
+    fun `a saved page without the assistant gets it below what is shown, not below what is hidden`() {
+        val saved = HomeLayout(listOf(
+            HomeWidget(HomeWidgetKind.CLOCK, col = 0, row = 0, span = 6, rows = 5),
+            HomeWidget(HomeWidgetKind.MAIL, visible = false, col = 0, row = 5, span = 6, rows = 18),
+        )).complete()
+        val tile = saved[HomeWidgetKind.ASSISTANT]
+        assertTrue(tile.visible)
+        assertEquals(5, tile.row, "under the clock, the lowest shown widget")
+        assertEquals(HOME_COLUMNS - 3, tile.col)
+        assertEquals(3, tile.span)
+        assertEquals(3, tile.rows)
     }
 }

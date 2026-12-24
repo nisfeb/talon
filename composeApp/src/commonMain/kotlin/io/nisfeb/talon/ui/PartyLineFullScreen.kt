@@ -3,10 +3,12 @@ package io.nisfeb.talon.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -176,8 +178,11 @@ fun PartyLineFullScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
+            // In a window too short for them all these scroll, so Leave
+            // below them always has its place.
             FlowRow(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -286,12 +291,16 @@ fun PartyLineFullScreen(
                         Icon(Icons.Filled.MoreVert, contentDescription = null, modifier = Modifier.size(26.dp))
                     }
                 }
-
+            }
+            // Leave sits alone beneath the rest, solid red, so it is not
+            // hit by accident and can never wrap in beside Mute.
+            Box(Modifier.fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.Center) {
                 ControlButton(
                     label = if (directCall) "Hang up" else "Leave",
                     onClick = onLeave,
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                    tag = "leave-button",
                 ) {
                     Icon(
                         TalonIcons.CallEnd,
@@ -357,14 +366,8 @@ fun PartyLineFullScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (!directCall) {
-                        val n = state.members.size
-                        val listening = when (state.listeners) {
-                            0 -> ""
-                            1 -> " · 1 listening"
-                            else -> " · ${state.listeners} listening"
-                        }
                         Text(
-                            "${if (n == 1) "1 person" else "$n people"} on the line$listening",
+                            headcountLine(state.members.size, state.listeners),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -425,6 +428,19 @@ fun PartyLineFullScreen(
                 ) {
                     items(state.members, key = { it.ship }) { participant(it) }
                 }
+            } else if (partyVideoSupported && !directCall) {
+                // Nobody's camera is on: the people are the picture.
+                PeopleTiles(
+                    members = state.members,
+                    selfShip = selfShip,
+                    nameFor = nameFor,
+                    ops = state.ops,
+                    onMessage = onMessage,
+                    onRevokeSpeaking = onRevokeSpeaking,
+                    onRestoreSpeaking = onRestoreSpeaking,
+                    listeners = state.listeners,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
             } else {
                 videoPane?.invoke(gallery)
                 LazyColumn(
@@ -449,6 +465,8 @@ private fun ControlButton(
     contentColor: Color = if (on) MaterialTheme.accentInk else MaterialTheme.colorScheme.onSurfaceVariant,
     /** What explore-by-touch says, where the word under it is not enough. */
     description: String = label,
+    /** A test tag on the circle, so a test can read its colours. */
+    tag: String? = null,
     icon: @Composable () -> Unit,
 ) {
     // The circle and the word under it are one button: the word used to
@@ -466,7 +484,9 @@ private fun ControlButton(
             border = if (on) selectedOutline() else null,
             // The icon carries no contentDescription; naming the circle
             // names the button on explore-by-touch.
-            modifier = Modifier.size(58.dp).semantics { contentDescription = description },
+            modifier = Modifier.size(58.dp)
+                .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+                .semantics { contentDescription = description },
         ) {
             Box(contentAlignment = Alignment.Center) { icon() }
         }

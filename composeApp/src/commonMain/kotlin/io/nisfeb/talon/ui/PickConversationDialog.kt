@@ -47,9 +47,10 @@ fun PickConversationDialog(
             .filter { q.isEmpty() || contactMap.conversationLabel(it.whom).contains(q, ignoreCase = true) || it.whom.contains(q, ignoreCase = true) }
             .take(60)
     }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = title,
+        confirm = null,
         text = {
             Column {
                 OutlinedTextField(value = query, onValueChange = { query = it }, placeholder = { Text("Search") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -65,7 +66,5 @@ fun PickConversationDialog(
                 }
             }
         },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.test.Test
@@ -44,8 +46,8 @@ class TouchMenuTest {
 
     @Test
     fun `a group of one is its item, and a group of more is one row`() {
-        val a = MenuAct("a", {})
-        val b = MenuAct("b", {})
+        val a = MenuAct("a", Icons.Filled.Star, {})
+        val b = MenuAct("b", Icons.Filled.Star, {})
         assertEquals(emptyList(), group("More", emptyList()))
         assertEquals(listOf<TouchEntry>(a), group("More", listOf(a)))
         val g = assertIs<MenuGroup>(group("More", listOf(a, b)).single())

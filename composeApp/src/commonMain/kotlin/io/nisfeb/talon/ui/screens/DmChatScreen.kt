@@ -1,4 +1,9 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.selectedLook
 import androidx.compose.foundation.layout.only
@@ -1015,14 +1020,27 @@ fun DmChatScreen(
             // message does (sneagan, 2026-11-10); not in a request, where
             // the picture opens nothing either.
             val toProfile = whom.startsWith("~") && !guarded
-            Text(
+            if (whom.startsWith("~")) {
+                // Read from the row, not the contact map: the map ignores a status change.
+                // Keyed, so a switch to another chat starts with no status
+                // rather than the last chat's until the row comes.
+                androidx.compose.runtime.key(whom) {
+                    val theirContact by remember { db.contacts().streamOne(whom) }.collectAsState(initial = null)
+                    io.nisfeb.talon.ui.ChatHeaderIdentity(
+                        whom = whom,
+                        contactMap = contactMap,
+                        guarded = guarded,
+                        status = theirContact?.status,
+                        onOpenProfile = if (toProfile) ({ onAvatarTap(whom) }) else null,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else Text(
                 contactMap.conversationLabel(whom),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-                    .then(if (toProfile) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Open profile") { onAvatarTap(whom) } else Modifier)
-                    .padding(start = 4.dp),
+                modifier = Modifier.weight(1f).padding(start = 4.dp),
             )
             // Group/channel chats only for v1 — clubs (`0v...`) don't
             // map to a single group flag, so GroupInfoPane's "View
@@ -1620,27 +1638,23 @@ fun DmChatScreen(
 
 
     catchUpSummary?.let { summary ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { catchUpSummary = null },
-            title = { Text("Catch me up") },
+            title = "Catch me up",
+            confirm = DialogAction("Got it") { catchUpSummary = null },
+            cancel = null,
             text = { Text(summary, style = MaterialTheme.typography.bodyMedium) },
-            confirmButton = {
-                TextButton(onClick = { catchUpSummary = null }) { Text("Got it") }
-            },
         )
     }
 
     catchUpError?.let { err ->
-        AlertDialog(
+        val canTopUp = onTopUp != null && io.nisfeb.talon.ui.isArmillaryPurchaseSupported && io.nisfeb.talon.ai.isOutOfCredit(err.line)
+        TalonDialog(
             onDismissRequest = { catchUpError = null },
-            title = { Text("Catch me up failed") },
+            title = "Catch me up failed",
+            confirm = if (canTopUp) DialogAction("Top up") { catchUpError = null; onTopUp?.invoke() } else DialogAction("OK") { catchUpError = null },
+            cancel = if (canTopUp) DialogAction("Close") { catchUpError = null } else null,
             text = { io.nisfeb.talon.ui.ProblemLine(err) },
-            confirmButton = {
-                TextButton(onClick = { catchUpError = null }) { Text("OK") }
-            },
-            dismissButton = if (onTopUp != null && io.nisfeb.talon.ui.isArmillaryPurchaseSupported && io.nisfeb.talon.ai.isOutOfCredit(err.line)) ({
-                TextButton(onClick = { catchUpError = null; onTopUp() }) { Text("Top up") }
-            }) else null,
         )
     }
 
@@ -1659,17 +1673,10 @@ fun DmChatScreen(
     }
 
     confirmingReport?.let { target ->
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { confirmingReport = null },
-            title = { Text("Report message?") },
-            text = {
-                Text(
-                    "Sends this message to the group's admins for review. " +
-                        "They'll see who reported it.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
+            title = "Report message?",
+            confirm = DialogAction("Report") {
                     val toReport = target
                     confirmingReport = null
                     val flag = contactMap.groupOfChannel(whom)
@@ -1686,10 +1693,12 @@ fun DmChatScreen(
                             }
                         }
                     }
-                }) { Text("Report") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmingReport = null }) { Text("Cancel") }
+                },
+            text = {
+                Text(
+                    "Sends this message to the group's admins for review. " +
+                        "They'll see who reported it.",
+                )
             },
         )
     }
@@ -1708,48 +1717,22 @@ fun DmChatScreen(
         var publishing by remember(target.id) { mutableStateOf(false) }
         var resultUrb by remember(target.id) { mutableStateOf<String?>(null) }
         var pubError by remember(target.id) { mutableStateOf<io.nisfeb.talon.util.Problem?>(null) }
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { if (!publishing) publishTarget = null },
-            title = { Text(if (resultUrb != null) "Published to Lattice" else "Publish to Lattice") },
-            text = {
-                val urb = resultUrb
-                if (urb != null) {
-                    Text("Published at\n\n$urb")
-                } else {
-                    androidx.compose.foundation.layout.Column(
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            "Publishes this message and its thread replies as a " +
-                                "note on your own Groundwire node.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            label = { Text("Title") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        pubError?.let { io.nisfeb.talon.ui.ProblemLine(it) }
-                    }
-                }
-            },
-            confirmButton = {
-                val urb = resultUrb
-                if (urb != null) {
-                    TextButton(onClick = {
+            title = if (resultUrb != null) "Published to Lattice" else "Publish to Lattice",
+            confirm = resultUrb?.let { urb ->
+                DialogAction("Add link to message") {
                         val cur = composerState.draft.text
                         composerState.draft = androidx.compose.ui.text.input.TextFieldValue(
                             if (cur.isBlank()) urb else "$cur $urb",
                         )
                         publishTarget = null
-                    }) { Text("Add link to message") }
-                } else {
-                    TextButton(
-                        enabled = !publishing && title.text.isNotBlank() &&
-                            publishShipUrl != null && publishCookie != null,
-                        onClick = {
+                    }
+            } ?: DialogAction(
+                if (publishing) "Publishing…" else "Publish",
+                enabled = !publishing && title.text.isNotBlank() &&
+                    publishShipUrl != null && publishCookie != null,
+            ) {
                             publishing = true
                             pubError = null
                             val ttl = title.text.trim()
@@ -1776,13 +1759,30 @@ fun DmChatScreen(
                                     }
                                 publishing = false
                             }
-                        },
-                    ) { Text(if (publishing) "Publishing…" else "Publish") }
-                }
             },
-            dismissButton = {
-                TextButton(onClick = { if (!publishing) publishTarget = null }) {
-                    Text(if (resultUrb != null) "Done" else "Cancel")
+            cancel = DialogAction(if (resultUrb != null) "Done" else "Cancel") { if (!publishing) publishTarget = null },
+            text = {
+                val urb = resultUrb
+                if (urb != null) {
+                    Text("Published at\n\n$urb")
+                } else {
+                    androidx.compose.foundation.layout.Column(
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Publishes this message and its thread replies as a " +
+                                "note on your own Groundwire node.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            label = { Text("Title") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        pubError?.let { io.nisfeb.talon.ui.ProblemLine(it) }
+                    }
                 }
             },
         )
@@ -2828,34 +2828,34 @@ private fun MessageActionMenu(
     val onShip = !isLocalOnly(message.id)
     val sending = !onShip && message.status == "pending"
     val canReply = message.parentId == null && onShip
-    val copyText = MenuAct("Copy text", onCopy)
-    val copyMarkdown = MenuAct("Copy as Markdown", onCopyMarkdown)
-    val copyLink = MenuAct("Copy link", onCopyLink).takeIf { onShip }
-    val bookmark = MenuAct(if (isBookmarked) "Remove bookmark" else "Bookmark", onToggleBookmark).takeIf { canBookmark && onShip }
-    val reply = MenuAct("Reply in thread", onReply).takeIf { canReply }
-    val event = onMakeEvent?.let { MenuAct("New event", it) }
-    val task = onMakeTask?.let { MenuAct("New task", it) }
-    val quote = MenuAct("Quote", onQuote).takeIf { canQuote && onShip }
+    val copyText = MenuAct("Copy text", TalonIcons.ContentCopy, onCopy)
+    val copyMarkdown = MenuAct("Copy as Markdown", TalonIcons.ContentCopy, onCopyMarkdown)
+    val copyLink = MenuAct("Copy link", TalonIcons.Link, onCopyLink).takeIf { onShip }
+    val bookmark = MenuAct(if (isBookmarked) "Remove bookmark" else "Bookmark", Icons.Filled.Star, onToggleBookmark).takeIf { canBookmark && onShip }
+    val reply = MenuAct("Reply in thread", TalonIcons.Reply, onReply).takeIf { canReply }
+    val event = onMakeEvent?.let { MenuAct("New event", TalonIcons.CalendarToday, it) }
+    val task = onMakeTask?.let { MenuAct("New task", TalonIcons.Checklist, it) }
+    val quote = MenuAct("Quote", TalonIcons.FormatQuote, onQuote).takeIf { canQuote && onShip }
     // Edit on channel chats only — %chat (DMs + clubs) silently
     // ignores edit pokes. Thread replies have their own Edit
     // affordance in ThreadActionSheet; top-level posts get it here.
-    val edit = MenuAct("Edit", onEdit).takeIf { isMine && isChannel && message.parentId == null && onShip }
-    val follow = followLabel?.takeIf { onShip }?.let { MenuAct(it, onToggleFollow) }
+    val edit = MenuAct("Edit", Icons.Filled.Edit, onEdit).takeIf { isMine && isChannel && message.parentId == null && onShip }
+    val follow = followLabel?.takeIf { onShip }?.let { MenuAct(it, Icons.Filled.Notifications, onToggleFollow) }
     // Pin / Unpin — chat channels only, top-level posts only.
-    val pin = MenuAct(if (isPinned) "Unpin" else "Pin", onTogglePin).takeIf { canPin && onShip }
+    val pin = MenuAct(if (isPinned) "Unpin" else "Pin", TalonIcons.PushPin, onTogglePin).takeIf { canPin && onShip }
     // Report — other people's messages in group channels only:
     // flag-content routes through the group host, so DMs have
     // nowhere to send it, and reporting yourself is noise.
-    val report = MenuAct("Report", onReport, danger = true).takeIf { !isMine && isChannel }
+    val report = MenuAct("Report", TalonIcons.Flag, onReport, danger = true).takeIf { !isMine && isChannel }
     // Publish this message (and its thread replies) as a
     // Lattice note on your own ship. Channel content only.
-    val publish = MenuAct("Publish to Lattice", onPublish).takeIf { isChannel }
+    val publish = MenuAct("Publish to Lattice", TalonIcons.Article, onPublish).takeIf { isChannel }
     // Your own always; other people's only where you can
     // actually moderate. Offering it to everyone and letting
     // the ship refuse was the old behaviour: the row stayed
     // put, nothing said why, and the app had advertised a
     // power the reader did not have.
-    val delete = MenuAct(if (isMine) "Delete" else "Delete (admin)", onDelete, danger = true)
+    val delete = MenuAct(if (isMine) "Delete" else "Delete (admin)", Icons.Filled.Delete, onDelete, danger = true)
         .takeIf { (isMine || (isChannel && canModerate)) && !sending }
 
     LocalTouchMenuSide.current?.let { side ->
@@ -2873,81 +2873,17 @@ private fun MessageActionMenu(
         return
     }
 
-    // Compact density tokens. The previous menu used Material's
-    // default 8.dp spacedBy + full TextButton heights (~48.dp each)
-    // and a 16.dp-tall HorizontalDivider, which on a row with 6-8
-    // actions stacked to ~400.dp of dropdown — too tall for
-    // single-thumb reach on phones.
-    val itemPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-    val itemMinHeight = 30.dp
-    Column(
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-            if (onShip) {
-                // Usage-ranked reactions first, then the palette, so the
-                // row is always 8 wide even before the user has reacted
-                // much.
-                val suggested = rememberSuggestedReactions(db, 8)
-
-                // One line of reactions, the emoji browser at its end: the
-                // "React" heading over them took a row of its own.
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                ) {
-                    suggested.forEach { code ->
-                        val glyph = ReactionPalette.display(code)
-                        Text(
-                            glyph,
-                            fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onPickReaction(code) }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                        )
-                    }
-                    io.nisfeb.talon.ui.IconButton(tip = "Browse emojis", onClick = onBrowseEmoji,
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = "Browse emojis",
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-            }
-            // Action rows — short, left-aligned, full-width so the
-            // tap target spans the popover and reads like a menu
-            // item instead of a centered button. minHeight 36 (vs
-            // Material default 48) is the main driver of total
-            // popover height. The menu's own ink, not the button's.
-            val ink = androidx.compose.material3.LocalContentColor.current
-            listOfNotNull(
-                copyText, copyMarkdown, copyLink, bookmark, reply, event, task,
-                quote, edit, follow, pin, report, publish, delete,
-            ).forEach { act ->
-                TextButton(
-                    onClick = act.onClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = itemMinHeight),
-                    contentPadding = itemPadding,
-                    shape = RoundedCornerShape(6.dp),
-                ) {
-                    Text(
-                        act.label,
-                        color = if (act.danger) MaterialTheme.colorScheme.error else ink,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-    }
+    // One body for the chat and the thread, in the phone menu's order.
+    DesktopMenuBody(
+        sections = desktopMenuSections(
+            reply = reply, quote = quote, edit = edit,
+            copies = listOfNotNull(copyText, copyMarkdown, copyLink),
+            bookmark = bookmark,
+            rest = listOfNotNull(follow, pin, event, task, publish),
+            report = report, delete = delete,
+        ),
+        header = if (onShip) ({ QuickReactions(db, onPickReaction, onBrowseEmoji) }) else null,
+    )
 }
 
 /**

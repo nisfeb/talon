@@ -17,6 +17,12 @@ internal val BrandAmber = Color(0xFFF59E0B)
 /** [BrandAmber] as text on a light page, where the amber itself is 2.1:1. */
 internal val BrandAmberInk = Color(0xFFB45309)
 
+/** The thin edge of a card that is waiting for you, on a light page. See [waitingEdge]. */
+internal val WaitingAmber = Color(0xFFD97706)
+
+/** [WaitingAmber] on a dark page. */
+internal val WaitingAmberDark = Color(0xFFFBBF24)
+
 private val LightColors = lightColorScheme(
     primary              = BrandAmber,
     onPrimary            = Color(0xFF1C1917),

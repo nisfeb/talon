@@ -45,8 +45,32 @@ class WhatsNewTest {
             actions = listOf(NewAction("a1", "task", "Call the shop", "claude-code", "Thu 24 Sep")),
         )
         assertEquals(listOf(NewKind.MENTION, NewKind.ACTION, NewKind.UNREAD), rows.map { it.kind })
-        assertEquals("task proposed by claude-code, due Thu 24 Sep", rows[1].line)
+        assertEquals("Task, suggested by Orrery, due Thu 24 Sep", rows[1].line)
         assertEquals(0L, rows[1].atMs, "a due is not when something happened, and shown as one read 'just now'")
+    }
+
+    @Test
+    fun `a suggestion reads suggested by Orrery, whoever filed it`() {
+        for (by in listOf("claude-code", "", "generator")) {
+            val rows = whatsNew(
+                emptyList(), emptyMap(), emptyList(), emptyList(), us, 10, { it }, { "said" },
+                actions = listOf(NewAction("a1", "message", "Tell Theo", by, null)),
+            )
+            assertEquals("Message, suggested by Orrery", rows.single().line, "by = \"$by\"")
+        }
+    }
+
+    @Test
+    fun `an action row carries its id for answering, and no other row does`() {
+        val rows = whatsNew(
+            listOf(msg("~dalsyd", "~dalsyd", 100)),
+            keyed(mapOf("~dalsyd" to unread(1))),
+            listOf(NewMail("m1", "~nec", "Hi", 5)), listOf("~nec/club"), us, 10, { it }, { "said" },
+            actions = listOf(NewAction("a1", "task", "Call", "x", null)),
+        )
+        assertEquals(listOf("a1"), rows.mapNotNull { it.answerId })
+        assertEquals(NewKind.ACTION, rows.single { it.answerId != null }.kind)
+        assertEquals(4, rows.size)
     }
 
     @Test

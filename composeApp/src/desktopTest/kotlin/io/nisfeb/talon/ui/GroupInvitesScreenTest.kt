@@ -24,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -64,6 +65,9 @@ class GroupInvitesScreenTest {
         override fun setText(annotatedString: androidx.compose.ui.text.AnnotatedString) { copied += annotatedString.text }
     }
 
+    private val sentInvites = InMemorySentInvites()
+    private val screenShown = androidx.compose.runtime.mutableStateOf(true)
+
     private fun invitesWith(prepare: FakeShip.() -> Unit = {}, block: ComposeUiTest.(FakeShip, TlonChatRepo) -> Unit) {
         val tmp = createTempDirectory(prefix = "talon-invites-").toFile()
         val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
@@ -79,9 +83,10 @@ class GroupInvitesScreenTest {
                         LocalTextSharer provides sharer,
                         LocalFriendInviteService provides friendInviteService,
                         LocalDeviceContactsImporter provides contactsImporter,
+                        LocalSentInvites provides sentInvites,
                         androidx.compose.ui.platform.LocalClipboardManager provides clipboard,
                     ) {
-                        TalonTheme(darkTheme = false) { GroupInvitesScreen(repo = repo, onBack = {}, ourShip = "~zod", ourName = "Zod") }
+                        TalonTheme(darkTheme = false) { if (screenShown.value) GroupInvitesScreen(repo = repo, onBack = {}, ourShip = "~zod", ourName = "Zod") }
                     }
                 }
                 waitUntil(timeoutMillis = 5_000) { repo.invitesFlow.value != null || shows("Couldn't load invites") }
@@ -229,8 +234,61 @@ class GroupInvitesScreenTest {
     }
 
     @Test
+    fun `Waiting says an invite handed to a mail or messages app was opened, not sent`() = invites {
+        val at = java.time.LocalDate.of(2026, 12, 20).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        sentInvites.add(SentInvite("email:a@b.co", "a@b.co", SentVia.Email, at))
+        sentInvites.add(SentInvite("phone:+15552223333", "+1 555-222-3333", SentVia.TextOpened, at + 1))
+        waitUntil(timeoutMillis = 5_000) { shows("Waiting") }
+        waitForIdle()
+        assertTrue(shows("Opened in email, Dec 20"), "the mail one")
+        assertTrue(shows("Opened in messages, Dec 20"), "the messages one")
+        assertTrue(!shows("Sent by email, Dec 20"))
+    }
+
+    @Test
+    fun `Waiting lists what was sent, Resend sends it again, and dismissing removes it`() = invites {
+        assertTrue(!shows("Waiting"), "nothing sent, no Waiting")
+        val at = java.time.LocalDate.of(2026, 12, 20).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        sentInvites.add(SentInvite("phone:+15552223333", "+1 555-222-3333", SentVia.Text, at))
+        waitUntil(timeoutMillis = 5_000) { shows("Waiting") }
+        assertTrue(shows("+1 555-222-3333") && shows("Sent by text, Dec 20"))
+        onNodeWithText("Resend").performClick()
+        waitUntil(timeoutMillis = 5_000) { smsSent.isNotEmpty() }
+        assertEquals(listOf("+15552223333"), smsSent.toList())
+        onNodeWithContentDescription("Dismiss +1 555-222-3333").performClick()
+        waitUntil(timeoutMillis = 5_000) { !shows("Waiting") }
+        assertTrue(sentInvites.all.value.isEmpty())
+    }
+
+    @Test
+    fun `leaving midway, an accept finishes once after the screen is left`() = invitesWith(prepare = { holdPoke = 1_500 }) { ship, repo ->
+        onNodeWithText("Accept").performClick()
+        screenShown.value = false
+        waitForIdle()
+        waitUntil(timeoutMillis = 15_000) { repo.joiningFlow.value.any { it.flag == "~nec/garden" } }
+        assertEquals(1, ship.pokesTo("groups").count { it.mark == "group-join" })
+    }
+
+    @Test
+    fun `leaving midway, a decline finishes once after the screen is left`() = invitesWith(prepare = { holdPoke = 1_500 }) { ship, repo ->
+        onNodeWithText("Decline").performClick()
+        screenShown.value = false
+        waitForIdle()
+        waitUntil(timeoutMillis = 15_000) { repo.invitesFlow.value.orEmpty().none { it.flag == "~nec/garden" } }
+        assertEquals(1, ship.pokesTo("groups").count { it.mark == "invite-decline" })
+    }
+
+    @Test
+    fun `the field leads the screen under the title`() = invites {
+        val title = onNodeWithText("Invites").fetchSemanticsNode().boundsInRoot.top
+        val field = onNodeWithText("Email, phone or ~address").fetchSemanticsNode().boundsInRoot.top
+        val groups = onNodeWithText("Invites to groups").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(title < field && field < groups, "title $title, field $field, groups $groups")
+    }
+
+    @Test
     fun `one tap hands the whole invite to the share sheet`() = invites {
-        onNodeWithText("Invite a friend").performClick()
+        onNodeWithText("Share link").performClick()
         waitForIdle()
         val m = shared.single()
         assertTrue(m.startsWith("It's Zod.") && "Add me: ~zod" in m && GROUNDWIRE_INSTALL_URL in m, m)
@@ -240,7 +298,7 @@ class GroupInvitesScreenTest {
     fun `with no share sheet the invite is copied, and the owner is told`() {
         shareSheet = false
         invites {
-            onNodeWithText("Invite a friend").performClick()
+            onNodeWithText("Share link").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("Invite copied") }
             assertTrue(shared.isEmpty())
             val m = copied.single()
@@ -256,11 +314,11 @@ class GroupInvitesScreenTest {
             )
         }
         invites {
-            onNodeWithText("Email or phone number").performTextInput("+1 555-222-3333")
-            onNodeWithText("Send SMS invite").performClick()
+            onNodeWithText("Email, phone or ~address").performTextInput("+1 555-222-3333")
+            onNodeWithText("Send invite").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("SMS invite sent to +1••••••3333") }
 
-            onNodeWithText("Import contacts").performClick()
+            onNodeWithContentDescription("Pick a contact").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("Mary Smith") }
             onNodeWithText("Invite").performClick()
             waitUntil(timeoutMillis = 5_000) { shows("SMS invite sent to +1••••••4444") }

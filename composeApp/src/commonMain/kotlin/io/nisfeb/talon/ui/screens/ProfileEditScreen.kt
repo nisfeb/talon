@@ -238,7 +238,7 @@ fun ProfileEditScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val wide = maxWidth >= 600.dp
             val body: @Composable () -> Unit = {
-                Column(
+                io.nisfeb.talon.ui.FormColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())

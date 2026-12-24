@@ -85,4 +85,23 @@ class AccentTextGuardTest {
         }
         assertTrue(bad.isEmpty(), "Use InkedSurface (theme/Accent.kt), whose accent words read on it:\n" + bad.joinToString("\n"))
     }
+
+    /** The red of Leave and of an admin's mute on a tile reads, in light and dark. */
+    @Test
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    fun `the call's red reads as an icon on its button and on a tile`() {
+        fun lum(c: androidx.compose.ui.graphics.Color): Double {
+            fun ch(v: Float) = v.toDouble().let { if (it <= 0.03928) it / 12.92 else Math.pow((it + 0.055) / 1.055, 2.4) }
+            return 0.2126 * ch(c.red) + 0.7152 * ch(c.green) + 0.0722 * ch(c.blue)
+        }
+        fun ratio(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color) =
+            (maxOf(lum(a), lum(b)) + 0.05) / (minOf(lum(a), lum(b)) + 0.05)
+        for (dark in listOf(false, true)) androidx.compose.ui.test.v2.runComposeUiTest {
+            var scheme: androidx.compose.material3.ColorScheme? = null
+            setContent { io.nisfeb.talon.ui.theme.TalonTheme(darkTheme = dark) { scheme = androidx.compose.material3.MaterialTheme.colorScheme } }
+            val c = scheme!!
+            assertTrue(ratio(c.error, c.onError) >= 3.0, "dark=$dark Leave's icon (its word is on the page, not on the red) on its red: ${ratio(c.error, c.onError)}")
+            assertTrue(ratio(c.error, c.surface) >= 3.0, "dark=$dark the admin mute's icon on its disc: ${ratio(c.error, c.surface)}")
+        }
+    }
 }

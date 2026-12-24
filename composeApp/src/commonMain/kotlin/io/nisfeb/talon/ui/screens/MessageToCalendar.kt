@@ -1,10 +1,11 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.MaterialTheme
@@ -12,7 +13,6 @@ import androidx.compose.material3.Text
 import io.nisfeb.talon.ui.DatePicker
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.TextButton
-import io.nisfeb.talon.ui.TimeInput
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,7 +29,6 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atTime
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
-import androidx.compose.material3.rememberTimePickerState
 
 /** Which of the two a message is being turned into. */
 enum class FromMessage { Event, Task }
@@ -98,16 +97,33 @@ fun MessageToCalendarDialog(
     // And a time the owner can change: the label used to promise one
     // that no picker offered, so every event landed on the next hour.
     val startMinute = if (here.hour >= 23) 9 * 60 else (here.hour + 1) * 60
-    val time = rememberTimePickerState(initialHour = startMinute / 60, initialMinute = startMinute % 60, is24Hour = twentyFourHour)
+    var startMin by remember { mutableStateOf(startMinute) }
+    var durMin by remember { mutableStateOf(60) }
     var dated by remember { mutableStateOf(kind == FromMessage.Event) }
     var picking by remember { mutableStateOf(false) }
     // A tap outside closes it only while nothing has changed; Cancel always does.
     val untouched = title == initialTitle && note == initialNote && date == firstDate &&
-        dated == (kind == FromMessage.Event) && time.hour * 60 + time.minute == startMinute
+        dated == (kind == FromMessage.Event) && startMin == startMinute && durMin == 60
 
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = { if (untouched) onDismiss() },
-        title = { Text(if (kind == FromMessage.Event) "New event" else "New task") },
+        title = if (kind == FromMessage.Event) "New event" else "New task",
+        confirm = DialogAction("Add", enabled = title.isNotBlank()) {
+                    onSave(
+                        if (kind == FromMessage.Event) {
+                            EventDraft(name = title.trim(), note = note.trim(), date = date, minuteOfDay = startMin, durMin = durMin)
+                        } else {
+                            EventDraft(
+                                name = title.trim(),
+                                note = note.trim(),
+                                cat = EventCat.TODO,
+                                date = date,
+                                due = date.takeIf { dated },
+                            )
+                        },
+                    )
+                },
+        cancel = DialogAction("Cancel") { onDismiss() },
         text = {
             Column {
                 OutlinedTextField(
@@ -136,7 +152,14 @@ fun MessageToCalendarDialog(
                     }
                 }
                 if (kind == FromMessage.Event) {
-                    TimeInput(state = time, modifier = Modifier.padding(top = 4.dp))
+                    androidx.compose.foundation.layout.Row(Modifier.padding(top = 4.dp)) {
+                        io.nisfeb.talon.ui.ClockTimeButton(startMin, { startMin = it }, label = "Starts", twentyFourHour = twentyFourHour, typed = true)
+                        io.nisfeb.talon.ui.ClockTimeButton(
+                            io.nisfeb.talon.calendar.endMinute(startMin, durMin),
+                            { durMin = io.nisfeb.talon.calendar.durationFor(startMin, it) },
+                            label = "Ends", twentyFourHour = twentyFourHour, typed = true,
+                        )
+                    }
                     Text(
                         "An hour long, on the calendar new events go to. The calendar's own editor has the rest.",
                         style = MaterialTheme.typography.labelSmall,
@@ -145,27 +168,6 @@ fun MessageToCalendarDialog(
                 }
             }
         },
-        confirmButton = {
-            TextButton(
-                enabled = title.isNotBlank(),
-                onClick = {
-                    onSave(
-                        if (kind == FromMessage.Event) {
-                            EventDraft(name = title.trim(), note = note.trim(), date = date, minuteOfDay = time.hour * 60 + time.minute, durMin = 60)
-                        } else {
-                            EventDraft(
-                                name = title.trim(),
-                                note = note.trim(),
-                                cat = EventCat.TODO,
-                                date = date,
-                                due = date.takeIf { dated },
-                            )
-                        },
-                    )
-                },
-            ) { Text("Add") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 
     if (picking) {

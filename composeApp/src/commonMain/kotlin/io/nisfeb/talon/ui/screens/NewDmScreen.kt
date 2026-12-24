@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.submitOnEnter
 import androidx.compose.ui.focus.focusRequester
@@ -128,19 +130,14 @@ fun NewDmScreen(
     } else null
 
     pendingJoinFlag?.let { flag ->
-        androidx.compose.material3.AlertDialog(
+        TalonDialog(
             onDismissRequest = { pendingJoinFlag = null },
-            title = { Text("Join group?") },
-            text = { Text(flag) },
-            confirmButton = {
-                TextButton(onClick = {
+            title = "Join group?",
+            confirm = DialogAction("Join") {
                     pendingJoinFlag = null
                     onJoinGroup?.invoke(flag)
-                }) { Text("Join") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingJoinFlag = null }) { Text("Cancel") }
-            },
+                },
+            text = { Text(flag) },
         )
     }
 

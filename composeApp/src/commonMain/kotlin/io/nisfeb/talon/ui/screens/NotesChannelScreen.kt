@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -264,9 +265,10 @@ fun NotesChannelScreen(
         val destinations = remember(folders, target.folderId) {
             NotesTree.moveDestinations(folders, target.folderId)
         }
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { moveFolder = null },
-            title = { Text("Move \"${target.name}\" to…") },
+            title = "Move \"${target.name}\" to…",
+            confirm = null,
             text = {
                 if (destinations.isEmpty()) {
                     Text("There's nowhere else to put this folder.")
@@ -290,10 +292,6 @@ fun NotesChannelScreen(
                     }
                 }
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { moveFolder = null }) { Text("Cancel") }
-            },
         )
     }
 
@@ -305,9 +303,15 @@ fun NotesChannelScreen(
             folders.count { it.parentFolderId == target.folderId } +
                 notes.count { it.folderId == target.folderId }
         }
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { deleteFolder = null },
-            title = { Text("Delete \"${target.name}\"?") },
+            title = "Delete \"${target.name}\"?",
+            confirm = null,
+            danger = DialogAction("Delete") {
+                    val id = target.folderId
+                    deleteFolder = null
+                    scope.launch { repo.notes.deleteFolder(flag, id, recursive = true) }
+                },
             text = {
                 Text(
                     if (childCount == 0) {
@@ -318,16 +322,6 @@ fun NotesChannelScreen(
                             " inside it, for everyone in the notebook."
                     },
                 )
-            },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
-                    val id = target.folderId
-                    deleteFolder = null
-                    scope.launch { repo.notes.deleteFolder(flag, id, recursive = true) }
-                }) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteFolder = null }) { Text("Cancel") }
             },
         )
     }
@@ -430,9 +424,10 @@ private fun NameDialog(
     confirmLabel: String = "Create",
 ) {
     var text by remember { mutableStateOf(initial) }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = title,
+        confirm = DialogAction(confirmLabel, enabled = text.isNotBlank()) { if (text.isNotBlank()) onConfirm(text.trim()) },
         text = {
             OutlinedTextField(
                 value = text,
@@ -441,12 +436,5 @@ private fun NameDialog(
                 singleLine = true,
             )
         },
-        confirmButton = {
-            TextButton(
-                onClick = { if (text.isNotBlank()) onConfirm(text.trim()) },
-                enabled = text.isNotBlank(),
-            ) { Text(confirmLabel) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

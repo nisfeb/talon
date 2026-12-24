@@ -36,9 +36,25 @@ fun NotificationSetupDialog(
     var busy by remember { mutableStateOf(false) }
     var why by remember { mutableStateOf<String?>(null) }
     var on by remember { mutableStateOf<Enrollment.On?>(null) }
-    AlertDialog(
+    TalonDialog(
         onDismissRequest = { if (!busy) { if (on != null) onDone() else onNotNow() } },
-        title = { Text(if (on != null) "Notifications are on" else "Get notifications on this ${io.nisfeb.talon.ui.iosDeviceName}?") },
+        title = if (on != null) "Notifications are on" else "Get notifications on this ${io.nisfeb.talon.ui.iosDeviceName}?",
+        confirm = if (on != null) DialogAction("OK") { onDone() } else DialogAction(
+            if (busy) "Turning on…" else "Turn on",
+            enabled = !busy && (code != null || typed.isNotBlank()),
+        ) {
+            busy = true
+            why = null
+            scope.launch {
+                when (val r = enroll(code ?: typed.trim().removePrefix("+"))) {
+                    is Enrollment.On -> on = r
+                    is Enrollment.NoToken -> why = r.why
+                    is Enrollment.Refused -> why = r.why
+                }
+                busy = false
+            }
+        },
+        cancel = if (on == null) DialogAction("Not now", enabled = !busy) { onNotNow() } else null,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val done = on
@@ -67,30 +83,6 @@ fun NotificationSetupDialog(
                     why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 }
             }
-        },
-        confirmButton = {
-            if (on != null) {
-                TextButton(onClick = onDone) { Text("OK") }
-            } else {
-                TextButton(
-                    enabled = !busy && (code != null || typed.isNotBlank()),
-                    onClick = {
-                        busy = true
-                        why = null
-                        scope.launch {
-                            when (val r = enroll(code ?: typed.trim().removePrefix("+"))) {
-                                is Enrollment.On -> on = r
-                                is Enrollment.NoToken -> why = r.why
-                                is Enrollment.Refused -> why = r.why
-                            }
-                            busy = false
-                        }
-                    },
-                ) { Text(if (busy) "Turning on…" else "Turn on") }
-            }
-        },
-        dismissButton = {
-            if (on == null) TextButton(enabled = !busy, onClick = onNotNow) { Text("Not now") }
         },
     )
 }

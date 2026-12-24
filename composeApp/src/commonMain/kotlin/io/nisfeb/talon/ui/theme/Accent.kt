@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import io.nisfeb.talon.ui.contrast
 
 // The accent as a fill (`colorScheme.primary`) is the main action on a
@@ -76,3 +77,24 @@ fun InkedSurface(color: Color, modifier: Modifier = Modifier, shape: Shape = Rec
 
 val MaterialTheme.selectedTint: Color
     @Composable get() = colorScheme.selectedTint()
+
+private const val EDGE_READS = 3f
+
+/** [base] as a thin edge on [ground]: itself where it is 3:1 or better, else the nearest shade that is. */
+fun edgeInkOn(base: Color, ground: Color): Color {
+    val light = ground.luminance() > 0.5f
+    val order = if (light) listOf(Color.Black, Color.White) else listOf(Color.White, Color.Black)
+    val shades = sequence {
+        yield(base)
+        for (toward in order) for (step in 1..50) yield(lerp(base, toward, step / 50f))
+    }
+    return shades.firstOrNull { contrast(it, ground) >= EDGE_READS } ?: shades.first()
+}
+
+/** The edge of a card that is waiting for you: amber, 3:1 against the page under it in any theme. */
+val MaterialTheme.waitingEdge: Color
+    @Composable get() = edgeInkOn(if (colorScheme.surface.luminance() > 0.5f) WaitingAmber else WaitingAmberDark, colorScheme.surface)
+
+/** The edge of a late card: the error colour, 3:1 against the page under it in any theme. */
+val MaterialTheme.lateEdge: Color
+    @Composable get() = edgeInkOn(colorScheme.error, colorScheme.surface)

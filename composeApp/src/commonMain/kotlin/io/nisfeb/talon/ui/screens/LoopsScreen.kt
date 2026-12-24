@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.AccentInkOn
 import io.nisfeb.talon.ui.theme.InkedSurface
@@ -33,7 +35,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.AlertDialog
 import io.nisfeb.talon.ui.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -538,12 +539,11 @@ fun LoopDetail(
                 )
             }
             if (confirmDelete) {
-                AlertDialog(
+                TalonDialog(
                     onDismissRequest = { confirmDelete = false },
-                    title = { Text("Delete '${loop.name}'?") },
-                    text = { Text("Its run history is removed too.") },
-                    confirmButton = {
-                        io.nisfeb.talon.ui.DestructiveTextButton(onClick = {
+                    title = "Delete '${loop.name}'?",
+                    confirm = null,
+                    danger = DialogAction("Delete") {
                             confirmDelete = false
                             scope.launch {
                                 val gid = loop.gid
@@ -553,11 +553,8 @@ fun LoopDetail(
                                 scheduler.reschedule()
                                 onClose()
                             }
-                        }) { Text("Delete") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
-                    },
+                        },
+                    text = { Text("Its run history is removed too.") },
                 )
             }
             HorizontalDivider()
@@ -626,7 +623,7 @@ private fun LoopForm(
     // Scroll the whole form: a long prompt otherwise grows the field past
     // the bottom of the screen and pushes Save out of reach with no way to
     // get to it. imePadding keeps Save above the keyboard while editing.
-    Column(
+    io.nisfeb.talon.ui.FormColumn(
         modifier
             .fillMaxWidth()
             .imePadding()

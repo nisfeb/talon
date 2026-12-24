@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlinx.coroutines.launch
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -68,6 +69,8 @@ class GroupAdminScreenTest {
         rooms: String? = null,
         group: String? = record,
         flag: String = this.flag,
+        /** The row to open once the group shows: the short page's rows each open one page. */
+        page: String? = null,
         block: ComposeUiTest.(FakeShip) -> Unit,
     ) {
         val tmp = createTempDirectory(prefix = "talon-admin-").toFile()
@@ -101,6 +104,7 @@ class GroupAdminScreenTest {
                     }
                 }
                 if (group != null) waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("The Garden", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                page?.let { open(it) }
                 block(ship)
             }
         } finally {
@@ -109,6 +113,12 @@ class GroupAdminScreenTest {
             io.nisfeb.talon.urbit.closeAfter(db, repo)
             tmp.deleteRecursively()
         }
+    }
+
+    /** Tap the row [page] on the short page. */
+    private fun ComposeUiTest.open(page: String) {
+        onNodeWithText(page).performScrollTo().performClick()
+        waitForIdle()
     }
 
     private fun ComposeUiTest.shows(text: String) =
@@ -138,6 +148,7 @@ class GroupAdminScreenTest {
     /** Open General's settings; [writers] is what this ship's %channels says of who may post, null for nothing. */
     private fun ComposeUiTest.openGeneral(ship: FakeShip, writers: String? = "[]") {
         writers?.let { ship.scries["channels/v5/$nest/perm"] = """{"writers":$it,"group":"$flag"}""" }
+        open("Channels")
         onNodeWithText("Settings").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Who can post") }
         waitUntil(timeoutMillis = 5_000) { !shows("Asking your Groundwire node…") }
@@ -249,6 +260,7 @@ class GroupAdminScreenTest {
             "channels":{"notes/~zod/journal":{"meta":{"title":"Journal","description":"","image":"","cover":""},
                         "added":1700000000000,"section":"default","readers":[],"join":true}}}""",
     ) { ship ->
+        open("Channels")
         onNodeWithText("Settings").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Who can post") }
         assertTrue(says("everyone who can read it can also write in it"))
@@ -304,16 +316,27 @@ class GroupAdminScreenTest {
 
     @Test
     fun `the ship's record of the group is laid out in full`() = admin {
-        for (t in listOf("Invited · 2", "Requests · 1", "Banned · 1", "Members · 2", "~mastyr-bottec", "~rallec-tadpur", "~wicrys-bortel", "~dopzod")) {
-            assertTrue(shows(t), "shows $t")
+        for (t in listOf("2 people, 2 invited", "~wicrys-bortel wants to join", "1 person")) {
+            assertTrue(says(t), "the short page says $t")
         }
+        open("Invite")
+        for (t in listOf("Invited · 2", "~mastyr-bottec", "~rallec-tadpur")) assertTrue(shows(t), "shows $t")
         assertTrue(shows("Private — members must be invited or request access."))
+        onNodeWithContentDescription("Back").performClick()
+        open("Requests")
+        assertTrue(shows("Requests · 1") && shows("~wicrys-bortel"))
+        onNodeWithContentDescription("Back").performClick()
+        open("Banned")
+        assertTrue(shows("Banned · 1") && shows("~dopzod"))
+        onNodeWithContentDescription("Back").performClick()
+        open("Members")
+        assertTrue(shows("Members · 2") && shows("~nec"))
     }
 
     // Making someone an admin was behind a long-press alone, and nobody
     // found it: "there's no way to make someone an admin".
     @Test
-    fun `a member's Manage button makes them an admin, by role, and only them`() = admin { ship ->
+    fun `a member's Manage button makes them an admin, by role, and only them`() = admin(page = "Members") { ship ->
         onNodeWithContentDescription("Manage ~nec").performScrollTo().performClick()
         waitForIdle()
         val made = pressFor(ship, "Make admin")
@@ -328,7 +351,7 @@ class GroupAdminScreenTest {
         val comet = Mnemonym.shipForNym(
             "..bespoke.unnerved.describe.convince.inhale.charade.relieve.obey.reword.dislodge.hereby.kazoo",
         )!!
-        admin(group = record.replace("\"~nec\":{", "\"$comet\":{")) {
+        admin(page = "Members", group = record.replace("\"~nec\":{", "\"$comet\":{")) {
             // One dot or two: another test may have marked it Groundwire.
             waitUntil(timeoutMillis = 5_000) { says("bespoke...kazoo") }
             onNodeWithContentDescription("bespoke...kazoo", substring = true).performScrollTo().performClick()
@@ -344,13 +367,13 @@ class GroupAdminScreenTest {
     // The member's menu listed role ids where the group has titles for them.
     @Test
     fun `a member's roles are named by their titles`() =
-        admin(group = withChannels.replace("\"~nec\":{\"roles\":[]", "\"~nec\":{\"roles\":[\"gardener\"]")) {
+        admin(page = "Members", group = withChannels.replace("\"~nec\":{\"roles\":[]", "\"~nec\":{\"roles\":[\"gardener\"]")) {
             onAllNodesWithText("~nec", substring = true)[0].performScrollTo().performTouchInput { longClick() }
             waitUntil(timeoutMillis = 5_000) { shows("Roles: Gardeners") }
         }
 
     @Test
-    fun `tapping a member opens the same actions`() = admin {
+    fun `tapping a member opens the same actions`() = admin(page = "Members") {
         onNodeWithText("~nec").performScrollTo().performClick()
         waitForIdle()
         assertTrue(shows("Make admin") && shows("Kick") && shows("Ban"))
@@ -364,25 +387,25 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `accepting a request lets them in by name`() = admin { ship ->
+    fun `accepting a request lets them in by name`() = admin(page = "Requests") { ship ->
         val yes = pressFor(ship, "Accept")
         assertTrue("~wicrys-bortel" in yes && "approve" in yes, yes)
     }
 
     @Test
-    fun `denying a request turns them away by name`() = admin { ship ->
+    fun `denying a request turns them away by name`() = admin(page = "Requests") { ship ->
         val no = pressFor(ship, "Deny")
         assertTrue("~wicrys-bortel" in no && "deny" in no, no)
     }
 
     @Test
-    fun `a ban is lifted by name`() = admin { ship ->
+    fun `a ban is lifted by name`() = admin(page = "Banned") { ship ->
         val unban = pressFor(ship, "Unban")
         assertTrue("~dopzod" in unban && "del-ships" in unban, unban)
     }
 
     @Test
-    fun `an approval the ship refuses says why, and the request is still there`() = admin { ship ->
+    fun `an approval the ship refuses says why, and the request is still there`() = admin(page = "Requests") { ship ->
         ship.refuse = { if (it.app == "groups") "not allowed" else null }
         onAllNodesWithText("Accept")[0].performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("not allowed", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -390,7 +413,7 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `an unban the ship refuses says why, and the ban stands`() = admin { ship ->
+    fun `an unban the ship refuses says why, and the ban stands`() = admin(page = "Banned") { ship ->
         ship.refuse = { if (it.app == "groups") "not allowed" else null }
         onAllNodesWithText("Unban")[0].performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("not allowed", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -398,12 +421,14 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `a refusal outlasts the next action's refresh, until dismissed`() = admin { ship ->
+    fun `a refusal outlasts the next action's refresh, until dismissed`() = admin(page = "Requests") { ship ->
         ship.refuse = { if (it.app == "groups") "not allowed" else null }
         onAllNodesWithText("Accept")[0].performScrollTo().performClick()
         val refused = { onAllNodesWithText("not allowed", substring = true).fetchSemanticsNodes().isNotEmpty() }
         waitUntil(timeoutMillis = 5_000, condition = refused)
         ship.refuse = { null }
+        onNodeWithContentDescription("Back").performClick()
+        open("Banned")
         pressFor(ship, "Unban")
         val reads = ship.scried.size
         waitUntil(timeoutMillis = 5_000) { ship.scried.size > reads }
@@ -414,7 +439,7 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `revoking takes back a link invite by its token and a direct one by name`() = admin { ship ->
+    fun `revoking takes back a link invite by its token and a direct one by name`() = admin(page = "Invite") { ship ->
         val token = pressFor(ship, "Revoke", n = 0)
         assertTrue("0v2.abc" in token, token)
         val direct = pressFor(ship, "Revoke") // the first row is gone at once
@@ -429,7 +454,89 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `an invite goes to the ship typed`() = admin { ship ->
+    fun `an admin's page shows picture, name and about, and rows for the rest, and none of the old long page`() = admin {
+        for (t in listOf("Change picture", "Change cover", "Save")) assertTrue(shows(t), "shows $t")
+        for (t in listOf("Channels", "Members", "Invite", "Requests", "Banned")) assertTrue(shows(t), "a row for $t")
+        assertTrue(!says("Image URL or #RRGGBB") && !says("Metadata"), "the old long page is gone")
+        assertTrue(!shows("Accept") && !shows("Unban"), "the rest is a tap in")
+    }
+
+    @Test
+    fun `a row opens its page, and Back returns with the draft kept`() = admin {
+        onNode(hasSetTextAction() and hasText("The Garden")).performTextReplacement("The Orchard")
+        open("Channels")
+        assertTrue(!shows("Change picture"), "the page replaces the short one")
+        onNodeWithContentDescription("Back").performClick()
+        waitForIdle()
+        assertTrue(shows("Change picture"))
+        onNode(hasSetTextAction() and hasText("The Orchard")).assertExists()
+        onNodeWithText("Save").assertIsEnabled()
+    }
+
+    @Test
+    fun `a member sees no Save, no Invite and no Banned`() = admin(me = "~nec") {
+        assertTrue(shows("Members"))
+        for (t in listOf("Save", "Invite", "Banned", "Requests", "Channels", "Change picture")) assertTrue(!shows(t), "no $t")
+    }
+
+    @Test
+    fun `Requests shows its count on the row and opens the list with Accept and Deny`() = admin {
+        onNodeWithText("1").assertExists() // the count on the row, and the list below says the same
+        open("Requests")
+        assertTrue(shows("Requests · 1") && shows("Accept") && shows("Deny"))
+    }
+
+    @Test
+    fun `a changed picture is sent with the rest as it was`() = admin { ship ->
+        onNodeWithText("Change picture").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Use a link or #RRGGBB") }
+        onNodeWithText("Use a link or #RRGGBB").performClick()
+        onNode(hasSetTextAction() and hasText("Link or colour")).performTextInput("#1A2B3C")
+        onNodeWithText("Use").performClick()
+        waitForIdle()
+        val meta = pressFor(ship, "Save")
+        assertTrue("\"image\":\"#1A2B3C\"" in meta && "The Garden" in meta && "growing things" in meta, meta)
+    }
+
+    @Test
+    fun `a refused save says so in plain words and keeps the draft`() = admin { ship ->
+        ship.refuse = { if (it.app == "groups") "not allowed" else null }
+        onNode(hasSetTextAction() and hasText("The Garden")).performTextReplacement("The Orchard")
+        onNodeWithText("Save").performClick()
+        waitUntil(timeoutMillis = 5_000) { says("Couldn't save the group's details") }
+        onNode(hasSetTextAction() and hasText("The Orchard")).assertExists()
+        onNodeWithText("Save").assertIsEnabled()
+    }
+
+    // The write is the repo's (pokeAGroup carries), so a screen that goes mid-save
+    // does not take it back. Only the refresh after it is the screen's, and the
+    // next opening reads the group again.
+    @Test
+    fun `leaving during a save still finishes it`() = runBlocking {
+        val tmp = createTempDirectory(prefix = "talon-admin-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(tmp, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        val ship = FakeShip("~zod")
+        val repo = TlonChatRepo(db).apply { attachForTest(ship.channel, "~zod") }
+        val events = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        ship.channel.events().launchIn(events)
+        try {
+            ship.refuse = { Thread.sleep(300); null }
+            val screen = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            screen.launch { repo.updateGroupMeta(flag, "The Orchard", "growing things", "", "") }
+            kotlinx.coroutines.delay(100)
+            screen.cancel()
+            kotlinx.coroutines.withTimeout(10_000) { while (ship.pokesTo("groups").isEmpty()) kotlinx.coroutines.delay(20) }
+            assertTrue("The Orchard" in ship.pokesTo("groups").last().json.toString())
+        } finally {
+            events.cancel()
+            io.nisfeb.talon.urbit.closeAfter(db, repo)
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `an invite goes to the ship typed`() = admin(page = "Invite") { ship ->
         onNode(hasSetTextAction() and hasText("~address, or a word name")).performTextInput("~bus")
         val invite = pressFor(ship, "Invite", n = 1)
         assertTrue("~bus" in invite, invite)
@@ -441,14 +548,14 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `a member's menu makes them admin`() = admin { ship ->
+    fun `a member's menu makes them admin`() = admin(page = "Members") { ship ->
         memberMenu("~nec")
         val role = pressFor(ship, "Make admin")
         assertTrue("~nec" in role && "admin" in role, role)
     }
 
     @Test
-    fun `kicking and banning each ask first, and cancelling sends nothing`() = admin { ship ->
+    fun `kicking and banning each ask first, and cancelling sends nothing`() = admin(page = "Members") { ship ->
         memberMenu("~nec")
         onNodeWithText("Kick").performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Kick ~nec?") }
@@ -470,7 +577,7 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `our own row as host offers nothing that can only fail`() = admin {
+    fun `our own row as host offers nothing that can only fail`() = admin(page = "Members") {
         onAllNodesWithText("~zod", substring = true).fetchSemanticsNodes().size.let { assertTrue(it > 0) }
         onAllNodesWithText("~zod", substring = true)[0].performScrollTo().performTouchInput { longClick() }
         waitUntil(timeoutMillis = 5_000) { shows("Roles: (none)") }
@@ -559,7 +666,7 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `the group's party line is switched on with its people`() = admin(rooms = "[]") {
+    fun `the group's party line is switched on with its people`() = admin(page = "Party line", rooms = "[]") {
         waitUntil(timeoutMillis = 5_000) { shows("A voice room for the whole group. Every channel joins the same one.") }
         switchOf("A voice room for the whole group. Every channel joins the same one.")
         val on = trunkPoke(it, "configure-room")
@@ -569,7 +676,7 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `a line another ship keeps, switched on and never answered, says that ship needs trunk`() = admin(
+    fun `a line another ship keeps, switched on and never answered, says that ship needs trunk`() = admin(page = "Party line", 
         rooms = "[]",
         flag = "~bus/garden",
         // We hold the admin role in ~bus's group.
@@ -583,7 +690,7 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `a line is opened to listeners, and its topic set`() = admin(rooms = line()) {
+    fun `a line is opened to listeners, and its topic set`() = admin(page = "Party line", rooms = line()) {
         waitUntil(timeoutMillis = 5_000) { shows("Only group members can join.") }
         switchOf("Only group members can join.")
         assertTrue("\"listen\":true" in trunkPoke(it, "\"listen\":true"))
@@ -593,7 +700,7 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `listening on, a link is asked for`() = admin(rooms = line(listen = true)) {
+    fun `listening on, a link is asked for`() = admin(page = "Party line", rooms = line(listen = true)) {
         waitUntil(timeoutMillis = 5_000) { shows("Create listen link") }
         assertTrue(shows("A link expires on its own and can't be revoked early."))
         onNodeWithText("Create listen link").performScrollTo().performClick()
@@ -601,7 +708,7 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `the group chooses its own server, and can go back to the host's`() = admin(rooms = line(sfu = "https://ours.test")) {
+    fun `the group chooses its own server, and can go back to the host's`() = admin(page = "Party line", rooms = line(sfu = "https://ours.test")) {
         waitUntil(timeoutMillis = 5_000) { shows("https://ours.test · chosen by this group") }
         onNodeWithContentDescription("Server settings").performScrollTo().performClick()
         val base = onNode(hasSetTextAction() and hasText("https://your-sidecar"))
@@ -618,13 +725,13 @@ class GroupAdminScreenTest {
     }
 
     @Test
-    fun `a member who is not an admin is only told whether there is a line`() = admin(me = "~nec", rooms = line()) {
+    fun `a member who is not an admin is only told whether there is a line`() = admin(page = "Party line", me = "~nec", rooms = line()) {
         waitUntil(timeoutMillis = 5_000) { shows("This group has a party line.") }
         assertTrue(!shows("Anyone with a link can listen"))
     }
 
     @Test
-    fun `a line's gates are asked of its host, then set, and a muted ship unmuted`() = admin(
+    fun `a line's gates are asked of its host, then set, and a muted ship unmuted`() = admin(page = "Party line", 
         rooms = line(bound = true),
         group = record.replaceFirst("\"admins\":", "\"roles\":{\"gardener\":{\"meta\":{\"title\":\"Gardener\"}}},\"admins\":"),
     ) { ship ->
@@ -666,7 +773,7 @@ class GroupAdminScreenTest {
             "admins":["admin"],
             "seats":{$seats},
             "admissions":{"privacy":"public","banned":{"ships":[],"ranks":[]},"invited":{},"pending":{},"requests":{}}}"""
-        admin(group = bigGroup) { ship ->
+        admin(page = "Members", group = bigGroup) { ship ->
             waitUntil(timeoutMillis = 5_000) { shows("Members · 200") }
             // Beyond the 50-row page, the bot isn't composed until filtered.
             assertTrue(!shows("~zzspam-botnet"), "not composed in first 50 before filtering")
@@ -699,7 +806,7 @@ class GroupAdminScreenTest {
             "admins":["admin"],
             "seats":{"~zod":{"roles":["admin"],"joined":0}},
             "admissions":{"privacy":"public","banned":{"ships":[${banned.joinToString(",")}],"ranks":[]},"invited":{},"pending":{},"requests":{}}}"""
-        admin(group = manyBanned) { ship ->
+        admin(page = "Banned", group = manyBanned) { ship ->
             waitUntil(timeoutMillis = 5_000) { shows("Banned · 13") }
             onNode(hasSetTextAction() and hasText("Filter banned")).performScrollTo().performTextInput("bdgy")
             waitUntil(timeoutMillis = 5_000) { shows("Banned · 1 of 13") && shows("~zzbot-badguy") }
@@ -707,5 +814,22 @@ class GroupAdminScreenTest {
             assertTrue("\"~zzbot-badguy\"" in unbanPoke, unbanPoke)
         }
     }
-}
 
+    @Test
+    fun `New channel has a Cancel that sends nothing`() = admin { ship ->
+        onNodeWithContentDescription("New channel").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Description (optional)") }
+        onNodeWithText("Cancel").performClick()
+        waitUntil(timeoutMillis = 5_000) { !shows("Description (optional)") }
+        assertTrue(ship.pokesTo("channels").isEmpty())
+    }
+
+    @Test
+    fun `the Party line row says whether it is on`() {
+        admin(rooms = line()) { waitUntil(timeoutMillis = 5_000) { shows("On, everyone can join") } }
+        admin(rooms = "[]") {
+            waitUntil(timeoutMillis = 5_000) { shows("Off") }
+            assertTrue(!shows("On, everyone can join"))
+        }
+    }
+}

@@ -44,6 +44,34 @@ class BackStackGuardTest {
         assertTrue("backSwipeCommits(" in host)
     }
 
+    // A phone's Settings page goes back to its list before Settings is left.
+    // The screen's handler is composed inside the shell's section, so it is
+    // registered after the shell's and wins.
+    @Test
+    fun `Settings' own back handler leaves a page for the list before the section is left`() {
+        val screen = read("composeApp/src/commonMain/kotlin/io/nisfeb/talon/ui/screens/SettingsScreen.kt")
+        assertTrue("PlatformBackHandler(enabled = !wide && nav.page != null) { nav.back() }" in screen)
+    }
+
+    // Back closes Settings' search before a page or the section is left, so its
+    // handler is registered after the page's.
+    @Test
+    fun `Settings' search closes before a page does`() {
+        val screen = read("composeApp/src/commonMain/kotlin/io/nisfeb/talon/ui/screens/SettingsScreen.kt")
+        val page = screen.indexOf("PlatformBackHandler(enabled = !wide && nav.page != null)")
+        val search = screen.indexOf("PlatformBackHandler(enabled = searchOpen || query.isNotEmpty())")
+        assertTrue(page in 0 until search, "the search handler comes after the page's")
+    }
+
+    // Group settings is a short page with rows. Back leaves a row's page for it,
+    // and the handler sits inside the screen, so after the shell's.
+    @Test
+    fun `the group settings handler is registered inside GroupAdminScreen after the shell's`() {
+        val screen = read("composeApp/src/commonMain/kotlin/io/nisfeb/talon/ui/screens/GroupAdminScreen.kt")
+        assertTrue("PlatformBackHandler(enabled = page != null) { page = null }" in screen)
+        assertTrue("{ if (page != null) page = null else onBack() }" in screen, "the arrow does the same")
+    }
+
     @Test
     fun `every Android back handler goes through PlatformBackHandler`() {
         // SectionFlagsGuardTest and the order checks below read only those.

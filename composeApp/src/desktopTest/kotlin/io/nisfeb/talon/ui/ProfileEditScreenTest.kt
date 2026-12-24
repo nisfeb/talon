@@ -180,6 +180,14 @@ class ProfileEditScreenTest {
     }
 
     @Test
+    fun `the profile editor's fields are at most 640dp and equal`() = profile { _ ->
+        val widths = onAllNodes(hasSetTextAction()).fetchSemanticsNodes().map { it.boundsInRoot.width }
+        assertTrue(widths.size >= 3, "$widths")
+        assertTrue(widths.all { it <= 640.5f }, "$widths")
+        assertEquals(1, widths.map { Math.round(it) }.toSet().size, "$widths")
+    }
+
+    @Test
     fun `the form starts from what is kept, and Save sends the edits and leaves`() = profile { ship ->
         assertEquals("around" to "runs the place", fieldText("Status") to fieldText("Bio"))
         onNode(hasSetTextAction() and hasText("Nickname")).performTextReplacement("Zed")

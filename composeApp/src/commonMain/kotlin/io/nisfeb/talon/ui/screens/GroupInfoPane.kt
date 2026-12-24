@@ -2,6 +2,8 @@
 
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.ui.TalonDialog
+import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.theme.accentInk
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -26,7 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -156,9 +157,11 @@ fun GroupInfoPane(
                 inviteBusy = false
             }
         }
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { if (!inviteBusy) { inviteOpen = false; inviteResult = null } },
-            title = { Text("Invite someone") },
+            title = "Invite someone",
+            confirm = DialogAction(if (inviteBusy) "Inviting…" else "Invite", enabled = canInvite) { sendInvite() },
+            cancel = DialogAction("Close", enabled = !inviteBusy) { inviteOpen = false; inviteResult = null },
             text = {
                 Column {
                     Text(
@@ -192,12 +195,6 @@ fun GroupInfoPane(
                         Text(it, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(enabled = canInvite, onClick = sendInvite) { Text(if (inviteBusy) "Inviting…" else "Invite") }
-            },
-            dismissButton = {
-                TextButton(enabled = !inviteBusy, onClick = { inviteOpen = false; inviteResult = null }) { Text("Close") }
             },
         )
     }
@@ -475,18 +472,12 @@ fun GroupInfoPane(
     if (pendingLeave) {
         // Waits for the ship, as GroupHomeScreen's does: a refused leave
         // used to close the dialog and leave the group there, unexplained.
-        AlertDialog(
+        TalonDialog(
             onDismissRequest = { if (!leaving) { pendingLeave = false; leaveError = null } },
-            title = { Text("Leave ${groupRow?.title ?: "this group"}?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("You'll be removed from every channel in the group.")
-                    leaveError?.let { io.nisfeb.talon.ui.ProblemLine(it) }
-                }
-            },
-            confirmButton = {
-                io.nisfeb.talon.ui.DestructiveTextButton(enabled = !leaving, onClick = {
-                    val flag = groupFlag ?: return@DestructiveTextButton
+            title = "Leave ${groupRow?.title ?: "this group"}?",
+            confirm = null,
+            danger = DialogAction(if (leaving) "Leaving…" else "Leave", enabled = !leaving) {
+                    val flag = groupFlag ?: return@DialogAction
                     leaving = true
                     leaveError = null
                     scope.launch {
@@ -495,10 +486,13 @@ fun GroupInfoPane(
                             .onFailure { leaveError = io.nisfeb.talon.util.problemOf("Couldn't leave the group", it) }
                         leaving = false
                     }
-                }) { Text(if (leaving) "Leaving…" else "Leave") }
-            },
-            dismissButton = {
-                TextButton(enabled = !leaving, onClick = { pendingLeave = false; leaveError = null }) { Text("Cancel") }
+                },
+            cancel = DialogAction("Cancel", enabled = !leaving) { pendingLeave = false; leaveError = null },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("You'll be removed from every channel in the group.")
+                    leaveError?.let { io.nisfeb.talon.ui.ProblemLine(it) }
+                }
             },
         )
     }

@@ -13,6 +13,16 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.dp
+import io.nisfeb.talon.ui.screens.SettingsPage
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.withKeyDown
@@ -73,7 +83,7 @@ class SettingsScreenTest {
         fontRepo: FontRepo? = null,
         stickerRepo: io.nisfeb.talon.urbit.StickerRepo? = null,
         allGroups: (suspend (String) -> Int)? = null,
-        startOnLocalShip: Boolean = false,
+        startOn: io.nisfeb.talon.ui.screens.SettingsPage? = null,
         // Never the app's own data dir: Remove empties this one.
         files: io.nisfeb.talon.ui.ChatBackgroundFiles = io.nisfeb.talon.ui.ChatBackgroundFiles(pictures),
         block: ComposeUiTest.() -> Unit,
@@ -98,7 +108,7 @@ class SettingsScreenTest {
                         updateState = updateState,
                         homePinCandidates = pinCandidates,
                         onSetAllGroupsNotify = allGroups,
-                        startOnLocalShip = startOnLocalShip,
+                        startOn = startOn,
                         chatBackgroundFiles = files,
                     )
                 }
@@ -252,8 +262,79 @@ class SettingsScreenTest {
     // The local comet's Terminal link opened the Urbit tab once the comet
     // moved to Experimental, and that tab holds only the Login QR row.
     @Test
-    fun `the way in to the local ship opens the tab it lives on`() = settings(startOnLocalShip = true) {
+    fun `the way in to the local ship opens the tab it lives on`() = settings(startOn = io.nisfeb.talon.ui.screens.SettingsPage.Experimental) {
         assertTrue(shows("Power features"), "Experimental is open")
+    }
+
+    @Test
+    fun `startOn Ai opens AI`() = settings(startOn = io.nisfeb.talon.ui.screens.SettingsPage.Ai) {
+        assertTrue(onAllNodes(androidx.compose.ui.test.hasText("AI") and androidx.compose.ui.test.isSelected()).fetchSemanticsNodes().isNotEmpty(), "the AI row is the chosen one")
+        assertFalse(shows("Power features"))
+        assertFalse(shows("Density"))
+    }
+
+    // ─── One rhythm: heading, gap and width ────────────────────────
+
+    /** Opens each page of the rail in turn, with its name. */
+    private fun ComposeUiTest.eachPage(block: (SettingsPage) -> Unit) {
+        for (page in SettingsPage.entries) {
+            val rail = onAllNodesWithText(page.label).fetchSemanticsNodes()
+            if (rail.isEmpty()) continue
+            onAllNodesWithText(page.label).onFirst().performClick()
+            waitForIdle()
+            block(page)
+        }
+    }
+
+    @Test
+    fun `every page's content is at most 640dp wide at 1280dp`() = settings {
+        eachPage { page ->
+            val b = onNodeWithTag("SettingsBody").getBoundsInRoot()
+            val w = b.right - b.left
+            assertTrue(w <= 640.dp, "$page is $w wide")
+        }
+    }
+
+    @Test
+    fun `every heading on every page is one weight and one size`() = settings {
+        val seen = mutableSetOf<Pair<Any?, Any?>>()
+        var headings = 0
+        eachPage { page ->
+            val nodes = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).fetchSemanticsNodes()
+            for (n in nodes) {
+                val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+                val style = results.firstOrNull()?.layoutInput?.style ?: continue
+                seen += style.fontWeight to style.fontSize
+                headings++
+            }
+        }
+        assertTrue(headings >= 8, "the pages have headings, found $headings")
+        assertEquals(1, seen.size, "one heading style, got $seen")
+    }
+
+    @Test
+    fun `Font and Zoom on Appearance are headings like Theme and Density`() = settings {
+        tap("Appearance")
+        waitForIdle()
+        val headings = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).fetchSemanticsNodes()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+        for (name in listOf("Theme", "Density", "Font")) assertTrue(name in headings, "$name is a heading, got $headings")
+        assertTrue(headings.any { it.startsWith("Zoom") || it.startsWith("Text size") }, "the zoom title is a heading, got $headings")
+    }
+
+    @Test
+    fun `the page is called Your node, and Urbit is not a page name`() = settings {
+        assertTrue(shows("Your node"))
+        assertTrue(onAllNodesWithText("Urbit").fetchSemanticsNodes().isEmpty())
+        tap("Your node")
+        assertFalse(shows("Your Groundwire is an instance of"))
+        assertTrue(shows("From here you sign in on your other devices"))
+    }
+
+    @Test
+    fun `startOn Node opens Your node`() = settings(startOn = io.nisfeb.talon.ui.screens.SettingsPage.Node) {
+        assertTrue(shows("Login QR generator"), "the node page is open")
     }
 
     @Test
@@ -300,6 +381,82 @@ class SettingsScreenTest {
 
     // ─── Appearance: own themes and accent ─────────────────────────
 
+    private fun withDusk(active: Boolean) = ui.setThemeSettings(
+        io.nisfeb.talon.ui.theme.ThemeSettings(
+            listOf(io.nisfeb.talon.ui.theme.CustomTheme.blank(dark = true, id = "a1").copy(name = "Dusk")),
+            activeId = "a1".takeIf { active },
+        ),
+    )
+
+    /** Whether the theme row's chip of that name is the chosen one (the first, above the font's own System). */
+    private fun ComposeUiTest.chosen(label: String) =
+        onAllNodesWithText(label).onFirst().fetchSemanticsNode().config
+            .getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Selected) == true
+
+    @Test
+    fun `the theme row holds System, Light, Dark and every custom theme together`() {
+        withDusk(active = false)
+        settings {
+            val tops = listOf("System", "Light", "Dark", "Dusk", "New theme").map {
+                onAllNodesWithText(it).onFirst().getBoundsInRoot().top
+            }
+            assertEquals(1, tops.toSet().size, "one row: $tops")
+            assertFalse(shows("Built-in"))
+            assertTrue(chosen("System"), "the mode is the chosen one while no custom theme is")
+        }
+    }
+
+    @Test
+    fun `choosing Dark while a custom theme is active turns the custom theme off`() {
+        withDusk(active = true)
+        settings {
+            assertTrue(chosen("Dusk"), "Dusk is chosen")
+            assertFalse(chosen("System"), "and System is not")
+            tap("Dark")
+            assertEquals(null, ui.themeSettings.value.activeId)
+            assertEquals(ThemePreference.Mode.Dark, theme.mode.value)
+            assertTrue(chosen("Dark"), "Dark is chosen")
+            assertFalse(chosen("Dusk"), "Dusk is not")
+            assertEquals(listOf("Dusk"), ui.themeSettings.value.themes.map { it.name }, "the theme is kept")
+        }
+    }
+
+    @Test
+    fun `choosing a custom theme sets it and leaves the mode`() {
+        withDusk(active = false)
+        theme.setMode(ThemePreference.Mode.Light)
+        settings {
+            tap("Dusk")
+            assertEquals("a1", ui.themeSettings.value.activeId)
+            assertEquals(ThemePreference.Mode.Light, theme.mode.value)
+            assertTrue(chosen("Dusk") && !chosen("Light"))
+        }
+    }
+
+    @Test
+    fun `Edit and Delete show only for a custom theme`() {
+        withDusk(active = false)
+        settings {
+            assertFalse(onAllNodesWithText("Delete").fetchSemanticsNodes().isNotEmpty())
+            tap("Dusk")
+            assertTrue(shows("Edit") && shows("Delete"))
+            tap("Light")
+            assertFalse(onAllNodesWithText("Delete").fetchSemanticsNodes().isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `deleting the active theme still asks first and keeps the others`() {
+        withDusk(active = true)
+        settings {
+            tap("Delete")
+            assertEquals(1, ui.themeSettings.value.themes.size, "asked first")
+            onAllNodesWithText("Delete").onLast().performClick()
+            waitForIdle()
+            assertTrue(ui.themeSettings.value.themes.isEmpty() && ui.themeSettings.value.activeId == null)
+        }
+    }
+
     @Test
     fun `a new theme saves only when named with good colours, is used, and is deleted`() = settings {
         tap("Appearance")
@@ -307,8 +464,8 @@ class SettingsScreenTest {
         onNodeWithText("Save and use").performScrollTo().assertIsNotEnabled()
         onNode(hasSetTextAction() and hasText("Theme name")).performTextInput("Dusk")
         onNodeWithText("Save and use").assertIsEnabled()
-        // The first colour field after the name is Primary.
-        val primary = onAllNodes(hasSetTextAction())[1]
+        // The first colour field after the search box and the name is Primary.
+        val primary = onAllNodes(hasSetTextAction())[2]
         primary.performTextReplacement("#33669")
         onNodeWithText("Save and use").assertIsNotEnabled()
         primary.performTextReplacement("#336699")
@@ -370,7 +527,7 @@ class SettingsScreenTest {
     fun `a custom accent is applied only as a real colour`() = settings {
         switchBeside("Custom accent color").performClick()
         tap("Custom hex")
-        val hex = onNode(hasSetTextAction())
+        val hex = onAllNodes(hasSetTextAction())[1] // [0] is the search box
         hex.performTextInput("#12")
         onNodeWithText("Apply").assertIsNotEnabled()
         hex.performTextReplacement("#123456")
@@ -403,6 +560,15 @@ class SettingsScreenTest {
             switchBeside("Chat").performClick()
             waitForIdle()
             assertTrue(!widget(HomeWidgetKind.MESSAGES).visible)
+        }
+    }
+
+    @Test
+    fun `the Home list in Settings names the widget Needs you`() {
+        homeWith(HomeWidget(HomeWidgetKind.NEEDS), HomeWidget(HomeWidgetKind.MESSAGES))
+        settings {
+            tap("Home")
+            assertTrue(shows("Needs you"), "the row is named as Home names it")
         }
     }
 
@@ -702,8 +868,8 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `the login QR generator opens from Account`() = settings {
-        tap("Urbit")
+    fun `the login QR generator opens from Your node`() = settings {
+        tap("Your node")
         tap("Login QR generator")
         assertEquals(listOf("login qr"), did.toList())
     }
