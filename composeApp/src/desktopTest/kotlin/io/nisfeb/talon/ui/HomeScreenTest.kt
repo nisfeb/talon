@@ -14,12 +14,17 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.engine.mock.respond
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -66,6 +71,14 @@ class HomeScreenTest {
         backgroundImage: String = "",
         contacts: ContactMap = ContactMap.EMPTY,
         groupsKnown: Boolean = false,
+        layout: HomeLayout = HomeLayout.DEFAULT,
+        actions: List<NewAction> = emptyList(),
+        onAnswerAction: ((String, Boolean) -> Unit)? = null,
+        answerProblem: String? = null,
+        /** A page's width, changeable under it, or null for the test window's own. */
+        width: androidx.compose.runtime.MutableState<androidx.compose.ui.unit.Dp>? = null,
+        /** The system's text size. */
+        fontScale: Float = 1f,
         /** Handed the theme's colours, for a test that reads pixels. */
         scheme: (androidx.compose.material3.ColorScheme) -> Unit = {},
         block: ComposeUiTest.(AppDatabase) -> Unit,
@@ -79,18 +92,26 @@ class HomeScreenTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
                         scheme(androidx.compose.material3.MaterialTheme.colorScheme)
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale),
+                        ) {
                         HomeScreen(
                             db = db, mail = null, contacts = contacts, ourShip = "~zod",
                             groupsKnown = groupsKnown,
                             calendar = calendar, onOpenCalendar = { calendarOpened++ }, onInstallCalendar = onInstallCalendar,
                             statuses = statuses, invites = invites,
                             onLayoutChanged = { layouts += it },
+                            actions = actions, onOpenAction = { opened += "action:$it" },
+                            onAnswerAction = onAnswerAction, answerProblem = answerProblem,
                             onOpenInvites = { invitesOpened++ },
                             onOpenConversation = { opened += it }, onOpenChats = { chatsOpened++ },
                             onOpenMailThread = {}, onOpenMail = {},
                             onTalk = onTalk,
                             backgroundImage = backgroundImage,
+                            layout = layout,
+                            modifier = if (width == null) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.width(width.value),
                         )
+                        }
                     }
                 }
                 waitForIdle()
@@ -190,6 +211,340 @@ class HomeScreenTest {
         assertTrue(shows("This host has no calendar."))
     }
 
+    // ─── the default page: Today first ──────────────────────────────
+
+    /** The page as it was stored before Today came first. */
+    private val oldDefault = """{"widgets":[
+        {"kind":"CLOCK","col":0,"row":0,"span":5,"rows":9},
+        {"kind":"NEEDS","count":5,"col":0,"row":9,"span":5,"rows":6},
+        {"kind":"MESSAGES","count":5,"col":5,"row":0,"span":7,"rows":5},
+        {"kind":"MAIL","count":5,"col":5,"row":5,"span":7,"rows":4},
+        {"kind":"CALENDAR","col":0,"row":15,"span":5,"rows":4},
+        {"kind":"ASSISTANT","col":9,"row":9,"span":3,"rows":3},
+        {"kind":"STATUS","visible":false,"count":5,"col":5,"row":9,"span":7,"rows":4}],
+        "version":5}"""
+
+    /** Where the first node reading [text] is, even where the page has scrolled it out of view. */
+    private fun ComposeUiTest.top(text: String) = onAllNodesWithText(text)[0].fetchSemanticsNode().let {
+        androidx.compose.ui.geometry.Rect(it.positionInRoot, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
+    }
+
+    @Test
+    fun `a page with nothing stored opens on Today and Needs you`() = home {
+        val today = top("Today")
+        assertTrue(kotlin.math.abs(today.top - top("Needs you").top) < 2f, "Today and Needs you share the top row")
+        assertTrue(top("Needs you").top < top("Chat").top, "Needs you above Chat")
+        assertTrue(top("Chat").top < top("Mail").top, "Chat above Mail")
+        assertTrue(top("Mail").top < top("Set a location").top, "Mail above the dial")
+        assertTrue(today.left < top("Needs you").left, "Today at the left, the others at the right")
+        // Page margin 16, panel padding 14, icon 16, gap 8: 54dp, with room.
+        assertTrue(today.left < 70f * density.density, "Today starts at the page's left edge: ${today.left}")
+    }
+
+    // Seven chats wait on the owner. Chat is switched off so only the
+    // Needs panel can show their names.
+    private val seven = listOf("~bus", "~nec", "~wes", "~dev", "~tul", "~wel", "~ten")
+    private val sevenWaiting: suspend AppDatabase.() -> Unit = {
+        seven.forEachIndexed { i, w ->
+            messages().upsert(msg(w, w, "hello", 1_000L + i))
+            unreads().upsert(UnreadEntity(w, count = 1, notifyCount = 0, recencyMs = 1_000L + i))
+        }
+    }
+    private fun needsCount(n: Int) = HomeLayout.DEFAULT.copy(
+        widgets = HomeLayout.DEFAULT.widgets.map {
+            when (it.kind) {
+                HomeWidgetKind.NEEDS -> it.copy(count = n)
+                HomeWidgetKind.MESSAGES -> it.copy(visible = false)
+                else -> it
+            }
+        },
+    )
+
+    private fun ComposeUiTest.waiting() = seven.count { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test
+    fun `the Needs panel shows as many rows as its count says and no more`() {
+        for (n in listOf(3, 5)) {
+            home(seed = sevenWaiting, layout = needsCount(n)) {
+                waitUntil(timeoutMillis = 5_000) { waiting() > 0 }
+                waitForIdle()
+                assertEquals(n, waiting(), "a count of $n")
+            }
+        }
+    }
+
+    @Test
+    fun `a page arranged before this change opens as it was`() = home(layout = HomeLayoutCodec.decode(oldDefault)) {
+        val dial = top("Set a location")
+        assertTrue(dial.top < top("Today").top, "the dial is above Today, as before")
+        assertTrue(top("Chat").top < top("Mail").top)
+        assertTrue(top("Chat").left > top("Today").left, "Chat sits right of Today, as before")
+    }
+
+    /** Whether the first node reading [text] is drawn whole, not clipped by its card. */
+    private fun ComposeUiTest.whole(text: String): Boolean {
+        // Taller lines above push the card down the page, which is not the card cutting it.
+        onAllNodesWithText(text, substring = true)[0].performScrollTo()
+        val n = onAllNodesWithText(text, substring = true)[0].fetchSemanticsNode()
+        // Text squeezed by a short card is laid out shorter than its lines, which
+        // the layout says itself. A line's height is the font's, so none is assumed.
+        val laid = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        n.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+        if (laid.single().didOverflowHeight) return false
+        return n.boundsInRoot.height >= n.size.height - 1f && n.boundsInRoot.width >= n.size.width - 1f
+    }
+
+    @Test
+    fun `the default Clock card shows the whole location hint at phone width`() = home(width = phone) {
+        assertTrue(whole("Set a location"), "the location line")
+        assertTrue(whole("Without one the dial shows"), "the hint under it")
+    }
+
+    @Test
+    fun `the default Clock card shows the whole location hint on a desktop`() = home {
+        assertTrue(whole("Set a location"), "the location line")
+        assertTrue(whole("Without one the dial shows"), "the hint under it")
+    }
+
+    // Taller lines come out of the dial, not off the bottom of the hint.
+    @Test
+    fun `the hint is whole with larger text, on a phone and on a desktop`() {
+        for (w in listOf(phone, null)) home(width = w, fontScale = 1.5f) {
+            assertTrue(whole("Set a location"), "the location line, phone ${w != null}")
+            assertTrue(whole("Without one the dial shows"), "the hint under it, phone ${w != null}")
+        }
+    }
+
+    // ─── phones stack every widget ──────────────────────────────────
+
+    private val phone get() = androidx.compose.runtime.mutableStateOf(390.dp)
+
+    @Test
+    fun `at phone width every widget is as wide as the page, in order`() = home(width = phone) {
+        val chat = top("Chat")
+        val needs = top("Needs you")
+        val today = top("Today")
+        assertTrue(today.top < needs.top && needs.top < chat.top && chat.top < top("Mail").top, "Today, Needs you, Chat, Mail down the page")
+        assertEquals(today.left, needs.left, 0.5f)
+        assertEquals(today.left, chat.left, 0.5f)
+        assertEquals(today.left, top("Mail").left, 0.5f)
+        // Page margin 16, panel end padding 6: the button's right edge.
+        val right = top("All chats").right
+        assertEquals(390f * density.density - 22f * density.density, right, 2f * density.density, "the Chat panel runs to the page's right edge")
+    }
+
+    @Test
+    fun `at phone width a widget is as tall as what it holds, with no empty rows between`() = home(width = phone, calendar = calendar()) {
+        waitUntil(timeoutMillis = 5_000) { shows("Buy milk") }
+        // Today is 14 rows tall on a desktop, to leave room for the dial. Stacked, it must not keep that height.
+        val gap = top("Needs you").top - top("Buy milk").bottom
+        assertTrue(gap < 80f * density.density, "Needs you follows Today closely, gap was $gap px")
+    }
+
+    @Test
+    fun `at phone width the heading Today is on one line`() = home(width = phone) {
+        assertEquals(top("Chat").height, top("Today").height, 0.5f, "as tall as another one-line heading")
+    }
+
+    @Test
+    fun `a phone reads the arrangement a desktop made, and writes nothing else`() = home(width = phone) {
+        onAllNodesWithText("Today")[0].performTouchInput { longClick() }
+        waitUntil(timeoutMillis = 5_000) { shows("Done") }
+        onNodeWithContentDescription("Take Today off the home page").performClick()
+        waitUntil(timeoutMillis = 5_000) { layouts.isNotEmpty() }
+        assertEquals(1, layouts.size)
+        val saved = layouts.last()
+        val was = HomeLayout.DEFAULT
+        assertEquals(was.widgets.filter { it.kind != HomeWidgetKind.CALENDAR }, saved.widgets.filter { it.kind != HomeWidgetKind.CALENDAR }, "nothing flattened")
+        assertEquals(was[HomeWidgetKind.CALENDAR].copy(visible = false), saved[HomeWidgetKind.CALENDAR], "only the removal")
+    }
+
+    @Test
+    fun `arranging on a phone offers remove and no grips`() = home(width = phone) {
+        onAllNodesWithText("Today")[0].performTouchInput { longClick() }
+        waitUntil(timeoutMillis = 5_000) { shows("Done") }
+        onNodeWithContentDescription("Take Today off the home page").assertExists()
+        for (grip in listOf("Height of Today", "Width of Today", "Size of Today")) {
+            assertTrue(onAllNodesWithContentDescription(grip).fetchSemanticsNodes().isEmpty(), "$grip is not offered")
+        }
+    }
+
+    @Test
+    fun `a drag cut off by the page going to phone width writes nothing`() {
+        val w = androidx.compose.runtime.mutableStateOf(1000.dp)
+        home(width = w) {
+            arranging()
+            onAllNodesWithText("Mail")[0].performTouchInput { down(center); moveBy(Offset(0f, 150f)) }
+            waitForIdle()
+            val before = layouts.size
+            w.value = 390.dp
+            waitForIdle()
+            assertEquals(before, layouts.size, "the width change writes nothing")
+            assertTrue(onAllNodesWithContentDescription("Height of Mail").fetchSemanticsNodes().isEmpty(), "and the grips go")
+        }
+    }
+
+    private val two = listOf(
+        NewAction("a1", "message", "Tell Theo the fleece arrived", "generator", null),
+        NewAction("a2", "event", "Work day", "claude-code", "Thu 24 Sep"),
+    )
+
+    @Test
+    fun `each suggestion on Home has Approve and Reject, and a tap on the words still opens it`() =
+        home(actions = two, onAnswerAction = { _, _ -> }) {
+            waitUntil(timeoutMillis = 5_000) { shows("Tell Theo the fleece arrived") }
+            assertEquals(2, onAllNodesWithText("Approve").fetchSemanticsNodes().size)
+            assertEquals(2, onAllNodesWithText("Reject").fetchSemanticsNodes().size)
+            for (n in onAllNodesWithText("Approve").fetchSemanticsNodes() + onAllNodesWithText("Reject").fetchSemanticsNodes()) {
+                assertTrue(n.size.height >= 48 * density.density - 0.5f, "a target of at least 48dp, got ${n.size.height}")
+            }
+            onNodeWithContentDescription("Approve Tell Theo the fleece arrived").assertExists()
+            onNodeWithContentDescription("Reject Work day").assertExists()
+            assertTrue(shows("Message, suggested by Orrery"))
+            onNodeWithText("Tell Theo the fleece arrived").performClick()
+            assertEquals(listOf("action:a1"), opened.filter { it.startsWith("action:") })
+        }
+
+    @Test
+    fun `Approve and Reject report which one, and only that one`() {
+        val said = mutableListOf<Pair<String, Boolean>>()
+        home(actions = two, onAnswerAction = { id, ok -> said += id to ok }) {
+            waitUntil(timeoutMillis = 5_000) { shows("Work day") }
+            onNodeWithContentDescription("Approve Tell Theo the fleece arrived").performClick()
+            onNodeWithContentDescription("Reject Work day").performClick()
+            assertEquals(listOf("a1" to true, "a2" to false), said)
+            assertTrue(opened.none { it.startsWith("action:") }, "a button is not a tap on the row")
+        }
+    }
+
+    @Test
+    fun `no answer handler means no buttons`() = home(actions = two) {
+        waitUntil(timeoutMillis = 5_000) { shows("Work day") }
+        assertTrue(onAllNodesWithText("Approve").fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("Reject").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `an answer the ship refused is said on Home, in the error colour`() {
+        var error = androidx.compose.ui.graphics.Color.Unspecified
+        home(
+            actions = two, onAnswerAction = { _, _ -> },
+            answerProblem = "Orrery did not take that answer: already answered",
+            scheme = { error = it.error },
+        ) {
+            waitUntil(timeoutMillis = 5_000) { shows("Orrery did not take that answer: already answered") }
+            onNodeWithText("Orrery did not take that answer: already answered").assertExists()
+            val shot = onNodeWithText("Orrery did not take that answer: already answered").captureToImage().toPixelMap()
+            var hit = false
+            for (x in 0 until shot.width) for (y in 0 until shot.height) {
+                val c = shot[x, y]
+                if (kotlin.math.abs(c.red - error.red) + kotlin.math.abs(c.green - error.green) + kotlin.math.abs(c.blue - error.blue) < 0.3f) hit = true
+            }
+            assertTrue(hit, "the line is drawn in the error colour")
+            onNodeWithContentDescription("Approve Work day").assertExists()
+            assertTrue(onAllNodesWithText("Approve")[0].fetchSemanticsNode().config.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled).not())
+        }
+    }
+
+    private val dueTwo = listOf(
+        NewAction("a1", "task", "Tell Theo the fleece arrived", "x", "Thursday 24 September at 6:30 PM"),
+        NewAction("a2", "task", "Order the long wool from the barn", "x", "Friday 25 September at 6:30 PM"),
+    )
+
+    private fun ComposeUiTest.overflows(text: String): Boolean {
+        val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        onNodeWithText(text, substring = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!.invoke(out)
+        return out.first().hasVisualOverflow
+    }
+
+    @Test
+    fun `at phone width a suggestion's caption is read whole and its buttons are spaced apart`() = home(
+        width = phone, actions = dueTwo, onAnswerAction = { _, _ -> },
+    ) {
+        waitUntil(timeoutMillis = 5_000) { shows("Approve") }
+        val dp = density.density
+        assertTrue(!overflows("Task, suggested by Orrery, due Thursday 24"), "the caption is cut short")
+        val page = 390f * dp
+        val approve = onAllNodesWithText("Approve").fetchSemanticsNodes().map { it.boundsInRoot }
+        val reject = onAllNodesWithText("Reject").fetchSemanticsNodes().map { it.boundsInRoot }
+        assertTrue(reject[0].right <= page - 16f * dp + 1f, "Reject inside the page margin")
+        assertTrue(reject[0].left - approve[0].right >= 8f * dp - 1f, "Approve and Reject are 8dp apart")
+        assertTrue(approve[1].top - reject[0].bottom >= 8f * dp - 1f, "one item's buttons are 8dp clear of the next's")
+    }
+
+    /** [node], a button, is drawn whole: no card's edge cuts it, or squeezes it to nothing. */
+    private fun ComposeUiTest.assertWhole(node: androidx.compose.ui.test.SemanticsNodeInteraction, what: String) {
+        node.performScrollTo()
+        waitForIdle()
+        // A row past the card's end is measured and never placed, with bounds all the same.
+        node.assertIsDisplayed()
+        val n = node.fetchSemanticsNode()
+        assertTrue(n.boundsInRoot.height >= 48f * density.density - 1f, "$what is ${n.boundsInRoot.height}px tall")
+        assertEquals(n.size.width.toFloat(), n.boundsInRoot.width, 1f, "$what is cut off sideways")
+    }
+
+    // The default card is seven rows tall, and a phone puts each pair of
+    // buttons under its words, so the second pair was past the card's end.
+    @Test
+    fun `at phone width every suggestion's buttons are whole, on a card as tall as its rows`() = home(
+        // An unread chat is a row of the card too, above the suggestions.
+        seed = seeded, width = phone, actions = dueTwo, onAnswerAction = { _, _ -> },
+    ) {
+        waitUntil(timeoutMillis = 5_000) { shows("Approve") }
+        for (a in dueTwo) for (verb in listOf("Approve", "Reject")) assertWhole(onNodeWithContentDescription("$verb ${a.title}"), "$verb ${a.title}")
+        val first = onNodeWithContentDescription("Approve ${dueTwo[0].title}").fetchSemanticsNode().boundsInRoot
+        assertTrue(first.height >= 48f * density.density - 1f, "both pairs show at once, with no scrolling inside the card")
+    }
+
+    @Test
+    fun `on a desktop a suggestion past the card's end is scrolled to`() {
+        val five = (1..5).map { NewAction("a$it", "task", "Suggestion $it", "x", "Friday 25 September at 6:30 PM") }
+        home(actions = five, onAnswerAction = { _, _ -> }) {
+            waitUntil(timeoutMillis = 5_000) { shows("Approve") }
+            for (a in five) assertWhole(onNodeWithContentDescription("Approve ${a.title}"), a.title)
+        }
+    }
+
+    @Test
+    fun `a chat row on Home has a picture and says how many are unread`() = home(seed = seeded) {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("homeAvatar", useUnmergedTree = true).fetchSemanticsNodes().size == 2 }
+        // One of the two has two unread. The read one has no count.
+        onNodeWithContentDescription("2 unread", useUnmergedTree = true).assertExists()
+        assertEquals(1, onAllNodesWithContentDescription("unread", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `on a desktop a suggestion's buttons sit beside its words`() = home(actions = dueTwo, onAnswerAction = { _, _ -> }) {
+        waitUntil(timeoutMillis = 5_000) { shows("Approve") }
+        val title = onNodeWithText("Tell Theo the fleece arrived").fetchSemanticsNode().boundsInRoot
+        val approve = onAllNodesWithText("Approve")[0].fetchSemanticsNode().boundsInRoot
+        assertTrue(title.right <= approve.left + 1f, "the words are left of the buttons")
+        assertTrue(!overflows("Task, suggested by Orrery, due Thursday 24"))
+    }
+
+    @Test
+    fun `every card's header is as tall, with a link button or without`() = home(
+        layout = HomeLayout.DEFAULT.copy(
+            widgets = HomeLayout.DEFAULT.widgets.map {
+                it.copy(visible = it.kind == HomeWidgetKind.NEEDS || it.kind == HomeWidgetKind.STATUS)
+            },
+        ),
+    ) {
+        waitUntil(timeoutMillis = 5_000) { shows("Nothing needs you.") }
+        // Needs you has no link; Statuses has "All". The gap from a title
+        // to the first thing under it is the header's height.
+        val needs = top("Nothing needs you.").top - top("Needs you").top
+        val statuses = top("No statuses yet.").top - top("Statuses").top
+        assertEquals(needs, statuses, 1f)
+    }
+
+    @Test
+    fun `the widget is called Needs you, and says when nothing does`() = home {
+        waitUntil(timeoutMillis = 5_000) { shows("Nothing needs you.") }
+        assertTrue(onAllNodesWithText("New").fetchSemanticsNodes().isEmpty(), "the old heading is gone")
+        assertTrue(!shows("Nothing new."))
+    }
+
     @Test
     fun `the chat widget lists conversations newest first and opens them`() = home(seed = seeded) {
         waitUntil(timeoutMillis = 5_000) { shows("old news") }
@@ -279,9 +634,9 @@ class HomeScreenTest {
     fun `a grip makes a widget taller or narrower, and the page keeps it`() = home {
         arranging()
         pull("Height of Mail", Offset(0f, 200f))
-        waitUntil(timeoutMillis = 5_000) { layouts.isNotEmpty() && saved(HomeWidgetKind.MAIL).rows > 4 }
+        waitUntil(timeoutMillis = 5_000) { layouts.isNotEmpty() && saved(HomeWidgetKind.MAIL).rows > 5 }
         pull("Width of Mail", Offset(-200f, 0f))
-        waitUntil(timeoutMillis = 5_000) { saved(HomeWidgetKind.MAIL).span < 7 }
+        waitUntil(timeoutMillis = 5_000) { saved(HomeWidgetKind.MAIL).span < 6 }
     }
 
     @Test
@@ -299,7 +654,7 @@ class HomeScreenTest {
         onAllNodesWithText("Mail")[0].performTouchInput { down(center); moveBy(Offset(0f, 150f)); moveBy(Offset(0f, 150f)); up() }
         waitUntil(timeoutMillis = 5_000) { layouts.isNotEmpty() }
         val mail = saved(HomeWidgetKind.MAIL)
-        assertTrue(mail.row > 5, "moved down from row 5: $mail")
+        assertTrue(mail.row > 13, "moved down from row 13: $mail")
     }
 
     // ─── the Today widget ──────────────────────────────────────────
@@ -352,6 +707,47 @@ class HomeScreenTest {
         onAllNodes(androidx.compose.ui.test.isToggleable())[0].performClick()
         waitUntil(timeoutMillis = 5_000) { calendarWrites.any { "t1" in it } }
         onNodeWithText("Dentist").performClick()
+        assertEquals(1, calendarOpened)
+    }
+
+    // A past event above the line, one to come below it, a task due on a
+    // day under both. Inside today's UTC day, as the tests below it.
+    // Held inside it near midnight too, where 20 minutes on is tomorrow.
+    private val dayEnd = todayUtc + 86_400_000L
+    private val mixedRows = """{"id":"e1","cal":"default","meta":{"name":"Standup"},"l":${maxOf(now - 30 * 60_000, todayUtc)},"r":${maxOf(now - 20 * 60_000, todayUtc + 1_000)}},
+        {"id":"e2","cal":"default","meta":{"name":"Seed swap"},"l":${minOf(now + 20 * 60_000, dayEnd - 120_000)},"r":${minOf(now + 40 * 60_000, dayEnd - 60_000)}}"""
+
+    @Test
+    fun `Today shows events and tasks in one list with the time line between`() = home(calendar = calendar(rows = mixedRows)) {
+        waitUntil(timeoutMillis = 5_000) { shows("Standup") && shows("Seed swap") && shows("Buy milk") }
+        val nowLine = onNode(androidx.compose.ui.test.hasContentDescription("Now, ", substring = true)).fetchSemanticsNode().boundsInRoot.top
+        val standup = onNodeWithText("Standup").fetchSemanticsNode().boundsInRoot.top
+        val swap = onNodeWithText("Seed swap").fetchSemanticsNode().boundsInRoot.top
+        val milk = onNodeWithText("Buy milk").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(standup < nowLine && nowLine < swap, "the line sits between: $standup $nowLine $swap")
+        assertTrue(swap < milk, "a task due on a day is below the events: $swap $milk")
+    }
+
+    @Test
+    fun `a task due at a time shows once on Today`() = home(
+        calendar = calendar(taskDueMs = minOf(now + 30 * 60_000L, todayUtc + 86_400_000L - 31 * 60_000L)),
+    ) {
+        waitUntil(timeoutMillis = 5_000) { shows("Buy milk") }
+        waitForIdle()
+        assertEquals(1, onAllNodesWithText("Buy milk").fetchSemanticsNodes().size, "one line, not one timed and one undated")
+    }
+
+    @Test
+    fun `an event that is over reads its hours, and only one under way reads Now`() = home(calendar = calendar(rows = mixedRows)) {
+        waitUntil(timeoutMillis = 5_000) { shows("Standup") }
+        assertTrue(!shows("Now · until"), "Standup ended 20 minutes ago")
+        assertTrue(shows("–"), "it reads its own hours")
+    }
+
+    @Test
+    fun `a past event is still there, and a tap on it opens the calendar`() = home(calendar = calendar(rows = mixedRows)) {
+        waitUntil(timeoutMillis = 5_000) { shows("Standup") }
+        onNodeWithText("Standup").performClick()
         assertEquals(1, calendarOpened)
     }
 

@@ -1,4 +1,6 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.ui.icons.TalonIcons
+import androidx.compose.material.icons.filled.Edit
 import io.nisfeb.talon.ui.ChatBackdrop
 import androidx.compose.foundation.border
 import io.nisfeb.talon.ui.OutlinedTextField
@@ -1058,12 +1060,12 @@ private fun ThreadActionMenu(
     onDelete: () -> Unit,
     onReport: () -> Unit,
 ) {
-    val copyText = MenuAct("Copy text", onCopy)
-    val copyMarkdown = MenuAct("Copy as Markdown", onCopyMarkdown)
-    val copyLink = MenuAct("Copy link", onCopyLink).takeIf { canCopyLink }
-    val edit = MenuAct("Edit", onEdit).takeIf { canEdit }
-    val report = MenuAct("Report", onReport, danger = true).takeIf { canReport }
-    val delete = MenuAct(if (mine) "Delete" else "Delete (admin)", onDelete, danger = true).takeIf { canDelete }
+    val copyText = MenuAct("Copy text", TalonIcons.ContentCopy, onCopy)
+    val copyMarkdown = MenuAct("Copy as Markdown", TalonIcons.ContentCopy, onCopyMarkdown)
+    val copyLink = MenuAct("Copy link", TalonIcons.Link, onCopyLink).takeIf { canCopyLink }
+    val edit = MenuAct("Edit", Icons.Filled.Edit, onEdit).takeIf { canEdit }
+    val report = MenuAct("Report", TalonIcons.Flag, onReport, danger = true).takeIf { canReport }
+    val delete = MenuAct(if (mine) "Delete" else "Delete (admin)", Icons.Filled.Delete, onDelete, danger = true).takeIf { canDelete }
     LocalTouchMenuSide.current?.let { side ->
         TouchMenu(
             side,
@@ -1072,75 +1074,16 @@ private fun ThreadActionMenu(
         )
         return
     }
-    val itemPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-    val itemMinHeight = 36.dp
-    Column(
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-            if (canReact) {
-                // Suggested row blends the user's most-used reactions with
-                // the default palette — same blend DmChatScreen uses, so
-                // the thread sheet feels consistent with the chat sheet.
-                val suggested = rememberSuggestedReactions(db, 8)
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "React",
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 4.dp),
-                    )
-                    io.nisfeb.talon.ui.IconButton(tip = "Browse emojis", onClick = onBrowseEmoji,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = "Browse emojis",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                ) {
-                    suggested.forEach { code ->
-                        val glyph = ReactionPalette.display(code)
-                        Text(
-                            glyph,
-                            fontFamily = io.nisfeb.talon.ui.EmojiFontFamily,
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onPickReaction(code) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-            }
-            // The menu's own ink, not the button's.
-            val ink = LocalContentColor.current
-            listOfNotNull(copyText, copyMarkdown, copyLink, edit, report, delete).forEach { act ->
-                TextButton(
-                    onClick = act.onClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = itemMinHeight),
-                    contentPadding = itemPadding,
-                    shape = RoundedCornerShape(6.dp),
-                ) {
-                    Text(
-                        act.label,
-                        color = if (act.danger) MaterialTheme.colorScheme.error else ink,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-    }
+    // The chat's body and order: edit, the copies, then Report and Delete.
+    DesktopMenuBody(
+        sections = desktopMenuSections(
+            reply = null, quote = null, edit = edit,
+            copies = listOfNotNull(copyText, copyMarkdown, copyLink),
+            bookmark = null, rest = emptyList(),
+            report = report, delete = delete,
+        ),
+        header = if (canReact) ({ QuickReactions(db, onPickReaction, onBrowseEmoji) }) else null,
+    )
 }
 
 /** A %channels nest: chat, gallery or notebook. Comments on a gallery

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
@@ -525,6 +526,41 @@ class ThreadListTest {
         menuOf("my comment")
         assertTrue(onAllNodesWithText("Edit").fetchSemanticsNodes().isEmpty())
         onNodeWithText("Delete").assertExists()
+    }
+
+    @Test
+    fun `a thread's menu has the chat's order, edit, copies, then Report and Delete under their own line`() = thread(whom = nest, parentId = "170141184506", seed = {
+        messages().upsert(post("170141184506", "~bus", "the question", 1_000))
+        messages().upsert(MessageEntity(nest, "170141184507", "~zod", 2_000, """[{"inline":["our answer"]}]""", "/chat", parentId = "170141184506"))
+    }) { _, _ ->
+        menuOf("our answer")
+        val order = listOf("Edit", "Copy text", "Copy as Markdown", "Delete")
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Delete").fetchSemanticsNodes().isNotEmpty() }
+        val tops = order.map { onNodeWithText(it).fetchSemanticsNode().boundsInWindow.top }
+        assertEquals(tops.sorted(), tops, "the chat's order: $order")
+        val rules = onAllNodesWithTag("menuRule").fetchSemanticsNodes().map { it.boundsInWindow.top }.sorted()
+        assertEquals(2, rules.size, "a rule before the copies and one before Delete, no others")
+        for (label in order) assertEquals(1, onAllNodes(androidx.compose.ui.test.hasTestTag("menuIcon") and androidx.compose.ui.test.hasAnySibling(androidx.compose.ui.test.hasText(label)), useUnmergedTree = true)
+            .fetchSemanticsNodes().size, "$label has no icon")
+        assertTrue(rules[0] > onNodeWithText("Edit").fetchSemanticsNode().boundsInWindow.bottom)
+        assertTrue(rules[1] > onNodeWithText("Copy as Markdown").fetchSemanticsNode().boundsInWindow.bottom)
+        assertTrue(rules[1] < onNodeWithText("Delete").fetchSemanticsNode().boundsInWindow.top)
+    }
+
+    @Test
+    fun `a thread's reaction row is the same row, on one line, and the React heading is gone`() = thread(whom = nest, parentId = "170141184506", seed = {
+        messages().upsert(post("170141184506", "~bus", "the question", 1_000))
+        messages().upsert(MessageEntity(nest, "170141184507", "~nec", 2_000, """[{"inline":["their answer"]}]""", "/chat", parentId = "170141184506"))
+    }) { _, _ ->
+        menuOf("their answer")
+        val six = io.nisfeb.talon.ui.ReactionPalette.picker.take(6).map { io.nisfeb.talon.ui.ReactionPalette.display(it.first) }
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithContentDescription("Browse emojis").fetchSemanticsNodes().isNotEmpty() }
+        val boxes = six.map { g -> onAllNodesWithText(g).fetchSemanticsNodes().last().boundsInWindow } +
+            onAllNodesWithContentDescription("Browse emojis")[0].fetchSemanticsNode().boundsInWindow
+        val mid = boxes.map { it.center.y }
+        assertTrue(mid.all { kotlin.math.abs(it - mid[0]) <= 1f }, "one line: $mid")
+        assertEquals(boxes.map { it.left }.sorted(), boxes.map { it.left }, "browse last")
+        assertTrue(onAllNodesWithText("React").fetchSemanticsNodes().isEmpty(), "no heading of its own")
     }
 
     @Test

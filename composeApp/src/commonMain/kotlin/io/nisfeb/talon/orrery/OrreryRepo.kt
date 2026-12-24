@@ -114,6 +114,14 @@ class OrreryRepo(
      * Approve had looked up.
      */
     val answerProblem: StateFlow<String?> = _answerProblem.asStateFlow()
+    private val _answerRefused = MutableStateFlow<String?>(null)
+
+    /**
+     * [answerProblem], but only when it was an answer that failed. A
+     * failed snooze or mark says its piece where problems are listed;
+     * it is not a reason an Approve button on Home did nothing.
+     */
+    val answerRefused: StateFlow<String?> = _answerRefused.asStateFlow()
     val error: StateFlow<String?> = _error.asStateFlow()
     private val _lastPushMs = MutableStateFlow<Long?>(null)
     val lastPushMs: StateFlow<Long?> = _lastPushMs.asStateFlow()
@@ -2155,6 +2163,7 @@ class OrreryRepo(
      */
     fun answer(id: String, status: String, note: String = "") {
         _answerProblem.value = null
+        _answerRefused.value = null
         val was = _actions.value.firstOrNull { it.id == id }
         answering.update { it + (id to (status to nowMs())) }
         _actions.value = settledActions(_actions.value, id, status)
@@ -2167,6 +2176,7 @@ class OrreryRepo(
                 // No answer is not a refusal: said as one, a proxy's error page was the reason.
                 _answerProblem.value = if (e is OrreryError.Unreachable) "Your Groundwire node did not answer, so that answer was not given. Try it again."
                 else "Orrery did not take that answer: ${e.message ?: "no reason given"}"
+                _answerRefused.value = _answerProblem.value
                 Log.w(TAG, "answer $status on $id refused: ${e.message}")
             }
         }
