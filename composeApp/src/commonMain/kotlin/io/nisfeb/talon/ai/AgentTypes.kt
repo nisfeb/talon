@@ -107,6 +107,8 @@ sealed interface AgentTurn {
         override val thinking: String? = null,
         override val thinkingSignature: String? = null,
         override val usage: TurnUsage? = null,
+        /** Why [text] is not the whole answer, said to the reader; null when it is. */
+        val cutOff: String? = null,
     ) : AgentTurn
 
     data class Calls(

@@ -285,4 +285,23 @@ class AgentLoopTest {
         assertEquals("done", loop.run("remember this", confirm = { _, _ -> true }))
         assertEquals(listOf("save:start", "save:end", "tag:start", "tag:end"), events)
     }
+
+    // An answer cut at the token limit, or by a dropped connection, read as a whole one.
+    @Test
+    fun `an answer that was cut off says so after what there is of it`() = runBlocking {
+        assertEquals("Half an ans\n\n$CUT_BY_LENGTH", AgentLoop(scripted(AgentTurn.Final("Half an ans", cutOff = CUT_BY_LENGTH)).completer, emptyList()).run("q", confirm = { _, _ -> true }))
+        assertEquals("All of it.", AgentLoop(scripted(AgentTurn.Final("All of it.")).completer, emptyList()).run("q", confirm = { _, _ -> true }))
+    }
+
+    // An MCP server's tool named like one of the app's was let through by
+    // Allow all, which the app's own calendar adds are and it is not.
+    @Test
+    fun `Allow all covers the app's own adds and never a server's tool`() {
+        val own = Tool(spec("create_event"), write = true) { "ok" }
+        assertTrue(own.allowAllCovers())
+        assertFalse(Tool(spec("create_event"), write = true, fromServer = true) { "ok" }.allowAllCovers())
+        assertFalse(Tool(spec("delete_event"), write = true) { "ok" }.allowAllCovers())
+        val named = listOf(Tool(spec("create_event"), write = true, fromServer = true) { "a" }, Tool(spec("create_event"), write = true, fromServer = true) { "b" }).dedupToolNames()
+        assertTrue(named.all { it.fromServer }, "still a server's after it is renamed")
+    }
 }

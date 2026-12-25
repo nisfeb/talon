@@ -1,4 +1,5 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.util.takeWhole
 import io.nisfeb.talon.ui.OutlinedTextField
 import io.nisfeb.talon.ui.theme.AccentInkOn
 import io.nisfeb.talon.ui.theme.InkedSurface
@@ -128,6 +129,7 @@ import io.nisfeb.talon.ai.SearchEmbedderClient
 import io.nisfeb.talon.ai.Tool
 import io.nisfeb.talon.ai.ToolCall
 import io.nisfeb.talon.ai.ToolCatalog
+import io.nisfeb.talon.ai.allowAllCovers
 import io.nisfeb.talon.ai.dedupToolNames
 import io.nisfeb.talon.ai.unpackEmbedding
 import io.nisfeb.talon.data.AppDatabase
@@ -820,7 +822,7 @@ fun AssistantScreen(
                         updated
                     } else {
                         val row = AssistantConversationEntity(
-                            gid = gid, title = q.take(CONV_TITLE_CHARS).trim(),
+                            gid = gid, title = q.takeWhole(CONV_TITLE_CHARS).trim(),
                             createdAt = now, updatedAt = now,
                             centroid = packEmbedding(merged), dim = merged.size,
                             turnCount = snapTurnCount + 1,
@@ -831,7 +833,7 @@ fun AssistantScreen(
                 } else {
                     val row = AssistantConversationEntity(
                         gid = newGid(),
-                        title = q.take(CONV_TITLE_CHARS).trim(),
+                        title = q.takeWhole(CONV_TITLE_CHARS).trim(),
                         createdAt = now,
                         updatedAt = now,
                         centroid = packEmbedding(vec),
@@ -926,7 +928,7 @@ fun AssistantScreen(
                     priorTurns = priorTurns,
                     images = attached,
                     confirm = { call, tool ->
-                        if (session.allowAll && call.name in io.nisfeb.talon.ai.ALLOW_ALL_TOOLS) {
+                        if (session.allowAll && tool.allowAllCovers()) {
                             transcript.add(Line.Note("✓ ${describe(call, contactMap, calendar)} (allowed with Allow all)"))
                             wrote = true
                             true
@@ -1285,10 +1287,13 @@ fun AssistantScreen(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
                     TopAppBar(
+                        colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                         title = {
                             Column {
                                 Text(
                                     "Assistant",
+                                    // The size and ground of every other screen's header.
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
@@ -1852,7 +1857,7 @@ fun AssistantScreen(
                                 ConfirmCard(
                                     summary = describe(p.call, contactMap, calendar),
                                     onAllow = { p.gate.complete(true) },
-                                    onAllowAll = if (!p.tool.destructive && p.call.name in io.nisfeb.talon.ai.ALLOW_ALL_TOOLS) {
+                                    onAllowAll = if (p.tool.allowAllCovers()) {
                                         { session.allowAll = true; p.gate.complete(true) }
                                     } else null,
                                     onDeny = { p.gate.complete(false) },
@@ -2615,9 +2620,12 @@ private fun AssistantSetupPrompt(
         modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 title = {
                     Text(
                         "Assistant",
+                        // The size and ground of every other screen's header.
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,

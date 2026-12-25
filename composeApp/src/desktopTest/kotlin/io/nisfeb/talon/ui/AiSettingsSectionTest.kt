@@ -446,8 +446,11 @@ class AiSettingsSectionTest {
         assertEquals(5_000_000L, dollarsToMicro(" $5.00 "))
         assertEquals(12_500_000L, dollarsToMicro("12.50"))
         assertNull(dollarsToMicro(""))
+        assertEquals(5_500_000L, dollarsToMicro("5,50"), "a comma is the decimal point on many keyboards")
         assertNull(dollarsToMicro("lots"))
         assertNull(dollarsToMicro("-5"))
+        // What a number parser takes and a person does not write: "1e9" was a billion dollars.
+        for (text in listOf("1e9", "Infinity", "NaN", "5d", "5f", "0x10", "1,000", "5 0", "$")) assertNull(dollarsToMicro(text), text)
     }
 
     @OptIn(ExperimentalTestApi::class)

@@ -22,6 +22,8 @@ class Tool(
     val spec: ToolSpec,
     val write: Boolean,
     val destructive: Boolean = false,
+    /** From an MCP server, whatever it calls itself. */
+    val fromServer: Boolean = false,
     val execute: suspend (JsonObject) -> String,
 )
 

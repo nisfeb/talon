@@ -936,6 +936,7 @@ private fun TopUpSheet(
                         value = amount, onValueChange = { amount = it; if (it.isNotBlank()) size = null },
                         label = { Text("Another amount") },
                         placeholder = { Text(money(minMicro).removePrefix("$")) },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
                         singleLine = true, modifier = Modifier.fillMaxWidth(),
                     )
                     Quiet("In dollars. The smallest the vendor takes is " + money(minMicro) + ".")
@@ -978,11 +979,15 @@ internal fun subscribeLabel(plan: Plan): String = "Subscribe: " + subscriptionLi
 /** Five dollars, which is armillary's own default smallest top-up. */
 private const val DEFAULT_MIN_TOPUP = 5_000_000L
 
+/** Up to six digits, and cents after a point or a comma. */
+private val PLAIN_DOLLARS = Regex("""\d{1,6}(?:[.,]\d{0,2})?""")
+
 /** Dollars as typed to microdollars, or null when that is not a number. */
 internal fun dollarsToMicro(typed: String): Long? {
     val t = typed.trim().removePrefix("$").trim()
-    if (t.isEmpty()) return null
-    val d = t.toDoubleOrNull() ?: return null
+    // Plain money only: toDouble took "1e9", "5d" and "Infinity" for amounts.
+    if (!PLAIN_DOLLARS.matches(t)) return null
+    val d = t.replace(',', '.').toDouble()
     if (d <= 0.0) return null
     return kotlin.math.round(d * 1_000_000.0).toLong()
 }
