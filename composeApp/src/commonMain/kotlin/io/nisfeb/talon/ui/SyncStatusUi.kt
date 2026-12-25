@@ -97,10 +97,9 @@ suspend fun watchShipSilence(
 }
 
 /**
- * The header's sync mark: a cloud with a tick when connected, arrows
- * while syncing or sending, struck through when the ship is out of
- * reach or the login has lapsed. A tap says what it knows and offers
- * what helps.
+ * The header's sync mark: arrows while connecting or sending, struck
+ * through when the ship is out of reach or the login has lapsed. A tap
+ * says what it knows and offers what helps.
  */
 @Composable
 fun SyncStatusIcon(repo: TlonChatRepo, ship: String, onSignIn: (() -> Unit)?) {
@@ -111,16 +110,14 @@ fun SyncStatusIcon(repo: TlonChatRepo, ship: String, onSignIn: (() -> Unit)?) {
     val problem = status is SyncStatus.Unreachable || status is SyncStatus.SignedOut
     // Nothing while all is well: a cloud with a tick on every screen said
     // nothing anyone needed. It shows while the ship is not heard from,
-    // the login lapsed, or messages wait to go out.
-    if (status is SyncStatus.Connected && !status.syncing && status.pending == 0) return
+    // the login lapsed, or messages wait to go out. While the chats sync
+    // the list's own bar says so (sneagan, 2026-12-24).
+    val syncing by repo.bootstrapping.collectAsState()
+    if (!problem && (syncing || status is SyncStatus.Connected && status.pending == 0)) return
     Box {
         IconButton(tip = headline, onClick = { open = true }) {
             Icon(
-                when {
-                    problem -> TalonIcons.CloudOff
-                    status is SyncStatus.Connected && !status.syncing && status.pending == 0 -> TalonIcons.CloudDone
-                    else -> TalonIcons.CloudSync
-                },
+                if (problem) TalonIcons.CloudOff else TalonIcons.CloudSync,
                 contentDescription = headline,
                 tint = if (problem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
