@@ -1,4 +1,5 @@
 package io.nisfeb.talon.ai
+import io.nisfeb.talon.util.takeWhole
 import io.nisfeb.talon.util.nowMs
 
 import io.nisfeb.talon.data.LoopDao
@@ -158,7 +159,7 @@ class LoopRunner(
         )
         runs.pruneForLoop(loop.id, RUN_HISTORY_KEEP)
         // What waits on the owner goes first: it is why they look.
-        notify(loop.id, "Loop: ${loop.name}", (if (held.isEmpty()) output else "$waiting $ASK_IN_LOOPS").take(NOTIFY_BODY_CHARS))
+        notify(loop.id, "Loop: ${loop.name}", (if (held.isEmpty()) output else "$waiting $ASK_IN_LOOPS").takeWhole(NOTIFY_BODY_CHARS))
     }
 
     /** Run every enabled loop that's due. The alarm fires one shared

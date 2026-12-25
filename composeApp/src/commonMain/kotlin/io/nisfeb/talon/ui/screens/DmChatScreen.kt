@@ -1,4 +1,5 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.util.takeWhole
 import io.nisfeb.talon.ui.TalonDialog
 import io.nisfeb.talon.ui.DialogAction
 import androidx.compose.material.icons.filled.Star
@@ -1710,7 +1711,7 @@ fun DmChatScreen(
             mutableStateOf(
                 androidx.compose.ui.text.input.TextFieldValue(
                     io.nisfeb.talon.urbit.StoryCache.textFor(target.id, target.contentJson)
-                        .lineSequence().firstOrNull { it.isNotBlank() }?.take(60) ?: "Note",
+                        .lineSequence().firstOrNull { it.isNotBlank() }?.takeWhole(60) ?: "Note",
                 ),
             )
         }
@@ -2350,7 +2351,7 @@ private fun PinnedPostBanner(
     val m = message ?: return
     val blocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = remember(m.id, m.contentJson) {
-        StoryCache.textFor(m.id, m.contentJson).take(140).replace('\n', ' ')
+        StoryCache.textFor(m.id, m.contentJson).takeWhole(140).replace('\n', ' ')
     }
     val author = remember(m.author, contactMap) { contactMap.displayName(m.author) }
     Row(

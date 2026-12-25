@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui.screens
 
+import io.nisfeb.talon.util.takeWhole
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -291,7 +292,7 @@ private fun GalleryTile(
                 is StoryPart.Text -> {
                     Column(Modifier.padding(12.dp)) {
                         Text(
-                            primary.text.text.take(280),
+                            primary.text.text.takeWhole(280),
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 10,
                             overflow = TextOverflow.Ellipsis,

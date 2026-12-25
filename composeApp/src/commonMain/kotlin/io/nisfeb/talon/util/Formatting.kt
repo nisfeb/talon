@@ -37,3 +37,7 @@ fun humanFileSize(bytes: Long): String {
     if (mb < 1024) return "${mb.formatDecimals(1)} MB"
     return "${(mb / 1024.0).formatDecimals(2)} GB"
 }
+
+/** The first [n] characters, one fewer when the cut would leave half an emoji. */
+fun String.takeWhole(n: Int): String =
+    take(n).let { if (it.length < length && it.isNotEmpty() && it.last().isHighSurrogate()) it.dropLast(1) else it }

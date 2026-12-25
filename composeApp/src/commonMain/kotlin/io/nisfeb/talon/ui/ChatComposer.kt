@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui
 
+import io.nisfeb.talon.util.takeWhole
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -2241,7 +2242,7 @@ private fun QuotePreviewRow(
     val preview = remember(target.id, target.contentJson) {
         StoryCache.textFor(target.id, target.contentJson)
             .replace('\n', ' ')
-            .take(160)
+            .takeWhole(160)
     }
     Row(
         modifier = Modifier
