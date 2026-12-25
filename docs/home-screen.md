@@ -22,4 +22,4 @@ On Android the same dial is a home-screen widget, painted to a bitmap and tickin
 
 ## Navigation around it
 
-On a phone the first four sections are a bar along the bottom, and the rest are behind More beside them, with your profile, Contacts and Settings. On desktop the same sections are a sidebar. Which sections show, and in what order, is yours to choose under Edit menu. The ship picker is on the right, and the thread pane can be resized like the chat list.
+On a phone up to four sections are tabs along the bottom, and the rest are behind More beside them, with your profile, Contacts and Settings. On desktop the same sections are a sidebar. Which sections show, in what order, and which are bottom tabs is yours to choose under Edit menu. Until you choose, the first four are the tabs. The ship picker is on the right, and the thread pane can be resized like the chat list.

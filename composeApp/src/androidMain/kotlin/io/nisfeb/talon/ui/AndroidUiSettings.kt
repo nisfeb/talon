@@ -325,6 +325,11 @@ class AndroidUiSettings(
     )
     override val railItemOrder: StateFlow<List<RailItem>> = _railItemOrder.asStateFlow()
 
+    private val _barTabs = MutableStateFlow(
+        prefs.getString(KEY_BAR_TABS, null)?.let { saved -> barTabsOf(saved.split(",").filter { it.isNotBlank() }) },
+    )
+    override val barTabs: StateFlow<Set<RailItem>?> = _barTabs.asStateFlow()
+
     // Store the optional BYO Telegram Bot Token in Android Keystore-backed
     // EncryptedSharedPreferences (never plaintext prefs), matching AndroidAiSettings.
     private val secretPrefs: android.content.SharedPreferences? = runCatching {
@@ -546,6 +551,12 @@ class AndroidUiSettings(
         _railItemOrder.value = sanitized
     }
 
+    override fun setBarTabs(tabs: Set<RailItem>) {
+        if (_barTabs.value == tabs) return
+        prefs.edit().putString(KEY_BAR_TABS, tabs.joinToString(",") { it.name }).apply()
+        _barTabs.value = tabs
+    }
+
     private fun loadGroupOrder(): GroupChannelOrder {
         val name = prefs.getString(KEY_GROUP_CHANNEL_ORDER, null) ?: return GroupChannelOrder.Recent
         return runCatching { GroupChannelOrder.valueOf(name) }
@@ -617,6 +628,7 @@ private const val KEY_MIC_AGC = "mic_auto_gain"
         private const val KEY_FONT_SCALE = "font_scale"
         private const val KEY_FAVOURITES_SIZE_DP = "favourites_size_dp"
         private const val KEY_RAIL_ITEM_ORDER = "rail_item_order"
+        private const val KEY_BAR_TABS = "bar_tabs"
         private const val KEY_NON_COMET_NAMES = "non_comet_names"
 private const val KEY_ALWAYS_PATP = "always_patp"
         private const val KEY_TELEGRAM_BOT_TOKEN = "telegram_bot_token"

@@ -93,4 +93,44 @@ class NavItemsTest {
         val mine = order.reversed()
         assertEquals(mine - Settings - Profile, sidebarItems(mine, all))
     }
+
+    // ── the owner's own choice of tabs ──
+
+    @Test
+    fun `chosen tabs are the bar, in the owner's order, and the rest are behind More`() {
+        val tabs = setOf(Tasks, Chats)
+        assertEquals(listOf(Chats, Tasks), barItems(order, all, tabs = tabs))
+        val more = moreItems(order, all, tabs = tabs)
+        assertTrue(Home in more && Mail in more && Chats !in more && Tasks !in more, "$more")
+    }
+
+    @Test
+    fun `nothing moves up into a chosen bar`() {
+        val tabs = setOf(Home, Mail, Tasks)
+        assertEquals(listOf(Home, Tasks), barItems(order, all + (Mail to false), tabs = tabs))
+        val noMail = { item: RailItem -> item != Mail }
+        assertEquals(listOf(Home, Tasks), barItems(order, all, onNode = noMail, tabs = tabs))
+        assertTrue(Mail in moreItems(order, all, onNode = noMail, tabs = tabs), "still a way to install it")
+    }
+
+    @Test
+    fun `a bar may be emptied, and never holds more than four`() {
+        assertEquals(emptyList(), barItems(order, all, tabs = emptySet()))
+        assertTrue(Chats in moreItems(order, all, tabs = emptySet()))
+        assertEquals(listOf(Home, Chats, Mail, Calendar), barItems(order, all, tabs = order.toSet()))
+    }
+
+    @Test
+    fun `a tab goes on while there is room, and comes off any time`() {
+        assertEquals(setOf(Home, Chats, Mail, Calendar), toggledTabs(listOf(Home, Chats, Mail), Calendar))
+        assertEquals(null, toggledTabs(listOf(Home, Chats, Mail, Calendar), Tasks))
+        assertEquals(setOf(Home, Chats, Mail), toggledTabs(listOf(Home, Chats, Mail, Calendar), Calendar))
+    }
+
+    @Test
+    fun `a saved choice drops names this build does not know, and only names it does not know are no choice`() {
+        assertEquals(setOf(Mail), barTabsOf(listOf("Mail", "Someday")))
+        assertEquals(null, barTabsOf(listOf("Someday")))
+        assertEquals(emptySet(), barTabsOf(emptyList()))
+    }
 }

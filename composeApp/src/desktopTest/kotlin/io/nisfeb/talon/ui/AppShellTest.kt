@@ -68,6 +68,7 @@ import androidx.compose.runtime.setValue
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performTextReplacement
@@ -587,6 +588,42 @@ class AppShellTest {
             waitUntil(timeoutMillis = 5_000) { (if (w < 720.dp) showing("Always on") else showing("Density")) }
             assertTrue(!showing("Turning it on lets:"), "the earlier page is gone, at $w")
         }
+    }
+
+    @Test
+    fun `a phone's tabs are the ones chosen in Edit menu, and the others are behind More`() = app(width = 600.dp) {
+        fun tab(label: String) {
+            onNode(hasScrollAction()).performScrollToNode(hasText(label))
+            onNodeWithContentDescription("$label: bottom tab").performClick()
+        }
+        waitUntil(timeoutMillis = 10_000) { onBar("Calendar") && onBar("Tasks") }
+        tap("More")
+        waitUntil(timeoutMillis = 5_000) { showing("Edit menu") }
+        assertTrue(!onBar("Bookmarks") && showing("Bookmarks"), "Bookmarks starts behind More")
+        tap("Edit menu")
+        waitUntil(timeoutMillis = 5_000) { present("Calendar: bottom tab") }
+        tab("Calendar")
+        waitUntil(timeoutMillis = 5_000) { !onBar("Calendar") }
+        tab("Bookmarks")
+        waitUntil(timeoutMillis = 5_000) { onBar("Bookmarks") }
+        assertTrue(onBar("Home") && onBar("Chats") && onBar("Tasks"), "the others stay")
+        // Calendar is behind More now, and opens from there.
+        tap("More")
+        waitUntil(timeoutMillis = 5_000) { showing("View profile") }
+        tap("Calendar")
+        waitUntil(timeoutMillis = 5_000) { showing("The Today widget on the home page can install it.") }
+        assertTrue(present("Back"), "from More, so with a way back")
+        assertTrue(onAllNodes(hasText("More") and isSelected()).fetchSemanticsNodes().isNotEmpty(), "More is marked")
+        tap("Bookmarks")
+        waitUntil(timeoutMillis = 5_000) { !present("Back") && !showing("The Today widget on the home page can install it.") }
+    }
+
+    @Test
+    fun `the tabs chosen for a phone leave the desktop's sidebar alone`() = app(
+        ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+            .apply { setBarTabs(setOf(RailItem.Chats)) },
+    ) {
+        for (label in listOf("Home", "Chats", "Calendar", "Tasks", "Bookmarks")) assertTrue(present(label) || showing(label), label)
     }
 
     @Test

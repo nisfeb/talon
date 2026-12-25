@@ -357,4 +357,13 @@ class DesktopUiSettingsTest {
             assertEquals(listOf(on, !on, "mic$round"), listOf(back.hideComposerButtons.value, back.chatBubbles.value, back.desktopMicDevice.value), "round $round")
         }
     }
+
+    @Test
+    fun `the phone's bottom tabs are kept, an empty bar among them, and unchosen until chosen`() {
+        kotlin.test.assertEquals(null, newStore().barTabs.value)
+        newStore().setBarTabs(setOf(RailItem.Mail, RailItem.Chats))
+        kotlin.test.assertEquals(setOf(RailItem.Mail, RailItem.Chats), newStore().barTabs.value)
+        newStore().setBarTabs(emptySet())
+        kotlin.test.assertEquals(emptySet(), newStore().barTabs.value)
+    }
 }

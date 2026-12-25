@@ -78,6 +78,7 @@ class FileUiSettings(
         val homeTwentyFourHour: Boolean = false,
         val homeLayout: String = "",
         val railItemOrder: List<String> = emptyList(),
+        val barTabs: List<String>? = null,
         val powerFeaturesEnabled: Boolean = false,
         val swipeQuotes: Boolean = true,
         val density: String = Density.Comfortable.name,
@@ -374,6 +375,9 @@ class FileUiSettings(
     )
     override val railItemOrder: StateFlow<List<RailItem>> = _railItemOrder.asStateFlow()
 
+    private val _barTabs = MutableStateFlow(initial.barTabs?.let(::barTabsOf))
+    override val barTabs: StateFlow<Set<RailItem>?> = _barTabs.asStateFlow()
+
     // Read-only projection of the per-ship rail_item_prefs table.
     // Sparse — only rows the user has explicitly hidden. Eager so the
     // flow stays subscribed for the lifetime of [scope] and the first
@@ -522,6 +526,12 @@ class FileUiSettings(
         persistCurrent()
     }
 
+    override fun setBarTabs(tabs: Set<RailItem>) {
+        if (_barTabs.value == tabs) return
+        _barTabs.value = tabs
+        persistCurrent()
+    }
+
     // The copy is taken and written as one: two at once on different
     // threads could write the older copy last.
     private fun persistCurrent() = kotlinx.atomicfu.locks.synchronized(writeLock) {
@@ -555,6 +565,7 @@ class FileUiSettings(
                 homeTwentyFourHour = _homeTwentyFourHour.value,
                 homeLayout = _homeLayout.value,
                 railItemOrder = _railItemOrder.value.map { it.name },
+                barTabs = _barTabs.value?.map { it.name },
                 powerFeaturesEnabled = _powerFeaturesEnabled.value,
                 swipeQuotes = _swipeQuotes.value,
                 density = _density.value.name,
