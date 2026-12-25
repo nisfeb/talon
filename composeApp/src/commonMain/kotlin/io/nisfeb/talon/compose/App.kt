@@ -2822,12 +2822,13 @@ fun App(
                     val activeRailTab by uiSettings.activeRailTab.collectAsState()
                     val railVisibility by uiSettings.railVisibility.collectAsState()
                     val railItemOrder by uiSettings.railItemOrder.collectAsState()
+                    val barTabs by uiSettings.barTabs.collectAsState()
                     val canOpen: (RailItem) -> Boolean = { item -> item != RailItem.Assistant || isAssistantSupported }
                     val sidebarItems = remember(railVisibility, railItemOrder) { io.nisfeb.talon.ui.sidebarItems(railItemOrder, railVisibility, canOpen) }
                     val orreryAvailability by orreryRepo.availability.collectAsState()
                     val onNode: (RailItem) -> Boolean = { io.nisfeb.talon.ui.onNode(it, mailAvailability, orreryAvailability) }
-                    val barItems = remember(railVisibility, railItemOrder, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.barItems(railItemOrder, railVisibility, onNode, canOpen) }
-                    val moreItems = remember(railVisibility, railItemOrder, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.moreItems(railItemOrder, railVisibility, onNode, canOpen) }
+                    val barItems = remember(barTabs, railVisibility, railItemOrder, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.barItems(railItemOrder, railVisibility, onNode, barTabs, canOpen) }
+                    val moreItems = remember(barTabs, railVisibility, railItemOrder, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.moreItems(railItemOrder, railVisibility, onNode, barTabs, canOpen) }
                     // The list's overflow menu, beside the sidebar: only what the owner hid from it.
                     val kebabItems = remember(sidebarItems) {
                         RailItem.entries.toSet() - sidebarItems.toSet() - setOf(RailItem.Settings, RailItem.Profile)
@@ -3101,6 +3102,8 @@ fun App(
                         SidebarSettingsScreen(
                             repo = repo,
                             uiSettings = uiSettings,
+                            bar = barItems,
+                            more = moreItems.filter(onNode),
                             onBack = { showSidebarSettings = false },
                         )
                     }

@@ -358,6 +358,15 @@ class DesktopUiSettingsTest {
         }
     }
 
+    @Test
+    fun `the phone's bottom tabs are kept, an empty bar among them, and unchosen until chosen`() {
+        kotlin.test.assertEquals(null, newStore().barTabs.value)
+        newStore().setBarTabs(setOf(RailItem.Mail, RailItem.Chats))
+        kotlin.test.assertEquals(setOf(RailItem.Mail, RailItem.Chats), newStore().barTabs.value)
+        newStore().setBarTabs(emptySet())
+        kotlin.test.assertEquals(emptySet(), newStore().barTabs.value)
+    }
+
     // One temp file between them: two writes at once took it from under each
     // other, and one threw or left the other's half.
     @Test

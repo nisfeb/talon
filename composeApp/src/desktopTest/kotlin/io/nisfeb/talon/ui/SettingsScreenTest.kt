@@ -71,6 +71,10 @@ class SettingsScreenTest {
     @kotlin.test.AfterTest
     fun cleanPictures() = okio.FileSystem.SYSTEM.deleteRecursively(pictures)
 
+    /** One switch for the whole process: left on, later tests saw addresses for names. */
+    @kotlin.test.AfterTest
+    fun showNamesAgain() = ShipNames.setAlwaysPatp(false)
+
     private fun settings(
         health: NotificationHealth? = null,
         probe: SystemNotificationProbe = NoopSystemNotificationProbe,

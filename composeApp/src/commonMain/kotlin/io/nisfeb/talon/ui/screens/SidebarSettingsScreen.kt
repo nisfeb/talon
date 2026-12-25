@@ -15,7 +15,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Menu
+import io.nisfeb.talon.ui.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,21 +35,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.ui.RailItem
 import io.nisfeb.talon.ui.UiSettings
 import io.nisfeb.talon.ui.isVisible
+import io.nisfeb.talon.ui.BAR_ITEMS
+import io.nisfeb.talon.ui.toggledTabs
 import io.nisfeb.talon.urbit.TlonChatRepo
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
+/** [bar] is what a phone's bottom bar holds now, and [more] what could be put there instead. */
 @Composable
 fun SidebarSettingsScreen(
     repo: TlonChatRepo,
     uiSettings: UiSettings,
+    bar: List<RailItem>,
+    more: List<RailItem>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -58,6 +69,8 @@ fun SidebarSettingsScreen(
     // A failed visibility write never ticks the railVisibility flow, so
     // the Switch silently snaps back — surface why instead.
     var syncError by remember { mutableStateOf<String?>(null) }
+    // Asked for a fifth tab. Gone once one of the four is taken off.
+    var askedForMore by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val reorderState = rememberReorderableLazyListState(listState) { from, to ->
@@ -90,11 +103,19 @@ fun SidebarSettingsScreen(
         }
         Text(
             "Drag the handle to reorder, and switch off what you do not use. " +
-                "On a phone the first four are the bottom bar, and the rest are behind More.",
+                "On a phone, up to four marked Tab are along the bottom, and the rest are behind More.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
+        if (askedForMore && bar.size == BAR_ITEMS) {
+            Text(
+                "The bottom bar is full. Take a tab off it first.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         syncError?.let {
             Text(
                 it,
@@ -113,6 +134,17 @@ fun SidebarSettingsScreen(
                     SidebarItemRow(
                         item = item,
                         visible = railVisibility.isVisible(item),
+                        // Moderation is behind More even when off: a tab is for what is on.
+                        tab = if (!railVisibility.isVisible(item)) null else when (item) {
+                            in bar -> true
+                            in more -> false
+                            else -> null
+                        },
+                        onTab = {
+                            val tabs = toggledTabs(bar, item, uiSettings.barTabs.value)
+                            askedForMore = tabs == null
+                            tabs?.let(uiSettings::setBarTabs)
+                        },
                         onToggle = { newVisible ->
                             val sync = repo.settingsSync
                             if (sync == null) {
@@ -152,6 +184,9 @@ fun SidebarSettingsScreen(
 private fun SidebarItemRow(
     item: RailItem,
     visible: Boolean,
+    /** Whether it is a bottom tab; null for one that cannot be. */
+    tab: Boolean?,
+    onTab: () -> Unit,
     onToggle: (Boolean) -> Unit,
     dragHandleModifier: Modifier,
 ) {
@@ -177,6 +212,15 @@ private fun SidebarItemRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+        if (tab != null) {
+            FilterChip(
+                selected = tab,
+                onClick = onTab,
+                label = { Text("Tab") },
+                leadingIcon = if (tab) ({ Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(16.dp)) }) else null,
+                modifier = Modifier.semantics { contentDescription = "${state.label}: bottom tab" },
+            )
         }
         if (state.fixedAlwaysOn) {
             Surface(

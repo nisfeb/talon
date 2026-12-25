@@ -1,5 +1,10 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -41,8 +46,20 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class SidebarSettingsScreenTest {
-    private val ui = InMemoryUiSettings()
+    private var ui = InMemoryUiSettings()
     private val ship = FakeShip("~zod")
+
+    /** The screen with the bar and More the shells give it. */
+    @androidx.compose.runtime.Composable
+    private fun Screen(repo: TlonChatRepo, onBack: () -> Unit) {
+        val order by ui.railItemOrder.collectAsState()
+        val shown by ui.railVisibility.collectAsState()
+        val tabs by ui.barTabs.collectAsState()
+        SidebarSettingsScreen(
+            repo = repo, uiSettings = ui,
+            bar = barItems(order, shown, tabs = tabs), more = moreItems(order, shown, tabs = tabs), onBack = onBack,
+        )
+    }
 
     private fun sidebar(
         synced: Boolean = true,
@@ -58,11 +75,7 @@ class SidebarSettingsScreenTest {
             runComposeUiTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
-                        SidebarSettingsScreen(
-                            repo = repo,
-                            uiSettings = ui,
-                            onBack = {},
-                        )
+                        Screen(repo) {}
                     }
                 }
                 waitUntil(timeoutMillis = 5_000) { shows("Chats") }
@@ -119,7 +132,7 @@ class SidebarSettingsScreenTest {
     @Test
     fun `it is Edit menu everywhere, says what a phone's bar holds, and keeps Chats, My profile and Settings on`() = sidebar {
         assertTrue(shows("Edit menu"))
-        assertTrue(onAllNodesWithText("first four", substring = true).fetchSemanticsNodes().isNotEmpty(), "the bar's four are explained")
+        assertTrue(onAllNodesWithText("up to four marked Tab", substring = true).fetchSemanticsNodes().isNotEmpty(), "the bar's four are explained")
         for (label in listOf("Chats", "My profile", "Settings")) {
             scrollTo(label)
             val y = onAllNodesWithText(label)[0].fetchSemanticsNode().boundsInRoot
@@ -183,7 +196,7 @@ class SidebarSettingsScreenTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
                         if (open) {
-                            SidebarSettingsScreen(repo = repo, uiSettings = ui, onBack = { open = false })
+                            Screen(repo) { open = false }
                         }
                     }
                 }
@@ -213,6 +226,75 @@ class SidebarSettingsScreenTest {
             events.cancel()
             io.nisfeb.talon.urbit.closeAfter(db, repo)
             tmp.deleteRecursively()
+        }
+    }
+
+    private fun ComposeUiTest.tabOf(label: String) = run {
+        scrollTo(label)
+        onNodeWithContentDescription("$label: bottom tab")
+    }
+
+    private fun ComposeUiTest.offersTab(label: String): Boolean {
+        scrollTo(label)
+        return onAllNodesWithContentDescription("$label: bottom tab").fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test
+    fun `each item that is on says whether it is a bottom tab, and one that is off or fixed does not`() = sidebar {
+        for (label in listOf("Chats", "Calendar", "Invites")) tabOf(label).assertIsSelected()
+        for (label in listOf("Home", "Moderation", "My profile", "Settings")) assertTrue(!offersTab(label), label)
+    }
+
+    @Test
+    fun `a tab taken off the bar goes to More and stays there until it is put back`() = sidebar {
+        tabOf("Calendar").performClick()
+        tabOf("Calendar").assertIsNotSelected()
+        assertEquals(setOf(RailItem.Chats, RailItem.Invites), ui.barTabs.value)
+        tabOf("Calendar").performClick()
+        tabOf("Calendar").assertIsSelected()
+    }
+
+    @Test
+    fun `a fifth tab is refused with why, until one comes off`() {
+        ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+        sidebar {
+            val full = "The bottom bar is full. Take a tab off it first."
+            tabOf("Tasks").performClick()
+            tabOf("Tasks").assertIsNotSelected()
+            assertTrue(shows(full))
+            assertEquals(null, ui.barTabs.value, "refused is not a choice")
+            tabOf("Mail").performClick()
+            waitForIdle()
+            assertTrue(!shows(full))
+            tabOf("Tasks").performClick()
+            tabOf("Tasks").assertIsSelected()
+            assertEquals(setOf(RailItem.Home, RailItem.Chats, RailItem.Calendar, RailItem.Tasks), ui.barTabs.value)
+        }
+    }
+
+    // The choice was made again from what the bar showed, so a tab that was
+    // hidden, or whose app the node lacked just then, was dropped from it.
+    @Test
+    fun `a chosen tab that is not showing is still chosen after another changes`() = sidebar {
+        ui.setBarTabs(setOf(RailItem.Chats, RailItem.Calendar, RailItem.Mail))
+        waitForIdle()
+        assertTrue(!offersTab("Mail"), "Mail is off")
+        tabOf("Calendar").performClick()
+        assertEquals(setOf(RailItem.Chats, RailItem.Mail), ui.barTabs.value)
+        tabOf("Calendar").performClick()
+        assertEquals(setOf(RailItem.Chats, RailItem.Mail, RailItem.Calendar), ui.barTabs.value)
+    }
+
+    @Test
+    fun `a full bar is not said once it has room`() {
+        ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+        sidebar {
+            val full = "The bottom bar is full. Take a tab off it first."
+            tabOf("Tasks").performClick()
+            assertTrue(shows(full))
+            ui.setBarTabs(setOf(RailItem.Home, RailItem.Chats))
+            waitForIdle()
+            assertTrue(!shows(full))
         }
     }
 }

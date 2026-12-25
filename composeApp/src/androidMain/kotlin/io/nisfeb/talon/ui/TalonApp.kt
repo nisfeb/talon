@@ -1978,6 +1978,7 @@ fun TalonApp(
         val shipNicknamesMap = app.shipProfiles.nicknames.collectAsState().value
         val railOrder by app.uiSettings.railItemOrder.collectAsState()
         val railVisible by app.uiSettings.railVisibility.collectAsState()
+        val barTabs by app.uiSettings.barTabs.collectAsState()
         val menuBadges = io.nisfeb.talon.ui.rememberMenuBadges(
             db = app.db, repo = app.repo, ship = loggedInShip, menuSeen = app.menuSeen,
             mail = mailRepo.inboxUnreadBadge, shares = calendarRepo.shares,
@@ -1987,8 +1988,8 @@ fun TalonApp(
         val mailAvailability = mailAvailabilityState.value
         val orreryAvailability by orreryRepo.availability.collectAsState()
         val onNode: (RailItem) -> Boolean = { io.nisfeb.talon.ui.onNode(it, mailAvailability, orreryAvailability) }
-        val barItems = remember(railOrder, railVisible, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.barItems(railOrder, railVisible, onNode, canOpen) }
-        val moreItems = remember(railOrder, railVisible, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.moreItems(railOrder, railVisible, onNode, canOpen) }
+        val barItems = remember(barTabs, railOrder, railVisible, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.barItems(railOrder, railVisible, onNode, barTabs, canOpen) }
+        val moreItems = remember(barTabs, railOrder, railVisible, mailAvailability, orreryAvailability) { io.nisfeb.talon.ui.moreItems(railOrder, railVisible, onNode, barTabs, canOpen) }
         // Put the current section and chat down before opening another:
         // left to pile up, the render's `when` keeps showing whichever
         // comes first in it. Unsaved edits ask first.
@@ -2625,6 +2626,8 @@ fun TalonApp(
                 SidebarSettingsScreen(
                     repo = app.repo,
                     uiSettings = app.uiSettings,
+                    bar = barItems,
+                    more = moreItems.filter(onNode),
                     onBack = { sidebarSettingsOpen = false },
                     modifier = mod,
                 )

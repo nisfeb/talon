@@ -96,7 +96,7 @@ fun enabledRailItems(
 private val FIXED = setOf(RailItem.Settings, RailItem.Profile)
 
 /** How many sections the phone's bar holds beside More. */
-private const val BAR_ITEMS = 4
+internal const val BAR_ITEMS = 4
 
 /** The desktop sidebar's sections, in the owner's order. Settings and the profile sit under them, always. */
 fun sidebarItems(
@@ -116,15 +116,37 @@ fun onNode(item: RailItem, mail: MailAvailability, orrery: OrreryAvailability): 
 }
 
 /**
- * The phone's bottom bar: the first four of those the node has the app
- * for ([onNode]). The rest wait behind More, which can still install them.
+ * The phone's bottom bar: the [tabs] the owner chose, or the first four
+ * where they have chosen none ([UiSettings.barTabs]). Only those that show
+ * and that the node has the app for ([onNode]): the rest wait behind More,
+ * which can still install them.
  */
 fun barItems(
     order: List<RailItem>,
     visibility: Map<RailItem, Boolean>,
     onNode: (RailItem) -> Boolean = { true },
+    tabs: Set<RailItem>? = null,
     canOpen: (RailItem) -> Boolean = { true },
-): List<RailItem> = sidebarItems(order, visibility, canOpen).filter(onNode).take(BAR_ITEMS)
+): List<RailItem> = sidebarItems(order, visibility, canOpen)
+    .filter { onNode(it) && (tabs == null || it in tabs) }.take(BAR_ITEMS)
+
+/**
+ * The choice once [item] is put on the [bar], or taken off it; null where
+ * the bar is full. Made from the choice so far ([tabs]), not from the bar:
+ * a tab that is hidden, or whose app the node lacks, is still chosen.
+ */
+fun toggledTabs(bar: List<RailItem>, item: RailItem, tabs: Set<RailItem>? = null): Set<RailItem>? {
+    val chosen = tabs ?: bar.toSet()
+    return when {
+        item in bar -> chosen - item
+        bar.size < BAR_ITEMS -> chosen + item
+        else -> null
+    }
+}
+
+/** A saved choice of tabs. Null where it names nothing this build knows, which is no choice, unlike an empty one. */
+fun barTabsOf(names: List<String>): Set<RailItem>? =
+    names.mapNotNull { railItemOrNull(it) }.toSet().takeIf { it.isNotEmpty() || names.isEmpty() }
 
 /**
  * What the bar has no room for, behind More. Moderation is always one of
@@ -135,10 +157,11 @@ fun moreItems(
     order: List<RailItem>,
     visibility: Map<RailItem, Boolean>,
     onNode: (RailItem) -> Boolean = { true },
+    tabs: Set<RailItem>? = null,
     canOpen: (RailItem) -> Boolean = { true },
 ): List<RailItem> =
     sidebarItems(order, visibility + (RailItem.Administration to true), canOpen) -
-        barItems(order, visibility, onNode, canOpen).toSet()
+        barItems(order, visibility, onNode, tabs, canOpen).toSet()
 
 /**
  * Project a sparse `rail_item_prefs` row stream into the dense

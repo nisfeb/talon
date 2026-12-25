@@ -205,7 +205,8 @@ class SettingsSyncUiPrefsTest {
     fun `fonts from another device join this one's, and this one's go back up`() = live {
         watching()
         ui.setFontSettings(io.nisfeb.talon.ui.FontSettings.fromJson(fontJson("aaaa1111", family = "F-aaaa1111"))!!)
-        settled { pushed("fonts").isNotEmpty() }
+        // And taken: until the ship says so, this device's own write outranks what arrives.
+        settled { pushed("fonts").isNotEmpty() && db.settingsOutbox().all().isEmpty() }
         arrives("fonts", fontJson("bbbb2222", family = "F-bbbb2222"))
         settled { ui.fontSettings.value.fonts.map { it.id }.sorted() == listOf("aaaa1111", "bbbb2222") }
         assertEquals("F-bbbb2222", ui.fontSettings.value.family, "the choice is the latest word")
@@ -395,5 +396,44 @@ class SettingsSyncUiPrefsTest {
         assertEquals(was, ui.chatBubbles.value)
         sync.attachUiSettings(ui, watchers)
         settled { ui.chatBubbles.value }
+    }
+
+    // ─── the phone's bottom tabs ──────────────────────────────────
+
+    @Test
+    fun `the bottom tabs chosen here go up as one entry, whatever order they were picked in`() = live {
+        watching()
+        ui.setBarTabs(setOf(RailItem.Mail, RailItem.Chats))
+        settled { pushed("bar-tabs").isNotEmpty() }
+        assertTrue("""{"schemaVersion":1,"tabs":["Chats","Mail"]}""" in pushed("bar-tabs").single().replace("\\\"", "\""), "${pushed("bar-tabs")}")
+    }
+
+    @Test
+    fun `the bottom tabs chosen on another device are taken here and not sent back`() = live {
+        watching()
+        arrives("bar-tabs", """{"schemaVersion":1,"tabs":["Mail","Chats","Someday"]}""")
+        settled { ui.barTabs.value == setOf(RailItem.Chats, RailItem.Mail) }
+        for (nonsense in listOf("""{"schemaVersion":1,"tabs":["Someday"]}""", """{"tabs":"Mail"}""", "{}")) arrives("bar-tabs", nonsense)
+        delay(300)
+        assertEquals(setOf(RailItem.Chats, RailItem.Mail), ui.barTabs.value, "nonsense changes nothing")
+        arrives("bar-tabs", """{"schemaVersion":1,"tabs":[]}""")
+        settled { ui.barTabs.value == emptySet<RailItem>() }
+        delay(300)
+        assertTrue(pushed("bar-tabs").isEmpty(), "applying is not an edit: ${pushed("bar-tabs")}")
+    }
+
+    @Test
+    fun `bottom tabs chosen with the ship out of reach are not undone by its older entry`() = live {
+        val offline = SettingsSyncImpl(db = db, aiSettings = FakeAiSettings())
+        offline.attachUiSettings(ui, watchers)
+        ui.setBarTabs(setOf(RailItem.Mail))
+        settled { db.settingsOutbox().all().isNotEmpty() }
+        offline.applySettingsEvent(
+            Json.parseToJsonElement(
+                """{"settings-event":{"put-entry":{"desk":"talon","bucket-key":"ui-prefs","entry-key":"bar-tabs","value":${JsonPrimitive("""{"schemaVersion":1,"tabs":["Chats"]}""")}}}}""",
+            ).jsonObject,
+        )
+        delay(300)
+        assertEquals(setOf(RailItem.Mail), ui.barTabs.value)
     }
 }

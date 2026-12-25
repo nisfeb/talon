@@ -229,6 +229,8 @@ class SettingsSyncImpl(
         const val ENTRY_GROUP_CHANNEL_ORDER = "group-channel-order"
         const val ENTRY_FOLDER_ITEM_ORDER = "folder-item-order"
         const val ENTRY_RAIL_ITEM_ORDER = "rail-item-order"
+        // The phone's bottom tabs, once the owner has chosen them.
+        const val ENTRY_BAR_TABS = "bar-tabs"
         const val ENTRY_SMART_SEARCH = "smart-search-preferred"
         const val ENTRY_POWER_FEATURES = "power-features"
         const val ENTRY_HIDE_COMPOSER_BUTTONS = "hide-composer-buttons"
@@ -429,6 +431,7 @@ class SettingsSyncImpl(
         watch(settings.chatBubbles, ENTRY_CHAT_BUBBLES) { bool(it) }
         watch(settings.reach, ENTRY_REACH, ::encodeReach)
         watch(settings.railItemOrder, ENTRY_RAIL_ITEM_ORDER, ::encodeRailItemOrder)
+        watch(settings.barTabs, ENTRY_BAR_TABS) { encodeBarTabs(it.orEmpty()) }
         watch(settings.accentSettings, ENTRY_ACCENT, ::encodeAccent)
         watch(settings.themeSettings, ENTRY_THEMES, ::encodeThemes)
         watch(settings.fontSettings, ENTRY_FONTS, ::encodeFonts)
@@ -478,6 +481,12 @@ class SettingsSyncImpl(
         buildJsonObject {
             put("order", JsonArray(order.map { JsonPrimitive(it.name) }))
         }
+
+    /** In one order, so the same choice is the same entry on every device. */
+    private fun encodeBarTabs(tabs: Set<RailItem>): JsonElement = buildJsonObject {
+        put("schemaVersion", 1)
+        put("tabs", JsonArray(tabs.sorted().map { JsonPrimitive(it.name) }))
+    }
 
     private fun encodeAccent(a: io.nisfeb.talon.ui.AccentSettings): JsonElement =
         buildJsonObject {
@@ -545,6 +554,9 @@ class SettingsSyncImpl(
                 val order = io.nisfeb.talon.ui.sanitizeRailItemOrder(items)
                 applyLocal(entry, encodeRailItemOrder(order)) { settings.setRailItemOrder(order) }
             }
+            ENTRY_BAR_TABS -> (obj["tabs"] as? JsonArray)
+                ?.let { names -> io.nisfeb.talon.ui.barTabsOf(names.mapNotNull { it.asStr() }) }
+                ?.let { applyLocal(entry, encodeBarTabs(it)) { settings.setBarTabs(it) } }
             ENTRY_ACCENT -> {
                 val accent = io.nisfeb.talon.ui.AccentSettings(
                     enabled = obj["enabled"].asBool(),
@@ -1084,6 +1096,7 @@ class SettingsSyncImpl(
             push(ENTRY_CHAT_BUBBLES, bool(settings.chatBubbles.value))
             push(ENTRY_REACH, encodeReach(settings.reach.value))
             push(ENTRY_RAIL_ITEM_ORDER, encodeRailItemOrder(settings.railItemOrder.value))
+            settings.barTabs.value?.let { push(ENTRY_BAR_TABS, encodeBarTabs(it)) }
             push(ENTRY_ACCENT, encodeAccent(settings.accentSettings.value))
             push(ENTRY_THEMES, encodeThemes(settings.themeSettings.value))
             push(ENTRY_FONTS, encodeFonts(settings.fontSettings.value))

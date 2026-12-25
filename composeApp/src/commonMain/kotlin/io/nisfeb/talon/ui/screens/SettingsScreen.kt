@@ -388,7 +388,7 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     Text(
-                        "Choose what shows in the menu, and in what order.",
+                        "Choose what shows in the menu, in what order, and which are a phone's bottom tabs.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

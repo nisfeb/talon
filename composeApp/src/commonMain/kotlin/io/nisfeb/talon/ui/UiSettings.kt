@@ -270,6 +270,13 @@ interface UiSettings {
     fun setRailItemOrder(items: List<RailItem>)
 
     /**
+     * The sections the owner put on the phone's bottom bar. Null until they
+     * choose, which is the first four of [railItemOrder]. Travels with the ship.
+     */
+    val barTabs: StateFlow<Set<RailItem>?>
+    fun setBarTabs(tabs: Set<RailItem>)
+
+    /**
      * Per-device power-user opt-in. Off by default; flipping on
      * surfaces advanced surfaces that can poke arbitrary agents on
      * the user's ship — currently the `/poke <app> <mark> <noun>`
@@ -578,6 +585,12 @@ class InMemoryUiSettings(
     override val railItemOrder: StateFlow<List<RailItem>> = _railItemOrder.asStateFlow()
     override fun setRailItemOrder(items: List<RailItem>) {
         _railItemOrder.value = sanitizeRailItemOrder(items)
+    }
+
+    private val _barTabs = MutableStateFlow<Set<RailItem>?>(null)
+    override val barTabs: StateFlow<Set<RailItem>?> = _barTabs.asStateFlow()
+    override fun setBarTabs(tabs: Set<RailItem>) {
+        _barTabs.value = tabs
     }
 
     private val _powerFeaturesEnabled = MutableStateFlow(false)
