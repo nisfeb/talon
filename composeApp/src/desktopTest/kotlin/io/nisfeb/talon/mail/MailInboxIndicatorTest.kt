@@ -97,4 +97,14 @@ class MailInboxIndicatorTest {
         repo.selectFolder(MailFolder.View(MailView.INBOX))
         waitUntil(timeoutMillis = 5_000) { onAllNodes(hasContentDescription("Mailboxes")).fetchSemanticsNodes().isNotEmpty() }
     }
+
+    // Home read the open folder's page: with Sent open, it showed Sent as the inbox.
+    @Test
+    fun `the inbox Home shows stays the inbox, and stays fresh, while Sent is open`() = runComposeUiTest {
+        val repo = repo()
+        setContent { TalonTheme(darkTheme = false) { MailList(repo = repo, contacts = ContactMap.EMPTY, onOpenThread = {}) } }
+        newMailWhileOnSent(repo)
+        waitUntil(timeoutMillis = 10_000) { repo.inbox.value?.threads?.map { it.subject } == listOf("New one", "Old one") }
+        assertTrue(repo.page.value!!.threads.map { it.subject } == listOf("My reply"), "the list is still Sent")
+    }
 }

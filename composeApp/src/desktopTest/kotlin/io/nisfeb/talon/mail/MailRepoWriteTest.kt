@@ -409,6 +409,30 @@ class MailRepoWriteTest {
         until("the newer one in its place") { r.unsent.value.singleOrNull()?.draft?.body == "a whole thought" }
     }
 
+    // Auspex's drafts hold no files: a message closed with one attached was
+    // saved, and opened again without it, with nothing said.
+    @Test
+    fun `a draft saved without its file says so and keeps the whole of it here`() = withRepo({ req ->
+        val path = req.url.encodedPath
+        when {
+            path.endsWith("/api/draft") -> jsonOk(this, """{"id":"0vd"}""")
+            path.endsWith("/api/inbox") -> jsonOk(this, pageWith())
+            path.endsWith("/api/whoami") -> jsonOk(this, whoami)
+            else -> jsonOk(this, "{}")
+        }
+    }) { r, hits ->
+        r.attach("https://ship.example")
+        settle(r)
+        val draft = Draft(id = "0vd", to = listOf("~nec"), subject = "Plans", body = "half a thought")
+        r.keepDraft(draft)
+        until("the draft saved") { hits.any { it.endsWith("/api/draft") } }
+        r.keepDraft(draft, listOf(MailRepo.Outgoing("x".encodeToByteArray(), "notes.txt", "text/plain")))
+        until("the file kept here") { r.unsent.value.isNotEmpty() }
+        val kept = r.unsent.value.single()
+        assertEquals("\"Plans\" is in Drafts without its file: a draft can't hold them. The whole of it is kept here until Groundwire closes.", kept.line)
+        assertEquals(listOf("notes.txt"), io.nisfeb.talon.ui.screens.unsentIntent(kept).edits.files.map { it.displayName })
+    }
+
     // ─── an attachment, with our own ship down ──────────────────────
 
     // A ship that did not answer was read as "no copy here", so the network
