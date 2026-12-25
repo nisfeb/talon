@@ -231,7 +231,7 @@ class DesktopUpdateInstaller(
     private fun replaceAppImage(fresh: File, current: File) {
         val ok = runCatching {
             fresh.setExecutable(true, false)
-            Files.move(fresh.toPath(), current.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            swapIn(fresh, current)
             spawnRestartAfterExit(current)
         }.onFailure { Log.w(TAG, "could not replace ${current.path}: ${it.message}") }.isSuccess
         if (ok) quit() else DesktopUriHandler.openFile(fresh.parentFile)
@@ -258,7 +258,21 @@ class DesktopUpdateInstaller(
             .start()
     }
 
-    private companion object {
-        const val TAG = "DesktopUpdateInstaller"
+    internal companion object {
+        /** [fresh] in [current]'s place, whole or not at all. */
+        fun swapIn(fresh: File, current: File) {
+            // Beside it first: an atomic move cannot cross filesystems, and
+            // the download is under home while the AppImage may not be.
+            val beside = File(current.absoluteFile.parentFile, current.name + ".new")
+            try {
+                Files.copy(fresh.toPath(), beside.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+                Files.move(beside.toPath(), current.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                Files.deleteIfExists(beside.toPath())
+            }
+            fresh.delete()
+        }
+
+        private const val TAG = "DesktopUpdateInstaller"
     }
 }

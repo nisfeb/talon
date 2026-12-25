@@ -174,4 +174,30 @@ class UpdateRecheckTest {
         }
         assertIs<UpdateCheckResult.Failed>(state.checkResult.value)
     }
+
+    // A download that threw (a phone with its download manager off) left the
+    // banner at "Downloading 0%", with no way to try again.
+    @Test
+    fun a_download_that_throws_is_said_and_can_be_tried_again() = runTest {
+        val m = UpdateManifest.parse(manifest(450))!!
+        var broken = true
+        val installer = object : UpdateInstallerHook by NoopUpdateInstallerHook() {
+            override suspend fun download(manifest: UpdateManifest, onProgress: (Int) -> Unit, onReady: (String) -> Unit, onFailure: (String) -> Unit) {
+                if (broken) throw IllegalArgumentException("Unknown URL content://downloads") else onReady("/tmp/t.apk")
+            }
+        }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        val state = UpdateState(scope, StaticUpdateRuntime(versionCode = 440), installer)
+        state.onManifest(m)
+        state.startDownload(m)
+        val end = kotlin.time.TimeSource.Monotonic.markNow() + kotlin.time.Duration.parse("5s")
+        while (state.status.value is UpdateStatus.Downloading && !end.hasPassedNow()) kotlinx.coroutines.yield()
+        val failed = assertIs<UpdateStatus.Failed>(state.status.value)
+        assertTrue("Couldn't download the update" in failed.toString(), "$failed")
+        broken = false
+        state.startDownload(m)
+        val again = kotlin.time.TimeSource.Monotonic.markNow() + kotlin.time.Duration.parse("5s")
+        while (state.status.value !is UpdateStatus.Ready && !again.hasPassedNow()) kotlinx.coroutines.yield()
+        assertIs<UpdateStatus.Ready>(state.status.value)
+    }
 }
