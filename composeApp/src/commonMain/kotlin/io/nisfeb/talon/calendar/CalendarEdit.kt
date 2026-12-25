@@ -499,7 +499,9 @@ fun draftFromEvent(e: JsonObject, today: LocalDate): EventDraft? {
     if (cat == EventCat.DATE) {
         val m = num("month") ?: return null
         val d = num("day") ?: return null
-        return base.copy(date = runCatching { LocalDate(today.year, m, d) }.getOrElse { return null })
+        // 29 February is in the next leap year: only its month and day are written back.
+        val date = (today.year..today.year + 8).firstNotNullOfOrNull { y -> runCatching { LocalDate(y, m, d) }.getOrNull() }
+        return base.copy(date = date ?: return null)
     }
     val kind = str("kind") ?: return null
     val startMs = e["start_ms"]?.jsonPrimitive?.longOrNull ?: return null

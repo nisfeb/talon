@@ -48,7 +48,7 @@ fun rangeEnd(range: CalendarRange, nowMs: Long, zone: TimeZone): Long? = when (r
     CalendarRange.REST_OF_DAY -> midnightAfter(nowMs, zone)
 }
 
-private fun midnightAfter(ms: Long, zone: TimeZone): Long {
+internal fun midnightAfter(ms: Long, zone: TimeZone): Long {
     val day = Instant.fromEpochMilliseconds(ms).toLocalDateTime(zone).date
     return day.plus(1, DateTimeUnit.DAY).atTime(LocalTime(0, 0)).toInstant(zone).toEpochMilliseconds()
 }

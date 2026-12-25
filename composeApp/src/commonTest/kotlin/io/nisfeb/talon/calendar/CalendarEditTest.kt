@@ -418,4 +418,16 @@ class CalendarEditTest {
         assertEquals("9 hours after the start", alarmLabel(CalAlarm.onTheDay(9 * 60), z, twentyFourHour = true), "a timed event keeps the plain words")
         assertEquals(null, CalAlarm.before(900).onTheDayMinute)
     }
+
+    // In a year with no 29 February the event had no draft: it could not be opened to edit.
+    @Test fun `a date event on 29 February opens in any year`() {
+        val leap = eventBody(EventDraft(name = "Leap", date = LocalDate(2028, 2, 29), cat = EventCat.DATE), id = "e1")
+        for (today in listOf(LocalDate(2026, 9, 14), LocalDate(2028, 1, 1), LocalDate(2097, 1, 1))) {
+            val back = draftFromEvent(leap, today)
+            assertEquals(2 to 29, back?.date?.let { it.month.ordinal + 1 to it.day }, "$today")
+        }
+        val wrong = eventBody(EventDraft(name = "Birthday", date = LocalDate(2026, 3, 9), cat = EventCat.DATE), id = "e1")
+        assertEquals(LocalDate(2027, 3, 9), draftFromEvent(wrong, LocalDate(2027, 1, 1))?.date, "this year's, where there is one")
+        assertNull(draftFromEvent(kotlinx.serialization.json.JsonObject(leap + ("month" to kotlinx.serialization.json.JsonPrimitive(13))), day))
+    }
 }

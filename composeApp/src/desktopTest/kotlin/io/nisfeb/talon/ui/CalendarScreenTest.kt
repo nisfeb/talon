@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui
 
+import kotlinx.datetime.toInstant
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.SemanticsMatcher
@@ -81,6 +82,7 @@ class CalendarScreenTest {
     @Volatile private var leadMin = 30
     private fun alarms(json: String) = if (reminders) ",\"alarms\":$json" else ""
     @Volatile private var tasksJson = """[{"id":"t1","cal":"default","cat":"todo","meta":{"name":"Buy milk"}}]"""
+    @Volatile private var zonesJson = """["UTC","America/New_York"]"""
     /** The calendar's own zone, as config.json gives it. */
     @Volatile private var calendarZone = "UTC"
     /** How long the Standup lasts, in minutes. */
@@ -133,7 +135,7 @@ class CalendarScreenTest {
             path.endsWith("/share/shares.json") ->
                 json("""{"shares":{},"offers":{},"accepted":{"~nec/work":{"key":"~nec/work","mode":"read"}}}""")
             path.endsWith("/google.json") -> json("""{"connected":false,"linked":{}}""")
-            path.endsWith("/zones.json") -> json("""["UTC","America/New_York"]""")
+            path.endsWith("/zones.json") -> json(zonesJson)
             // A calendar older than invitations (34): "this one only" is add, then skip.
             path.endsWith("/invites.json") -> respond("", HttpStatusCode.NotFound)
             else -> json("[]")
@@ -161,6 +163,8 @@ class CalendarScreenTest {
         widthDp: Int = 0,
         heightDp: Int = 900,
         dark: Boolean = false,
+        /** The device's text size. */
+        fontScale: Float = 1f,
         block: ComposeUiTest.(CalendarRepo) -> Unit,
     ) {
         val scope = CoroutineScope(SupervisorJob())
@@ -173,6 +177,7 @@ class CalendarScreenTest {
                         scheme = androidx.compose.material3.MaterialTheme.colorScheme
                         androidx.compose.runtime.CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalUriHandler provides (links ?: androidx.compose.ui.platform.LocalUriHandler.current),
+                            androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, fontScale),
                         ) {
                             val size = if (widthDp > 0) androidx.compose.ui.Modifier.requiredSize(widthDp.dp, heightDp.dp) else androidx.compose.ui.Modifier
                             CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, openPushTag = pushTag, onOpenedPush = { opened += "opened" }, modifier = size)
@@ -669,8 +674,8 @@ class CalendarScreenTest {
         waitForIdle()
         onNodeWithContentDescription("Switch to text input mode").performClick()
         waitForIdle()
-        // The calendar's zone is UTC, whatever this machine's.
-        val day = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2)
+        // A new event is on the device's today: UTC's is tomorrow in an evening west of it.
+        val day = java.time.LocalDate.now().plusDays(2)
         onNode(hasSetTextAction() and hasText("Date", substring = true)).performTextReplacement("%02d%02d%04d".format(day.monthValue, day.dayOfMonth, day.year))
         waitForIdle()
         onNodeWithText("OK").performClick()
@@ -1262,6 +1267,8 @@ class CalendarScreenTest {
 
     private val mailed = java.util.concurrent.CopyOnWriteArrayList<String>()
     @Volatile private var mailRefuses = false
+    /** The calendar was left, for another screen. */
+    private val left = androidx.compose.runtime.mutableStateOf(false)
 
     private val mailHttp = HttpClient(MockEngine { req ->
         val path = req.url.encodedPath
@@ -1300,7 +1307,7 @@ class CalendarScreenTest {
             runComposeUiTest {
                 setContent {
                     TalonTheme(darkTheme = false) {
-                        CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, db = db, chat = chat, mail = mail, ourShip = "~zod")
+                        if (!left.value) CalendarScreen(repo = repo, twentyFourHour = true, onBack = {}, db = db, chat = chat, mail = mail, ourShip = "~zod")
                     }
                 }
                 waitUntil(timeoutMillis = 5_000) { shows("Dentist") }
@@ -1477,5 +1484,108 @@ class CalendarScreenTest {
     private fun ComposeUiTest.unfold() {
         onNodeWithText("Time zone, reminders, guests").performScrollTo().performClick()
         waitForIdle()
+    }
+
+    // The invites were mailed on the screen's own scope: leaving it as the
+    // post went out left the group told of an event nobody was invited to.
+    @Test
+    fun `a share finishes though the calendar is left midway`() = sharing(roster = true) { ship ->
+        ship.holdPoke = 700
+        shareWithGroup()
+        waitUntil(timeoutMillis = 5_000) { ship.scried.any { "garden" in it } }
+        left.value = true
+        waitForIdle()
+        waitUntil(timeoutMillis = 8_000) { mailed.isNotEmpty() }
+        assertTrue(ship.pokesTo("channels").any { "Dentist" in it.json.toString() })
+    }
+
+    // The details' Delete asks; the editor's, beside Save, took the whole series at one tap.
+    @Test
+    fun `the editor's Delete asks too, and Keep keeps the event and the edit`() = calendar {
+        open("Standup")
+        onNodeWithText("Edit").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Edit event") }
+        onNodeWithText("Delete series").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Delete the series?") }
+        assertTrue(writes.isEmpty())
+        onNodeWithText("Keep").performClick()
+        waitForIdle()
+        assertTrue(!shows("Delete the series?") && shows("Edit event") && writes.isEmpty())
+        onNodeWithText("Delete series").performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Delete the series?") }
+        onNodeWithText("Delete").performClick()
+        assertTrue("del-event" in wrote("del-event"))
+    }
+
+    // The field would not go empty: "1" cleared stayed "1", and "3" made it 13 or 31.
+    @Test
+    fun `Days can be cleared and typed again, and is asked for while it is empty`() = calendar {
+        newEvent()
+        field("Name").performTextInput("Festival")
+        chip("All day")
+        field("Days").performScrollTo().performTextReplacement("")
+        waitForIdle()
+        assertEquals("", field("Days").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text)
+        save()
+        waitUntil(timeoutMillis = 5_000) { shows("Days is a number, 1 or more.") }
+        assertTrue(writes.isEmpty())
+        field("Days").performScrollTo().performTextInput("3")
+        save()
+        waitUntil(timeoutMillis = 5_000) { writes.isNotEmpty() }
+        assertTrue(sentMatching("span_days\\W+3\\b"), writes.toString())
+    }
+
+    // An event in a zone the list lacks, or any at all where the list did
+    // not load, could not be saved, whatever was changed in it.
+    @Test
+    fun `an event keeps a zone the list does not name`() {
+        for (zones in listOf("""["UTC"]""", "[]")) {
+            zonesJson = zones
+            writes.clear()
+            calendar {
+                onAllNodesWithText("Fencing lesson", substring = true)[0].performScrollTo().performClick()
+                waitUntil(timeoutMillis = 5_000) { shows("Close") }
+                onNodeWithText("Edit").performClick()
+                waitUntil(timeoutMillis = 5_000) { shows("This change applies to") }
+                field("Name").performTextReplacement("Sabre lesson")
+                save()
+                val body = wrote("Sabre lesson")
+                assertTrue("America/New_York" in body, body)
+            }
+        }
+    }
+
+    // At the largest text size today's circle held "2" of "24".
+    @Test
+    fun `today's number fits its circle at the largest text size`() {
+        fun number(scale: Float): Pair<Float, Float> {
+            var circle = 0f; var text = 0f
+            calendar(widthDp = 400, heightDp = 800, fontScale = scale) {
+                val day = java.time.LocalDate.now().dayOfMonth.toString()
+                circle = onNodeWithTag("month-today", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+                val node = onNode(hasText(day) and androidx.compose.ui.test.hasParent(androidx.compose.ui.test.hasTestTag("month-today")), useUnmergedTree = true).fetchSemanticsNode()
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+                text = layouts.single().getLineRight(0)
+                assertEquals(1, layouts.single().lineCount)
+            }
+            return circle to text
+        }
+        assertEquals(22f, number(1f).first, "unchanged at the normal size")
+        val (circle, text) = number(2f)
+        assertTrue(text <= circle, "$text wide in a circle of $circle")
+    }
+
+    @Test
+    fun `an event that ends at midnight says when it ends`() {
+        val zone = kotlinx.datetime.TimeZone.of("America/New_York")
+        fun at(day: Int, h: Int, m: Int = 0) =
+            kotlinx.datetime.LocalDateTime(2026, 11, day, h, m).toInstant(zone).toEpochMilliseconds()
+        fun label(l: Long, r: Long) = io.nisfeb.talon.ui.screens.spanLabel(
+            io.nisfeb.talon.calendar.CalendarRow(id = "e", l = l, r = r), kotlinx.datetime.LocalDate(2026, 11, 3), zone, true,
+        )
+        assertEquals("22:00–00:00", label(at(3, 22), at(4, 0)))
+        assertEquals("from 22:00", label(at(3, 22), at(4, 0, 30)))
+        assertEquals("from 22:00", label(at(3, 22), at(5, 0)), "a midnight a day later is not tonight's")
     }
 }
