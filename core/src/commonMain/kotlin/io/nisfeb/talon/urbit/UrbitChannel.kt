@@ -283,8 +283,10 @@ class UrbitChannel internal constructor(
     val streamIdleMs: Long
         get() = lastStreamMs.let { if (it == 0L) Long.MAX_VALUE else nowMs() - it }
 
+    /** When anything last arrived on the event stream, heartbeats included; 0 before it connects. */
     @Volatile
-    private var lastStreamMs: Long = 0L
+    var lastStreamMs: Long = 0L
+        private set
 
     suspend fun subscribe(app: String, path: String, registered: (Long) -> Unit = {}): Long =
         subscribeAll(listOf(app to path)) { registered(it.single()) }.single()

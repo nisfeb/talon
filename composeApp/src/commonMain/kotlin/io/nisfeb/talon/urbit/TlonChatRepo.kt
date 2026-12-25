@@ -461,8 +461,9 @@ class TlonChatRepo(
      * sync status reads ([io.nisfeb.talon.ui.syncStatus]).
      */
     fun lastHeardMs(): Long? {
-        val idle = channel?.streamIdleMs ?: Long.MAX_VALUE
-        if (idle != Long.MAX_VALUE) heardMs = maxOf(heardMs, nowMs() - idle)
+        // The time itself: worked back from how long ago, it crept on with
+        // the clock and a silent ship seemed to have spoken.
+        channel?.let { heardMs = maxOf(heardMs, it.lastStreamMs) }
         return heardMs.takeIf { it > 0L }
     }
 

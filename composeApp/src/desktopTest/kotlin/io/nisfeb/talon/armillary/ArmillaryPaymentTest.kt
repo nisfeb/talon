@@ -384,8 +384,9 @@ class ArmillaryPaymentTest {
         balance = 10_000_000
         ship(setUp) { repo, _ ->
             repo.topUp("stripe", "five", null).getOrThrow()
-            balance = 15_000_000
+            // The row before the balance: a read between the two saw a rise with no row.
             checkouts = """{"n1":{"nonce":"n1","rail":"stripe","amount":5000000,"url":"https://pay.example/c1","status":"pending"}}"""
+            balance = 15_000_000
             repo.refresh()
             assertEquals(Payment.Phase.WAITING, repo.payment.value!!.phase, "its row says it is not paid")
         }

@@ -920,6 +920,20 @@ class TlonChatRepoSendTest {
         assertTrue(ship.scried.none { "init-posts" in it || it.startsWith("activity/") }, "${ship.scried}")
     }
 
+    // Worked out from two reads of the clock, it crept on when the clock
+    // ticked between them: a ship still silent seemed to have spoken, and
+    // the notice that it was out of reach was taken back and posted again.
+    @Test
+    fun `when the ship was last heard does not move while it is silent`() = live {
+        ship.emit("""{"nothing":1}""")
+        kotlinx.coroutines.withTimeout(2_000) { while (ship.channel.streamIdleMs > 1_000) delay(20) }
+        delay(200)
+        val heard = repo.lastHeardMs()
+        kotlin.test.assertNotNull(heard)
+        val until = System.nanoTime() + 2_000_000_000L
+        while (System.nanoTime() < until) assertEquals(heard, repo.lastHeardMs())
+    }
+
     @Test
     fun `a stream gone quiet is caught up`() = live {
         repo.catchUp()
