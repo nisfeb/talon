@@ -925,7 +925,11 @@ class OrreryRepo(
             .onFailure { Log.i(TAG, "travel settings skipped: ${it.message}") }
     }
 
+    /** Counts the ships left: what a ship answers after it was left is not the next one's. */
+    @kotlin.concurrent.Volatile private var left = 0
+
     fun detach() {
+        left++
         if (current === this) current = null
         attaching?.cancel()
         attaching = null
@@ -2127,11 +2131,13 @@ class OrreryRepo(
     suspend fun setAction(id: String, status: String, note: String = "", proposed: Boolean = false, asOwner: Boolean = true): Result<Unit> = scope.async { runCatching {
         val a = api ?: error("Not attached to a node.")
         val s = ship ?: error("Not attached to a node.")
+        val visit = left
         // A model's answer under this install's key where it has one; else the owner's own say.
         val token = if (asOwner) null else db.orreryAccounts().get(s)?.token
         // Done on a proposal is approve, then done: the answer below stays
         // done throughout, so a read between the two does not show it back.
         if (status == "done" && proposed) a.finish(token, id, proposed = true) else a.transition(token, id, status, note)
+        if (left != visit) return@runCatching
         answering.update { it + (id to (status to nowMs())) }
         _actions.value = settledActions(_actions.value, id, status)
         // The mirror reads every action and the whole calendar before it
@@ -2162,8 +2168,9 @@ class OrreryRepo(
         val s = ship ?: error("Not attached to a node.")
         // Typed by the owner under the proposal, so sent as the owner: a
         // key's refinement sees only its kinds and drops what is beyond them.
+        val visit = left
         val answer = a.refine(null, id, text)
-        answer.action?.let { revised ->
+        answer.action?.takeIf { left == visit }?.let { revised ->
             _actions.value = (_actions.value.map { if (it.id == revised.id) revised else it } + answer.extras)
                 .distinctBy { it.id }
             // Seen in the dialog that asked for them, as [instruct]'s are:
@@ -2189,8 +2196,10 @@ class OrreryRepo(
         _actions.value = settledActions(_actions.value, id, status)
         // Answered here: its notification goes now, not on the next read.
         onActions?.invoke(emptyList(), setOf(id))
+        val visit = left
         scope.launch {
             setAction(id, status, note, proposed = was?.status == "proposed").onFailure { e ->
+                if (left != visit) return@onFailure
                 answering.update { it - id }
                 if (was != null) _actions.value = listOf(was) + _actions.value.filterNot { it.id == id }
                 // No answer is not a refusal: said as one, a proxy's error page was the reason.
@@ -2210,10 +2219,11 @@ class OrreryRepo(
      */
     suspend fun markAction(id: String, high: Boolean? = null, snoozeMinutes: Int? = null): Result<Unit> = scope.async { runCatching {
         val a = api ?: error("Not attached to a node.")
+        val visit = left
         val token = keyToken()
         val (field, held) = if (high != null) "priority" to a.priority(token, id, high)
         else "snooze_until" to a.snooze(token, id, snoozeMinutes ?: error("Say high or a snooze."))
-        hold(id, field, held)
+        if (left == visit) hold(id, field, held)
     } }.await()
 
     private fun hold(id: String, field: String, value: String) {
@@ -2238,8 +2248,10 @@ class OrreryRepo(
             else -> kotlin.time.Instant.fromEpochMilliseconds(nowMs() + snoozeMinutes * 60_000L).toString()
         }
         hold(id, field, shown)
+        val visit = left
         scope.launch {
             markAction(id, high, snoozeMinutes).onFailure { e ->
+                if (left != visit) return@onFailure
                 marking.update { it - (id to field) }
                 _actions.value = _actions.value.map { if (it.id == id) it.marked(field, was.payload[field].asText().orEmpty()) else it }
                 val what = when { high == true -> "Mark high"; high == false -> "Not high"; else -> "Snooze" }

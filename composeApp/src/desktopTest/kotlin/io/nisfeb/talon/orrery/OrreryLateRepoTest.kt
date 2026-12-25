@@ -47,6 +47,8 @@ class OrreryLateRepoTest {
     @Volatile private var applyAtOnce = false
     @Volatile private var refuse: Pair<HttpStatusCode, String>? = null
     @Volatile private var down = false
+    /** A move's answer waits for this. */
+    @Volatile private var holdAnswer: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     @Volatile private var version: String? = """{"version":110}"""
     /** The ship's own hour from now, to the second, as en-iso writes it. */
     private val snoozedTo = kotlin.time.Instant.fromEpochSeconds(System.currentTimeMillis() / 1000 + 3600).toString()
@@ -80,6 +82,7 @@ class OrreryLateRepoTest {
                 path.startsWith("/apps/orrery/api/actions/") && req.method == HttpMethod.Post -> {
                     val body = req.body.toByteArray().decodeToString()
                     posts += "$path $body"
+                    holdAnswer?.await()
                     refuse?.let { return@MockEngine json(it.first, it.second) }
                     val id = path.removePrefix("/apps/orrery/api/actions/").substringBefore('/')
                     val o = kotlinx.serialization.json.Json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject
@@ -272,6 +275,36 @@ class OrreryLateRepoTest {
             assertEquals(0, repo.version.value, "read again")
             repo.refreshActions()
             assertTrue(repo.actions.value.single().high, "the ship's word, not the mark it never showed")
+        }
+    }
+
+    // The mark above came back on after the detach, once in a loaded run:
+    // the ship left answered late, and its word landed on the next one.
+    @Test
+    fun `a move answered after its ship was left changes nothing on the next`() {
+        for (refused in listOf(false, true)) for (move in listOf("mark", "answer")) {
+            status.clear(); payload.clear(); posts.clear(); taken.clear()
+            status["a1"] = "approved"; payload["a1"] = """{"priority":"high"}"""
+            refuse = if (refused) HttpStatusCode.BadRequest to """{"error":"no"}""" else null
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            holdAnswer = gate
+            ship { repo ->
+                if (move == "mark") repo.mark("a1", high = false) else repo.answer("a1", "done")
+                withTimeout(5_000) { while (posts.isEmpty()) delay(20) }
+                repo.detach()
+                // The next ship has an action of its own under that id, and one more.
+                status["b1"] = "approved"
+                repo.attach("https://other.test", "~bus")
+                withTimeout(5_000) { while (repo.version.value == null) delay(20) }
+                repo.refreshActions()
+                gate.complete(Unit)
+                delay(400)
+                repo.refreshActions()
+                val said = "$move, refused=$refused"
+                assertEquals(listOf("a1", "b1"), repo.actions.value.map { it.id }.sorted(), said)
+                assertTrue(repo.actions.value.single { it.id == "a1" }.high, said)
+                assertNull(repo.answerProblem.value, said)
+            }
         }
     }
 
