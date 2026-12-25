@@ -149,7 +149,7 @@ fun OrreryActionsScreen(
         }
         problem?.let { io.nisfeb.talon.ui.ErrorCard(io.nisfeb.talon.util.Problem(it), Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
         HorizontalDivider()
-        Body(actions, failed, onOpen, onDecide, twentyFourHour, marks, onSnooze, onPriority)
+        if (problem == null || actions.isNotEmpty() || failed.isNotEmpty()) Body(actions, failed, onOpen, onDecide, twentyFourHour, marks, onSnooze, onPriority)
     }
 }
 

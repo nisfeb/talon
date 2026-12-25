@@ -82,4 +82,65 @@ class OrreryAnswerProblemTest {
             dir.deleteRecursively()
         }
     }
+
+    /** A repo on a ship whose answer to an action, and to the list of them, the test decides. */
+    private fun ship(answer: suspend () -> HttpStatusCode, list: () -> HttpStatusCode, block: suspend (OrreryRepo, () -> Int) -> Unit) = runBlocking {
+        val dir = createTempDirectory(prefix = "talon-answer-").toFile()
+        val db = Room.databaseBuilder<AppDatabase>(File(dir, "t.db").absolutePath)
+            .setDriver(BundledSQLiteDriver()).fallbackToDestructiveMigration(dropAllTables = true).build()
+        val scope = CoroutineScope(SupervisorJob())
+        val answers = java.util.concurrent.atomic.AtomicInteger()
+        val http = HttpClient(MockEngine { req ->
+            val path = req.url.encodedPath
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            when {
+                path.startsWith("/apps/orrery/api/actions/") && req.method == HttpMethod.Post -> {
+                    answers.incrementAndGet()
+                    respond("{}", answer(), json)
+                }
+                path.startsWith("/apps/orrery/api/actions") -> respond("[]", list(), json)
+                path == "/apps/orrery/api/state" -> respond("{}", HttpStatusCode.OK, json)
+                else -> respond("[]", HttpStatusCode.OK, json)
+            }
+        })
+        val repo = OrreryRepo(http, scope, db, "test", bareClient = http).apply { attach("https://ship.test", "~zod") }
+        try {
+            withTimeout(5_000) { while (repo.availability.value != OrreryAvailability.PRESENT) delay(20) }
+            block(repo) { answers.get() }
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+            io.nisfeb.talon.urbit.closeAfter(db)
+            dir.deleteRecursively()
+        }
+    }
+
+    // A double tap sent the answer twice; orrery refused the second, and an
+    // answer that had worked was said not to have.
+    @Test
+    fun `the same answer tapped twice is sent once, and a changed mind is sent`() {
+        val hold = kotlinx.coroutines.CompletableDeferred<Unit>()
+        ship(answer = { hold.await(); HttpStatusCode.OK }, list = { HttpStatusCode.OK }) { repo, answers ->
+            repo.answer("a1", "approved")
+            repo.answer("a1", "approved")
+            withTimeout(5_000) { while (answers() == 0) delay(10) }
+            delay(200)
+            assertEquals(1, answers())
+            repo.answer("a1", "dismissed")
+            withTimeout(5_000) { while (answers() < 2) delay(10) }
+            hold.complete(Unit)
+        }
+    }
+
+    // A list that could not be read was shown as "Nothing to answer".
+    @Test
+    fun `actions that could not be read are said, until they are read`() {
+        var status = HttpStatusCode.InternalServerError
+        ship(answer = { HttpStatusCode.OK }, list = { status }) { repo, _ ->
+            repo.refreshActions()
+            assertTrue(!repo.actionsProblem.value.isNullOrBlank())
+            status = HttpStatusCode.OK
+            repo.refreshActions()
+            assertNull(repo.actionsProblem.value)
+        }
+    }
 }

@@ -154,6 +154,7 @@ fun OrreryRepoScreen(
     val told by orreryRepo.told.collectAsState()
     val failed by orreryRepo.failed.collectAsState()
     val answerProblem by orreryRepo.answerProblem.collectAsState()
+    val actionsProblem by orreryRepo.actionsProblem.collectAsState()
     val error by orreryRepo.error.collectAsState()
     val generator by orreryRepo.generator.collectAsState()
     val on by orreryRepo.enabled.collectAsState()
@@ -194,7 +195,7 @@ fun OrreryRepoScreen(
             told = told,
             failed = failed,
             onDecide = { a, status, why -> orreryRepo.answer(a.id, status, why) },
-            problem = answerProblem ?: error,
+            problem = answerProblem ?: actionsProblem ?: error,
             generator = generator?.let {
                 io.nisfeb.talon.orrery.generatorLine(it, nowMs(), kotlinx.datetime.TimeZone.currentSystemDefault())
             },

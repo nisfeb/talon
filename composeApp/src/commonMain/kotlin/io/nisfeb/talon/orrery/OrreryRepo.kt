@@ -123,6 +123,9 @@ class OrreryRepo(
      */
     val answerRefused: StateFlow<String?> = _answerRefused.asStateFlow()
     val error: StateFlow<String?> = _error.asStateFlow()
+    private val _actionsProblem = MutableStateFlow<String?>(null)
+    /** Why the actions could not be read: an empty list is then not "nothing to answer". */
+    val actionsProblem: StateFlow<String?> = _actionsProblem.asStateFlow()
     private val _lastPushMs = MutableStateFlow<Long?>(null)
     val lastPushMs: StateFlow<Long?> = _lastPushMs.asStateFlow()
     private val _pushing = MutableStateFlow(false)
@@ -438,9 +441,13 @@ class OrreryRepo(
             // is newer than this read. Assigned, a read from before
             // enable's row landed put the switch back off with the pipe
             // feeding, and the next enable minted a second key.
-            if (db.orreryAccounts().get(ship) != null && !_enabled.value) {
-                _enabled.value = true
-                startLoop()
+            // Under the lock a key goes back under: read between turning off
+            // and the row's delete, it put the switch back on with no key.
+            rowLock.withLock {
+                if (db.orreryAccounts().get(ship) != null && !_enabled.value) {
+                    _enabled.value = true
+                    startLoop()
+                }
             }
             // A ship with no pipe has nowhere to send a move, and its
             // screen has no switch to stop them: the phone kept waking
@@ -873,8 +880,8 @@ class OrreryRepo(
         val a = api ?: return
         if (ship == null) return
         runCatching { a.actions(keyToken()) }
-            .onSuccess { published(it) }
-            .onFailure { Log.i(TAG, "actions skipped: ${it.message}") }
+            .onSuccess { published(it); _actionsProblem.value = null }
+            .onFailure { Log.i(TAG, "actions skipped: ${it.message}"); _actionsProblem.value = readProblemSentence(it) }
         // A pass files proposals and moves the beacon: its record comes with
         // them. Not waited for: it is one line under the title, and each
         // request queues behind the ship's others.
@@ -936,9 +943,16 @@ class OrreryRepo(
         ship = null
         _availability.value = OrreryAvailability.UNKNOWN
         _error.value = null
+        _actionsProblem.value = null
         _told.value = null
         _chatReader.value = null
         _chatReaderRun.value = null
+        // The next ship's own: one read as off from the ship left was
+        // skipped by switchOff, and that ship went on reading mail.
+        _mailReader.value = null
+        _mailReaderRun.value = null
+        _generatorSettings.value = null
+        _generator.value = null
         _preferences.value = null
         settingsAt = 0L
         _failed.value = emptyList()
@@ -1020,6 +1034,9 @@ class OrreryRepo(
                 runCatching { OrreryApi(http, bare, shipUrl).revoke(row.clientId) }
                     .onFailure { if (it !is OrreryError.Refused || it.status != 404) throw it }
             }
+            // Again: an attach still running may have raised it since.
+            if (_enabled.value) turnOff()
+            _enabled.value = false
             db.orrerySent().clear(ship)
             db.orreryAccounts().delete(ship)
         }
@@ -2162,6 +2179,9 @@ class OrreryRepo(
      * as it was and says why under Orrery in Settings.
      */
     fun answer(id: String, status: String, note: String = "") {
+        // A second tap on a button on its way out: sent, orrery refused it,
+        // and an answer that had worked was said not to have.
+        if (answering.value[id]?.first == status) return
         _answerProblem.value = null
         _answerRefused.value = null
         val was = _actions.value.firstOrNull { it.id == id }
@@ -2209,6 +2229,7 @@ class OrreryRepo(
      */
     fun mark(id: String, high: Boolean? = null, snoozeMinutes: Int? = null) {
         _answerProblem.value = null
+        _answerRefused.value = null
         val was = _actions.value.firstOrNull { it.id == id } ?: return
         val field = if (high != null) "priority" else "snooze_until"
         val shown = when {
@@ -2237,8 +2258,8 @@ class OrreryRepo(
         val a = api ?: return
         if (ship == null) return
         runCatching { a.actions(keyToken()) }
-            .onSuccess { published(it) }
-            .onFailure { Log.i(TAG, "actions skipped: ${it.message}") }
+            .onSuccess { published(it); _actionsProblem.value = null }
+            .onFailure { Log.i(TAG, "actions skipped: ${it.message}"); _actionsProblem.value = readProblemSentence(it) }
         a.generatorLast()?.let { _generator.value = it }
     }
 
