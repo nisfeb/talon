@@ -125,6 +125,7 @@ class NavItemsTest {
         assertEquals(setOf(Home, Chats, Mail, Calendar), toggledTabs(listOf(Home, Chats, Mail), Calendar))
         assertEquals(null, toggledTabs(listOf(Home, Chats, Mail, Calendar), Tasks))
         assertEquals(setOf(Home, Chats, Mail), toggledTabs(listOf(Home, Chats, Mail, Calendar), Calendar))
+        assertEquals(setOf(Home, Mail), toggledTabs(listOf(Home, Chats), Chats, tabs = setOf(Home, Chats, Mail)), "Mail is hidden, not unchosen")
     }
 
     @Test

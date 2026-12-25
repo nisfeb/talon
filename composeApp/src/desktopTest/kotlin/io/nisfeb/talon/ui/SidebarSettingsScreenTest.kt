@@ -271,4 +271,30 @@ class SidebarSettingsScreenTest {
             assertEquals(setOf(RailItem.Home, RailItem.Chats, RailItem.Calendar, RailItem.Tasks), ui.barTabs.value)
         }
     }
+
+    // The choice was made again from what the bar showed, so a tab that was
+    // hidden, or whose app the node lacked just then, was dropped from it.
+    @Test
+    fun `a chosen tab that is not showing is still chosen after another changes`() = sidebar {
+        ui.setBarTabs(setOf(RailItem.Chats, RailItem.Calendar, RailItem.Mail))
+        waitForIdle()
+        assertTrue(!offersTab("Mail"), "Mail is off")
+        tabOf("Calendar").performClick()
+        assertEquals(setOf(RailItem.Chats, RailItem.Mail), ui.barTabs.value)
+        tabOf("Calendar").performClick()
+        assertEquals(setOf(RailItem.Chats, RailItem.Mail, RailItem.Calendar), ui.barTabs.value)
+    }
+
+    @Test
+    fun `a full bar is not said once it has room`() {
+        ui = InMemoryUiSettings(initialRailVisibility = RailItem.entries.associateWith { true })
+        sidebar {
+            val full = "The bottom bar is full. Take a tab off it first."
+            tabOf("Tasks").performClick()
+            assertTrue(shows(full))
+            ui.setBarTabs(setOf(RailItem.Home, RailItem.Chats))
+            waitForIdle()
+            assertTrue(!shows(full))
+        }
+    }
 }

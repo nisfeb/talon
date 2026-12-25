@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.talon.ui.RailItem
 import io.nisfeb.talon.ui.UiSettings
 import io.nisfeb.talon.ui.isVisible
+import io.nisfeb.talon.ui.BAR_ITEMS
 import io.nisfeb.talon.ui.toggledTabs
 import io.nisfeb.talon.urbit.TlonChatRepo
 import kotlinx.coroutines.async
@@ -107,7 +108,7 @@ fun SidebarSettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
-        if (askedForMore) {
+        if (askedForMore && bar.size == BAR_ITEMS) {
             Text(
                 "The bottom bar is full. Take a tab off it first.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -140,7 +141,7 @@ fun SidebarSettingsScreen(
                             else -> null
                         },
                         onTab = {
-                            val tabs = toggledTabs(bar, item)
+                            val tabs = toggledTabs(bar, item, uiSettings.barTabs.value)
                             askedForMore = tabs == null
                             tabs?.let(uiSettings::setBarTabs)
                         },

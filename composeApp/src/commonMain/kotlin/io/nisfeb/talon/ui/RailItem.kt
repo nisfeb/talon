@@ -96,7 +96,7 @@ fun enabledRailItems(
 private val FIXED = setOf(RailItem.Settings, RailItem.Profile)
 
 /** How many sections the phone's bar holds beside More. */
-private const val BAR_ITEMS = 4
+internal const val BAR_ITEMS = 4
 
 /** The desktop sidebar's sections, in the owner's order. Settings and the profile sit under them, always. */
 fun sidebarItems(
@@ -130,11 +130,18 @@ fun barItems(
 ): List<RailItem> = sidebarItems(order, visibility, canOpen)
     .filter { onNode(it) && (tabs == null || it in tabs) }.take(BAR_ITEMS)
 
-/** The choice once [item] is put on the [bar], or taken off it; null where the bar is full. */
-fun toggledTabs(bar: List<RailItem>, item: RailItem): Set<RailItem>? = when {
-    item in bar -> bar.toSet() - item
-    bar.size < BAR_ITEMS -> bar.toSet() + item
-    else -> null
+/**
+ * The choice once [item] is put on the [bar], or taken off it; null where
+ * the bar is full. Made from the choice so far ([tabs]), not from the bar:
+ * a tab that is hidden, or whose app the node lacks, is still chosen.
+ */
+fun toggledTabs(bar: List<RailItem>, item: RailItem, tabs: Set<RailItem>? = null): Set<RailItem>? {
+    val chosen = tabs ?: bar.toSet()
+    return when {
+        item in bar -> chosen - item
+        bar.size < BAR_ITEMS -> chosen + item
+        else -> null
+    }
 }
 
 /** A saved choice of tabs. Null where it names nothing this build knows, which is no choice, unlike an empty one. */
