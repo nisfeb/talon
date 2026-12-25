@@ -664,4 +664,22 @@ class ThreadListTest {
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Edit message").fetchSemanticsNodes().isEmpty() }
         assertTrue("second try" in ship.pokesTo("channels").single().json.toString())
     }
+
+    // The chat says a vote did not go; the thread, where a poll can be the parent, said nothing.
+    @Test
+    fun `a vote the ship refuses is said in the thread`() {
+        val poll = formatPollMessage(Poll("Where to?", listOf("Park", "Pool")))
+        val content = kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.buildJsonObject {
+            put("inline", kotlinx.serialization.json.buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(poll)) })
+        })).toString()
+        thread(
+            seed = { messages().upsert(MessageEntity("~bus", parent, "~bus", 1_000, content, "/chat")) },
+            prepare = { refuse = { if ("react" in it.json.toString()) "nope" else null } },
+        ) { ship, _ ->
+            shows("Pool")
+            onNodeWithText("Pool").performClick()
+            waitUntil(timeoutMillis = 5_000) { ship.attempted.any { "react" in it.json.toString() } }
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("vote failed: the node refused it", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
 }

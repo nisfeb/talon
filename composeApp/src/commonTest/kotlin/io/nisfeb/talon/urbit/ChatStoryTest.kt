@@ -269,4 +269,12 @@ class ChatStoryTest {
         val text = "/1/group/~bus/club hey ~bus"
         assertEquals(listOf(text.lastIndexOf("~bus").let { it until it + 4 }), mentionRanges(text))
     }
+
+    // A paste from Windows: its blank line was "\r", which split no paragraph.
+    @Test
+    fun `text with Windows line ends is the same post as without`() {
+        val text = "First\n\nSecond\n> quoted\n```\ncode\n```"
+        assertEquals(chatTextToStory(text), chatTextToStory(text.replace("\n", "\r\n")))
+        assertEquals(chatTextToStory(text), chatTextToStory(text.replace("\n", "\r")))
+    }
 }

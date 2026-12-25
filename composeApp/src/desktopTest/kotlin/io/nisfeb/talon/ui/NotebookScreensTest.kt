@@ -380,6 +380,27 @@ class NotebookScreensTest {
         assertTrue("\"recursive\":true" in notesPoke(ship, "recursive"))
     }
 
+    // Nothing was said: the dialog closed, and the folder stayed as it was.
+    @Test
+    fun `a folder the ship will not change says so`() = channel(
+        moreFolders = """,{"name":"Mains","notebookId":7,"id":10,"createdBy":"~bus","createdAt":1,"parentFolderId":8,"updatedAt":1,"updatedBy":"~bus"}""",
+    ) { ship, _ ->
+        ship.refuse = { if (it.app == "notes") "not allowed" else null }
+        folderAction("Rename")
+        onNode(hasSetTextAction()).performTextReplacement("Broths")
+        onNodeWithText("Rename").performClick()
+        showing("The folder was not renamed.")
+        folderAction("Move…")
+        showing("Move \"Soups\" to…")
+        onAllNodesWithText("Mains", substring = true).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        showing("The folder was not moved.")
+        folderAction("Delete")
+        showing("for everyone in the notebook.")
+        onAllNodesWithText("Delete").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        showing("The folder was not deleted.")
+        assertTrue(shows("Soups"))
+    }
+
     // "once I'm mentioned in a talon notebook I can't clear the unread":
     // the notes screens never marked their notebook read, so its unread,
     // a mention among it, stayed whatever was opened.

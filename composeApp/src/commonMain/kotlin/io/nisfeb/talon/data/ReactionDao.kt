@@ -33,6 +33,10 @@ abstract class ReactionDao {
     @Query("SELECT * FROM reactions WHERE whom = :whom AND postId = :postId AND author = :author")
     abstract suspend fun get(whom: String, postId: String, author: String): ReactionEntity?
 
+    /** A post's reactions, to put back when its delete is refused. */
+    @Query("SELECT * FROM reactions WHERE whom = :whom AND postId = :postId")
+    abstract suspend fun forPost(whom: String, postId: String): List<ReactionEntity>
+
     @Query("DELETE FROM reactions WHERE whom = :whom AND postId = :postId")
     abstract suspend fun clearForPost(whom: String, postId: String)
 
