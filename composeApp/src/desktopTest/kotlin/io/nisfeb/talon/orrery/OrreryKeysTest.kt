@@ -177,6 +177,7 @@ class OrreryKeysTest {
             assertTrue(repo.forget("https://ship.test", "~zod").isSuccess)
             delay(15)
             assertTrue(!repo.enabled.value, "round $i: on, with no key")
+            assertEquals(i + 1, healthStops, "round $i: health is stopped once each time")
             assertNull(db.orreryAccounts().get("~zod"))
         }
     }

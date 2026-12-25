@@ -1035,8 +1035,8 @@ class OrreryRepo(
                     .onFailure { if (it !is OrreryError.Refused || it.status != 404) throw it }
             }
             // Again: an attach still running may have raised it since.
-            if (_enabled.value) turnOff()
-            _enabled.value = false
+            // Only the pipe: location and health went off above.
+            stopPipe()
             db.orrerySent().clear(ship)
             db.orreryAccounts().delete(ship)
         }
