@@ -223,6 +223,16 @@ class MailRepoTest {
     }
 
     @Test
+    fun `clearing a search goes back to the mailbox it began in`() = withRepo({ 200 to emptyPage }) { r ->
+        r.attach("https://ship.example")
+        r.selectFolder(MailFolder.View(MailView.ARCHIVED))
+        r.search("inv")
+        r.search("invoice")
+        r.search("")
+        assertEquals(MailFolder.View(MailView.ARCHIVED), r.folder.value)
+    }
+
+    @Test
     fun `picking a mailbox ends the search`() = withRepo({ 200 to emptyPage }) { r ->
         r.attach("https://ship.example")
         r.search("invoice")

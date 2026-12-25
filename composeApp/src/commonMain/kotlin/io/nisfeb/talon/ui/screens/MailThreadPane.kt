@@ -838,7 +838,7 @@ private fun MailMessageCard(
                         images.take(6).forEach { url ->
                             coil3.compose.AsyncImage(
                                 model = url,
-                                contentDescription = url,
+                                contentDescription = "Image from the message",
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                                 filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                                 error = androidx.compose.ui.graphics.vector.rememberVectorPainter(TalonIcons.BrokenImage),

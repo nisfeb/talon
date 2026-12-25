@@ -181,7 +181,7 @@ class NotebookScreensTest {
         ship.answerApi = { _, _, _ -> """{"body":{"type":"error","errorType":"not-authorized","message":[]}}""" }
         showing("Soups")
         add("New folder", "Stocks")
-        showing("You can't add to this notebook")
+        showing("You can't change this notebook")
         assertTrue(!shows("Stocks"))
     }
 
@@ -339,29 +339,35 @@ class NotebookScreensTest {
         onNodeWithText(action).performClick()
     }
 
-    private fun ComposeUiTest.notesPoke(ship: FakeShip, containing: String): String {
-        waitUntil(timeoutMillis = 5_000) { ship.pokesTo("notes").any { containing in it.json.toString() } }
-        return ship.pokesTo("notes").last { containing in it.json.toString() }.json.toString()
+    /** The one write the notebook's host was asked for, once there is one. */
+    private fun ComposeUiTest.folderWrite(ship: FakeShip): String {
+        waitUntil(timeoutMillis = 5_000) { ship.api.any { !it.startsWith("GET ") } }
+        return ship.api.single { !it.startsWith("GET ") }
+    }
+
+    private fun takes(ship: FakeShip) {
+        ship.answerApi = { method, _, _ -> if (method == "GET") null else """{"body":{"type":"ok"}}""" }
     }
 
     @Test
     fun `a folder is renamed from its menu`() = channel { ship, _ ->
+        takes(ship)
         folderAction("Rename")
         onNode(hasSetTextAction()).performTextReplacement("Broths")
         onNodeWithText("Rename").performClick()
-        assertTrue("Broths" in notesPoke(ship, "Broths"))
+        assertEquals("""PUT /notes/~/v1/notebooks/~bus/recipes/folders/9 {"folderName":"Broths"}""", folderWrite(ship))
     }
 
     @Test
     fun `a folder moves only to somewhere that keeps the tree whole`() = channel(
         moreFolders = """,{"name":"Mains","notebookId":7,"id":10,"createdBy":"~bus","createdAt":1,"parentFolderId":8,"updatedAt":1,"updatedBy":"~bus"}""",
     ) { ship, _ ->
+        takes(ship)
         showing("Mains")
         folderAction("Move…")
         showing("Move \"Soups\" to…")
         onAllNodesWithText("Mains", substring = true).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
-        val moved = notesPoke(ship, "\"move\"")
-        assertTrue("\"newParent\":10" in moved, moved)
+        assertEquals("""PUT /notes/~/v1/notebooks/~bus/recipes/folders/9 {"parent":10}""", folderWrite(ship))
     }
 
     @Test
@@ -369,15 +375,42 @@ class NotebookScreensTest {
         folderAction("Move…")
         showing("There's nowhere else to put this folder.")
         onNodeWithText("Cancel").performClick()
-        assertTrue(ship.pokesTo("notes").isEmpty())
+        assertTrue(ship.api.none { !it.startsWith("GET ") })
     }
 
     @Test
     fun `deleting a folder says what goes with it, then takes it all`() = channel { ship, _ ->
+        takes(ship)
         folderAction("Delete")
         showing("This also deletes 1 item inside it, for everyone in the notebook.")
         onAllNodesWithText("Delete").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
-        assertTrue("\"recursive\":true" in notesPoke(ship, "recursive"))
+        folderWrite(ship)
+        assertTrue("DELETE /notes/~/v1/notebooks/~bus/recipes/folders/9?recursive=true" in ship.apiUrls, ship.apiUrls.toString())
+    }
+
+    // Nothing was said: the dialog closed, and the folder stayed as it was.
+    // Then only a refusal by our own node was: the host's never came back.
+    @Test
+    fun `a folder the ship will not change says so`() = channel(
+        moreFolders = """,{"name":"Mains","notebookId":7,"id":10,"createdBy":"~bus","createdAt":1,"parentFolderId":8,"updatedAt":1,"updatedBy":"~bus"}""",
+    ) { ship, _ ->
+        fun refused(why: String) { ship.answerApi = { method, _, _ -> if (method == "GET") null else """{"body":{"type":"error","errorType":"$why"}}""" } }
+        refused("not-authorized")
+        folderAction("Rename")
+        onNode(hasSetTextAction()).performTextReplacement("Broths")
+        onNodeWithText("Rename").performClick()
+        showing("You can't change this notebook. Its owner can make you an editor.")
+        refused("not-found")
+        folderAction("Move…")
+        showing("Move \"Soups\" to…")
+        onAllNodesWithText("Mains", substring = true).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        showing("That notebook or folder isn't there any more.")
+        refused("invalid-name")
+        folderAction("Delete")
+        showing("for everyone in the notebook.")
+        onAllNodesWithText("Delete").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        showing("That name isn't allowed.")
+        assertTrue(shows("Soups"))
     }
 
     // "once I'm mentioned in a talon notebook I can't clear the unread":

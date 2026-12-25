@@ -99,7 +99,7 @@ class MailRepo(
     private val _availability = MutableStateFlow(MailAvailability.UNKNOWN)
     val availability: StateFlow<MailAvailability> = _availability.asStateFlow()
 
-    /** The last page the ship gave us, or null before the first answer. */
+    /** The open folder's last page the ship gave us, or null before the first answer. */
     private val _page = MutableStateFlow<InboxPage?>(null)
     val page: StateFlow<InboxPage?> = _page.asStateFlow()
 
@@ -191,6 +191,9 @@ class MailRepo(
     fun showTree(threadId: String, on: Boolean) {
         if (on) treeShown += threadId else treeShown -= threadId
     }
+
+    /** The inbox as last listed, whichever folder is open: Home showed Sent, or a search, as the inbox. */
+    val inbox: StateFlow<InboxPage?> = io.nisfeb.talon.util.mapState(pageCache) { it[INBOX] }
 
     /** How many the inbox as last listed holds unread, for the menu's Mail. No request of its own. */
     val inboxUnreadBadge: StateFlow<io.nisfeb.talon.ui.NavBadge?> = io.nisfeb.talon.util.mapState(pageCache) { pages ->
@@ -803,7 +806,8 @@ class MailRepo(
         }
         return problem?.also {
             val line = "${named(draft.subject)} was not sent: $it" + if (kept) " It is in Drafts." else ""
-            _unsent.update { list -> list + Unsent(line, draft, files) }
+            // One notice for a message, but not in place of a copy that holds files this one lacks.
+            _unsent.update { list -> list.filterNot { it.draft.id == draft.id && (it.files.isEmpty() || files.isNotEmpty()) } + Unsent(line, draft, files) }
         }
     }
 
@@ -986,6 +990,9 @@ class MailRepo(
     /** What the listing is searching for, or empty. */
     val query: StateFlow<String> = _query.asStateFlow()
 
+    /** The folder a search started from, which clearing it goes back to. */
+    private var beforeSearch: MailFolder = MailFolder.View(MailView.INBOX)
+
     /**
      * Search, which the ship runs over subjects, bodies and rendered
      * senders, case-insensitively.
@@ -997,8 +1004,9 @@ class MailRepo(
     fun search(q: String) {
         val trimmed = q.trim()
         if (_query.value == trimmed) return
+        if (_query.value.isEmpty()) beforeSearch = _folder.value
         _query.value = trimmed
-        if (trimmed.isNotEmpty()) _folder.value = MailFolder.View(MailView.ALL)
+        _folder.value = if (trimmed.isEmpty()) beforeSearch else MailFolder.View(MailView.ALL)
         val key = pageKey()
         _page.value = pageCache.value[key]
         scope.launch { restore(key); refresh() }
@@ -1075,6 +1083,11 @@ class MailRepo(
             if (!ok) {
                 val line = "${named(d.subject)} was not saved: the draft did not reach your node. It is kept here until Groundwire closes."
                 _unsent.update { list -> list.filterNot { it.draft.id == d.id } + Unsent(line, d, files) }
+            } else if (files.isNotEmpty()) {
+                // Auspex's drafts hold no files: opened from Drafts later,
+                // the message had silently lost them.
+                val line = "${named(d.subject)} is in Drafts without its ${if (files.size == 1) "file" else "files"}: a draft can't hold them. The whole of it is kept here until Groundwire closes."
+                _unsent.update { list -> list.filterNot { it.draft.id == d.id } + Unsent(line, d, files) }
             }
         }
     }
@@ -1084,7 +1097,11 @@ class MailRepo(
         scope.launch { runSuspendCatching { deleteDraft(id) } }
     }
 
-    suspend fun deleteDraft(id: String) = mutate(::refreshDrafts) { it.deleteDraft(id) }
+    /** Thrown away or sent, so the copy kept here ([unsent]) goes with it. */
+    suspend fun deleteDraft(id: String): Boolean {
+        _unsent.update { list -> list.filterNot { it.draft.id == id } }
+        return mutate(::refreshDrafts) { it.deleteDraft(id) }
+    }
 
     // ---- the timer -----------------------------------------------------
 

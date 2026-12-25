@@ -96,6 +96,7 @@ fun mcpAgentTools(
             spec = ToolSpec(safeName, desc, def.inputSchema),
             write = write,
             destructive = destructive,
+            fromServer = true,
         ) { args ->
             val out = connection.callToolOutput(def.name, args)
             if (out.images.isNotEmpty()) onImages?.invoke(safeName, out.images)
@@ -148,8 +149,13 @@ fun mcpResourceTools(servers: List<ConnectedMcpServer>): List<Tool> {
     ) { args ->
         val uri = args["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: return@Tool "Error: uri is required."
+        // A URI nobody lists may still fill in a server's template, so it goes to
+        // a server that serves its scheme. Never to just any server: the URI
+        // itself can say something, and the first server may be somebody else's.
+        val scheme = uri.substringBefore("://")
         val target = withResources.firstOrNull { srv -> srv.resources.any { it.uri == uri } }
-            ?: withResources.first()
+            ?: withResources.firstOrNull { srv -> srv.resources.any { it.uri.substringBefore("://") == scheme } }
+            ?: return@Tool "Error: no connected server has $uri. list_mcp_resources names what can be read."
         val conn = target.connection ?: return@Tool "Error: MCP server '${target.config.name}' is not connected."
         val text = conn.readResource(uri)
         if (target.config.isExternal) LatticeMemory.quoted("mcp:${target.config.name}/$uri", text) else text
@@ -183,6 +189,6 @@ internal fun List<Tool>.dedupToolNames(): List<Tool> {
     val used = mutableSetOf<String>()
     return map { t ->
         val name = uniqueToolName(t.spec.name, used)
-        if (name == t.spec.name) t else Tool(t.spec.copy(name = name), t.write, t.destructive, t.execute)
+        if (name == t.spec.name) t else t.with(spec = t.spec.copy(name = name))
     }
 }

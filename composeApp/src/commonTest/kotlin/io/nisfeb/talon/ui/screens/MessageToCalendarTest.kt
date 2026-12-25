@@ -34,4 +34,10 @@ class MessageToCalendarTest {
         assertEquals("Book the ferry for Friday", title)
         assertEquals(said, descriptionFromMessage(said, title))
     }
+
+    @Test
+    fun `a title cut at an emoji leaves the emoji out whole`() {
+        val title = titleFromMessage("a".repeat(71) + "\uD83C\uDF82 and more")
+        assertEquals("a".repeat(71) + "…", title)
+    }
 }

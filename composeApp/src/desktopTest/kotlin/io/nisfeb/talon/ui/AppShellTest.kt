@@ -3443,17 +3443,37 @@ class AppShellTest {
 
     private val quickSync = io.nisfeb.talon.ui.SyncThresholds(heardRecentlyMs = 3_000, connectGraceMs = 2_000)
 
-    /** The header's sync mark, by any of its headlines. It goes only when
-     *  the ship is connected, synced and nothing waits to go out, so its
-     *  absence is that state, not merely the absence of a problem. */
+    /** The header's sync mark, by any of its headlines. */
     private fun ComposeUiTest.syncMarkShown() =
         listOf("Signed out of ~zod", "Connecting to ~zod", "Syncing with ~zod", "Sending ", "Can't reach ~zod")
             .any { onAllNodesWithContentDescription(it, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
+    /** Connected, synced and nothing waiting to go out: no mark, and no bar standing in for it. */
+    private fun ComposeUiTest.synced() = !syncMarkShown() && !showing("Syncing chats and groups")
+
+    // sneagan, 2026-12-24: "we already have the animated bar to indicate
+    // loading. the icon doesn't add any value".
+    @Test
+    fun `while the chats sync the bar says so, with no mark beside it`() = app(sync = quickSync, setup = {
+        heartbeat(200)
+        holdScry = { if ("init-posts" in it) 3_000 else 0 }
+    }) {
+        waitUntil(timeoutMillis = 10_000) { showing("Syncing chats and groups") }
+        // Connecting, then connected and still syncing: neither is marked.
+        while (showing("Syncing chats and groups")) {
+            // Read together: the bar may go between the two.
+            val marked = syncMarkShown()
+            assertTrue(!marked || !showing("Syncing chats and groups"), "no mark while the bar is up")
+            mainClock.advanceTimeByFrame()
+            Thread.sleep(20)
+        }
+        waitUntil(timeoutMillis = 10_000) { synced() }
+    }
+
     @Test
     fun `the header says nothing while the ship is heard from, and when it is not, since when, with Try now`() = app(sync = quickSync, setup = { heartbeat(500) }) { ship ->
         home()
-        waitUntil(timeoutMillis = 15_000) { !syncMarkShown() }
+        waitUntil(timeoutMillis = 15_000) { synced() }
         Thread.sleep(4_000)
         waitForIdle()
         assertTrue(!showing("Can't reach") && !syncMarkShown(), "the heartbeat keeps it connected on a quiet ship, and all well shows no mark")
@@ -3467,7 +3487,7 @@ class AppShellTest {
         ship.refuseStream = false
         onNodeWithText("Try now").performClick()
         // Back to connected and synced, not only out of the banner.
-        waitUntil(timeoutMillis = 10_000) { !showing("Can't reach") && !syncMarkShown() }
+        waitUntil(timeoutMillis = 10_000) { !showing("Can't reach") && synced() }
     }
 
     // The reporter's case, as far as the code shows one: the ship refused
@@ -3479,7 +3499,7 @@ class AppShellTest {
         app(sessions = { store }, sync = quickSync, setup = { heartbeat(500) }) { ship ->
             home()
             // Connected first: the reporter's login lapsed after it was.
-            waitUntil(timeoutMillis = 15_000) { !syncMarkShown() }
+            waitUntil(timeoutMillis = 15_000) { synced() }
             ship.signedOut = true
             kotlinx.coroutines.runBlocking { ship.endStreams() }
             waitUntil(timeoutMillis = 20_000) { showing("You were signed out of ~zod. Sign in again") }
@@ -3501,7 +3521,7 @@ class AppShellTest {
         val front = kotlinx.coroutines.flow.MutableStateFlow(true)
         app(sync = quickSync, setup = { heartbeat(500) }, foreground = front) { ship ->
             home()
-            waitUntil(timeoutMillis = 15_000) { !syncMarkShown() }
+            waitUntil(timeoutMillis = 15_000) { synced() }
             // Behind: the stream is cut, and nothing comes back while it is.
             // Frames run meanwhile (a sleep held them): out of reach, as
             // nobody sees while the app is behind.
@@ -3515,7 +3535,7 @@ class AppShellTest {
             waitUntil(timeoutMillis = 1_500) { !showing("Can't reach") }
             assertTrue(onAllNodesWithContentDescription("Connecting to ~zod", substring = true).fetchSemanticsNodes().isNotEmpty(), "it says it is connecting")
             ship.refuseStream = false
-            waitUntil(timeoutMillis = 10_000) { !syncMarkShown() }
+            waitUntil(timeoutMillis = 10_000) { synced() }
             assertTrue(!showing("Can't reach"))
         }
     }
@@ -3523,7 +3543,7 @@ class AppShellTest {
     @Test
     fun `while all is well there is no banner and no mark`() = app(sync = quickSync, setup = { heartbeat(500) }) {
         home()
-        waitUntil(timeoutMillis = 15_000) { !syncMarkShown() }
+        waitUntil(timeoutMillis = 15_000) { synced() }
         Thread.sleep(4_000)
         waitForIdle()
         assertTrue(!showing("Can't reach") && !showing("Signed out of") && !syncMarkShown())
@@ -3550,7 +3570,7 @@ class AppShellTest {
         val notices = Notices()
         app(sync = quickAlert, setup = { heartbeat(500) }, notifier = notices, foreground = front) { ship ->
             home()
-            waitUntil(timeoutMillis = 15_000) { !syncMarkShown() }
+            waitUntil(timeoutMillis = 15_000) { synced() }
             ship.refuseStream = true
             kotlinx.coroutines.runBlocking { ship.endStreams() }
             waitUntil(timeoutMillis = 30_000) { notices.unreachable().isNotEmpty() }
@@ -4196,6 +4216,40 @@ class AppShellTest {
                 waitUntil(timeoutMillis = 10_000) { !showing("End voice") && dictation.state.value == DictationState.Idle }
                 assertTrue(present("Talk to Archie"), "Home Talk tooltip/description should return to Talk to Archie after stopping")
             }
+        }
+    }
+
+    // The push was launched on the effect that set it up, which had already
+    // ended: a change to the AI settings never reached another device.
+    @Test
+    fun `a change to the AI settings is sent to the ship while the app is open`() {
+        val ai = FakeAiSettings()
+        app(ai = ai, createSettingsSync = { db -> io.nisfeb.talon.urbit.SettingsSyncImpl(db = db, aiSettings = ai) }) { ship ->
+            waitUntil(timeoutMillis = 10_000) { ai.onStateChange != null }
+            ai.setPrivateModel("http://box.test/v1", "small", "")
+            Thread.sleep(500)
+            val before = ship.pokesTo("settings").size
+            ai.onStateChange!!(ai.state.value, false)
+            waitUntil(timeoutMillis = 10_000) { ship.pokesTo("settings").size > before }
+            assertTrue("ai" in ship.pokesTo("settings").last().json.toString(), ship.pokesTo("settings").last().json.toString())
+        }
+    }
+
+    // Signed out with no other ship, the hook still held the ship left: a
+    // change made at the login form was sent to it.
+    @Test
+    fun `signed out, a change to the AI settings is sent to no ship`() {
+        val store = io.nisfeb.talon.urbit.DesktopSessionStore(File(createTempDirectory("talon-one-").toFile(), "sessions.json"))
+        store.save(io.nisfeb.talon.urbit.SavedSession("https://ship.test", "~zod", "test-session", "0v1", "ship.test"))
+        val ai = FakeAiSettings()
+        app(sessions = { store }, ai = ai, createSettingsSync = { db -> io.nisfeb.talon.urbit.SettingsSyncImpl(db = db, aiSettings = ai) }) { _ ->
+            waitUntil(timeoutMillis = 10_000) { ai.onStateChange != null }
+            onAllNodesWithContentDescription("Switch node").onFirst().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Sign out of") }
+            onNodeWithText("Sign out of", substring = true).performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Connect") }
+            waitForIdle()
+            assertEquals(null, ai.onStateChange)
         }
     }
 

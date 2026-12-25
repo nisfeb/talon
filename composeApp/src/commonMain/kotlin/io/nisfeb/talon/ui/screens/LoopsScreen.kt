@@ -547,11 +547,14 @@ fun LoopDetail(
                     danger = DialogAction("Delete") {
                             confirmDelete = false
                             scope.launch {
-                                val gid = loop.gid
-                                loopDao.delete(loop.id)
-                                db.loopRuns().deleteForLoop(loop.id)
-                                settingsSync?.deleteLoop(gid)
-                                scheduler.reschedule()
+                                // Leaving midway left it on the ship, and it came back.
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                                    val gid = loop.gid
+                                    loopDao.delete(loop.id)
+                                    db.loopRuns().deleteForLoop(loop.id)
+                                    settingsSync?.deleteLoop(gid)
+                                    scheduler.reschedule()
+                                }
                                 onClose()
                             }
                         },

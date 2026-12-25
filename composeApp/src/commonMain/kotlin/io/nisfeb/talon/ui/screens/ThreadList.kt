@@ -500,10 +500,10 @@ fun ThreadList(
                     val same = mine != null &&
                         ReactionPalette.normalize(mine) == ReactionPalette.normalize(emoji)
                     scope.launch {
-                        runCatching {
+                        io.nisfeb.talon.util.runSuspendCatching {
                             if (same) repo.unreact(whom, msg.id, msg.parentId)
                             else repo.react(whom, msg.id, emoji, msg.parentId)
-                        }
+                        }.onFailure { composerState.failed("vote", it) }
                     }
                 }
             parent?.let { p ->

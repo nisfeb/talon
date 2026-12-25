@@ -161,4 +161,15 @@ class MarkdownTest {
             assertEquals(0, out.count { (it as? kotlinx.serialization.json.JsonObject)?.containsKey("ship") == true }, text)
         }
     }
+
+    // "2 * 3 * 4" went out in italics with its asterisks eaten.
+    @Test
+    fun `asterisks and underscores that hug nothing stay as typed`() {
+        for (text in listOf("2 * 3 * 4", "*.txt and *.md", "a * b*", "snake_case_name", "one_ two_", "file_name_ here", "* not a list *")) {
+            assertEquals(listOf(kotlinx.serialization.json.JsonPrimitive(text)), Markdown.parseInlines(text).toList(), text)
+        }
+        for (text in listOf("*yes*", "_yes_", "so *very much* so", "(_yes_)", "*a b*.")) {
+            assertEquals(1, Markdown.parseInlines(text).count { (it as? kotlinx.serialization.json.JsonObject)?.containsKey("italics") == true }, text)
+        }
+    }
 }

@@ -410,6 +410,56 @@ class TlonChatRepoSendTest {
         )
     }
 
+    // A DM goes at once, and its words with it: a refused delete left it gone
+    // here and still there for the other person.
+    @Test
+    fun `a DM the ship will not delete comes back whole`() = live {
+        val content = """[{"block":{"image":{"src":"https://x.test/a.png","width":4,"height":3,"alt":"a"}}},{"inline":["the plan"]}]"""
+        val post = MessageEntity("~bus", "~zod/170141184506", "~zod", 1, content, "/chat")
+        val reply = MessageEntity("~bus", "~bus/170141184507", "~bus", 2, """[{"inline":["agreed"]}]""", "/chat", parentId = post.id)
+        db.messages().upsertWithMedia(db.messageMedia(), post)
+        db.messages().upsertWithMedia(db.messageMedia(), reply)
+        val liked = ReactionEntity("~bus", post.id, "~bus", "👍")
+        db.reactions().upsert(liked)
+        val media = db.messageMedia().streamCounts("~bus").first()
+        assertTrue(media.isNotEmpty(), "the picture is indexed")
+
+        val before = listOf(post, reply).map { db.messages().getOne("~bus", it.id) }
+
+        refuse("chat")
+        assertFailsWith<PokeNacked> { repo.delete("~bus", post.id) }
+        assertEquals(before, listOf(post, reply).map { db.messages().getOne("~bus", it.id) })
+        assertEquals(liked, db.reactions().get("~bus", post.id, "~bus"))
+        assertEquals(media, db.messageMedia().streamCounts("~bus").first())
+    }
+
+    // Two sent in one millisecond had one id, and the second took the first's place.
+    @Test
+    fun `messages sent at once are each kept`() = live {
+        val ids = (1..40).map { async(kotlinx.coroutines.Dispatchers.Default) { repo.send("~bus", "m$it") } }.map { it.await() }
+        assertEquals(40, ids.toSet().size)
+        assertEquals(40, db.messages().latestAnyFor("~bus", 100).size)
+    }
+
+    @Test
+    fun `a contact added, named or removed as the screen is left still reaches the ship`() = live {
+        ship.holdPoke = 400
+        val writes = listOf<Pair<String, suspend () -> Unit>>(
+            "add" to suspend { repo.addContact("~bus", "Bus") },
+            "name" to suspend { repo.setPetName("~bus", "Omni") },
+            "remove" to suspend { repo.removeContact("~bus") },
+        )
+        for ((what, write) in writes) {
+            val before = ship.pokesTo("contacts").size
+            val screen = CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+            screen.launch { write() }
+            delay(150)
+            screen.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+            kotlinx.coroutines.withTimeoutOrNull(5_000) { while (ship.pokesTo("contacts").size == before) delay(20) }
+            assertTrue(ship.pokesTo("contacts").size > before, what)
+        }
+    }
+
     // An edit (and a delete) pokes on the repo's own scope, not the screen's:
     // launched on a screen's rememberCoroutineScope, leaving the chat while the
     // poke was in flight cancelled it and the edit never reached the ship.
@@ -868,6 +918,20 @@ class TlonChatRepoSendTest {
         repo.catchUp()
         delay(500)
         assertTrue(ship.scried.none { "init-posts" in it || it.startsWith("activity/") }, "${ship.scried}")
+    }
+
+    // Worked out from two reads of the clock, it crept on when the clock
+    // ticked between them: a ship still silent seemed to have spoken, and
+    // the notice that it was out of reach was taken back and posted again.
+    @Test
+    fun `when the ship was last heard does not move while it is silent`() = live {
+        ship.emit("""{"nothing":1}""")
+        kotlinx.coroutines.withTimeout(2_000) { while (ship.channel.streamIdleMs > 1_000) delay(20) }
+        delay(200)
+        val heard = repo.lastHeardMs()
+        kotlin.test.assertNotNull(heard)
+        val until = System.nanoTime() + 2_000_000_000L
+        while (System.nanoTime() < until) assertEquals(heard, repo.lastHeardMs())
     }
 
     @Test

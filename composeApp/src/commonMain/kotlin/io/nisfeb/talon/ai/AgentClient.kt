@@ -519,7 +519,7 @@ internal fun parseAnthropicTurn(body: JsonObject, usage: TurnUsage? = null): Age
         }
     }
     val thinkStr = thinking.toString().ifBlank { null }
-    return if (calls.isEmpty()) AgentTurn.Final(text.toString(), thinkStr, signature, usage)
+    return if (calls.isEmpty()) AgentTurn.Final(text.toString(), thinkStr, signature, usage, cutOffOf(finishReason(body)))
     else AgentTurn.Calls(text.toString().ifBlank { null }, calls, thinkStr, signature, usage)
 }
 
@@ -631,6 +631,13 @@ internal fun finishReason(body: JsonObject): String? =
     (body["choices"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonObject)?.get("finish_reason").asText() }
         ?: body["stop_reason"].asText()
 
+internal const val CUT_BY_LENGTH = "The answer stops here: it reached the model's length limit."
+internal const val CUT_BY_DROP = "The answer stops here: the connection closed before the model had finished."
+
+/** What [reason], OpenAI's or Anthropic's word for why a reply ended, means for the reader. */
+internal fun cutOffOf(reason: String?): String? =
+    if (reason == "length" || reason == "max_tokens") CUT_BY_LENGTH else null
+
 internal fun parseOpenAiTurn(body: JsonObject, usage: TurnUsage? = null): AgentTurn {
     val msg = (body["choices"] as? JsonArray)?.firstOrNull()
         ?.jsonObject?.get("message")?.jsonObject
@@ -654,7 +661,7 @@ internal fun parseOpenAiTurn(body: JsonObject, usage: TurnUsage? = null): AgentT
             argError = argError,
         )
     }.orEmpty()
-    return if (calls.isEmpty()) AgentTurn.Final(text.orEmpty(), thinking = reasoning, usage = usage)
+    return if (calls.isEmpty()) AgentTurn.Final(text.orEmpty(), thinking = reasoning, usage = usage, cutOff = cutOffOf(finishReason(body)))
     else AgentTurn.Calls(text?.ifBlank { null }, calls, thinking = reasoning, usage = usage)
 }
 
@@ -678,11 +685,14 @@ internal class OpenAiSseAssembler(
     private var lastUsage: JsonObject? = null
     var streamError: String? = null
         private set
+    private var ended = false
+    private var reason: String? = null
 
     fun onLine(rawLine: String) {
         val line = rawLine.trimEnd('\r')
         if (!line.startsWith("data:")) return
         val data = line.removePrefix("data:").trim()
+        if (data == "[DONE]") ended = true
         if (data.isEmpty() || data == "[DONE]") return
         val obj = runCatching { AgentClient.JSON.parseToJsonElement(data).jsonObject }.getOrNull() ?: return
         obj["error"]?.let { errEl ->
@@ -693,6 +703,7 @@ internal class OpenAiSseAssembler(
             return
         }
         (obj["usage"] as? JsonObject)?.let { lastUsage = obj }
+        finishReason(obj)?.let { reason = it; ended = true }
         val delta = (obj["choices"] as? JsonArray)?.firstOrNull()
             ?.let { it as? JsonObject }?.get("delta") as? JsonObject ?: return
         val r = delta["reasoning_content"].asText() ?: delta["reasoning"].asText()
@@ -723,7 +734,7 @@ internal class OpenAiSseAssembler(
         val usage = lastUsage?.let { extractUsage(provider, model, it) }
         val thinkStr = thinking.toString().trim().ifBlank { null }
         if (calls.isEmpty()) {
-            return AgentTurn.Final(text.toString(), thinking = thinkStr, usage = usage)
+            return AgentTurn.Final(text.toString(), thinking = thinkStr, usage = usage, cutOff = if (ended) cutOffOf(reason) else CUT_BY_DROP)
         }
         val builtCalls = calls.entries.sortedBy { it.key }.map { (_, c) ->
             val (args, argError) = parseArgs(c.args.toString())
@@ -756,11 +767,14 @@ internal class AnthropicSseAssembler(
     private var sawUsage = false
     var streamError: String? = null
         private set
+    private var ended = false
+    private var reason: String? = null
 
     fun onLine(rawLine: String) {
         val line = rawLine.trimEnd('\r')
         if (!line.startsWith("data:")) return
         val data = line.removePrefix("data:").trim()
+        if (data == "[DONE]") ended = true
         if (data.isEmpty() || data == "[DONE]") return
         val obj = runCatching { AgentClient.JSON.parseToJsonElement(data).jsonObject }.getOrNull() ?: return
         when (obj["type"].asText()) {
@@ -780,7 +794,9 @@ internal class AnthropicSseAssembler(
                 cacheWrite = u["cache_creation_input_tokens"]?.jsonPrimitive?.longOrNull ?: cacheWrite
                 outputTokens = u["output_tokens"]?.jsonPrimitive?.longOrNull ?: outputTokens
             }
+            "message_stop" -> ended = true
             "message_delta" -> {
+                (obj["delta"] as? JsonObject)?.let(::finishReason)?.let { reason = it; ended = true }
                 val u = obj["usage"] as? JsonObject ?: return
                 sawUsage = true
                 u["output_tokens"]?.jsonPrimitive?.longOrNull?.let { outputTokens = it }
@@ -848,7 +864,7 @@ internal class AnthropicSseAssembler(
                 val (args, argError) = parseArgs(b.json.toString())
                 ToolCall(id = b.id, name = b.name, args = args, argError = argError)
             }
-        return if (calls.isEmpty()) AgentTurn.Final(text.toString(), thinkStr, sigStr, usage)
+        return if (calls.isEmpty()) AgentTurn.Final(text.toString(), thinkStr, sigStr, usage, if (ended) cutOffOf(reason) else CUT_BY_DROP)
         else AgentTurn.Calls(text.toString().ifBlank { null }, calls, thinkStr, sigStr, usage)
     }
 }

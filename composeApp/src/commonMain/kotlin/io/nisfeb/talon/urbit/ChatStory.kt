@@ -145,7 +145,8 @@ internal fun chatTextToStory(text: String): JsonArray {
         }.trim()
         if (rest.isNotEmpty()) chatTextToStory(rest).forEach { add(it) }
     }
-    val lines = text.split('\n')
+    // Pasted from Windows, a blank line was "\r" and split no paragraph.
+    val lines = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
     val verses = mutableListOf<JsonObject>()
     val pending = mutableListOf<JsonElement>()
 

@@ -32,4 +32,11 @@ class ReplyNotificationTest {
         assertNull(of(m = reply.copy(sentMs = now - 6 * 60_000L)))
         assertNull(of(m = reply.copy(parentId = null)))
     }
+
+    @Test
+    fun `a long reply is not cut through an emoji`() {
+        val long = "a".repeat(199) + "\uD83D\uDC4D and more"
+        val body = replyNotification(reply, null, null, now, 5 * 60_000L, storyText = { _, _ -> long })?.body
+        assertEquals("In a thread: " + "a".repeat(199), body)
+    }
 }

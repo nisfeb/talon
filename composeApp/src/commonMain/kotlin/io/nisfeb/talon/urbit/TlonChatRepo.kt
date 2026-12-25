@@ -461,8 +461,9 @@ class TlonChatRepo(
      * sync status reads ([io.nisfeb.talon.ui.syncStatus]).
      */
     fun lastHeardMs(): Long? {
-        val idle = channel?.streamIdleMs ?: Long.MAX_VALUE
-        if (idle != Long.MAX_VALUE) heardMs = maxOf(heardMs, nowMs() - idle)
+        // The time itself: worked back from how long ago, it crept on with
+        // the clock and a silent ship seemed to have spoken.
+        channel?.let { heardMs = maxOf(heardMs, it.lastStreamMs) }
         return heardMs.takeIf { it > 0L }
     }
 
@@ -1412,6 +1413,17 @@ class TlonChatRepo(
         return postContent(nest, content, kind = "/heap", meta = null)
     }
 
+    private val lastSendMs = MutableStateFlow(0L)
+
+    /** Now, never twice: two messages sent in one millisecond had one id, and the second replaced the first. */
+    private fun sendMs(): Long {
+        while (true) {
+            val last = lastSendMs.value
+            val next = maxOf(nowMs(), last + 1)
+            if (lastSendMs.compareAndSet(last, next)) return next
+        }
+    }
+
     /** Routes content → appropriate chat / club / channel poke + DB write. */
     private suspend fun postContent(
         whom: String,
@@ -1419,7 +1431,7 @@ class TlonChatRepo(
         kind: String = "/chat",
         meta: JsonObject? = null,
     ): String {
-        val sent = nowMs()
+        val sent = sendMs()
         val da = UrbitTime.unixMsToDa(sent)
         // %channels mints post ids with its own entropy (not purely a
         // function of essay.sent), so we can't predict the server id
@@ -1920,7 +1932,7 @@ class TlonChatRepo(
         }
     }
 
-    suspend fun addContact(ship: String, nickname: String? = null) {
+    suspend fun addContact(ship: String, nickname: String? = null) = carry {
         val ch = liveChannel()
         require(ship.startsWith("~")) { "addContact: $ship isn't an address" }
         val name = nickname?.trim()?.takeIf { it.isNotBlank() }
@@ -1976,7 +1988,7 @@ class TlonChatRepo(
      * from [bookContacts]; the contacts-table row stays since the peer
      * may still be in /v1/all.
      */
-    suspend fun removeContact(ship: String) {
+    suspend fun removeContact(ship: String) = carry {
         val ch = liveChannel()
         require(ship.startsWith("~")) { "removeContact: $ship isn't an address" }
         // Confirmed, as an add is: the screen says they were removed, and
@@ -1992,7 +2004,7 @@ class TlonChatRepo(
         _bookContacts.value = _bookContacts.value - ship
     }
 
-    suspend fun setPetName(ship: String, name: String) {
+    suspend fun setPetName(ship: String, name: String) = carry {
         val ch = liveChannel()
         require(ship.startsWith("~")) { "setPetName: $ship isn't an address" }
         ch.poke(
@@ -3916,13 +3928,12 @@ class TlonChatRepo(
         }
     }
 
-    /** Delete a message. Author-only on the server. */
     /**
      * Delete a message. For replies (parentId != null) the poke is
-     * routed through the parent's reply-action. We never soft-delete
-     * locally here — wait for the server's SSE echo so the row stays
-     * visible if the poke is rejected (e.g. user isn't an admin when
-     * trying to delete someone else's channel post).
+     * routed through the parent's reply-action. A channel post waits for
+     * the ship's echo, so it stays if the poke is refused (someone not an
+     * admin deleting another's post). A DM or group DM goes at once, and a
+     * refusal puts it back.
      */
     suspend fun delete(whom: String, postId: String, parentId: String? = null) = carry {
         // One the ship never took: it goes here only, and the queue never
@@ -3940,8 +3951,21 @@ class TlonChatRepo(
             // whether the SSE echo arrives. The DM/club `del`
             // round-trip has been unreliable across mark drift and
             // we'd previously regressed by trusting it.
-            db.messages().softDeleteWithMedia(db.messageMedia(), whom, postId)
-            db.reactions().clearForPost(whom, postId)
+            // Read first, whole: deleting blanks what was said, and a refusal
+            // left the message gone here and there for everyone else.
+            val id = postId.replace(".", "")
+            val rows = (listOf(id) + db.messages().replyIds(whom, id)).mapNotNull { db.messages().getOne(whom, it) }
+            val reactions = db.reactions().forPost(whom, id)
+            db.messages().softDeleteWithMedia(db.messageMedia(), whom, id)
+            db.reactions().clearForPost(whom, id)
+            try {
+                pokeDelete(ch, whom, postId, parentId)
+            } catch (t: Throwable) {
+                rows.forEach { db.messages().upsertWithMedia(db.messageMedia(), it) }
+                db.reactions().upsertAll(reactions)
+                throw t
+            }
+            return@carry
         }
         pokeDelete(ch, whom, postId, parentId)
     }
@@ -4048,7 +4072,7 @@ class TlonChatRepo(
         content: JsonArray,
     ): String {
         requireOnShip(parentId)
-        val sent = nowMs()
+        val sent = sendMs()
         val da = UrbitTime.unixMsToDa(sent)
         // Same local-sentinel id rule as postContent — %channels assigns
         // unpredictable post ids so we can't pre-compute them.

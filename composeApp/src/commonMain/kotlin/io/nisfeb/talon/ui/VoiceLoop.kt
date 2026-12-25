@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ui
 
+import io.nisfeb.talon.util.takeWhole
 import io.nisfeb.talon.ai.AgentImage
 import io.nisfeb.talon.util.Log
 import io.nisfeb.talon.util.nowMs
@@ -462,7 +463,7 @@ class AssistantVoiceLoop(
                 if (streamedAny) speech.stop()
                 if (hushed()) return false
                 speech.cue(Cue.Error)
-                say("That didn't work: ${outcome.message.take(180)}")
+                say("That didn't work: ${outcome.message.takeWhole(180)}")
                 false
             }
             is VoiceTurnOutcome.Answer -> {

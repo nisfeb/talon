@@ -253,7 +253,8 @@ fun NotesChannelScreen(
             onDismiss = { renameFolder = null },
             onConfirm = { name ->
                 renameFolder = null
-                scope.launch { repo.notes.renameFolder(flag, target.folderId, name) }
+                said = null
+                scope.launch { said = repo.notes.renameFolder(flag, target.folderId, name) }
             },
         )
     }
@@ -284,7 +285,8 @@ fun NotesChannelScreen(
                                         val id = target.folderId
                                         val to = dest.folderId
                                         moveFolder = null
-                                        scope.launch { repo.notes.moveFolder(flag, id, to) }
+                                        said = null
+                                        scope.launch { said = repo.notes.moveFolder(flag, id, to) }
                                     }
                                     .padding(vertical = 12.dp),
                             )
@@ -310,7 +312,8 @@ fun NotesChannelScreen(
             danger = DialogAction("Delete") {
                     val id = target.folderId
                     deleteFolder = null
-                    scope.launch { repo.notes.deleteFolder(flag, id, recursive = true) }
+                    said = null
+                    scope.launch { said = repo.notes.deleteFolder(flag, id) }
                 },
             text = {
                 Text(

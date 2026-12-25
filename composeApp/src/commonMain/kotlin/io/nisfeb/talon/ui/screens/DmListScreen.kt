@@ -1,4 +1,5 @@
 package io.nisfeb.talon.ui.screens
+import io.nisfeb.talon.util.takeWhole
 import io.nisfeb.talon.ui.TalonDialog
 import io.nisfeb.talon.ui.DialogAction
 import io.nisfeb.talon.ui.OutlinedTextField
@@ -2931,14 +2932,14 @@ private fun ConversationRow(
     val authorBlocked = io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = remember(m.id, m.contentJson) {
         StoryCache.textFor(m.id, m.contentJson)
-            .take(200)
+            .takeWhole(200)
             .replace('\n', ' ')
     }
     val timestamp = remember(m.sentMs) { formatRelative(m.sentMs) }
     val title = remember(m.whom, contactMap) { contactMap.conversationLabel(m.whom) }
     val authorLabel = remember(m.author, contactMap) { contactMap.displayName(m.author) }
     val draftPreview = remember(draft) {
-        draft?.trim()?.replace('\n', ' ')?.take(160)
+        draft?.trim()?.replace('\n', ' ')?.takeWhole(160)
     }
 
     // In edit mode, the entire row is the drag handle — long-press
@@ -3407,7 +3408,7 @@ private fun CardLatest(
     val newest = children.mapNotNull { it.m }.maxByOrNull { it.sentMs }
     when {
         drafted != null -> Text(
-            "Draft in ${contactMap.channelShortName(drafted.first)}: ${drafted.second.replace('\n', ' ').take(160)}",
+            "Draft in ${contactMap.channelShortName(drafted.first)}: ${drafted.second.replace('\n', ' ').takeWhole(160)}",
             style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
             color = MaterialTheme.accentInk,
             maxLines = 1,
@@ -3426,7 +3427,7 @@ private fun CardLatest(
             } else {
                 val who = if (newest.author == ourShip) "You" else contactMap.displayName(newest.author)
                 val words = remember(newest.id, newest.contentJson, newest.title) {
-                    StoryCache.previewFor(newest).take(200).replace('\n', ' ')
+                    StoryCache.previewFor(newest).takeWhole(200).replace('\n', ' ')
                 }
                 Text(
                     (if (words.isBlank()) "$who posted" else "$who: $words").applyEmojiSpans(),
@@ -3477,7 +3478,7 @@ private fun GroupChannelRow(
     val authorBlocked = m != null && io.nisfeb.talon.ui.isBlockedAuthor(m.author)
     val preview = m?.let {
         remember(it.id, it.contentJson, it.title) {
-            StoryCache.previewFor(it).take(200).replace('\n', ' ')
+            StoryCache.previewFor(it).takeWhole(200).replace('\n', ' ')
         }
     }
     val timestamp = m?.let { remember(it.sentMs) { formatRelative(it.sentMs) } }
@@ -3485,7 +3486,7 @@ private fun GroupChannelRow(
         remember(it.author, contactMap) { contactMap.displayName(it.author) }
     }
     val draftPreview = remember(draft) {
-        draft?.trim()?.replace('\n', ' ')?.take(160)
+        draft?.trim()?.replace('\n', ' ')?.takeWhole(160)
     }
     val density = io.nisfeb.talon.ui.LocalChatDensity.current
     Row(

@@ -39,6 +39,7 @@ class OrreryKeysTest {
     @Volatile private var schemaAnswers = true
     @Volatile private var revokeStatus = 200
     @Volatile private var healthStops = 0
+    @Volatile private var readsMail = true
     /** Holds the ship's answer to a mint until completed: a slow ship. */
     @Volatile private var holdMint: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
@@ -62,6 +63,7 @@ class OrreryKeysTest {
                 }
                 "/api/clients/" in url && req.method == HttpMethod.Delete -> respond("", HttpStatusCode.fromValue(revokeStatus))
                 "/api/state" in url -> respond("""{"me":"person/me","rev":1,"bodies":[],"schema":$schema}""", headers = json)
+                req.url.encodedPath.endsWith("/mail") -> respond("""{"enabled":$readsMail}""", headers = json)
                 else -> respond("[]", headers = json)
             }
         })
@@ -161,5 +163,34 @@ class OrreryKeysTest {
         repo.enable().getOrThrow()
         assertTrue(repo.forget("https://ship.test", "~zod").isSuccess)
         assertEquals(1, healthStops)
+    }
+
+    // The attach's own look for a key ran between the switch going off and the
+    // key being deleted, and put the switch back on with no key under it.
+    @Test
+    fun `turning it off while the app is still attaching leaves it off`() = keys { repo, db ->
+        repeat(40) { i ->
+            db.orreryAccounts().upsert(io.nisfeb.talon.data.OrreryAccountEntity("~zod", "k$i", "k$i.secret"))
+            repo.detach()
+            repo.attach("https://ship.test", "~zod")
+            if (i % 2 == 0) delay((i / 2).toLong())
+            assertTrue(repo.forget("https://ship.test", "~zod").isSuccess)
+            delay(15)
+            assertTrue(!repo.enabled.value, "round $i: on, with no key")
+            assertEquals(i + 1, healthStops, "round $i: health is stopped once each time")
+            assertNull(db.orreryAccounts().get("~zod"))
+        }
+    }
+
+    // Read as off from the ship left, the next ship's reader was skipped when
+    // everything was switched off, and went on reading mail.
+    @Test
+    fun `another ship's mail reader is not the last one's`() = keys { repo, _ ->
+        readsMail = false
+        repo.loadMailReader()
+        assertEquals(false, repo.mailReader.value)
+        repo.detach()
+        assertNull(repo.mailReader.value)
+        assertNull(repo.generatorSettings.value)
     }
 }

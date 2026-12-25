@@ -458,4 +458,31 @@ class AgentClientTest {
         assertTrue(oaSys[0].jsonObject.containsKey("cache_control"))
         assertTrue(!oaSys[1].jsonObject.containsKey("cache_control"))
     }
+
+    // Read as a whole answer whatever ended it.
+    @Test
+    fun `a stream that stops early or at the token limit is known from one that ended`() = kotlinx.coroutines.test.runTest {
+        suspend fun turn(provider: AiSettings.Provider, vararg lines: String): AgentTurn.Final {
+            val http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine {
+                respond(lines.joinToString("\n"), io.ktor.http.HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "text/event-stream"))
+            }) { install(io.ktor.client.plugins.HttpTimeout) }
+            return AgentClient(http = http) { AiSettings.Config(provider = provider, apiKey = "k", model = "m") }
+                .streamWithTools("SYS", listOf(AgentMessage.User("hi")), emptyList()) as AgentTurn.Final
+        }
+        val text = """data: {"choices":[{"delta":{"content":"Half"}}]}"""
+        fun end(reason: String) = """data: {"choices":[{"delta":{},"finish_reason":"$reason"}]}"""
+        val open = AiSettings.Provider.OpenRouter
+        assertEquals(CUT_BY_DROP, turn(open, text).cutOff)
+        assertEquals(null, turn(open, text, "data: [DONE]").cutOff)
+        assertEquals(null, turn(open, text, end("stop")).cutOff, "some servers send no [DONE]")
+        assertEquals(CUT_BY_LENGTH, turn(open, text, end("length"), "data: [DONE]").cutOff)
+
+        val said = """data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Half"}}"""
+        val begin = """data: {"type":"content_block_start","index":0,"content_block":{"type":"text"}}"""
+        fun stop(reason: String) = """data: {"type":"message_delta","delta":{"stop_reason":"$reason"},"usage":{"output_tokens":3}}"""
+        val claude = AiSettings.Provider.Anthropic
+        assertEquals(CUT_BY_DROP, turn(claude, begin, said).cutOff)
+        assertEquals(null, turn(claude, begin, said, stop("end_turn"), """data: {"type":"message_stop"}""").cutOff)
+        assertEquals(CUT_BY_LENGTH, turn(claude, begin, said, stop("max_tokens"), """data: {"type":"message_stop"}""").cutOff)
+    }
 }

@@ -107,7 +107,7 @@ fun MailOrganiseSheet(repo: MailRepo, onDismiss: () -> Unit) {
                     }
                 }
             }
-            NewRule { r -> scope.launch { repo.saveRule(r) } }
+            NewRule { r -> repo.saveRule(r) }
 
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
 
@@ -133,7 +133,7 @@ fun MailOrganiseSheet(repo: MailRepo, onDismiss: () -> Unit) {
                     }
                 }
             }
-            NewList { l -> scope.launch { repo.saveList(l) } }
+            NewList { l -> repo.saveList(l) }
         }
     }
 }
@@ -158,7 +158,9 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun NewRule(onSave: (Rule) -> Unit) {
+private fun NewRule(onSave: suspend (Rule) -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
     var from by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf("") }
     var label by remember { mutableStateOf("") }
@@ -200,8 +202,10 @@ private fun NewRule(onSave: (Rule) -> Unit) {
             Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
         }
         TextButton(
+            enabled = !saving,
             onClick = {
-                val f = from.trim().takeIf { it.isNotBlank() }
+                // "zod" is read as ~zod, as the To field reads it.
+                val f = from.trim().takeIf { it.isNotBlank() }?.let { if (it.startsWith("~")) it else "~$it" }
                 val s = subject.trim().takeIf { it.isNotBlank() }
                 when {
                     f == null && s == null ->
@@ -211,16 +215,19 @@ private fun NewRule(onSave: (Rule) -> Unit) {
                         problem = "A label is lower-case letters, digits and dashes."
                     else -> {
                         problem = null
-                        onSave(
-                            Rule(
-                                id = newDraftId(),
-                                from = f,
-                                subject = s,
-                                add = listOfNotNull(label.trim().takeIf { it.isNotBlank() }),
-                                archive = archive,
-                            ),
+                        val rule = Rule(
+                            id = newDraftId(),
+                            from = f,
+                            subject = s,
+                            add = listOfNotNull(label.trim().takeIf { it.isNotBlank() }),
+                            archive = archive,
                         )
-                        from = ""; subject = ""; label = ""; archive = false
+                        saving = true
+                        scope.launch {
+                            if (onSave(rule)) { from = ""; subject = ""; label = ""; archive = false }
+                            else problem = "Your node did not save that. Try again."
+                            saving = false
+                        }
                     }
                 }
             },
@@ -235,7 +242,9 @@ internal fun labelOk(s: String): Boolean =
         s.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
 
 @Composable
-private fun NewList(onSave: (MailingList) -> Unit) {
+private fun NewList(onSave: suspend (MailingList) -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var members by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -263,6 +272,7 @@ private fun NewList(onSave: (MailingList) -> Unit) {
             Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
         }
         TextButton(
+            enabled = !saving,
             onClick = {
                 val n = name.trim()
                 val (good, bad) = parseRecipients(members)
@@ -274,8 +284,12 @@ private fun NewList(onSave: (MailingList) -> Unit) {
                     good.isEmpty() -> problem = "Put at least one person in it."
                     else -> {
                         problem = null
-                        onSave(MailingList(n, good))
-                        name = ""; members = ""
+                        saving = true
+                        scope.launch {
+                            if (onSave(MailingList(n, good))) { name = ""; members = "" }
+                            else problem = "Your node did not save that. Try again."
+                            saving = false
+                        }
                     }
                 }
             },

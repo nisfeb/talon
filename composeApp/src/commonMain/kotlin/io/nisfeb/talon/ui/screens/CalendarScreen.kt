@@ -535,28 +535,28 @@ fun CalendarScreen(
     suspend fun mailEvent(r: CalendarRow, to: List<String>): Boolean {
         val m = mail ?: return false
         // A task is not an event to import; the text alone carries it.
-        val hash = if (r.isTask) null else runCatching { m.uploadBlob(icsOf(r).encodeToByteArray()) }.getOrNull()
+        val hash = if (r.isTask) null else io.nisfeb.talon.util.runSuspendCatching { m.uploadBlob(icsOf(r).encodeToByteArray()) }.getOrNull()
         val refs = hash?.let { listOf(io.nisfeb.talon.mail.AttachRef("event.ics", "text/calendar", it)) }.orEmpty()
         return m.send(to, r.name.ifBlank { "An event" }, textOf(r), null, refs)
     }
     fun shareToChat(r: CalendarRow, whom: String) {
         val c = chat ?: return
-        say("Sending to ${labelOf(whom)}…", "The message did not go.") { runCatching { c.send(whom, textOf(r)) }.isSuccess }
+        say("Sending to ${labelOf(whom)}…", "The message did not go.") { repo.carry { io.nisfeb.talon.util.runSuspendCatching { c.send(whom, textOf(r)) }.isSuccess } }
     }
     fun shareToGroup(r: CalendarRow, whom: String) {
         val c = chat ?: return
         val d = db ?: return
-        say("Sharing with ${labelOf(whom)}…", "The group could not be reached.") {
-            val flag = d.groups().channelGroupFor(whom)?.groupFlag ?: return@say false
+        say("Sharing with ${labelOf(whom)}…", "The group could not be reached.") { repo.carry {
+            val flag = d.groups().channelGroupFor(whom)?.groupFlag ?: return@carry false
             // Null: the roster could not be read, so no invites were mailed -- not the same as none.
-            val members = runCatching { c.fetchGroupAdmin(flag)?.members?.map { it.ship } }.getOrNull()?.filter { it != ourShip }
+            val members = io.nisfeb.talon.util.runSuspendCatching { c.fetchGroupAdmin(flag)?.members?.map { it.ship } }.getOrNull()?.filter { it != ourShip }
             val posted = io.nisfeb.talon.util.runSuspendCatching { c.send(whom, textOf(r)) }.isSuccess
             val mailed = members.isNullOrEmpty() || mailEvent(r, members)
             // Half of it done is said as that half: "could not be
             // reached" after the post went out had people share again,
             // and post twice.
             status = when {
-                !posted && !mailed -> return@say false
+                !posted && !mailed -> return@carry false
                 !mailed -> "Posted to ${labelOf(whom)}, but the invite could not be mailed to its members."
                 !posted -> "Mailed the invite to ${members!!.size} ${if (members.size == 1) "person" else "people"}, but the post to ${labelOf(whom)} did not go."
                 members == null -> "Posted to ${labelOf(whom)}. The member list could not be read, so no invites were mailed."
@@ -564,7 +564,7 @@ fun CalendarScreen(
                 else -> "Posted to ${labelOf(whom)} and mailed the invite to ${members.size} ${if (members.size == 1) "person" else "people"}."
             }
             true
-        }
+        } }
     }
     // A task shows the moment it is typed, in flight, until the
     // calendar's own copy arrives. The write belongs to the repo, so
@@ -790,14 +790,16 @@ fun CalendarScreen(
                             // Names where there is room to read them, a dot for each event where not.
                             val style = cellStyle(maxWidth.value)
                             val names = style == CellStyle.Names
-                            val room = ((maxHeight.value - 24f - 14f) / 16f).toInt()
+                            // Large text needs larger rows: fixed ones cut "24" to "2" in today's circle.
+                            val grow = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+                            val room = ((maxHeight.value - (24f + 14f) * grow) / (14f * grow + 2f)).toInt()
                             val summary = cellSummary(style, dayRows, room)
                             Column(Modifier.fillMaxSize(), horizontalAlignment = if (names) Alignment.Start else Alignment.CenterHorizontally) {
                                 val inkColour = if (inMonth) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                 // Today is a filled number, not a filled cell.
                                 if (d == today) {
                                     Box(
-                                        Modifier.padding(2.dp).testTag("month-today").size(22.dp).clip(CircleShape)
+                                        Modifier.padding(2.dp).testTag("month-today").size(22.dp * grow).clip(CircleShape)
                                             .background(MaterialTheme.colorScheme.primary)
                                             .semantics { stateDescription = "Today" },
                                         contentAlignment = Alignment.Center,
@@ -806,20 +808,22 @@ fun CalendarScreen(
                                             "${d.day}",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = MaterialTheme.colorScheme.onPrimary,
+                                            maxLines = 1, softWrap = false,
                                         )
                                     }
                                 } else {
                                     Text(
                                         "${d.day}",
+                                        maxLines = 1, softWrap = false,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = inkColour,
-                                        modifier = Modifier.padding(horizontal = 6.dp).padding(top = 4.dp, bottom = 2.dp).height(18.dp),
+                                        modifier = Modifier.padding(horizontal = 6.dp).padding(top = 4.dp, bottom = 2.dp).height(18.dp * grow),
                                     )
                                 }
                                 if (names) {
                                     summary.shown.forEach { r ->
                                         Row(
-                                            Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 1.dp).height(14.dp),
+                                            Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 1.dp).height(14.dp * grow),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(colourOf(r).copy(alpha = if (r.done) 0.3f else 1f)))
@@ -1426,26 +1430,31 @@ private fun CalendarRow.dueLabel(): String? {
 }
 
 /** When a row is, on the day being looked at. */
-private fun spanLabel(r: CalendarRow, day: LocalDate, zone: TimeZone, twentyFourHour: Boolean): String {
+internal fun spanLabel(r: CalendarRow, day: LocalDate, zone: TimeZone, twentyFourHour: Boolean): String {
     if (r.isTask) return listOfNotNull(if (r.done) "Done" else "Due", io.nisfeb.talon.calendar.priorityBand(r.priority)).joinToString(" · ")
     if (r.all) return "All day"
     val s = Instant.fromEpochMilliseconds(r.l).toLocalDateTime(zone)
     val e = Instant.fromEpochMilliseconds(r.r).toLocalDateTime(zone)
     fun t(x: kotlinx.datetime.LocalDateTime) = io.nisfeb.talon.ui.SkyClock.clockLabel(x.hour * 60 + x.minute, twentyFourHour)
+    val toMidnight = r.r == io.nisfeb.talon.calendar.midnightAfter(r.l, zone)
     return when {
-        s.date == day && e.date == day -> "${t(s)}–${t(e)}"
+        s.date == day && toMidnight && s.hour == 0 && s.minute == 0 -> "All day"
+        // An end at midnight is the end of this day, not a time on the next.
+        s.date == day && (e.date == day || toMidnight) -> "${t(s)}–${t(e)}"
         s.date == day -> "from ${t(s)}"
         e.date == day -> "until ${t(e)}"
         else -> "All day"
     }
 }
 
-/** The event form: the whole series, this one only, or this and following. */
+private val NUMBER_KEYS = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+
 /** The colours an entry can be given here: a spread that reads on light and dark. */
 private val ENTRY_COLOURS = listOf(
     "#c0392b", "#d35400", "#f39c12", "#27ae60", "#16a085", "#2980b9", "#1e3a5f", "#8e44ad", "#7f8c8d",
 )
 
+/** The event form: the whole series, this one only, or this and following. */
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun EventEditor(
@@ -1481,6 +1490,12 @@ private fun EventEditor(
     // was dropped without a word, so none is offered.
     val keepsCalendar = recurringOccurrence && meetings && editScope == EditScope.ONLY
     var zoneText by remember { mutableStateOf(initial.zone.orEmpty()) }
+    // The zone it came with is kept. Where the list did not load, any this device knows will do.
+    fun zoneKnown(z: String) = z in zones || z == initial.zone || (zones.isEmpty() && runCatching { TimeZone.of(z) }.isSuccess)
+    // As typed: a field that would not go empty turned "1" into "13" on the way to "3".
+    var daysText by remember { mutableStateOf(initial.spanDays.toString()) }
+    var everyText by remember { mutableStateOf(initial.periodMin.toString()) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var pickingDate by remember { mutableStateOf(false) }
     var pickingUntil by remember { mutableStateOf(false) }
     var pickingEnd by remember { mutableStateOf(false) }
@@ -1503,6 +1518,13 @@ private fun EventEditor(
         if (said != null && ("zone" in said || "uest" in said || "Meet" in said)) more = true
     }
 
+    if (confirmDelete && onDelete != null) io.nisfeb.talon.ui.ConfirmDestructive(
+        title = if (recurringOccurrence) "Delete the series?" else if (d.cat == EventCat.TODO) "Delete this task?" else "Delete this event?",
+        text = if (recurringOccurrence) "Every occurrence of \"${initial.name}\" goes." else "\"${initial.name}\" goes.",
+        dismiss = "Keep",
+        onConfirm = onDelete,
+        onDismiss = { confirmDelete = false },
+    )
     TalonDialog(
         onDismissRequest = { if (untouched) onDismiss() },
         title = if (d.cat == EventCat.TODO) (if (existing) "Edit task" else "New task") else if (existing) "Edit event" else "New event",
@@ -1510,8 +1532,11 @@ private fun EventEditor(
                 val ready = d.copy(cal = if (keepsCalendar) initial.cal else d.cal)
                 problem = when {
                     ready.name.isBlank() -> "A name is needed."
+                    ready.cat == EventCat.ALLDAY && (daysText.toIntOrNull() ?: 0) < 1 -> "Days is a number, 1 or more."
+                    (ready.cat == EventCat.TIMED || ready.cat == EventCat.ALLDAY) && ready.rawKind == null && ready.repeat == Repeat.EVERY && (everyText.toIntOrNull() ?: 0) < 1 ->
+                        "Say how many minutes it repeats after, 1 or more."
                     ready.repeats && ready.rawKind == null && ready.repeat == Repeat.WEEKLY && ready.weekdays.isEmpty() -> "Pick the weekdays."
-                    ready.cat == EventCat.TIMED && zoneText.isNotBlank() && zoneText.trim() !in zones -> "That zone is not one the calendar knows."
+                    ready.cat == EventCat.TIMED && zoneText.isNotBlank() && !zoneKnown(zoneText.trim()) -> "That zone is not one the calendar knows."
                     (ready.cat == EventCat.TIMED || ready.cat == EventCat.ALLDAY) && ready.guests != null ->
                         guestsProblem(ready.otherMeta, ready.guests, google = calendars.firstOrNull { it.id == ready.cal }?.kind == "google")
                     else -> null
@@ -1524,7 +1549,7 @@ private fun EventEditor(
             },
         cancel = DialogAction("Cancel") { onDismiss() },
         secondary = listOfNotNull(if (recurringOccurrence && onSkip != null) DialogAction("Skip this one") { onSkip() } else null),
-        danger = onDelete?.let { del -> DialogAction(if (recurringOccurrence) "Delete series" else "Delete") { del() } },
+        danger = onDelete?.let { del -> DialogAction(if (recurringOccurrence) "Delete series" else "Delete") { confirmDelete = true } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -1603,8 +1628,8 @@ private fun EventEditor(
                 }
                 if (d.cat == EventCat.ALLDAY) {
                     OutlinedTextField(
-                        value = d.spanDays.toString(), onValueChange = { v -> v.toIntOrNull()?.let { d = d.copy(spanDays = it) } },
-                        label = { Text("Days") }, singleLine = true,
+                        value = daysText, onValueChange = { v -> daysText = v; v.toIntOrNull()?.takeIf { it > 0 }?.let { d = d.copy(spanDays = it) } },
+                        label = { Text("Days") }, singleLine = true, keyboardOptions = NUMBER_KEYS,
                     )
                 }
                 // One condition, not an if inside an if: Compose lost its place
@@ -1636,8 +1661,8 @@ private fun EventEditor(
                     }
                     if (d.repeat == Repeat.EVERY) {
                         OutlinedTextField(
-                            value = d.periodMin.toString(), onValueChange = { v -> v.toIntOrNull()?.let { d = d.copy(periodMin = it) } },
-                            label = { Text("Every, in minutes") }, singleLine = true,
+                            value = everyText, onValueChange = { v -> everyText = v; v.toIntOrNull()?.takeIf { it > 0 }?.let { d = d.copy(periodMin = it) } },
+                            label = { Text("Every, in minutes") }, singleLine = true, keyboardOptions = NUMBER_KEYS,
                         )
                     }
                     if (d.repeat == Repeat.WEEKLY) {
@@ -1657,7 +1682,7 @@ private fun EventEditor(
                                 value = if (d.count == 0) "" else d.count.toString(),
                                 // A count wins over an until on the wire; keeping both would lie.
                                 onValueChange = { v -> val n = v.toIntOrNull() ?: 0; d = d.copy(count = n, until = if (n > 0) null else d.until) },
-                                label = { Text("Times") }, placeholder = { Text("no limit") }, singleLine = true,
+                                label = { Text("Times") }, placeholder = { Text("no limit") }, singleLine = true, keyboardOptions = NUMBER_KEYS,
                                 modifier = Modifier.width(110.dp),
                             )
                             Text("or until", style = MaterialTheme.typography.labelMedium)
@@ -1686,13 +1711,13 @@ private fun EventEditor(
                     // The zone the times are in: the calendar's unless named.
                     OutlinedTextField(
                         value = zoneText,
-                        onValueChange = { zoneText = it; d = d.copy(zone = it.trim().takeIf { z -> z.isNotEmpty() && z in zones }) },
+                        onValueChange = { zoneText = it; d = d.copy(zone = it.trim().takeIf { z -> z.isNotEmpty() && zoneKnown(z) }) },
                         label = { Text("Zone") }, placeholder = { Text("the calendar's own") }, singleLine = true,
-                        isError = zoneText.isNotBlank() && zoneText.trim() !in zones,
+                        isError = zoneText.isNotBlank() && !zoneKnown(zoneText.trim()),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     val q = zoneText.trim()
-                    if (q.length >= 2 && q !in zones) {
+                    if (q.length >= 2 && !zoneKnown(q)) {
                         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                             zones.filter { it.contains(q, ignoreCase = true) }.take(3).forEach { z ->
                                 FilterChip(selected = false, onClick = { zoneText = z; d = d.copy(zone = z) }, label = { Text(z) })
@@ -2424,7 +2449,11 @@ private fun WeekGrid(
     // Open on the working day, not on midnight.
     val density = androidx.compose.ui.platform.LocalDensity.current
     LaunchedEffect(Unit) { vScroll.scrollTo(with(density) { (hourDp * 7).roundToPx() }) }
-    val nowMinute = remember(today) { Instant.fromEpochMilliseconds(nowMs()).toLocalDateTime(zone).let { it.hour * 60 + it.minute } }
+    fun minuteNow() = Instant.fromEpochMilliseconds(nowMs()).toLocalDateTime(zone).let { it.hour * 60 + it.minute }
+    // The line moves: left open, it stayed at the minute the week was opened.
+    val nowMinute by androidx.compose.runtime.produceState(minuteNow(), zone) {
+        while (true) { value = minuteNow(); kotlinx.coroutines.delay(60_000) }
+    }
     BoxWithConstraints(modifier) {
         val colWidth = maxOf(88.dp, (maxWidth - gutter) / 7)
         Column(Modifier.fillMaxSize()) {

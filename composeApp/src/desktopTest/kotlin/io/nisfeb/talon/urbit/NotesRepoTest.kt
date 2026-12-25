@@ -161,7 +161,7 @@ class NotesRepoTest {
     }
 
     @Test
-    fun `a note or folder deleted goes here once the ship agrees, and stays if not`() = live {
+    fun `a note deleted goes here once the ship agrees, and stays if not`() = live {
         notes.bootstrap()
         ship.refuse = { if (it.app == "notes") "no" else null }
         assertFalse(notes.deleteNote(book, 11))
@@ -169,8 +169,42 @@ class NotesRepoTest {
         ship.refuse = { null }
         assertTrue(notes.deleteNote(book, 11))
         assertNull(db.notes().note(book.flagString, 11))
-        assertTrue(notes.deleteFolder(book, 9))
-        assertTrue("\"recursive\":true" in ship.pokesTo("notes").last().json.toString())
+    }
+
+    // A poke was answered by our own node before the host had seen it, so
+    // the host's refusal of a folder's change was never heard.
+    @Test
+    fun `a folder's change waits for the host and says its refusal`() = live {
+        notes.bootstrap()
+        val changes = listOf<suspend () -> String?>({ notes.renameFolder(book, 9, "Broths") }, { notes.moveFolder(book, 9, 10) }, { notes.deleteFolder(book, 9) })
+        for (said in listOf("pending" to "hasn't answered yet", "error" to "didn't take it")) {
+            ship.answerApi = { method, _, _ -> if (method == "GET") null else """{"body":{"type":"${said.first}"}}""" }
+            changes.forEach { assertTrue(said.second in it().orEmpty()) }
+        }
+        ship.answerApi = { _, _, _ -> null }
+        changes.forEach { assertTrue("couldn't take it" in it().orEmpty()) }
+        assertEquals(listOf("/", "Soups"), db.notes().streamFolders(book.flagString).first().map { it.name }.sorted(), "nothing was changed here")
+
+        ship.api.clear(); ship.apiUrls.clear()
+        ship.answerApi = { method, _, _ -> if (method == "GET") null else """{"body":{"type":"ok"}}""" }
+        ship.scries["notes/v0/folders/~bus/recipes"] = "[]"
+        changes.forEach { assertNull(it()) }
+        val folder = "/notes/~/v1/notebooks/~bus/recipes/folders/9"
+        assertEquals(
+            listOf("""PUT $folder {"folderName":"Broths"}""", """PUT $folder {"parent":10}""", "DELETE $folder"),
+            ship.api.filter { !it.startsWith("GET ") }.map { it.trim() },
+        )
+        assertTrue("DELETE $folder?recursive=true" in ship.apiUrls)
+        assertTrue(db.notes().streamFolders(book.flagString).first().isEmpty(), "read again once the host took it")
+    }
+
+    @Test
+    fun `a deleted folder goes though the notebook cannot be read again`() = live {
+        notes.bootstrap()
+        ship.answerApi = { method, _, _ -> if (method == "GET") null else """{"body":{"type":"ok"}}""" }
+        ship.scries["notes/v0/folders/~bus/recipes"] = """{"folders":"moved"}"""
+        assertNull(notes.deleteFolder(book, 9))
+        assertEquals(listOf("/"), db.notes().streamFolders(book.flagString).first().map { it.name })
     }
 
     @Test
@@ -343,7 +377,7 @@ class NotesRepoTest {
         page.launch { notes.createGroupNotebook("~bus/garden", "Recipes") }
         delay(150)
         page.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
-        kotlinx.coroutines.withTimeout(5_000) { while (db.notes().notebook(book.flagString) == null) delay(50) }
+        kotlinx.coroutines.withTimeout(5_000) { while (db.notes().notebook(book.flagString) == null || titles().isEmpty()) delay(50) }
         assertEquals(listOf("Pho"), titles(), "read in, as when the page stays")
     }
 }

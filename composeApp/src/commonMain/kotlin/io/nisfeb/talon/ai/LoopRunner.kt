@@ -1,4 +1,5 @@
 package io.nisfeb.talon.ai
+import io.nisfeb.talon.util.takeWhole
 import io.nisfeb.talon.util.nowMs
 
 import io.nisfeb.talon.data.LoopDao
@@ -118,7 +119,7 @@ class LoopRunner(
     }
 
     /** [tool] for a loop that asks first: the call is kept for the owner, not done. */
-    private fun holding(loop: LoopEntity, tool: Tool, held: MutableList<String>) = Tool(tool.spec, tool.write) { args ->
+    private fun holding(loop: LoopEntity, tool: Tool, held: MutableList<String>) = tool.with { args ->
         val what = wanted(loop.name, tool.spec.name, args)
         holds.insert(LoopHoldEntity(loopId = loop.id, tool = tool.spec.name, args = args.toString(), what = what, heldAt = now()))
         held += what
@@ -158,7 +159,7 @@ class LoopRunner(
         )
         runs.pruneForLoop(loop.id, RUN_HISTORY_KEEP)
         // What waits on the owner goes first: it is why they look.
-        notify(loop.id, "Loop: ${loop.name}", (if (held.isEmpty()) output else "$waiting $ASK_IN_LOOPS").take(NOTIFY_BODY_CHARS))
+        notify(loop.id, "Loop: ${loop.name}", (if (held.isEmpty()) output else "$waiting $ASK_IN_LOOPS").takeWhole(NOTIFY_BODY_CHARS))
     }
 
     /** Run every enabled loop that's due. The alarm fires one shared

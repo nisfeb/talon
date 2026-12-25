@@ -27,6 +27,7 @@ import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atTime
+import io.nisfeb.talon.util.takeWhole
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 
@@ -46,7 +47,7 @@ fun titleFromMessage(text: String, max: Int = 72): String {
     val sentence = line.indexOfFirst { it == '.' || it == '?' || it == '!' }
     val cut = if (sentence in 12 until max) line.take(sentence) else line
     if (cut.length <= max) return cut
-    val room = cut.take(max)
+    val room = cut.takeWhole(max)
     val space = room.lastIndexOf(' ')
     return (if (space > max / 2) room.take(space) else room).trimEnd() + "…"
 }

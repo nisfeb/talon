@@ -1,5 +1,6 @@
 package io.nisfeb.talon.notify
 
+import io.nisfeb.talon.util.takeWhole
 import io.nisfeb.talon.data.AppDatabase
 import io.nisfeb.talon.data.MessageEntity
 import io.nisfeb.talon.data.NotifyLevel
@@ -104,7 +105,7 @@ fun diffNewMessageNotifications(
         val title = row.title?.trim().orEmpty()
         val body = (if (title.isEmpty()) text else if (text.isBlank()) title else "$title: $text")
             .replace('\n', ' ')
-            .take(200)
+            .takeWhole(200)
             .ifBlank { "(attachment)" }
         notifications += NotificationCandidate(
             whom = row.whom,
@@ -135,7 +136,7 @@ fun replyNotification(
 ): NotificationCandidate? {
     if (reply.parentId == null || reply.whom == openChat || level == NotifyLevel.NONE) return null
     if (nowMs - reply.sentMs > freshnessMaxAgeMs) return null
-    val text = storyText(reply.id, reply.contentJson).replace('\n', ' ').take(200).ifBlank { "(attachment)" }
+    val text = storyText(reply.id, reply.contentJson).replace('\n', ' ').takeWhole(200).ifBlank { "(attachment)" }
     return NotificationCandidate(whom = reply.whom, title = nameFor(reply.author), body = "In a thread: $text")
 }
 

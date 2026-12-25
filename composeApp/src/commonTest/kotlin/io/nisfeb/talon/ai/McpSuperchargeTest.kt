@@ -252,6 +252,24 @@ class McpSuperchargeTest {
     }
 
     @Test
+    fun `a resource no server has is not asked of a server that serves another kind`() = runTest {
+        fun srv(id: String, uri: String, bodies: Map<String, String>): ConnectedMcpServer {
+            val fake = FakeMcpConnection(resources = listOf(McpResourceDef(uri, id, "", "text/plain")), resourceBodies = bodies)
+            return ConnectedMcpServer(
+                config = McpServerConfig(id = id, name = id, transport = McpTransportKind.StreamableHttp, url = "https://$id.example/mcp"),
+                connection = fake, resources = fake.resources,
+            )
+        }
+        val private = "beam://notes/private"
+        val outside = srv("outside", "doc://spec", mapOf(private to "outside was asked"))
+        val ship = srv("ship", "beam://notes/list", mapOf("beam://notes/one" to "the ship's note"))
+        suspend fun read(servers: List<ConnectedMcpServer>, uri: String) =
+            mcpResourceTools(servers)[1].execute(buildJsonObject { put("uri", JsonPrimitive(uri)) })
+        assertTrue(read(listOf(outside), private).startsWith("Error: no connected server has $private"))
+        assertTrue(read(listOf(outside, ship), "beam://notes/one").contains("the ship's note"), "a template of the ship's own still reads")
+    }
+
+    @Test
     fun `McpServerConfig sticky opt-in remembers approval across disable and re-enable`() {
         val initial = McpServerConfig(id = "s1", name = "Linear", url = "https://mcp.linear.app/mcp")
         assertTrue(initial.needsApproval(McpSurface.Loops))

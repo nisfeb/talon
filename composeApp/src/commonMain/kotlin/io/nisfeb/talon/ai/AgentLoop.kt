@@ -120,8 +120,9 @@ class AgentLoop(
                         emit(Event.Thinking(turn.thinking))
                     }
                     Log.i(TAG, "step $step: answer, ${turn.text.length} chars (${ms}ms)")
-                    emit(Event.Answer(turn.text))
-                    return turn.text
+                    val text = turn.cutOff?.let { "${turn.text}\n\n$it" } ?: turn.text
+                    emit(Event.Answer(text))
+                    return text
                 }
                 is AgentTurn.Calls -> {
                     Log.i(TAG, "step $step: ${turn.calls.size} tool call(s) ${turn.calls.joinToString { it.name }} (${ms}ms)")

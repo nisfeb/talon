@@ -1,5 +1,6 @@
 package io.nisfeb.talon.ai
 
+import io.nisfeb.talon.util.takeWhole
 import io.nisfeb.talon.calendar.CalendarRow
 import io.nisfeb.talon.calendar.CalendarTask
 import io.nisfeb.talon.calendar.daysOf
@@ -174,7 +175,7 @@ object DictationCards {
     ): List<CardMessage> = rows.filterNot { it.isDeleted }.sortedByDescending { it.sentMs }.take(MAX_ROWS).map { m ->
         CardMessage(
             author = name(m.author),
-            text = text(m).replace('\n', ' ').trim().take(240),
+            text = text(m).replace('\n', ' ').trim().takeWhole(240),
             where = if (m.whom.startsWith("~")) "Chat with ${name(m.whom)}" else m.whom.substringAfterLast('/'),
             time = whenLabel(m.sentMs, zone, nowMs, twentyFour),
             link = io.nisfeb.talon.urbit.TalonLink.forMessage(m.whom, m.id, m.parentId),
@@ -187,7 +188,7 @@ object DictationCards {
             CardMail(
                 from = name(t.from),
                 subject = t.subject.ifBlank { "(no subject)" },
-                snippet = t.snippet.replace('\n', ' ').trim().take(160),
+                snippet = t.snippet.replace('\n', ' ').trim().takeWhole(160),
                 time = if (t.last > 0) whenLabel(t.last, zone, nowMs, twentyFour) else "",
                 unread = t.unread,
                 link = io.nisfeb.talon.urbit.TalonLink.forMail(t.id),

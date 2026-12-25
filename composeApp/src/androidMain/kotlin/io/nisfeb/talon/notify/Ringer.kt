@@ -71,10 +71,11 @@ object Ringer {
 
     private fun startSound(app: Context) {
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) ?: return
+        val fresh = MediaPlayer()
         runCatching {
             // MediaPlayer rather than Ringtone: looping on Ringtone
             // only arrived in API 28, and this has to work from 26.
-            player = MediaPlayer().apply {
+            player = fresh.apply {
                 setDataSource(app, uri)
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -88,6 +89,7 @@ object Ringer {
             }
         }.onFailure {
             Log.w(TAG, "could not start the ringtone", it)
+            fresh.release()
             player = null
         }
     }

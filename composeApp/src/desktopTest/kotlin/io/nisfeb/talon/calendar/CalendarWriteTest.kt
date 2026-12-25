@@ -334,7 +334,7 @@ class CalendarWriteTest {
             }
             val w = watch.async { repo.writeEvent(deleteBody("e1")) }
             // The home page's today reads the window: gone before the ship answers.
-            kotlinx.coroutines.withTimeout(500) { while (repo.rows.value.orEmpty().any { it.id == "e1" }) kotlinx.coroutines.delay(10) }
+            kotlinx.coroutines.withTimeout(500) { while ((repo.rows.value.orEmpty() + repo.rangeRows.value.orEmpty()).any { it.id == "e1" }) kotlinx.coroutines.delay(10) }
             // Only it: the rest stays on show, not a list waiting to be read.
             assertEquals(listOf("e2"), repo.rows.value?.map { it.id })
             assertEquals(listOf("e2"), repo.rangeRows.value?.map { it.id }, "and from the month")

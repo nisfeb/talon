@@ -1024,7 +1024,7 @@ private fun QuickRow(
         // The name beside it says who: the initials are not read out too.
         if (avatar != null) Box(Modifier.clearAndSetSemantics { testTag = "homeAvatar" }) { avatar() }
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     title,
                     style = MaterialTheme.typography.bodySmall.copy(
@@ -1131,7 +1131,7 @@ private fun MailPanel(
     // actually having the app. Anything else and the panel says so
     // rather than sitting empty as though there were no mail.
     val availability = mail?.availability?.collectAsState()?.value
-    val page = mail?.page?.collectAsState()?.value
+    val page = mail?.inbox?.collectAsState()?.value
     Panel("Mail", Icons.Filled.MailOutline, ("Inbox" to onAll).takeIf { mail != null }, scrollable = true) {
         when {
             mail == null || availability == MailAvailability.NO_GRUBBERY ||
@@ -1737,7 +1737,7 @@ private fun NewPanel(
     answerProblem: String?,
     onLongPress: () -> Unit,
 ) {
-    val page = mail?.page?.collectAsState()?.value
+    val page = mail?.inbox?.collectAsState()?.value
     val mailNeeds = remember(page) {
         page?.threads.orEmpty().filter { it.unread }
             .map { io.nisfeb.talon.ui.NewMail(it.id, it.from, it.subject, it.last) }

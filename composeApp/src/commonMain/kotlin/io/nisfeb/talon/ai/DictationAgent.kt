@@ -265,10 +265,13 @@ class DictationAgent(
         /**
          * [tools] less the writes [LOCKED_WRITES] leaves out, while [locked].
          * Never memory's: whoever holds a locked phone could tell Talon's
-         * memory anything, for every agent of the owner's to read.
+         * memory anything, for every agent of the owner's to read. Never a
+         * server's either, though it goes by one of those names.
          */
         fun whileLocked(tools: List<Tool>, locked: Boolean): List<Tool> =
-            if (!locked) tools else tools.filter { (!it.write || it.spec.name in LOCKED_WRITES) && it.spec.name !in LatticeMemory.WRITES }
+            if (!locked) tools else tools.filter {
+                (!it.write || (it.spec.name in LOCKED_WRITES && !it.fromServer)) && it.spec.name !in LatticeMemory.WRITES
+            }
 
         /**
          * A turn's writes said back to the owner as the tools reported
@@ -305,7 +308,7 @@ class DictationAgent(
 
 /** These tools [names] each waiting for [ready] before they run; the rest as they are. */
 fun List<Tool>.waitingFor(names: Set<String>, ready: suspend () -> Unit): List<Tool> =
-    map { t -> if (t.spec.name !in names) t else Tool(t.spec, t.write) { args -> ready(); t.execute(args) } }
+    map { t -> if (t.spec.name !in names) t else t.with { args -> ready(); t.execute(args) } }
 
 /**
  * These tools with each send ([DictationAgent.SENDS]) put to the owner by
@@ -316,8 +319,8 @@ fun List<Tool>.waitingFor(names: Set<String>, ready: suspend () -> Unit): List<T
 fun List<Tool>.askingToSend(name: (String) -> String, ask: suspend (CardProposal) -> Boolean?): List<Tool> =
     map { t ->
         if (t.spec.name !in DictationAgent.SENDS) t
-        else Tool(t.spec, t.write) { args ->
-            val p = DictationAgent.outgoing(t.spec.name, args, name) ?: return@Tool "Error: say whom it goes to and what it says."
+        else t.with { args ->
+            val p = DictationAgent.outgoing(t.spec.name, args, name) ?: return@with "Error: say whom it goes to and what it says."
             if (ask(p) == true) t.execute(args) else DictationAgent.NOT_SENT
         }
     }
@@ -342,7 +345,7 @@ fun List<Tool>.unlockingReads(
     var refused = false
     return map { t ->
         if (t.spec.name !in DictationAgent.PRIVATE_READS && t.spec.name !in extraUnlockNames) t
-        else Tool(t.spec, t.write, t.destructive) { args ->
+        else t.with { args ->
             if (locked() && (refused || !unlock())) {
                 refused = true
                 DictationAgent.UNLOCK_TO_READ

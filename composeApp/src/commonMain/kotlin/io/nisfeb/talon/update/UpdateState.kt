@@ -138,18 +138,22 @@ class UpdateState(
         dismissedVersionCode = null
         _status.value = UpdateStatus.Downloading(manifest, 0)
         scope.launch(ioDispatcher) {
-            installer.download(
-                manifest = manifest,
-                onProgress = { pct ->
-                    _status.value = UpdateStatus.Downloading(manifest, pct)
-                },
-                onReady = { apkPath ->
-                    _status.value = UpdateStatus.Ready(manifest, apkPath, installer.readyHint)
-                },
-                onFailure = { message ->
-                    _status.value = UpdateStatus.Failed(manifest, message)
-                },
-            )
+            // Thrown out of (a phone with its download manager disabled), the
+            // banner stayed at "Downloading 0%" with no way to try again.
+            io.nisfeb.talon.util.runSuspendCatching {
+                installer.download(
+                    manifest = manifest,
+                    onProgress = { pct ->
+                        _status.value = UpdateStatus.Downloading(manifest, pct)
+                    },
+                    onReady = { apkPath ->
+                        _status.value = UpdateStatus.Ready(manifest, apkPath, installer.readyHint)
+                    },
+                    onFailure = { message ->
+                        _status.value = UpdateStatus.Failed(manifest, message)
+                    },
+                )
+            }.onFailure { _status.value = UpdateStatus.Failed(manifest, "Couldn't download the update: ${it.message ?: it::class.simpleName}") }
         }
     }
 

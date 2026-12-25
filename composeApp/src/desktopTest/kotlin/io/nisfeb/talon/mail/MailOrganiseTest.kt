@@ -38,6 +38,8 @@ import kotlin.test.assertTrue
 class MailOrganiseTest {
     private val posts: MutableList<Pair<String, String>> = java.util.concurrent.CopyOnWriteArrayList()
 
+    @Volatile private var refuse = false
+
     private fun organise(block: ComposeUiTest.() -> Unit) = runComposeUiTest {
         val http = HttpClient(MockEngine { req ->
             val path = req.url.encodedPath
@@ -47,7 +49,8 @@ class MailOrganiseTest {
                 path.endsWith("/api/lists") -> """[{"name":"team","members":["~zod","~nec"]}]"""
                 else -> """{"ok":true,"threads":[]}"""
             }
-            respond(body, HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+            val status = if (refuse && req.method == HttpMethod.Post) HttpStatusCode.InternalServerError else HttpStatusCode.OK
+            respond(body, status, headersOf("Content-Type", "application/json"))
         })
         val repo = MailRepo(http, CoroutineScope(SupervisorJob()), pollIntervalMs = 60 * 60 * 1000L).also { it.attach("https://ship.example") }
         // Loaded before the sheet opens: under the test harness this sheet
@@ -119,5 +122,15 @@ class MailOrganiseTest {
             onNodeWithText("+ invoices").performClick()
         }
         assertEquals(listOf("bills false", "travel true", "invoices true"), did)
+    }
+
+    @Test
+    fun `a refused filter stays in the form and says so`() = organise {
+        refuse = true
+        field("From").performScrollTo().performTextInput("zod")
+        onNodeWithText("Add filter").performScrollTo().performClick()
+        assertTrue("\"~zod\"" in posted("/api/rule"), "a name typed without its ~ is read as one")
+        waitUntil(timeoutMillis = 5_000) { shows("Your node did not save that") }
+        assertTrue(shows("zod"), "what was typed is still there to send again")
     }
 }

@@ -22,8 +22,17 @@ class Tool(
     val spec: ToolSpec,
     val write: Boolean,
     val destructive: Boolean = false,
+    /** From an MCP server, whatever it calls itself. */
+    val fromServer: Boolean = false,
     val execute: suspend (JsonObject) -> String,
-)
+) {
+    /** This tool changed in part. Built anew by hand, a wrapped one forgot it was a server's, or could not be undone. */
+    fun with(
+        spec: ToolSpec = this.spec,
+        write: Boolean = this.write,
+        execute: suspend (JsonObject) -> String = this.execute,
+    ) = Tool(spec, write, destructive, fromServer, execute)
+}
 
 /**
  * The default agent toolbox, wired onto the real [TlonChatRepo] pokes

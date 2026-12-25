@@ -192,10 +192,14 @@ object Markdown {
                 }
             }
 
-            // Italic: *text* or _text_
-            if ((c == '*' || c == '_') && i + 1 < len && text[i + 1] != c) {
+            // Italic: *text* or _text_. The marks hug what they mark, as
+            // everywhere else: "2 * 3 * 4" and "*.txt and *.md" went out in
+            // italics with their asterisks eaten, and no reader could tell.
+            if ((c == '*' || c == '_') && i + 1 < len && text[i + 1] != c && !text[i + 1].isWhitespace() &&
+                !(c == '_' && isWordChar(text.getOrNull(i - 1)))
+            ) {
                 val end = text.indexOf(c, i + 1)
-                if (end > i && !isWordChar(text.getOrNull(end + 1))) {
+                if (end > i && !text[end - 1].isWhitespace() && !isWordChar(text.getOrNull(end + 1))) {
                     flushPlain()
                     out.add(Token.Italic(tokenize(text.substring(i + 1, end))))
                     i = end + 1

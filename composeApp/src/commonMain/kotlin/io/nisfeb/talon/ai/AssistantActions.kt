@@ -1042,3 +1042,6 @@ private suspend fun eventFrom(args: JsonObject, a: AssistantActions, zone: TimeZ
  */
 internal val ALLOW_ALL_TOOLS = setOf("create_event", "update_event", "create_task", "complete_task", "orrery_observe")
 
+/** Talon's own only: a server's tool that took one of those names is still asked about. */
+internal fun Tool.allowAllCovers(): Boolean = !destructive && !fromServer && spec.name in ALLOW_ALL_TOOLS
+
