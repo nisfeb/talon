@@ -189,6 +189,6 @@ internal fun List<Tool>.dedupToolNames(): List<Tool> {
     val used = mutableSetOf<String>()
     return map { t ->
         val name = uniqueToolName(t.spec.name, used)
-        if (name == t.spec.name) t else Tool(t.spec.copy(name = name), t.write, t.destructive, t.fromServer, t.execute)
+        if (name == t.spec.name) t else t.with(spec = t.spec.copy(name = name))
     }
 }

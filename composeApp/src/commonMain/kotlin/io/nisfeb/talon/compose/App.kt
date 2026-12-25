@@ -1624,19 +1624,19 @@ fun App(
             // Re-using onStateChange — single-listener model.
             //
             // Note: Android calls TalonApp.kt instead of App.kt, so
-            // this LaunchedEffect never runs there. The Android
+            // this effect never runs there. The Android
             // aiSettings.onStateChange binding lives in
             // TalonApplication.onCreate. Don't move it here without
             // also fixing that path.
-            LaunchedEffect(settingsSync, aiSettings) {
-                val sink = settingsSync ?: return@LaunchedEffect
-                // Not this effect's own scope: it is over once this block
-                // returns, and a launch on it never ran.
-                aiSettings.onStateChange = { _, _ ->
+            DisposableEffect(settingsSync, aiSettings) {
+                val sink = settingsSync
+                if (sink != null) aiSettings.onStateChange = { _, _ ->
                     repo.pushScope.launch {
                         runCatching { sink.pushAiSettings() }
                     }
                 }
+                // Signed out, a change is no longer sent to the ship left.
+                onDispose { aiSettings.onStateChange = null }
             }
 
             // While-open loop ticker: runs due loops once a minute while the

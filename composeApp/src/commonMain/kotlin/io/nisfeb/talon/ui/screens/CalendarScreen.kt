@@ -1436,9 +1436,11 @@ internal fun spanLabel(r: CalendarRow, day: LocalDate, zone: TimeZone, twentyFou
     val s = Instant.fromEpochMilliseconds(r.l).toLocalDateTime(zone)
     val e = Instant.fromEpochMilliseconds(r.r).toLocalDateTime(zone)
     fun t(x: kotlinx.datetime.LocalDateTime) = io.nisfeb.talon.ui.SkyClock.clockLabel(x.hour * 60 + x.minute, twentyFourHour)
+    val toMidnight = r.r == io.nisfeb.talon.calendar.midnightAfter(r.l, zone)
     return when {
+        s.date == day && toMidnight && s.hour == 0 && s.minute == 0 -> "All day"
         // An end at midnight is the end of this day, not a time on the next.
-        s.date == day && (e.date == day || r.r == io.nisfeb.talon.calendar.midnightAfter(r.l, zone)) -> "${t(s)}–${t(e)}"
+        s.date == day && (e.date == day || toMidnight) -> "${t(s)}–${t(e)}"
         s.date == day -> "from ${t(s)}"
         e.date == day -> "until ${t(e)}"
         else -> "All day"
@@ -1447,12 +1449,12 @@ internal fun spanLabel(r: CalendarRow, day: LocalDate, zone: TimeZone, twentyFou
 
 private val NUMBER_KEYS = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
 
-/** The event form: the whole series, this one only, or this and following. */
 /** The colours an entry can be given here: a spread that reads on light and dark. */
 private val ENTRY_COLOURS = listOf(
     "#c0392b", "#d35400", "#f39c12", "#27ae60", "#16a085", "#2980b9", "#1e3a5f", "#8e44ad", "#7f8c8d",
 )
 
+/** The event form: the whole series, this one only, or this and following. */
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun EventEditor(
@@ -1488,8 +1490,8 @@ private fun EventEditor(
     // was dropped without a word, so none is offered.
     val keepsCalendar = recurringOccurrence && meetings && editScope == EditScope.ONLY
     var zoneText by remember { mutableStateOf(initial.zone.orEmpty()) }
-    // The zone it came with is kept, and a list that did not load refuses nothing.
-    fun zoneKnown(z: String) = zones.isEmpty() || z in zones || z == initial.zone
+    // The zone it came with is kept. Where the list did not load, any this device knows will do.
+    fun zoneKnown(z: String) = z in zones || z == initial.zone || (zones.isEmpty() && runCatching { TimeZone.of(z) }.isSuccess)
     // As typed: a field that would not go empty turned "1" into "13" on the way to "3".
     var daysText by remember { mutableStateOf(initial.spanDays.toString()) }
     var everyText by remember { mutableStateOf(initial.periodMin.toString()) }

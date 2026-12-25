@@ -508,10 +508,14 @@ object Notifications {
         ensureChannel(context)
         val mgr = ContextCompat.getSystemService(context, NotificationManager::class.java)
             ?: return
+        // Two pending intents are one unless their data differs (extras do not
+        // count), and two callers' codes can meet: a tap then called the other.
+        fun missed(what: String) = android.net.Uri.fromParts("talon-missed", "$from/${forShip.orEmpty()}/$what", null)
         val callBack = PendingIntent.getActivity(
             context, from.hashCode(),
             tapIntent(context).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                data = missed("CallBack")
                 io.nisfeb.talon.call.RingIntents.missedExtras(io.nisfeb.talon.call.RingIntents.Missed.CallBack, from, forShip)
                     .forEach { (k, v) -> putExtra(k, v) }
             },
@@ -521,6 +525,7 @@ object Notifications {
             context, from.hashCode() + 1,
             tapIntent(context).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                data = missed("Open")
                 io.nisfeb.talon.call.RingIntents.missedExtras(io.nisfeb.talon.call.RingIntents.Missed.Open, from, forShip)
                     .forEach { (k, v) -> putExtra(k, v) }
             },

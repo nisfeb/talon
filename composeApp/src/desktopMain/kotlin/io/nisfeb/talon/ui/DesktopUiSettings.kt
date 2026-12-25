@@ -18,13 +18,14 @@ internal class JvmUiSettingsStore(private val file: File) : UiSettingsStore {
 
     override fun write(text: String) {
         file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(text)
-        Files.move(
-            tmp.toPath(), file.toPath(),
-            StandardCopyOption.ATOMIC_MOVE,
-            StandardCopyOption.REPLACE_EXISTING,
-        )
+        // One each: two writes at once took a shared one from under each other.
+        val tmp = Files.createTempFile(file.absoluteFile.parentFile.toPath(), file.name, ".tmp")
+        try {
+            Files.writeString(tmp, text)
+            Files.move(tmp, file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(tmp)
+        }
     }
 
     override fun keepBad(text: String) = File(file.parentFile, file.name + ".bad").writeText(text)

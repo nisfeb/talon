@@ -119,7 +119,7 @@ class LoopRunner(
     }
 
     /** [tool] for a loop that asks first: the call is kept for the owner, not done. */
-    private fun holding(loop: LoopEntity, tool: Tool, held: MutableList<String>) = Tool(tool.spec, tool.write) { args ->
+    private fun holding(loop: LoopEntity, tool: Tool, held: MutableList<String>) = tool.with { args ->
         val what = wanted(loop.name, tool.spec.name, args)
         holds.insert(LoopHoldEntity(loopId = loop.id, tool = tool.spec.name, args = args.toString(), what = what, heldAt = now()))
         held += what

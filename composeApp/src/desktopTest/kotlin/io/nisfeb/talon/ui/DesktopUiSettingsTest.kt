@@ -357,4 +357,17 @@ class DesktopUiSettingsTest {
             assertEquals(listOf(on, !on, "mic$round"), listOf(back.hideComposerButtons.value, back.chatBubbles.value, back.desktopMicDevice.value), "round $round")
         }
     }
+
+    // One temp file between them: two writes at once took it from under each
+    // other, and one threw or left the other's half.
+    @Test
+    fun `settings written at once are each written whole`() {
+        val store = JvmUiSettingsStore(file)
+        val texts = (0 until 4).map { "$it".repeat(20_000) }
+        val failed = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        texts.map { t -> kotlin.concurrent.thread { repeat(100) { runCatching { store.write(t) }.onFailure(failed::add) } } }.forEach { it.join() }
+        assertEquals(emptyList(), failed.map { it.toString() }.distinct())
+        assertTrue(file.readText() in texts)
+        assertEquals(listOf("ui.json"), tmpDir.list()!!.filter { it.startsWith("ui.json") || it.endsWith(".tmp") })
+    }
 }

@@ -3961,11 +3961,8 @@ class TlonChatRepo(
             try {
                 pokeDelete(ch, whom, postId, parentId)
             } catch (t: Throwable) {
-                // Silence is not a refusal: the ship may have deleted it.
-                if (t !is PokeUnacked) {
-                    rows.forEach { db.messages().upsertWithMedia(db.messageMedia(), it) }
-                    db.reactions().upsertAll(reactions)
-                }
+                rows.forEach { db.messages().upsertWithMedia(db.messageMedia(), it) }
+                db.reactions().upsertAll(reactions)
                 throw t
             }
             return@carry

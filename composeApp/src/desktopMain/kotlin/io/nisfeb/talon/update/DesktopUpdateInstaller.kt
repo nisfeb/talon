@@ -92,6 +92,8 @@ class DesktopUpdateInstaller(
      *  packaged build, which falls back to just opening the installer. */
     private val appPath: String? = System.getProperty("jpackage.app-path"),
     private val releasesPageUrl: String = "https://github.com/nisfeb/talon/releases/latest",
+    /** Starts the new AppImage once this process is gone; a test's own. */
+    private val restart: (File) -> Unit = ::spawnRestartAfterExit,
 ) : UpdateInstallerHook {
 
     private val flavor = desktopUpdateFlavor(appImagePath, osName)
@@ -176,7 +178,13 @@ class DesktopUpdateInstaller(
     override fun install(apkPath: String) {
         val file = File(apkPath)
         if (flavor == DesktopUpdateFlavor.AppImage && appImagePath != null) {
-            replaceAppImage(file, File(appImagePath))
+            // Off the caller's thread, the window's: copying a few hundred
+            // megabytes to another disk froze it. One at a time.
+            if (replacing.compareAndSet(false, true)) {
+                kotlin.concurrent.thread(name = "update-swap") {
+                    try { replaceAppImage(file, File(appImagePath)) } finally { replacing.set(false) }
+                }
+            }
         } else if (flavor == DesktopUpdateFlavor.Msi && appPath != null) {
             applyMsiAndRestart(file, appPath)
         } else {
@@ -190,6 +198,8 @@ class DesktopUpdateInstaller(
             }
         }
     }
+
+    private val replacing = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * Apply a Windows MSI without the reboot a running app forces.
@@ -232,30 +242,15 @@ class DesktopUpdateInstaller(
         val ok = runCatching {
             fresh.setExecutable(true, false)
             swapIn(fresh, current)
-            spawnRestartAfterExit(current)
         }.onFailure { Log.w(TAG, "could not replace ${current.path}: ${it.message}") }.isSuccess
-        if (ok) quit() else DesktopUriHandler.openFile(fresh.parentFile)
-    }
-
-    /**
-     * Detached waiter that execs [current] once this process is gone.
-     * A tiny `sh` polls for our pid to vanish, then execs the new
-     * AppImage; when we exit the shell is reparented to init, so it
-     * outlives us without holding the JVM open. stdio is cut loose so
-     * the child can't inherit a pipe that keeps a parent reader
-     * blocked.
-     */
-    private fun spawnRestartAfterExit(current: File) {
-        val pid = ProcessHandle.current().pid()
-        ProcessBuilder(
-            "sh", "-c",
-            "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec \"$2\"",
-            "talon-update-waiter", pid.toString(), current.absolutePath,
-        )
-            .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
+        if (!ok) {
+            DesktopUriHandler.openFile(fresh.parentFile)
+            return
+        }
+        // The new one is in place and the download used up, so a restart
+        // that would not start is not a failed update: the next start is it.
+        runCatching { restart(current) }.onFailure { Log.w(TAG, "could not start the restart waiter: ${it.message}") }
+        quit()
     }
 
     internal companion object {
@@ -271,6 +266,27 @@ class DesktopUpdateInstaller(
                 Files.deleteIfExists(beside.toPath())
             }
             fresh.delete()
+        }
+
+        /**
+         * Detached waiter that execs [current] once this process is gone.
+         * A tiny `sh` polls for our pid to vanish, then execs the new
+         * AppImage; when we exit the shell is reparented to init, so it
+         * outlives us without holding the JVM open. stdio is cut loose so
+         * the child can't inherit a pipe that keeps a parent reader
+         * blocked.
+         */
+        private fun spawnRestartAfterExit(current: File) {
+            val pid = ProcessHandle.current().pid()
+            ProcessBuilder(
+                "sh", "-c",
+                "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec \"$2\"",
+                "talon-update-waiter", pid.toString(), current.absolutePath,
+            )
+                .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
         }
 
         private const val TAG = "DesktopUpdateInstaller"

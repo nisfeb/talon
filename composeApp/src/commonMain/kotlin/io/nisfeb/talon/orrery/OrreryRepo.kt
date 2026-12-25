@@ -164,6 +164,8 @@ class OrreryRepo(
         if (now() - settingsAt < SETTINGS_FRESH_MS) return settingsOk
         val a = api ?: return false
         val o = runCatching { Json.parseToJsonElement(a.settingsDoc("settings")).jsonObject }.getOrNull()
+        // Its ship was left while it answered: not the next one's to show.
+        if (api !== a) return false
         settingsAt = now()
         // An older ship answers 404; anything without the chat document
         // is not this route either.
@@ -196,8 +198,11 @@ class OrreryRepo(
      */
     suspend fun setPolicy(field: String, value: String): Result<Unit> = scope.async {
         runCatching {
-            val now = Json.parseToJsonElement(attached().settingsDoc("policy")).jsonObject
-            writeSettings("policy", JsonObject(now + (field to kotlinx.serialization.json.JsonPrimitive(value)))).getOrThrow()
+            // One ship for both: the document was read on one and written to
+            // whichever was attached by then.
+            val a = attached()
+            val now = Json.parseToJsonElement(a.settingsDoc("policy")).jsonObject
+            writeSettings(a, "policy", JsonObject(now + (field to kotlinx.serialization.json.JsonPrimitive(value)))).getOrThrow()
             Unit
         }
     }.await()
@@ -219,11 +224,13 @@ class OrreryRepo(
      */
     suspend fun addVersion60Schema(): Result<Unit> = scope.async {
         runCatching {
-            val now = Json.parseToJsonElement(attached().settingsDoc("schema")).jsonObject
+            val a = attached()
+            val s = ship
+            val now = Json.parseToJsonElement(a.settingsDoc("schema")).jsonObject
             val (merged, lines) = withVersion60(now)
-            if (lines.isNotEmpty()) writeSettings("schema", merged).getOrThrow() else _schema.value = now
-            ship?.let { db.orrerySent().forget(it, SCOPE_KEY) }
-            scopeChecked = false
+            if (lines.isNotEmpty()) writeSettings(a, "schema", merged).getOrThrow() else if (api === a) _schema.value = now
+            s?.let { db.orrerySent().forget(it, SCOPE_KEY) }
+            if (api === a) scopeChecked = false
         }
     }.await()
 
@@ -231,9 +238,9 @@ class OrreryRepo(
     suspend fun loadChatReader(): Boolean {
         if (loadSettings()) return true
         val a = api ?: return false
-        runCatching { lastChatRun(a) }.onSuccess { _chatReaderRun.value = it }
+        runCatching { lastChatRun(a) }.onSuccess { if (api === a) _chatReaderRun.value = it }
         return runCatching { chatReaderOf(Json.parseToJsonElement(a.settingsDoc("chat")).jsonObject) }
-            .onSuccess { _chatReader.value = it }.isSuccess
+            .onSuccess { if (api === a) _chatReader.value = it }.isSuccess
     }
 
     private suspend fun lastChatRun(a: OrreryApi) = chatReaderRunOf(Json.parseToJsonElement(a.settingsDoc("chat/last")).jsonObject)
@@ -251,9 +258,9 @@ class OrreryRepo(
     suspend fun loadMailReader(): Boolean {
         if (loadSettings()) return true
         val a = api ?: return false
-        runCatching { chatReaderRunOf(Json.parseToJsonElement(a.settingsDoc("mail/last")).jsonObject) }.onSuccess { _mailReaderRun.value = it }
+        runCatching { chatReaderRunOf(Json.parseToJsonElement(a.settingsDoc("mail/last")).jsonObject) }.onSuccess { if (api === a) _mailReaderRun.value = it }
         return runCatching { mailReaderOn(Json.parseToJsonElement(a.settingsDoc("mail")).jsonObject) }
-            .onSuccess { _mailReader.value = it }.isSuccess
+            .onSuccess { if (api === a) _mailReader.value = it }.isSuccess
     }
 
     private fun mailReaderOn(o: JsonObject) = o["enabled"]?.jsonPrimitive?.booleanOrNull == true
@@ -270,7 +277,7 @@ class OrreryRepo(
         if (loadSettings()) return true
         val a = api ?: return false
         return runCatching { preferencesOf(Json.parseToJsonElement(a.settingsDoc("preferences")).jsonObject) }
-            .onSuccess { _preferences.value = it }.isSuccess
+            .onSuccess { if (api === a) _preferences.value = it }.isSuccess
     }
 
     /** How the owner likes things written. */
@@ -284,9 +291,10 @@ class OrreryRepo(
      */
     suspend fun changePreferences(change: (List<String>) -> List<String>): Result<Unit> = scope.async {
         runCatching {
-            val now = preferencesOf(Json.parseToJsonElement(attached().settingsDoc("preferences")).jsonObject)
+            val a = attached()
+            val now = preferencesOf(Json.parseToJsonElement(a.settingsDoc("preferences")).jsonObject)
             val next = kotlinx.serialization.json.JsonArray(change(now.list).map { kotlinx.serialization.json.JsonPrimitive(it) })
-            writeSettings("preferences", buildJsonObject { put("preferences", next) }).getOrThrow()
+            writeSettings(a, "preferences", buildJsonObject { put("preferences", next) }).getOrThrow()
             Unit
         }
     }.await()
@@ -329,8 +337,8 @@ class OrreryRepo(
     suspend fun loadGenerator() {
         if (loadSettings()) return
         val a = api ?: return
-        a.generatorSettings()?.let { _generatorSettings.value = it }
-        a.generatorLast()?.let { _generator.value = it }
+        a.generatorSettings()?.let { if (api === a) _generatorSettings.value = it }
+        a.generatorLast()?.let { if (api === a) _generator.value = it }
     }
 
     /**
@@ -419,7 +427,7 @@ class OrreryRepo(
     suspend fun loadFailed() {
         val a = api ?: return
         runCatching { a.actions(keyToken(), status = "failed") }
-            .onSuccess { _failed.value = recentFailures(it, now()) }
+            .onSuccess { if (api === a) _failed.value = recentFailures(it, now()) }
             .onFailure { Log.i(TAG, "failures skipped: ${it.message}") }
     }
 
@@ -627,8 +635,10 @@ class OrreryRepo(
         // ship answered); each confirmed as the ship takes it, then read
         // back, which a failed read leaves as said.
         override fun share(ships: List<String>, length: ShareLength, exact: Boolean, byMs: Long?, autoBy: Boolean, group: Boolean): Job = scope.launch {
+            val a = api
+            val me = this@OrreryRepo.ship
             val until = length.hours?.let { now() + it * 3_600_000L }
-            groupShared().let { setGroupShared(if (group) it + ships else it - ships.toSet()) }
+            groupShared(me).let { setGroupShared(if (group) it + ships else it - ships.toSet(), me) }
             _shareProblems.update { it - ships.toSet() }
             _shares.update { s ->
                 val was = s ?: LocationShares(emptyList(), emptyList())
@@ -637,34 +647,41 @@ class OrreryRepo(
             try {
                 for ((i, ship) in ships.withIndex()) {
                     try {
-                        attached().shareLocation(ship, length, exact, byMs, autoBy)
+                        (a ?: error("Not attached to a node.")).shareLocation(ship, length, exact, byMs, autoBy)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Throwable) {
+                        if (api !== a) break
                         val unsent = ships.drop(i).toSet()
                         _shares.update { s -> s?.copy(out = s.out.filterNot { it.sending && it.ship in unsent }) }
                         _shareProblems.update { it + (ship to e) }
                         break
                     }
-                    _shares.update { s -> s?.copy(out = s.out.map { if (it.ship == ship) it.copy(sending = false) else it }) }
+                    if (api === a) _shares.update { s -> s?.copy(out = s.out.map { if (it.ship == ship) it.copy(sending = false) else it }) }
                 }
             } finally {
-                location.live(_shares.value?.let { sendFastUntil(it, now()) })
-                refresh()
+                if (api === a) {
+                    location.live(_shares.value?.let { sendFastUntil(it, now()) })
+                    refresh()
+                }
             }
         }
 
         override suspend fun stop(ships: List<String>): Result<Unit> = scope.async {
             runCatching {
+                val a = attached()
+                val me = this@OrreryRepo.ship
                 try {
                     for (ship in ships) {
-                        attached().unshareLocation(ship)
-                        _shares.update { s -> s?.copy(out = s.out.filter { it.ship != ship }) }
+                        a.unshareLocation(ship)
+                        if (api === a) _shares.update { s -> s?.copy(out = s.out.filter { it.ship != ship }) }
                     }
-                    setGroupShared(groupShared() - ships.toSet())
+                    setGroupShared(groupShared(me) - ships.toSet(), me)
                 } finally {
-                    location.live(_shares.value?.let { sendFastUntil(it, now()) })
-                    refresh()
+                    if (api === a) {
+                        location.live(_shares.value?.let { sendFastUntil(it, now()) })
+                        refresh()
+                    }
                 }
             }
         }.await()
@@ -677,7 +694,9 @@ class OrreryRepo(
     private suspend fun answerAsk(ship: String, take: Boolean): Result<Unit> = scope.async {
         runCatching {
             val always = _shares.value?.alwaysAsks?.contains(ship) == true
-            if (take) attached().acceptLocation(ship) else attached().declineLocation(ship)
+            val a = attached()
+            if (take) a.acceptLocation(ship) else a.declineLocation(ship)
+            if (api !== a) return@runCatching
             _shares.update { s -> s?.copy(asks = s.asks - ship) }
             live.refresh()
             // Offered, not done (sneagan, 2026-11-10): theirs is accepted whatever the answer.
@@ -689,16 +708,18 @@ class OrreryRepo(
     // grant a person and not where it came from.
     // ponytail: kept on this device only, so a group share started on
     // another shows here as each member's own; sync it if that matters.
-    private suspend fun groupShared(): Set<String> =
-        ship?.let { db.orrerySent().get(it, GROUP_SHARES_KEY)?.value }?.split(',')?.filter { it.isNotBlank() }?.toSet().orEmpty()
+    private suspend fun groupShared(me: String?): Set<String> =
+        me?.let { db.orrerySent().get(it, GROUP_SHARES_KEY)?.value }?.split(',')?.filter { it.isNotBlank() }?.toSet().orEmpty()
 
-    private suspend fun setGroupShared(ships: Set<String>) {
-        ship?.let { db.orrerySent().put(io.nisfeb.talon.data.OrrerySentEntity(it, GROUP_SHARES_KEY, ships.joinToString(","), now())) }
+    private suspend fun setGroupShared(ships: Set<String>, me: String?) {
+        me?.let { db.orrerySent().put(io.nisfeb.talon.data.OrrerySentEntity(it, GROUP_SHARES_KEY, ships.joinToString(","), now())) }
     }
 
     private suspend fun readShares() {
-        val marked = groupShared()
-        val s = locationShares(attached().locationDoc(), now()).let { r -> r.copy(out = r.out.map { it.copy(group = it.ship in marked) }) }
+        val a = attached()
+        val marked = groupShared(ship)
+        val s = locationShares(a.locationDoc(), now()).let { r -> r.copy(out = r.out.map { it.copy(group = it.ship in marked) }) }
+        if (api !== a) return
         // A share still being sent is kept: the ship has not got it yet.
         _shares.update { was -> s.copy(out = s.out + was?.out.orEmpty().filter { it.sending && s.outTo(it.ship) == null }) }
         location.live(sendFastUntil(s, now()))
@@ -736,8 +757,13 @@ class OrreryRepo(
      * from anywhere, the assistant included, reaches them. On this
      * repo's scope: a screen left while the ship answers does not stop it.
      */
-    suspend fun writeSettings(name: String, body: JsonObject): Result<String> = scope.async { runCatching {
-        val said = attached().setSettingsDoc(name, body)
+    suspend fun writeSettings(name: String, body: JsonObject): Result<String> =
+        runCatching { attached() }.fold({ writeSettings(it, name, body) }, { Result.failure(it) })
+
+    /** [writeSettings] on [a], attached still or not: shown only while it is. */
+    private suspend fun writeSettings(a: OrreryApi, name: String, body: JsonObject): Result<String> = scope.async { runCatching {
+        val said = a.setSettingsDoc(name, body)
+        if (api !== a) return@runCatching said
         val answer = runCatching { Json.parseToJsonElement(said) }.getOrNull() as? JsonObject
         if (name == "preferences" && answer != null && "preferences" in answer) _preferences.value = preferencesOf(answer)
         // Written whole, so the answer is the whole document.
@@ -755,7 +781,9 @@ class OrreryRepo(
 
     suspend fun instruct(text: String, action: String? = null, apply: Boolean = false): Result<Instructed> = scope.async {
         runCatching {
-            val answer = attached().instruct(text, action, apply)
+            val a = attached()
+            val answer = a.instruct(text, action, apply)
+            if (api !== a) return@runCatching answer
             val open = answer.actions.filter { it.status in OPEN_STATUSES }
             if (open.isNotEmpty()) {
                 _actions.value = (_actions.value + open).distinctBy { it.id }
@@ -782,8 +810,11 @@ class OrreryRepo(
     fun tell(text: String, action: String?) {
         _answerProblem.value = null
         _told.value = "Orrery is reading what you told it."
+        val visit = left
         scope.launch {
-            instruct(text, action).fold(
+            val said = instruct(text, action)
+            if (left != visit) return@launch
+            said.fold(
                 onSuccess = { a ->
                     if (a.reply.isBlank() && a.actions.isEmpty()) {
                         _told.value = null
@@ -861,8 +892,10 @@ class OrreryRepo(
         scope.async { runCatching { attached().retract(id, note) } }.await()
 
     /** What waits for the owner, read from the ship now; the Actions page shows the same list. */
-    suspend fun readActions(): Result<List<OrreryAction>> =
-        runCatching { attached().actions(keyToken()) }.onSuccess { published(it) }
+    suspend fun readActions(): Result<List<OrreryAction>> = runCatching {
+        val a = attached()
+        a.actions(keyToken()).also { if (api === a) published(it) }
+    }
 
     private fun attached(): OrreryApi = api ?: error("Not attached to a node.")
 
@@ -880,12 +913,12 @@ class OrreryRepo(
         val a = api ?: return
         if (ship == null) return
         runCatching { a.actions(keyToken()) }
-            .onSuccess { published(it); _actionsProblem.value = null }
-            .onFailure { Log.i(TAG, "actions skipped: ${it.message}"); _actionsProblem.value = readProblemSentence(it) }
+            .onSuccess { if (api === a) { published(it); _actionsProblem.value = null } }
+            .onFailure { Log.i(TAG, "actions skipped: ${it.message}"); if (api === a) _actionsProblem.value = readProblemSentence(it) }
         // A pass files proposals and moves the beacon: its record comes with
         // them. Not waited for: it is one line under the title, and each
         // request queues behind the ship's others.
-        scope.launch { a.generatorLast()?.let { _generator.value = it } }
+        scope.launch { a.generatorLast()?.let { if (api === a) _generator.value = it } }
     }
 
     /**
@@ -936,6 +969,8 @@ class OrreryRepo(
         retrying?.cancel()
         retrying = null
         probeSaid = null
+        // One still making the last ship's key is not this one's to wait for.
+        enabling = null
         stopPipe()
         watching?.cancel()
         watching = null
@@ -963,6 +998,8 @@ class OrreryRepo(
         _policy.value = null
         _schema.value = null
         _shares.value = null
+        _shareProblems.value = emptyMap()
+        _shareBack.value = null
         scopeChecked = false
         // Nothing of the ship left is waiting on the owner: with Orrery off,
         // or another ship, its proposals and their notifications go.
@@ -985,9 +1022,14 @@ class OrreryRepo(
      */
     suspend fun switchOff(after: () -> Unit = {}): List<String> = scope.async {
         val missed = mutableListOf<String>()
+        // The ship it was asked on, to the end: left halfway, the rest of
+        // the stops and the key's return went to the next one.
+        val a = api
+        val u = shipUrl
+        val s = ship
         // Not only with Orrery known present: a first check that failed left
         // it unknown, and every reader was skipped while the page said off.
-        if (api != null && _availability.value != OrreryAvailability.MISSING) {
+        if (a != null && _availability.value != OrreryAvailability.MISSING) {
             // Skipped only when known off. One whose state could not be read
             // is sent off too (each write is a merge), and a ship that has no
             // such reader answers 404, which is nothing to stop. A ship that
@@ -1002,17 +1044,16 @@ class OrreryRepo(
                     if (it !is OrreryError.Refused || it.status != 404) missed += what
                 }
             }
-            if (_chatReader.value == null) loadChatReader()
-            stop(_chatReader.value?.let { it.enabled || it.sendDms }, "reading your chats") {
-                setChatReader(buildJsonObject { put("enabled", false); put("send_dms", false) })
-            }
-            if (_mailReader.value == null && !down) loadMailReader()
-            stop(_mailReader.value, "reading your mail") { setMailReader(false) }
-            if (_generatorSettings.value == null && !down) runCatching { loadGenerator() }
-            stop(_generatorSettings.value?.enabled, "writing your brief") { setGenerator(false) }
+            fun here() = api === a
+            suspend fun off(name: String, vararg fields: String) =
+                writeSettings(a, name, buildJsonObject { fields.forEach { put(it, false) } }).map { }
+            if (here() && _chatReader.value == null) loadChatReader()
+            stop(_chatReader.value?.takeIf { here() }?.let { it.enabled || it.sendDms }, "reading your chats") { off("chat", "enabled", "send_dms") }
+            if (here() && _mailReader.value == null && !down) loadMailReader()
+            stop(_mailReader.value.takeIf { here() }, "reading your mail") { off("mail", "enabled") }
+            if (here() && _generatorSettings.value == null && !down) runCatching { loadGenerator() }
+            stop(_generatorSettings.value?.takeIf { here() }?.enabled, "writing your brief") { off("generator", "enabled") }
         }
-        val u = shipUrl
-        val s = ship
         if (u != null && s != null) forget(u, s).onFailure { missed += "taking back this device's key" }
         // The switch itself, last and here: flipped first, the repo let go
         // of the ship before it could stop anything on it.
@@ -1028,9 +1069,9 @@ class OrreryRepo(
      * to try again.
      */
     suspend fun forget(shipUrl: String, ship: String): Result<Unit> = runCatching {
-        turnOff()
-        // Not fed from here from now, whatever the ship says to the key.
-        _enabled.value = false
+        // Another ship attached by now keeps its own pipe.
+        fun elsewhere() = this.ship != null && this.ship != ship
+        if (!elsewhere()) turnOff()
         db.orreryNoticed().clear(ship)
         rowLock.withLock {
             db.orreryAccounts().get(ship)?.let { row ->
@@ -1040,7 +1081,7 @@ class OrreryRepo(
             }
             // Again: an attach still running may have raised it since.
             // Only the pipe: location and health went off above.
-            stopPipe()
+            if (!elsewhere()) stopPipe()
             db.orrerySent().clear(ship)
             db.orreryAccounts().delete(ship)
         }
@@ -1098,6 +1139,7 @@ class OrreryRepo(
         // "not asked yet" until something probed again.
         io.nisfeb.talon.util.runSuspendCatching { a.probe() }
             .onSuccess {
+                if (api !== a) return
                 _availability.value = it
                 // Only its own failure is its to clear: the reason the
                 // pipe turned itself off went with any probe that worked.
@@ -1105,6 +1147,7 @@ class OrreryRepo(
                 probeSaid = null
             }
             .onFailure {
+                if (api !== a) return
                 _availability.value = OrreryAvailability.UNKNOWN
                 // In words: Settings shows it while it waits, where it said
                 // only "Checking your ship" with the reason hidden.
@@ -1155,8 +1198,9 @@ class OrreryRepo(
      */
     suspend fun ensureEnabled(): Result<Unit> {
         if (_enabled.value) return Result.success(Unit)
+        val visit = left
         val job = enabling?.takeIf { it.isActive } ?: scope.async { enable() }.also { enabling = it }
-        return job.await().onFailure { _error.value = readProblemSentence(it) }
+        return job.await().onFailure { if (left == visit) _error.value = readProblemSentence(it) }
     }
     private var enabling: kotlinx.coroutines.Deferred<Result<Unit>>? = null
 
@@ -1181,6 +1225,8 @@ class OrreryRepo(
             db.orreryAccounts().upsert(OrreryAccountEntity(s, key.id, key.token))
             minted(s, key.id)
         }
+        // Left meanwhile: the key is kept for it, and its next attach starts the loop.
+        if (api !== a) return@runCatching
         _enabled.value = true
         location.pause(false)
         _error.value = null
@@ -1189,6 +1235,7 @@ class OrreryRepo(
 
     /** Revoke the key on the ship and forget it here, on this repo's scope as [enable] is. */
     suspend fun disable(): Result<Unit> = scope.async { runCatching {
+        val a = api
         val s = ship ?: return@runCatching
         // All under the lock a pass writes back under and replaces the
         // key under: one still running cannot put back the row this
@@ -1202,16 +1249,16 @@ class OrreryRepo(
             db.orreryAccounts().get(s)?.let { row ->
                 // A key the ship has already dropped answers 404; that is
                 // the state we want, not a failure to report.
-                runCatching { api?.revoke(row.clientId) }
+                runCatching { a?.revoke(row.clientId) }
                     .onFailure { if (it !is OrreryError.Refused || it.status != 404) throw it }
             }
             // Off before the row goes, so nothing between the two sees the
             // pipe on and keeps words for it.
-            turnOff()
+            if (api === a) turnOff()
             db.orrerySent().clear(s)
             db.orreryAccounts().delete(s)
         }
-        _error.value = null
+        if (api === a) _error.value = null
     } }.await()
 
     private fun startLoop() {
@@ -1471,12 +1518,13 @@ class OrreryRepo(
             }
             // What is open, for the tray and the notifications.
             runCatching { a.actions(row.token, status = "open") }
-                .onSuccess { published(it) }
+                .onSuccess { if (api === a) published(it) }
                 .onFailure { Log.i(TAG, "actions skipped: ${it.message}") }
             // Before the check: turns of a call nobody read are kept nowhere
             // else, and [putBack] itself drops them if the pipe is off.
             if (triaged.unread.isNotEmpty()) putBack(emptyList(), triaged.unread)
             if (!rowLock.withLock { stillOurs() }) return
+            if (api !== a) return
             failuresInARow = 0
             _lastPushMs.value = nowMs
             _error.value = listOfNotNull(
@@ -1495,7 +1543,7 @@ class OrreryRepo(
         // holds what it would have read and is not a failure either.
         } catch (e: OrreryError.Refused) {
             // In words: "HTTP 500: <its reason>" was the line under the row.
-            _error.value = readProblemSentence(e)
+            if (api === a) _error.value = readProblemSentence(e)
             // Only "forbidden" is the key refused. The ship answers 403
             // too for a batch reaching past the key's scope, and for a
             // read-only key, neither of which is the key gone; and for a
@@ -1511,7 +1559,7 @@ class OrreryRepo(
                 val ours = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     rowLock.withLock { stillOurs().also { if (it) db.orreryAccounts().delete(s) } }
                 }
-                if (ours) {
+                if (ours && api === a) {
                     _error.value = "Your node no longer accepts this install's key. Turn the pipe on again to mint a new one."
                     turnOff()
                 } else {
@@ -1530,7 +1578,7 @@ class OrreryRepo(
         } catch (e: Throwable) {
             // Throwable: an Error here skipped the put back, and the calls
             // it took exist nowhere else. The loop carries on after it.
-            _error.value = readProblemSentence(e)
+            if (api === a) _error.value = readProblemSentence(e)
             if (e !is OrreryError) Log.w(TAG, "pass failed", e)
             if (ran > 0 || costTheShip(e)) failuresInARow++
             requeue()
@@ -2270,9 +2318,9 @@ class OrreryRepo(
         val a = api ?: return
         if (ship == null) return
         runCatching { a.actions(keyToken()) }
-            .onSuccess { published(it); _actionsProblem.value = null }
-            .onFailure { Log.i(TAG, "actions skipped: ${it.message}"); _actionsProblem.value = readProblemSentence(it) }
-        a.generatorLast()?.let { _generator.value = it }
+            .onSuccess { if (api === a) { published(it); _actionsProblem.value = null } }
+            .onFailure { Log.i(TAG, "actions skipped: ${it.message}"); if (api === a) _actionsProblem.value = readProblemSentence(it) }
+        a.generatorLast()?.let { if (api === a) _generator.value = it }
     }
 
     /** The cloud rung, opened once, only while the person has it on and a key is set. */

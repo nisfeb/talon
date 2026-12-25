@@ -283,7 +283,6 @@ object NotesParser {
             "$host/$name#$id"
         }.toSet()
 
-    /** Error tag from a failed v1 write, when the host supplies one. */
     /**
      * What to tell the owner of a REST write's answer: null when it was
      * taken, otherwise why not, in words.
@@ -292,10 +291,10 @@ object NotesParser {
         if (isWriteOk(el)) return null
         val body = (el as? JsonObject)?.get("body") as? JsonObject
         if (body?.get("type").asStr() == "pending") {
-            return "Sent. The notebook's host hasn't answered yet, so it may appear in a moment."
+            return "Sent. The notebook's host hasn't answered yet, so it may take a moment to show."
         }
         return when (writeErrorType(el)) {
-            "not-authorized" -> "You can't add to this notebook. Its owner can make you an editor."
+            "not-authorized" -> "You can't change this notebook. Its owner can make you an editor."
             "not-found" -> "That notebook or folder isn't there any more."
             "invalid-name" -> "That name isn't allowed."
             "request-too-large" -> "That is too large to send."
@@ -323,6 +322,7 @@ object NotesParser {
         }
     }
 
+    /** Error tag from a failed v1 write, when the host supplies one. */
     fun writeErrorType(el: JsonElement?): String? {
         val body = (el as? JsonObject)?.get("body") as? JsonObject ?: return null
         if (body["type"].asStr() != "error") return null
@@ -419,31 +419,6 @@ object NotesActions {
         })
 
 
-    fun renameFolder(flag: NotesFlag, folderId: Long, name: String): JsonObject =
-        scoped(flag, folderScoped(folderId, buildJsonObject {
-            put("type", "rename")
-            put("name", name)
-        }))
-
-    fun moveFolder(flag: NotesFlag, folderId: Long, newParentId: Long): JsonObject =
-        scoped(flag, folderScoped(folderId, buildJsonObject {
-            put("type", "move")
-            // dejs reads 'newParent'. The hoon *type* field is
-            // new-parent, which is what led this astray originally.
-            put("newParent", newParentId)
-        }))
-
-    /**
-     * Delete a folder. [recursive] must be true to remove one that still
-     * has folders or notes inside it.
-     */
-    fun deleteFolder(flag: NotesFlag, folderId: Long, recursive: Boolean): JsonObject =
-        scoped(flag, folderScoped(folderId, buildJsonObject {
-            put("type", "delete")
-            put("recursive", recursive)
-        }))
-
-
     /**
      * Body edit. [expectedRevision] is the revision the editor started
      * from — the host nacks with %conflict if it moved on, which is how
@@ -501,13 +476,6 @@ object NotesActions {
             put("id", noteId)
             put("action", action)
         }
-
-    private fun folderScoped(folderId: Long, action: JsonObject): JsonObject =
-        buildJsonObject {
-            put("type", "folder")
-            put("id", folderId)
-            put("action", action)
-        }
 }
 
 /** Scry paths + the subscription path for one notebook. */
@@ -543,6 +511,8 @@ object NotesPaths {
     fun v1Notes(flag: NotesFlag) = "${v1Notebook(flag)}/notes"
     /** POST `{folderName, parent}`: a new folder. `folderName`, since the path has a `name` already. */
     fun v1Folders(flag: NotesFlag) = "${v1Notebook(flag)}/folders"
+    /** PUT `{folderName}` or `{parent}`: a folder renamed or moved. DELETE: gone. */
+    fun v1Folder(flag: NotesFlag, id: Long) = "${v1Folders(flag)}/$id"
 
     /**
      * Public, unauthenticated page for a published note. %notes binds

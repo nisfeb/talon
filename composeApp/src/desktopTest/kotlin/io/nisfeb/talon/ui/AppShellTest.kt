@@ -4235,6 +4235,24 @@ class AppShellTest {
         }
     }
 
+    // Signed out with no other ship, the hook still held the ship left: a
+    // change made at the login form was sent to it.
+    @Test
+    fun `signed out, a change to the AI settings is sent to no ship`() {
+        val store = io.nisfeb.talon.urbit.DesktopSessionStore(File(createTempDirectory("talon-one-").toFile(), "sessions.json"))
+        store.save(io.nisfeb.talon.urbit.SavedSession("https://ship.test", "~zod", "test-session", "0v1", "ship.test"))
+        val ai = FakeAiSettings()
+        app(sessions = { store }, ai = ai, createSettingsSync = { db -> io.nisfeb.talon.urbit.SettingsSyncImpl(db = db, aiSettings = ai) }) { _ ->
+            waitUntil(timeoutMillis = 10_000) { ai.onStateChange != null }
+            onAllNodesWithContentDescription("Switch node").onFirst().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Sign out of") }
+            onNodeWithText("Sign out of", substring = true).performClick()
+            waitUntil(timeoutMillis = 10_000) { showing("Connect") }
+            waitForIdle()
+            assertEquals(null, ai.onStateChange)
+        }
+    }
+
     @Test
     fun `the assistant answers through the chat composer's pill`() {
         withMockModelServer(answer = "Sunny all week.") { baseUrl, asked ->

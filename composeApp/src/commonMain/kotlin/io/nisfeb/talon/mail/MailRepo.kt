@@ -806,7 +806,8 @@ class MailRepo(
         }
         return problem?.also {
             val line = "${named(draft.subject)} was not sent: $it" + if (kept) " It is in Drafts." else ""
-            _unsent.update { list -> list + Unsent(line, draft, files) }
+            // One notice for a message, but not in place of a copy that holds files this one lacks.
+            _unsent.update { list -> list.filterNot { it.draft.id == draft.id && (it.files.isEmpty() || files.isNotEmpty()) } + Unsent(line, draft, files) }
         }
     }
 
@@ -1096,7 +1097,11 @@ class MailRepo(
         scope.launch { runSuspendCatching { deleteDraft(id) } }
     }
 
-    suspend fun deleteDraft(id: String) = mutate(::refreshDrafts) { it.deleteDraft(id) }
+    /** Thrown away or sent, so the copy kept here ([unsent]) goes with it. */
+    suspend fun deleteDraft(id: String): Boolean {
+        _unsent.update { list -> list.filterNot { it.draft.id == id } }
+        return mutate(::refreshDrafts) { it.deleteDraft(id) }
+    }
 
     // ---- the timer -----------------------------------------------------
 
