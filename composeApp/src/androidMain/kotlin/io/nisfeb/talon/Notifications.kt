@@ -538,7 +538,8 @@ object Notifications {
             .addAction(android.R.drawable.sym_action_call, "Call back", callBack)
             .addAction(android.R.drawable.sym_action_chat, "Message", message)
             .build()
-        mgr.notify(MISSED_CALL_NOTIFICATION_ID, n)
+        // Tagged by caller: a second person's missed call replaced the first's.
+        mgr.notify(from, MISSED_CALL_NOTIFICATION_ID, n)
     }
 
     /**
