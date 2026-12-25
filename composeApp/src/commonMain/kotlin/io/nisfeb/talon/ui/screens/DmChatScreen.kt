@@ -291,16 +291,15 @@ fun DmChatScreen(
     // The chat's window: its posts sent from this time on, the newest
     // CHAT_WINDOW at first. New posts fall inside it; scrolling back and
     // jumping to an older post move it back (see [reach]).
-    var windowFromMs by remember(whom) { mutableStateOf<Long?>(null) }
-    fun widenTo(fromMs: Long) { windowFromMs = minOf(windowFromMs ?: Long.MAX_VALUE, fromMs) }
+    val window = remember(whom) { ChatWindow() }
     /** Take in [id]'s post, if it is kept here and older than the window; whether it is kept. */
-    suspend fun reach(id: String): Boolean = db.messages().getOne(whom, id)?.sentMs?.let { widenTo(it); true } ?: false
-    LaunchedEffect(whom) { widenTo(db.messages().sentMsAfterNewest(whom, CHAT_WINDOW - 1) ?: Long.MIN_VALUE) }
+    suspend fun reach(id: String): Boolean = db.messages().getOne(whom, id)?.sentMs?.let { window.widenTo(it); true } ?: false
+    LaunchedEffect(whom) { window.widenTo(db.messages().sentMsAfterNewest(whom, CHAT_WINDOW - 1) ?: Long.MIN_VALUE) }
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val rows by remember(whom) {
         var prevByMsgId: Map<String, DisplayRow> = emptyMap()
         kotlinx.coroutines.flow.combine(
-            snapshotFlow { windowFromMs }.filterNotNull().distinctUntilChanged()
+            window.from
                 .flatMapLatest { from -> db.messages().streamFrom(whom, from) }
                 .distinctUntilChanged(),
             db.reactions().stream(whom).distinctUntilChanged()
@@ -309,7 +308,9 @@ fun DmChatScreen(
                 .onStart { emit(emptyList()) },
             db.threadUnreads().streamForWhom(whom).distinctUntilChanged()
                 .onStart { emit(emptyList()) },
-            snapshotFlow { follows },
+            // From the table, not [follows]: Compose state read here can miss its change ([ChatWindow]).
+            db.followedThreads().streamForWhom(whom).distinctUntilChanged()
+                .onStart { emit(emptyList()) },
         ) { messages, reactions, replyCounts, allThreadUnreads, follows ->
             // Only a thread that counts tints: one the owner follows, a
             // DM's, or under their own post. A channel's thread they never
@@ -755,7 +756,7 @@ fun DmChatScreen(
                 // whether anything older is kept here at all.
                 val nextWindow = db.messages().sentMsAfterNewest(whom, shown + CHAT_WINDOW - 1)
                 if (nextWindow != null || db.messages().sentMsAfterNewest(whom, shown) != null) {
-                    widenTo(nextWindow ?: Long.MIN_VALUE)
+                    window.widenTo(nextWindow ?: Long.MIN_VALUE)
                 } else {
                     // Wait for the initial open-refresh to settle so a short/new
                     // chat whose newest page already returned `older: null`
@@ -764,10 +765,10 @@ fun DmChatScreen(
                     if (repo.isPaginationExhausted(whom)) {
                         // Skip the retry backoff check and spinner once the repo
                         // already knows there is nothing older.
-                        widenTo(Long.MIN_VALUE)
+                        window.widenTo(Long.MIN_VALUE)
                         paginationExhausted = true
                     } else if (nowMs() - olderFailedAtMs >= OLDER_RETRY_MS) {
-                        widenTo(Long.MIN_VALUE)
+                        window.widenTo(Long.MIN_VALUE)
                         // A brand-new channel's optimistic row (`local_...`) is not
                         // on the ship yet, so don't paginate older from it.
                         val hasServerRow = rows.any {
@@ -2506,6 +2507,18 @@ private const val STORY_WARM_TAIL = 30
 
 /** Posts a chat shows at first, and adds from what is kept as it is scrolled back. */
 private const val CHAT_WINDOW = 200
+
+/**
+ * How far back a chat's rows are read, null until known. Not Compose
+ * state: the rows are read off the main thread, where a snapshotFlow
+ * misses a write that lands as it starts, and the chat stayed blank with
+ * its messages on the device.
+ */
+internal class ChatWindow {
+    private val fromMs = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+    val from: kotlinx.coroutines.flow.Flow<Long> = fromMs.filterNotNull()
+    fun widenTo(ms: Long) = fromMs.update { minOf(it ?: Long.MAX_VALUE, ms) }
+}
 
 /**
  * Minimum unread count before the catch-me-up banner appears. Below
