@@ -199,6 +199,15 @@ class NotesRepoTest {
     }
 
     @Test
+    fun `a deleted folder goes though the notebook cannot be read again`() = live {
+        notes.bootstrap()
+        ship.answerApi = { method, _, _ -> if (method == "GET") null else """{"body":{"type":"ok"}}""" }
+        ship.scries["notes/v0/folders/~bus/recipes"] = """{"folders":"moved"}"""
+        assertNull(notes.deleteFolder(book, 9))
+        assertEquals(listOf("/"), db.notes().streamFolders(book.flagString).first().map { it.name })
+    }
+
+    @Test
     fun `publishing sends the note as HTML and gives its public address`() = live {
         notes.bootstrap()
         assertEquals("/notes/pub/~bus/recipes/11", notes.publishNote(book, 11))
@@ -368,7 +377,7 @@ class NotesRepoTest {
         page.launch { notes.createGroupNotebook("~bus/garden", "Recipes") }
         delay(150)
         page.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
-        kotlinx.coroutines.withTimeout(5_000) { while (db.notes().notebook(book.flagString) == null) delay(50) }
+        kotlinx.coroutines.withTimeout(5_000) { while (db.notes().notebook(book.flagString) == null || titles().isEmpty()) delay(50) }
         assertEquals(listOf("Pho"), titles(), "read in, as when the page stays")
     }
 }
