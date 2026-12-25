@@ -21,6 +21,9 @@ import kotlinx.serialization.json.Json
 interface UiSettingsStore {
     fun read(): String?
     fun write(text: String)
+
+    /** Keep [text], a file that would not parse, before it is written over. */
+    fun keepBad(text: String) {}
 }
 
 /**
@@ -100,6 +103,7 @@ class FileUiSettings(
         val desktopMicDevice: String = "",
     )
 
+    private val writeLock = kotlinx.atomicfu.locks.SynchronizedObject()
     private val initial = loadInitial()
 
     init {
@@ -518,7 +522,9 @@ class FileUiSettings(
         persistCurrent()
     }
 
-    private fun persistCurrent() {
+    // The copy is taken and written as one: two at once on different
+    // threads could write the older copy last.
+    private fun persistCurrent() = kotlinx.atomicfu.locks.synchronized(writeLock) {
         val accent = _accentSettings.value
         persist(
             Persisted(
@@ -576,7 +582,11 @@ class FileUiSettings(
     private fun loadInitial(): Persisted {
         val text = runCatching { store.read() }.getOrNull() ?: return Persisted()
         val parsed = runCatching { JSON.decodeFromString<Persisted>(text) }
-            .getOrElse { Persisted() }
+            .getOrElse {
+                // The next change writes over it, so the unreadable one is kept beside it.
+                runCatching { store.keepBad(text) }
+                Persisted()
+            }
         val (scrubbed, migrated) = io.nisfeb.talon.ai.migrateLegacyMcpSecrets(
             parsed.mcpServers,
             io.nisfeb.talon.ai.McpSecretStores.default,

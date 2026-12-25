@@ -331,5 +331,30 @@ class DesktopUiSettingsTest {
         newStore().setDesktopMicDevice("")
         assertEquals("", newStore().desktopMicDevice.value)
     }
-}
 
+    // One bad byte, and the next change to any setting wrote the defaults over all of them.
+    @Test
+    fun `a settings file that will not parse is kept beside the new one`() {
+        file.writeText("""{"chatBubbles":false,"groupChan""")
+        val store = newStore()
+        store.setHideComposerButtons(true)
+        assertEquals("""{"chatBubbles":false,"groupChan""", File(tmpDir, "ui.json.bad").readText())
+        assertTrue(newStore().hideComposerButtons.value, "the new file is a good one")
+    }
+
+    // Two changes at once on different threads could write the older copy last.
+    @Test
+    fun `settings changed at once from many threads are all on disk after`() {
+        val store = newStore()
+        repeat(25) { round ->
+            val on = round % 2 == 0
+            val jobs = listOf<() -> Unit>(
+                { store.setHideComposerButtons(on) }, { store.setChatBubbles(!on) },
+                { store.setDesktopMicDevice("mic$round") },
+            ).map { Thread(it) }
+            jobs.forEach { it.start() }; jobs.forEach { it.join() }
+            val back = newStore()
+            assertEquals(listOf(on, !on, "mic$round"), listOf(back.hideComposerButtons.value, back.chatBubbles.value, back.desktopMicDevice.value), "round $round")
+        }
+    }
+}

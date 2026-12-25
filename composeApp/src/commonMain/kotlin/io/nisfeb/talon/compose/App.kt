@@ -1630,9 +1630,10 @@ fun App(
             // also fixing that path.
             LaunchedEffect(settingsSync, aiSettings) {
                 val sink = settingsSync ?: return@LaunchedEffect
-                val scope = this
+                // Not this effect's own scope: it is over once this block
+                // returns, and a launch on it never ran.
                 aiSettings.onStateChange = { _, _ ->
-                    scope.launch {
+                    repo.pushScope.launch {
                         runCatching { sink.pushAiSettings() }
                     }
                 }

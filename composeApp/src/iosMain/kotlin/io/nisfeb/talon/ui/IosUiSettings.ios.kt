@@ -17,7 +17,7 @@ import kotlinx.coroutines.CoroutineScope
  * device is locked it is nothing, so a write is refused until a read has
  * worked: the settings in memory were never the file's.
  */
-internal class IosTextStore(name: String) : UiSettingsStore {
+internal class IosTextStore(private val name: String) : UiSettingsStore {
     private val file = io.nisfeb.talon.util.LockableFile(
         name,
         readText = { IosFiles.read(name) },
@@ -26,6 +26,7 @@ internal class IosTextStore(name: String) : UiSettingsStore {
     )
     override fun read(): String? = file.text()
     override fun write(text: String) { file.write(text) }
+    override fun keepBad(text: String) { IosFiles.write("$name.bad", text) }
 }
 
 fun createUiSettings(db: AppDatabase, scope: CoroutineScope): UiSettings =

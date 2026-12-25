@@ -4199,6 +4199,22 @@ class AppShellTest {
         }
     }
 
+    // The push was launched on the effect that set it up, which had already
+    // ended: a change to the AI settings never reached another device.
+    @Test
+    fun `a change to the AI settings is sent to the ship while the app is open`() {
+        val ai = FakeAiSettings()
+        app(ai = ai, createSettingsSync = { db -> io.nisfeb.talon.urbit.SettingsSyncImpl(db = db, aiSettings = ai) }) { ship ->
+            waitUntil(timeoutMillis = 10_000) { ai.onStateChange != null }
+            ai.setPrivateModel("http://box.test/v1", "small", "")
+            Thread.sleep(500)
+            val before = ship.pokesTo("settings").size
+            ai.onStateChange!!(ai.state.value, false)
+            waitUntil(timeoutMillis = 10_000) { ship.pokesTo("settings").size > before }
+            assertTrue("ai" in ship.pokesTo("settings").last().json.toString(), ship.pokesTo("settings").last().json.toString())
+        }
+    }
+
     @Test
     fun `the assistant answers through the chat composer's pill`() {
         withMockModelServer(answer = "Sunny all week.") { baseUrl, asked ->

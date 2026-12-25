@@ -26,6 +26,8 @@ internal class JvmUiSettingsStore(private val file: File) : UiSettingsStore {
             StandardCopyOption.REPLACE_EXISTING,
         )
     }
+
+    override fun keepBad(text: String) = File(file.parentFile, file.name + ".bad").writeText(text)
 }
 
 fun DesktopUiSettings(
