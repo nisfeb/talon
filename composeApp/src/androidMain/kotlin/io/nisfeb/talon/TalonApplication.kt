@@ -1,5 +1,6 @@
 package io.nisfeb.talon
 
+import io.nisfeb.talon.util.takeWhole
 import io.nisfeb.talon.ai.forFeature
 import io.nisfeb.talon.ai.orreryOn
 import android.app.Application
@@ -351,7 +352,8 @@ class TalonApplication : Application() {
         // routes pushes to the active ship.
         aiSettings.onStateChange = { _, _ ->
             appScope.launch {
-                runCatching { settingsSync.pushAiSettings() }
+                // Signed out of the last ship, settingsSync is still its.
+                if (_activeShip.value != null) runCatching { settingsSync.pushAiSettings() }
                 // Loops can only run with a key; re-arm so adding a key
                 // arms the schedule and removing it disarms (see Loops.rearm).
                 runCatching { loops.reschedule() }
@@ -510,7 +512,7 @@ class TalonApplication : Application() {
                 if (!shipDb.messageAlerts(m, replyToUs, heard, ship, onScreen)) return@launch
                 if (!io.nisfeb.talon.ui.messageReaches(reach(), m.author, io.nisfeb.talon.ui.localMinuteOfDay(), shipRepo.blockedShips.value ?: blockedShipsFor(ship))) return@launch
                 val names = names()
-                val preview = io.nisfeb.talon.urbit.StoryCache.previewFor(m).replace('\n', ' ').take(160)
+                val preview = io.nisfeb.talon.urbit.StoryCache.previewFor(m).replace('\n', ' ').takeWhole(160)
                 Notifications.showMessage(
                     context = this@TalonApplication,
                     whom = m.whom,

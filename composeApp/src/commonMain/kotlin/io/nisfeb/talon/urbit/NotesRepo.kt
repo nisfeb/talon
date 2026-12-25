@@ -319,9 +319,9 @@ class NotesRepo(
      * stream, which may not be open yet. On this repo's scope, so leaving
      * the screen does not stop it.
      */
-    private suspend fun write(flag: NotesFlag, path: String, body: JsonObject): String? = scope.async {
+    private suspend fun write(flag: NotesFlag, path: String, body: JsonObject? = null, method: String = "POST"): String? = scope.async {
         val ch = channel ?: return@async "Not connected to your node."
-        val resp = runCatching { ch.apiJson(method = "POST", path = path, body = body) }
+        val resp = runCatching { ch.apiJson(method = method, path = path, body = body) }
             .getOrElse { err -> return@async notSent(err) }
         NotesParser.writeRefusal(resp).also { if (it == null) refreshNotebook(flag) }
     }.await()
@@ -466,29 +466,18 @@ class NotesRepo(
             put("parent", parentFolderId)
         })
 
-    suspend fun renameFolder(flag: NotesFlag, folderId: Long, name: String): Boolean =
-        poke(NotesActions.renameFolder(flag, folderId, name))
+    /** Null when the host took it, otherwise what to say ([write]), as the two below. */
+    suspend fun renameFolder(flag: NotesFlag, folderId: Long, name: String): String? =
+        write(flag, NotesPaths.v1Folder(flag, folderId), buildJsonObject { put("folderName", name) }, "PUT")
 
-    suspend fun moveFolder(flag: NotesFlag, folderId: Long, newParentId: Long): Boolean =
-        poke(NotesActions.moveFolder(flag, folderId, newParentId))
+    suspend fun moveFolder(flag: NotesFlag, folderId: Long, newParentId: Long): String? =
+        write(flag, NotesPaths.v1Folder(flag, folderId), buildJsonObject { put("parent", newParentId) }, "PUT")
 
-    /**
-     * Delete a folder. [recursive] is required by the host to remove one
-     * that still has anything in it.
-     */
-    suspend fun deleteFolder(
-        flag: NotesFlag,
-        folderId: Long,
-        recursive: Boolean = true,
-    ): Boolean {
-        val ok = poke(NotesActions.deleteFolder(flag, folderId, recursive))
-        if (ok) {
-            // Drop it locally now; the stream echo re-syncs regardless.
-            db.notes().deleteFolder(flag.flagString, folderId)
-            refreshNotebook(flag)
-        }
-        return ok
-    }
+    /** Delete a folder and all that is in it: the host keeps one that is not empty unless it is told `recursive`. */
+    suspend fun deleteFolder(flag: NotesFlag, folderId: Long): String? =
+        write(flag, "${NotesPaths.v1Folder(flag, folderId)}?recursive=true", method = "DELETE")
+            // Gone here at once, though the read after it did not come back.
+            .also { if (it == null) db.notes().deleteFolder(flag.flagString, folderId) }
 
     suspend fun createNotebook(title: String): Boolean =
         poke(NotesActions.createNotebook(title))

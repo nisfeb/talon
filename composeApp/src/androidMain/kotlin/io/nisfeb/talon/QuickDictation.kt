@@ -1,5 +1,6 @@
 package io.nisfeb.talon
 
+import io.nisfeb.talon.util.takeWhole
 import android.Manifest
 import android.app.KeyguardManager
 import android.app.Notification
@@ -396,7 +397,7 @@ class DictationService : Service() {
                     }
                     // Every exchange on the card is kept in Assistant history, a follow-up with what it follows.
                     if (said != null && prep != null) {
-                        QuickDictation.history = prep.remember(QuickDictation.history, said.transcript.take(TITLE_CHARS).trim(), said.transcript, said.summary)
+                        QuickDictation.history = prep.remember(QuickDictation.history, said.transcript.takeWhole(TITLE_CHARS).trim(), said.transcript, said.summary)
                     }
                     report(kept, outcome, prep?.card, followable = said != null && prep != null)
                 }

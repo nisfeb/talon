@@ -433,6 +433,62 @@ class MailRepoWriteTest {
         assertEquals(listOf("notes.txt"), io.nisfeb.talon.ui.screens.unsentIntent(kept).edits.files.map { it.displayName })
     }
 
+    // Thrown away, or sent at the second try, its notice stayed and offered
+    // to open a message that was done with. Failing twice said it twice.
+    @Test
+    fun `a message's notice goes once it is thrown away or sent, and it has only one`() {
+        val down = java.util.concurrent.atomic.AtomicBoolean(true)
+        withRepo({ req ->
+            val path = req.url.encodedPath
+            when {
+                path.endsWith("/api/send") && down.get() -> respond(NGINX_502, HttpStatusCode.BadGateway, headersOf("Content-Type", "text/html"))
+                path.endsWith("/api/inbox") -> jsonOk(this, pageWith())
+                path.endsWith("/api/whoami") -> jsonOk(this, whoami)
+                path.endsWith("/api/draft") -> jsonOk(this, """{"id":"0vd"}""")
+                else -> jsonOk(this, "{}")
+            }
+        }) { r, _ ->
+            r.attach("https://ship.example")
+            settle(r)
+            val draft = Draft(id = "0vd", to = listOf("~nec"), subject = "Plans", body = "half a thought")
+            val other = Draft(id = "0ve", to = listOf("~nec"), subject = "Other", body = "kept")
+            val file = listOf(MailRepo.Outgoing("x".encodeToByteArray(), "notes.txt", "text/plain"))
+            r.keepDraft(other, file)
+            until("the other's notice") { r.unsent.value.size == 1 }
+            r.keepDraft(draft, file)
+            until("a notice each") { r.unsent.value.size == 2 }
+            r.dropDraft("0vd")
+            until("the thrown away one's gone") { r.unsent.value.map { it.draft.id } == listOf("0ve") }
+
+            assertTrue(r.sendMessage(draft, emptyList()).await() != null)
+            assertTrue(r.sendMessage(draft, emptyList()).await() != null)
+            assertEquals(listOf("0ve", "0vd"), r.unsent.value.map { it.draft.id }, "one notice, however often it failed")
+            down.set(false)
+            assertEquals(null, r.sendMessage(draft, emptyList()).await())
+            assertEquals(listOf("0ve"), r.unsent.value.map { it.draft.id }, "sent: nothing left to say")
+        }
+    }
+
+    // The files are held nowhere else: a failure without them must not take them.
+    @Test
+    fun `a failed send without its files does not replace the copy that has them`() = withRepo({ req ->
+        val path = req.url.encodedPath
+        when {
+            path.endsWith("/api/inbox") -> jsonOk(this, pageWith())
+            path.endsWith("/api/whoami") -> jsonOk(this, whoami)
+            path.endsWith("/api/draft") -> jsonOk(this, """{"id":"0vd"}""")
+            else -> respond(NGINX_502, HttpStatusCode.BadGateway, headersOf("Content-Type", "text/html"))
+        }
+    }) { r, _ ->
+        r.attach("https://ship.example")
+        settle(r)
+        val draft = Draft(id = "0vd", to = listOf("~nec"), subject = "Plans", body = "half a thought")
+        r.keepDraft(draft, listOf(MailRepo.Outgoing("x".encodeToByteArray(), "notes.txt", "text/plain")))
+        until("the file kept here") { r.unsent.value.isNotEmpty() }
+        assertTrue(r.sendMessage(draft, emptyList()).await() != null)
+        assertEquals(1, r.unsent.value.count { it.files.isNotEmpty() })
+    }
+
     // ─── an attachment, with our own ship down ──────────────────────
 
     // A ship that did not answer was read as "no copy here", so the network

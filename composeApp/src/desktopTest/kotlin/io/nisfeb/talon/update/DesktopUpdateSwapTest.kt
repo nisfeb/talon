@@ -40,4 +40,38 @@ class DesktopUpdateSwapTest {
         assertEquals("old", current.readText())
         assertEquals(listOf("Talon.AppImage"), dir.list()!!.filter { it.startsWith("Talon") })
     }
+
+    private fun installer(current: File, quit: () -> Unit, restart: (File) -> Unit) = DesktopUpdateInstaller(
+        http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { error("no network") }),
+        updatesDir = other, quit = quit, appImagePath = current.path, osName = "Linux", appPath = null, restart = restart,
+    )
+
+    // The copy ran where the tap did, and the window froze until it was done.
+    @Test
+    fun `an update is put in away from the thread that asked, once`() {
+        val current = File(dir, "Talon.AppImage").apply { writeText("old") }
+        val fresh = File(other, "fresh.AppImage").apply { writeText("new") }
+        val go = java.util.concurrent.CountDownLatch(1)
+        val done = java.util.concurrent.CountDownLatch(1)
+        val restarts = java.util.concurrent.atomic.AtomicInteger()
+        val it = installer(current, quit = done::countDown) { restarts.incrementAndGet(); go.await(5, java.util.concurrent.TimeUnit.SECONDS) }
+        it.install(fresh.path)
+        it.install(fresh.path)
+        assertEquals(1L, done.count, "still at it, and the asker is free")
+        go.countDown()
+        assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(1, restarts.get(), "a second tap while it runs is nothing")
+        assertEquals("new", current.readText())
+    }
+
+    // Said to have failed, it showed a folder the download was gone from.
+    @Test
+    fun `an update that went in is done though the restart will not start`() {
+        val current = File(dir, "Talon.AppImage").apply { writeText("old") }
+        val fresh = File(other, "fresh.AppImage").apply { writeText("new") }
+        val done = java.util.concurrent.CountDownLatch(1)
+        installer(current, quit = done::countDown) { throw java.io.IOException("no sh") }.install(fresh.path)
+        assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals("new", current.readText())
+    }
 }

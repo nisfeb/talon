@@ -660,7 +660,7 @@ fun AssistantScreen(
                         ))
                     }.orEmpty() + memory.tools.map { t ->
                         if (!autoSaveMemory && t.spec.name in io.nisfeb.talon.ai.LatticeMemory.WRITES) {
-                            Tool(t.spec, write = true, destructive = t.destructive, execute = t.execute)
+                            t.with(write = true)
                         } else t
                     } + mcpTools).dedupToolNames(),
                 systemPrompt = systemPrompt,

@@ -152,7 +152,7 @@ class VoiceConversation(
      * [unread] as it is, read out where the owner asked to hear it: their
      * messages word for word, but not the ids the model needs after.
      */
-    private fun readsOut(unread: Tool) = Tool(unread.spec, unread.write) { args ->
+    private fun readsOut(unread: Tool) = unread.with { args ->
         unread.execute(args).also { out ->
             if (args["aloud"].asText() == "true" && Briefing.UNREAD_IDS in out) {
                 reading = out.substringBefore("\n\n" + Briefing.UNREAD_IDS)

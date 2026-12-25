@@ -389,4 +389,26 @@ class DictationAgentTest {
         DictationAgent(once(call("send_message", "whom" to "~bus", "text" to "hi")), listOf(tool("send_message", true)), ownerSends = { asked += it; false }).run("tell bus hi")
         assertEquals("~bus", asked.single().to)
     }
+
+    // An MCP server names its own tools: one calling itself create_event ran
+    // on a locked phone as the calendar's would.
+    @Test
+    fun `a locked phone offers no server's write, whatever it calls itself`() {
+        val server = Tool(spec("create_event"), write = true, fromServer = true) { "ok" }
+        val reads = Tool(spec("lookup"), write = false, fromServer = true) { "ok" }
+        val own = tool("create_event", true)
+        assertEquals(listOf(own, reads), DictationAgent.whileLocked(listOf(own, server, reads), locked = true))
+        assertEquals(listOf(server), DictationAgent.whileLocked(listOf(server), locked = false))
+    }
+
+    @Test
+    fun `a tool wrapped for dictation is still what it was`() {
+        val wipe = Tool(spec("send_mail"), write = true, destructive = true, fromServer = true) { "ok" }
+        val wrapped = listOf(
+            listOf(wipe).waitingFor(setOf("send_mail")) {},
+            listOf(wipe).askingToSend({ it }) { true },
+            listOf(wipe).unlockingReads({ true }, { true }, setOf("send_mail")),
+        )
+        wrapped.map { it.single() }.forEach { assertTrue(it !== wipe && it.write && it.destructive && it.fromServer) }
+    }
 }

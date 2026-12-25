@@ -1555,6 +1555,26 @@ class CalendarScreenTest {
         }
     }
 
+    // With no list to check against, any word at all was sent as the zone.
+    @Test
+    fun `a zone that is none is refused though the list did not load`() {
+        zonesJson = "[]"
+        calendar {
+            onAllNodesWithText("Fencing lesson", substring = true)[0].performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("Close") }
+            onNodeWithText("Edit").performClick()
+            waitUntil(timeoutMillis = 5_000) { shows("This change applies to") }
+            field("Zone").performScrollTo().performTextReplacement("Nowhere/Atall")
+            save()
+            waitForIdle()
+            assertTrue(shows("That zone is not one the calendar knows."))
+            assertTrue(writes.none { "Nowhere" in it.toString() }, writes.toString())
+            field("Zone").performScrollTo().performTextReplacement("Europe/Paris")
+            save()
+            wrote("Europe/Paris")
+        }
+    }
+
     // At the largest text size today's circle held "2" of "24".
     @Test
     fun `today's number fits its circle at the largest text size`() {
@@ -1587,5 +1607,6 @@ class CalendarScreenTest {
         assertEquals("22:00–00:00", label(at(3, 22), at(4, 0)))
         assertEquals("from 22:00", label(at(3, 22), at(4, 0, 30)))
         assertEquals("from 22:00", label(at(3, 22), at(5, 0)), "a midnight a day later is not tonight's")
+        assertEquals("All day", label(at(3, 0), at(4, 0)), "midnight to midnight said 00:00–00:00")
     }
 }

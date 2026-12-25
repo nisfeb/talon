@@ -254,7 +254,7 @@ fun NotesChannelScreen(
             onConfirm = { name ->
                 renameFolder = null
                 said = null
-                scope.launch { if (!repo.notes.renameFolder(flag, target.folderId, name)) said = "The folder was not renamed. Check your connection, and that you may change this notebook." }
+                scope.launch { said = repo.notes.renameFolder(flag, target.folderId, name) }
             },
         )
     }
@@ -286,7 +286,7 @@ fun NotesChannelScreen(
                                         val to = dest.folderId
                                         moveFolder = null
                                         said = null
-                                        scope.launch { if (!repo.notes.moveFolder(flag, id, to)) said = "The folder was not moved. Check your connection, and that you may change this notebook." }
+                                        scope.launch { said = repo.notes.moveFolder(flag, id, to) }
                                     }
                                     .padding(vertical = 12.dp),
                             )
@@ -313,7 +313,7 @@ fun NotesChannelScreen(
                     val id = target.folderId
                     deleteFolder = null
                     said = null
-                    scope.launch { if (!repo.notes.deleteFolder(flag, id, recursive = true)) said = "The folder was not deleted. Check your connection, and that you may change this notebook." }
+                    scope.launch { said = repo.notes.deleteFolder(flag, id) }
                 },
             text = {
                 Text(

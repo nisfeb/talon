@@ -84,6 +84,8 @@ internal class FakeShip(val us: String = "~zod", timeouts: Boolean = false) {
     /** Requests to an app's own HTTP API, as `METHOD path body`. */
     val api: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
     /** The same requests' bodies as sent, for a picture's bytes. */
+    /** The same calls as `METHOD path?query`, for one that says something in its query. */
+    val apiUrls: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
     val apiBytes: MutableList<Pair<String, ByteArray>> = java.util.concurrent.CopyOnWriteArrayList()
 
     /** The answer to an API request, or null for 404. */
@@ -456,6 +458,7 @@ internal class FakeShip(val us: String = "~zod", timeouts: Boolean = false) {
                 val raw = req.body.toByteArray()
                 val body = raw.decodeToString()
                 api += "${req.method.value} $path $body"
+                apiUrls += "${req.method.value} ${req.url.encodedPathAndQuery}"
                 apiBytes += "${req.method.value} $path" to raw
                 answerApiOther(req.method.value, path)?.let { (status, type) ->
                     return@MockEngine respond("<html></html>", status, headersOf(HttpHeaders.ContentType, type))
