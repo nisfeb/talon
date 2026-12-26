@@ -740,14 +740,14 @@ class HomeScreenTest {
     }
 
     // A past event above the line, one to come below it, a task due on a
-    // day under both. Inside today's UTC day, as the tests below it.
-    // Held inside it near midnight too, where 20 minutes on is tomorrow.
-    private val dayEnd = todayUtc + 86_400_000L
-    private val mixedRows = """{"id":"e1","cal":"default","meta":{"name":"Standup"},"l":${maxOf(now - 30 * 60_000, todayUtc)},"r":${maxOf(now - 20 * 60_000, todayUtc + 1_000)}},
-        {"id":"e2","cal":"default","meta":{"name":"Seed swap"},"l":${minOf(now + 20 * 60_000, dayEnd - 120_000)},"r":${minOf(now + 40 * 60_000, dayEnd - 60_000)}}"""
+    // day under both. Read in a zone where it is now past noon on the same
+    // date as UTC's, so neither event leaves today at any hour of the day.
+    private val noonZone = java.time.ZoneOffset.ofHours(12 - ((now - todayUtc) / 3_600_000L).toInt()).id
+    private val mixedRows = """{"id":"e1","cal":"default","meta":{"name":"Standup"},"l":${now - 30 * 60_000},"r":${now - 20 * 60_000}},
+        {"id":"e2","cal":"default","meta":{"name":"Seed swap"},"l":${now + 20 * 60_000},"r":${now + 40 * 60_000}}"""
 
     @Test
-    fun `Today shows events and tasks in one list with the time line between`() = home(calendar = calendar(rows = mixedRows)) {
+    fun `Today shows events and tasks in one list with the time line between`() = home(calendar = calendar(zone = noonZone, rows = mixedRows)) {
         waitUntil(timeoutMillis = 5_000) { shows("Standup") && shows("Seed swap") && shows("Buy milk") }
         val nowLine = onNode(androidx.compose.ui.test.hasContentDescription("Now, ", substring = true)).fetchSemanticsNode().boundsInRoot.top
         val standup = onNodeWithText("Standup").fetchSemanticsNode().boundsInRoot.top
@@ -767,14 +767,14 @@ class HomeScreenTest {
     }
 
     @Test
-    fun `an event that is over reads its hours, and only one under way reads Now`() = home(calendar = calendar(rows = mixedRows)) {
+    fun `an event that is over reads its hours, and only one under way reads Now`() = home(calendar = calendar(zone = noonZone, rows = mixedRows)) {
         waitUntil(timeoutMillis = 5_000) { shows("Standup") }
         assertTrue(!shows("Now · until"), "Standup ended 20 minutes ago")
         assertTrue(shows("–"), "it reads its own hours")
     }
 
     @Test
-    fun `a past event is still there, and a tap on it opens the calendar`() = home(calendar = calendar(rows = mixedRows)) {
+    fun `a past event is still there, and a tap on it opens the calendar`() = home(calendar = calendar(zone = noonZone, rows = mixedRows)) {
         waitUntil(timeoutMillis = 5_000) { shows("Standup") }
         onNodeWithText("Standup").performClick()
         assertEquals(1, calendarOpened)
