@@ -261,6 +261,8 @@ fun OrreryScreen(
     onPause: (suspend (Int) -> Result<PauseState>)? = null,
     /** Resume proactive work immediately (orrery 157, POST /api/pause {"paused": false}). */
     onResume: (suspend () -> Result<PauseState>)? = null,
+    /** This phone's Send where I am, shown above the tabs where Orrery is on for it; null where the device sends no location. */
+    locationSharing: io.nisfeb.talon.ui.LocationSharing? = io.nisfeb.talon.ui.rememberLocationSharing(),
     actionsTab: @Composable () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -404,6 +406,10 @@ fun OrreryScreen(
             io.nisfeb.talon.ui.ErrorCard(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), onRetry = { runPause(lastPause) })
         }
         if (stack.isEmpty()) eveningReview?.let { Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { it() } }
+        // Sharing where you are with Orrery, from its own page (sneagan, 2026-12-26).
+        if (stack.isEmpty() && turnOn == null && locationSharing != null) {
+            io.nisfeb.talon.ui.SendWhereIAmRow(locationSharing, compact = true, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        }
         io.nisfeb.talon.ui.AdaptiveTabRow(
             labels = OrreryTab.entries.map { it.label },
             selected = tab.ordinal,

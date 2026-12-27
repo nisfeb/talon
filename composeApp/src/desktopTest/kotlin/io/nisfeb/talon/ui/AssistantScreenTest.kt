@@ -2,6 +2,7 @@ package io.nisfeb.talon.ui
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
@@ -266,6 +267,8 @@ class AssistantScreenTest {
         voiceController: VoiceController? = null,
         listenOnOpen: Boolean = false,
         seed: suspend AppDatabase.() -> Unit = {},
+        /** False: a phone's width, where the list and a conversation take turns, and Back leaves. */
+        wide: Boolean = true,
         block: ComposeUiTest.(AppDatabase) -> Unit,
     ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -343,13 +346,18 @@ class AssistantScreenTest {
                             LocalVoiceController provides effectiveVoice,
                             androidx.compose.ui.platform.LocalPlatformWindowInsets provides insets,
                         ) {
-                            if (showing.value) AssistantScreen(
-                                db = db, aiSettings = ai, embedder = null, onOpenMessage = { _, _, _ -> }, repo = repo,
-                                session = session, forceExpanded = true, calendar = calendar, mail = mail, orrery = orrery,
-                                onOpenChat = { opened += "chat $it" }, onOpenCalendar = { opened += "calendar" },
-                                http = decisionHttp ?: latticeBare.takeIf { withLattice },
-                                listenOnOpen = listenOnOpen,
-                            )
+                            if (showing.value) androidx.compose.foundation.layout.Box(
+                                if (wide) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.width(400.dp),
+                            ) {
+                                AssistantScreen(
+                                    db = db, aiSettings = ai, embedder = null, onOpenMessage = { _, _, _ -> }, repo = repo,
+                                    session = session, forceExpanded = wide, calendar = calendar, mail = mail, orrery = orrery,
+                                    onOpenChat = { opened += "chat $it" }, onOpenCalendar = { opened += "calendar" },
+                                    http = decisionHttp ?: latticeBare.takeIf { withLattice },
+                                    listenOnOpen = listenOnOpen,
+                                    onBack = { opened += "back" }.takeIf { !wide },
+                                )
+                            }
                         }
                     }
                 }
@@ -533,6 +541,24 @@ class AssistantScreenTest {
         waitUntil(timeoutMillis = 5_000) { shows("Tuesday, at the library.") }
     }
 
+    // On a phone (sneagan, 2026-12-26): "the back arrow today goes to chat
+    // instead of to a prior assistant list". Back from a conversation is
+    // the list of past ones, as a chat's is; Back from the list leaves.
+    @Test
+    fun `on a phone, back from a conversation is the past conversations, and back from them leaves`() = assistant(wide = false) {
+        ask("when is the book club?")
+        waitUntil(timeoutMillis = 10_000) { shows("Tuesday, at the library.") }
+        onNodeWithContentDescription("Conversations").performClick()
+        waitUntil(timeoutMillis = 5_000) { !shows("Tuesday, at the library.") && shows("when is the book club?") }
+        assertTrue("back" !in opened, "the list is still the assistant")
+        onAllNodesWithText("when is the book club?", substring = true)[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Tuesday, at the library.") }
+        onNodeWithContentDescription("Conversations").performClick()
+        waitUntil(timeoutMillis = 5_000) { !shows("Tuesday, at the library.") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { "back" in opened }
+    }
+
     // A batch of plain adds asked for one at a time, and slowly. Allow all
     // lets the rest of the answer's adds and edits through; a delete still
     // asks, and the next question starts asking again.
@@ -601,7 +627,14 @@ class AssistantScreenTest {
         ).joinToString(",")
         answer = "Here is what I found."
         ask("anything about the swap?")
-        waitUntil(timeoutMillis = 15_000) { shows("Here is what I found.") && shows("Seed catalogue") }
+        // Folded under one line that says what it is (sneagan, 2026-12-26:
+        // "I don't know what the messages are under my assistant response
+        // but they appear useless"), and opened with a tap.
+        waitUntil(timeoutMillis = 15_000) { shows("Here is what I found.") && shows("What this answer read: 1 message") }
+        assertTrue(!shows("Seeds are in the shed"), "folded until asked for")
+        assertTrue(shows("Seed swap") && shows("~bus") && shows("Seed catalogue"), "the day, the person and the mail stay open")
+        onNodeWithText("What this answer read", substring = true).performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Seeds are in the shed") }
         // The person by name and ship, the day's event, the message and the mail.
         assertTrue(shows("~bus") && shows("Today") && shows("Seed swap") && shows("Seeds are in the shed"))
         assertTrue(shows("Messages") && shows("Mail") && shows("The spring list"))
@@ -616,7 +649,7 @@ class AssistantScreenTest {
         answer = "Nothing else."
         ask("thanks")
         waitUntil(timeoutMillis = 10_000) { shows("Nothing else.") }
-        assertEquals(1, onAllNodesWithText("Seed catalogue").fetchSemanticsNodes().size)
+        assertEquals(1, onAllNodesWithText("What this answer read", substring = true).fetchSemanticsNodes().size)
     }
 
     // ─── what orrery leaves waiting ───────────────────────────────
