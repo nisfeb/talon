@@ -16,7 +16,17 @@ private const val SESSIONS_FILE = "sessions.json"
 private data class SessionsBlob(
     val sessions: List<SavedSession> = emptyList(),
     val activeShip: String? = null,
-)
+) {
+    fun active(): SavedSession? = activeShip?.let { a -> sessions.firstOrNull { it.ship == a } } ?: sessions.firstOrNull()
+}
+
+/** In the keychain, read after the first unlock since a restart, and never backed up or synced. */
+internal val callLogin: CallLogin = io.nisfeb.talon.ai.IosMcpSecretStore("io.nisfeb.talon.calls").let { keychain ->
+    CallLogin(
+        read = { keychain.readKeychain("login") },
+        write = { if (it == null) keychain.deleteKeychain("login") else keychain.writeKeychain("login", it) },
+    )
+}
 
 class IosSessionStore : SessionStore {
     private val json = Json { ignoreUnknownKeys = true }
@@ -33,7 +43,7 @@ class IosSessionStore : SessionStore {
     private fun load(): SessionsBlob? =
         file.text()?.let {
             runCatching { json.decodeFromString<SessionsBlob>(it) }.getOrNull()
-        }
+        }.also { if (file.known) callLogin.keep(it?.active()) }
 
     /** The sessions, read again while the file has not been readable, so a
      *  store built while locked finds the ships once the device unlocks. */
@@ -43,12 +53,12 @@ class IosSessionStore : SessionStore {
 
     private fun persist(overUnread: Boolean = false) {
         file.write(json.encodeToString(SessionsBlob.serializer(), loaded), overUnread)
+        if (file.known) callLogin.keep(loaded.active())
     }
 
     override fun all(): List<SavedSession> = blob.sessions
 
-    override fun active(): SavedSession? =
-        blob.let { b -> b.activeShip?.let { a -> b.sessions.firstOrNull { it.ship == a } } ?: b.sessions.firstOrNull() }
+    override fun active(): SavedSession? = blob.active()
 
     override fun activeShip(): String? = active()?.ship
 

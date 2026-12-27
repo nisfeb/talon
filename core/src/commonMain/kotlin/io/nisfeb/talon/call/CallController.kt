@@ -2433,6 +2433,9 @@ class CallController(
             return answer.await()
         }
 
+        /** Whether any controller is running in this process. */
+        fun anyStarted(): Boolean = started.value.isNotEmpty()
+
         /** Whether [callId] is answered and waiting on its ring. */
         fun answerHeld(callId: String): Boolean = held.value[callId]?.isActive == true
 

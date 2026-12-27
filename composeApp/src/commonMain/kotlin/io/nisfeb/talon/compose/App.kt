@@ -876,7 +876,9 @@ fun App(
                 session.shipName != null
             ) {
                 remember {
-                    io.nisfeb.talon.call.CallController(session, callEngineProvider, sounds = callSounds, defaults = io.nisfeb.talon.call.buildCallDefaults)
+                    // One already on a call answered before this was here, or our own.
+                    (io.nisfeb.talon.call.CallBeforeApp.adopt(session.shipName!!)
+                        ?: io.nisfeb.talon.call.CallController(session, callEngineProvider, sounds = callSounds, defaults = io.nisfeb.talon.call.buildCallDefaults))
                         .also {
                             // A recorded call tells the peer in the chat first.
                             it.recordingNotice = { peer, text -> repo.sendConfirmed(peer, text) }

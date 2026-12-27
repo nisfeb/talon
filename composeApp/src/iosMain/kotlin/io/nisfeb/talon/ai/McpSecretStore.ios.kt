@@ -90,7 +90,7 @@ class IosMcpSecretStore(
         }
     }
 
-    private fun readKeychain(account: String): String? = memScoped {
+    internal fun readKeychain(account: String): String? = memScoped {
         val serviceRef = CFBridgingRetain(service)
         val accountRef = CFBridgingRetain(account)
         val query = CFDictionaryCreateMutable(
@@ -118,7 +118,7 @@ class IosMcpSecretStore(
         }
     }
 
-    private fun writeKeychain(account: String, value: String): Boolean {
+    internal fun writeKeychain(account: String, value: String): Boolean {
         val nsData = value.encodeToByteArray().toNSData()
         val serviceRef = CFBridgingRetain(service)
         val accountRef = CFBridgingRetain(account)
@@ -176,7 +176,7 @@ class IosMcpSecretStore(
         }
     }
 
-    private fun deleteKeychain(account: String): Boolean {
+    internal fun deleteKeychain(account: String): Boolean {
         val serviceRef = CFBridgingRetain(service)
         val accountRef = CFBridgingRetain(account)
         val query = CFDictionaryCreateMutable(

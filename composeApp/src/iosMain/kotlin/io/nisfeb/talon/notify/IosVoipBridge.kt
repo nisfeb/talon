@@ -104,6 +104,9 @@ object IosVoipBridge {
     /** Set by CallPush.swift at launch. */
     var callKit: IosCallKit? = null
 
+    /** Set by CallPush.swift at launch: a call can be answered before there is a window. */
+    var rtc: io.nisfeb.talon.call.NativeRtcFactory? = null
+
     /**
      * Answered on the system's call UI. The push that rang it can be ahead
      * of the ring on the event stream, and of the app itself when it
@@ -111,12 +114,16 @@ object IosVoipBridge {
      * ends the system's call, which would sit there connected to nothing.
      */
     fun answer(callId: String) {
+        // Here on the main queue, where the app builds its own controller.
+        val early = io.nisfeb.talon.call.IosCallBeforeApp.begin()
         lateScope.launch {
-            if (io.nisfeb.talon.call.CallController.answerSoon(callId)) return@launch
-            platform.darwin.dispatch_async(platform.darwin.dispatch_get_main_queue()) {
-                callKit?.note("answer $callId: no ring to take it, or the call ended")
-                callKit?.reportEnded(callId, remote = true)
+            if (!io.nisfeb.talon.call.CallController.answerSoon(callId)) {
+                platform.darwin.dispatch_async(platform.darwin.dispatch_get_main_queue()) {
+                    callKit?.note("answer $callId: no ring to take it, or the call ended")
+                    callKit?.reportEnded(callId, remote = true)
+                }
             }
+            early?.let { io.nisfeb.talon.call.IosCallBeforeApp.finish(it) }
         }
     }
 

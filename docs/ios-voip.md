@@ -81,11 +81,15 @@ The push rings the phone, but the call itself comes on `/calls`. The answer can 
 - When no ring comes, or the caller hangs up, or another device answers, the CallKit call is ended. It does not sit there connected to nothing.
 - An end from CallKit before the ring (`endEarly`) drops the answer, so a late ring cannot open the microphone. The caller gets the reject when the ring comes.
 
-### Still open: a locked phone, app killed
+### A locked phone, app killed
 
-The saved login (`sessions.json`) is `NSFileProtectionComplete`, so it cannot be read while the phone is locked. A killed app that is answered behind the lock screen cannot sign in until the phone is unlocked and the app is opened. `App` reads the login again then. If that is within the 45 s the call joins, and if not the CallKit call ends.
+The saved logins (`sessions.json`) are `NSFileProtectionComplete`, so they cannot be read while the phone is locked, and the app's screens may not run there at all. So an answer that finds no controller running makes one for the call alone.
 
-Joining with the phone still locked needs two more things: a login that can be read after the first unlock, and a controller that does not wait for the window, if iOS makes no window for a push start.
+- **The login:** `CallLogin` keeps a copy of the active ship's address and cookie, and no other ship's, in the keychain. It can be read after the first unlock since a restart, stays on this device, and is in no backup that another device can restore. It follows every change to the saved logins and goes when the ship is signed out. The copy is made the first time the app runs unlocked, so a phone that has just updated needs one launch.
+- **The controller:** `CallBeforeApp` starts it, and `App` takes the same one over when it opens, mid-call or not. If the app never opens, it stops when the call is over.
+- **The cost:** somebody who breaks into a locked phone that has been unlocked since its last restart could read that one login. The other saved logins and API keys stay unreadable while locked.
+
+A phone that has restarted and not been unlocked yet still cannot join: nothing can be read then. The CallKit call ends after 45 s.
 
 ### Device checks
 
@@ -93,9 +97,10 @@ None of this has run on a device. `call-trace.txt` in the Files app has the time
 
 1. App killed, phone unlocked: answer from the banner. It connects.
 2. App in the background for ten minutes, phone locked: answer. It connects.
-3. App killed, phone locked: answer, then unlock and open the app within 45 s. It connects, and the login screen does not show.
-4. App killed, phone locked: answer and leave it. CallKit ends the call after 45 s.
-5. Answer, then end at once. The caller stops ringing when the app is next connected, and the microphone never opens.
+3. App killed, phone locked: answer. It connects with the phone still locked. Then unlock and open the app during the call: the call is there, still live, and the login screen does not show.
+4. Phone restarted and not unlocked: answer. CallKit ends the call after 45 s.
+5. Sign out, lock, and have the ship called: an answer does not connect.
+6. Answer, then end at once. The caller stops ringing when the app is next connected, and the microphone never opens.
 
 ## APNs environment
 

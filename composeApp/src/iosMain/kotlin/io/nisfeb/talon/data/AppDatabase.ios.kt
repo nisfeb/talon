@@ -100,7 +100,8 @@ private val UNTIL_FIRST_UNLOCK = mapOf<Any?, Any?>(NSFileProtectionKey to NSFile
  * after the lock (B4-3, sneagan's call 2026-10-18). SQLite makes -wal
  * and -shm afresh on each open, and a new file takes its folder's
  * protection, so the folder carries it. Credentials stay in the files
- * IosFiles keeps at NSFileProtectionComplete.
+ * IosFiles keeps at NSFileProtectionComplete, but for the one login a
+ * call needs, which callLogin copies to the keychain.
  */
 @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 internal fun databaseDir(): String {
