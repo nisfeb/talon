@@ -2,6 +2,7 @@ package io.nisfeb.talon.ui
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
@@ -266,6 +267,8 @@ class AssistantScreenTest {
         voiceController: VoiceController? = null,
         listenOnOpen: Boolean = false,
         seed: suspend AppDatabase.() -> Unit = {},
+        /** False: a phone's width, where the list and a conversation take turns, and Back leaves. */
+        wide: Boolean = true,
         block: ComposeUiTest.(AppDatabase) -> Unit,
     ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -343,13 +346,18 @@ class AssistantScreenTest {
                             LocalVoiceController provides effectiveVoice,
                             androidx.compose.ui.platform.LocalPlatformWindowInsets provides insets,
                         ) {
-                            if (showing.value) AssistantScreen(
-                                db = db, aiSettings = ai, embedder = null, onOpenMessage = { _, _, _ -> }, repo = repo,
-                                session = session, forceExpanded = true, calendar = calendar, mail = mail, orrery = orrery,
-                                onOpenChat = { opened += "chat $it" }, onOpenCalendar = { opened += "calendar" },
-                                http = decisionHttp ?: latticeBare.takeIf { withLattice },
-                                listenOnOpen = listenOnOpen,
-                            )
+                            if (showing.value) androidx.compose.foundation.layout.Box(
+                                if (wide) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.width(400.dp),
+                            ) {
+                                AssistantScreen(
+                                    db = db, aiSettings = ai, embedder = null, onOpenMessage = { _, _, _ -> }, repo = repo,
+                                    session = session, forceExpanded = wide, calendar = calendar, mail = mail, orrery = orrery,
+                                    onOpenChat = { opened += "chat $it" }, onOpenCalendar = { opened += "calendar" },
+                                    http = decisionHttp ?: latticeBare.takeIf { withLattice },
+                                    listenOnOpen = listenOnOpen,
+                                    onBack = { opened += "back" }.takeIf { !wide },
+                                )
+                            }
                         }
                     }
                 }
@@ -531,6 +539,24 @@ class AssistantScreenTest {
         waitUntil(timeoutMillis = 5_000) { !shows("Tuesday, at the library.") }
         onAllNodesWithText("when is the book club?", substring = true)[0].performClick()
         waitUntil(timeoutMillis = 5_000) { shows("Tuesday, at the library.") }
+    }
+
+    // On a phone (sneagan, 2026-12-26): "the back arrow today goes to chat
+    // instead of to a prior assistant list". Back from a conversation is
+    // the list of past ones, as a chat's is; Back from the list leaves.
+    @Test
+    fun `on a phone, back from a conversation is the past conversations, and back from them leaves`() = assistant(wide = false) {
+        ask("when is the book club?")
+        waitUntil(timeoutMillis = 10_000) { shows("Tuesday, at the library.") }
+        onNodeWithContentDescription("Conversations").performClick()
+        waitUntil(timeoutMillis = 5_000) { !shows("Tuesday, at the library.") && shows("when is the book club?") }
+        assertTrue("back" !in opened, "the list is still the assistant")
+        onAllNodesWithText("when is the book club?", substring = true)[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Tuesday, at the library.") }
+        onNodeWithContentDescription("Conversations").performClick()
+        waitUntil(timeoutMillis = 5_000) { !shows("Tuesday, at the library.") }
+        onNodeWithContentDescription("Back").performClick()
+        waitUntil(timeoutMillis = 5_000) { "back" in opened }
     }
 
     // A batch of plain adds asked for one at a time, and slowly. Allow all

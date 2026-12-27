@@ -522,7 +522,7 @@ internal fun SharePicker(
         confirm = DialogAction("Next", enabled = picked.isNotEmpty()) { onPicked(picked) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                androidx.compose.material3.OutlinedTextField(
+                OutlinedTextField(
                     q, { q = it }, label = { Text("Name or ship") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
                 if (shown.isEmpty()) Text(

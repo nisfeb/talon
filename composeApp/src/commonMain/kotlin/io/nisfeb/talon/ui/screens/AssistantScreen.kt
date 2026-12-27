@@ -1198,6 +1198,8 @@ fun AssistantScreen(
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val expanded = forceExpanded || maxWidth >= ExpandedThreshold
+        // A phone's own Back does what the arrow does: from a conversation, the list.
+        io.nisfeb.talon.ui.PlatformBackHandler(enabled = !expanded && !mobileShowSidebar && openJob == null) { mobileShowSidebar = true }
 
         fun clearAll() {
             scope.launch {
@@ -1311,7 +1313,14 @@ fun AssistantScreen(
                             }
                         },
                         navigationIcon = {
-                            onBack?.let { back ->
+                            // On a phone the way back from a conversation is the
+                            // list of past ones, as a chat's is (sneagan,
+                            // 2026-12-26: it went straight back to the chat).
+                            // Inside the assistant, so shown even where the bar
+                            // is the way out.
+                            if (!expanded) androidx.compose.runtime.CompositionLocalProvider(io.nisfeb.talon.ui.LocalNavRoot provides false) {
+                                io.nisfeb.talon.ui.NavIcon(onBack = { mobileShowSidebar = true }, backLabel = "Conversations")
+                            } else onBack?.let { back ->
                                 io.nisfeb.talon.ui.NavIcon(onBack = back)
                             }
                         },
@@ -2222,7 +2231,7 @@ fun AssistantScreen(
                         }
                         if (currentConvId == conv.id) newConversation()
                     },
-                    onCloseSidebar = { mobileShowSidebar = false },
+                    onLeave = onBack,
                     db = db,
                     scheduler = scheduler,
                     settingsSync = settingsSync,
@@ -2252,7 +2261,8 @@ private enum class SidebarTab(val label: String) {
  * The assistant's master pane: a [Conversations] list (select to load a
  * topic into the transcript) and, when loops are available, a [Jobs] tab
  * with a recent-runs feed plus inline loop management. On narrow screens
- * it shows a back affordance ([onCloseSidebar]) to return to the transcript.
+ * it is where a conversation's Back goes, and its own Back ([onLeave])
+ * leaves the assistant.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2266,7 +2276,7 @@ private fun AssistantSidebar(
     onSelectConversation: (AssistantConversationEntity) -> Unit,
     onRenameConversation: (AssistantConversationEntity, String) -> Unit,
     onDeleteConversation: (AssistantConversationEntity) -> Unit,
-    onCloseSidebar: () -> Unit,
+    onLeave: (() -> Unit)?,
     db: AppDatabase,
     scheduler: LoopScheduler,
     settingsSync: SettingsSync?,
@@ -2284,12 +2294,7 @@ private fun AssistantSidebar(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!expanded) {
-                    // Not out of the assistant, so the bar is no substitute.
-                    androidx.compose.runtime.CompositionLocalProvider(io.nisfeb.talon.ui.LocalNavRoot provides false) {
-                        io.nisfeb.talon.ui.NavIcon(onBack = onCloseSidebar, backLabel = "Back to assistant")
-                    }
-                }
+                if (!expanded) io.nisfeb.talon.ui.NavIcon(onBack = onLeave)
                 // The title is in the transcript's bar, once.
                 if (!expanded && !jobsEnabled) {
                     Text(
