@@ -104,13 +104,28 @@ object IosVoipBridge {
     /** Set by CallPush.swift at launch. */
     var callKit: IosCallKit? = null
 
+    /**
+     * Answered on the system's call UI. The push that rang it can be ahead
+     * of the ring on the event stream, and of the app itself when it
+     * started us, so the answer waits for the ring. One that never comes
+     * ends the system's call, which would sit there connected to nothing.
+     */
     fun answer(callId: String) {
-        actions?.onAnswer(callId)
+        lateScope.launch {
+            if (io.nisfeb.talon.call.CallController.answerSoon(callId)) return@launch
+            platform.darwin.dispatch_async(platform.darwin.dispatch_get_main_queue()) {
+                callKit?.note("answer $callId: no ring to take it, or the call ended")
+                callKit?.reportEnded(callId, remote = true)
+            }
+        }
     }
 
     fun end(callId: String) {
-        actions?.onEnd(callId)
+        actions?.onEnd(callId) ?: io.nisfeb.talon.call.CallController.endEarly(callId)
     }
+
+    /** CallKit threw its calls away: an answer still waiting goes too. */
+    fun dropAnswer(callId: String) = io.nisfeb.talon.call.CallController.dropAnswer(callId)
 
     fun setMuted(callId: String, muted: Boolean) {
         actions?.onSetMuted(callId, muted)
@@ -129,7 +144,6 @@ object IosVoipBridge {
 /** What the system call UI asks of us. Ids are %trunk call ids, or
  *  [IosCallKit.PARTY] for the party line. */
 interface IosCallActions {
-    fun onAnswer(callId: String)
     fun onEnd(callId: String)
     fun onSetMuted(callId: String, muted: Boolean)
     fun onSetHeld(callId: String, held: Boolean)

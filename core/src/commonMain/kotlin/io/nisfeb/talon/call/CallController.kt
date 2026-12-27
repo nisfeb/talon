@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -554,6 +555,7 @@ class CallController(
                         when (val up = TrunkWire.parseUpdate(fact)) {
                             is TrunkUpdate.Recv -> onSignal(up)
                             is TrunkUpdate.Handled -> {
+                                dropAnswer(up.callId)
                                 // Another of our devices answered or
                                 // declined. Stop ringing — but only for
                                 // the call we are actually ringing for,
@@ -759,8 +761,14 @@ class CallController(
             backoff = pauseAfterStream(backoff, if (openedMs != 0L) nowMs() - openedMs else null, 2_000L, CALLS_HEALTHY_MS)
             // Jittered: a ship restart drops every client at once, and a
             // fixed delay brings the whole fleet back on the same tick.
-            delay(jittered(backoff))
-            backoff = (backoff * 2).coerceAtMost(60_000L)
+            // An answer waiting on its ring cannot sit out a long pause,
+            // and its quick retries do not lengthen the ones after it.
+            if (held.value.isNotEmpty()) {
+                delay(jittered(ANSWER_RETRY_MS))
+            } else {
+                withTimeoutOrNull(jittered(backoff)) { held.first { it.isNotEmpty() } }
+                backoff = (backoff * 2).coerceAtMost(60_000L)
+            }
         }
     }
 
@@ -899,6 +907,17 @@ class CallController(
                     poke(from, TrunkSig.Hangup(id))
                 }
         }
+    }
+
+    /** Take up an answer [answerSoon] holds for [id], if that call is here. */
+    private fun takeHeldAnswer(id: String) {
+        // The state before the id: a ring sets them the other way round.
+        val s = _state.value
+        if (callId != id) return
+        // Answered in our own UI already: the hold is met, with nothing to do.
+        if (s is CallUiState.Active) held.value[id]?.complete(true)
+        // Only the one that completes it answers: a second accept is a second engine.
+        else if (s is CallUiState.Incoming && held.value[id]?.complete(true) == true) accept(forCallId = id)
     }
 
     /** Decline the ringing call; [forCallId] as for [accept]. */
@@ -1962,6 +1981,7 @@ class CallController(
                 // Declined from the notification before it rang here.
                 if (sig.id in declinedHere.value) {
                     Log.i(TAG, "ring ${sig.id} was declined here already")
+                    if (takeUntold(sig.id)) scope.launch { poke(recv.from, TrunkSig.Reject(sig.id, "declined")) }
                     return
                 }
                 // Glare: a ring FROM the ship we are currently dialing
@@ -1996,6 +2016,7 @@ class CallController(
                     pendingOffer = CompletableDeferred()
                     _state.value = CallUiState.Incoming(recv.from)
                     armRingWatchdog()
+                    takeHeldAnswer(sig.id)
                     return
                 }
                 if (!isFree) {
@@ -2018,6 +2039,7 @@ class CallController(
                 pendingOffer = CompletableDeferred()
                 _state.value = CallUiState.Incoming(recv.from)
                 armRingWatchdog()
+                takeHeldAnswer(sig.id)
             }
             is TrunkSig.Offer -> {
                 if (sig.id != callId) return
@@ -2127,6 +2149,7 @@ class CallController(
                 )
             }
             is TrunkSig.Hangup -> {
+                dropAnswer(sig.id)
                 if (sig.id != callId) return
                 endLocal("ended")
             }
@@ -2360,6 +2383,78 @@ class CallController(
 
         /** Calls declined from the notification ([declineWithoutApp]), newest last: none rings here. */
         private val declinedHere = MutableStateFlow<List<String>>(emptyList())
+
+        /** Answers given before their ring came ([answerSoon]), by call id. */
+        private val held = MutableStateFlow<Map<String, CompletableDeferred<Boolean>>>(emptyMap())
+
+        /** Calls in [declinedHere] whose caller has not been told ([endEarly]). */
+        private val untold = MutableStateFlow<Set<String>>(emptySet())
+
+        private fun takeUntold(callId: String): Boolean {
+            val had = callId in untold.value
+            untold.update { it - callId }
+            return had
+        }
+
+        /** The pause between connects while an answer waits on its ring. */
+        private const val ANSWER_RETRY_MS = 1_000L
+
+        /** Over eyre's heartbeat (about 25 s): a stream this quiet died
+         *  while the app was suspended. */
+        private const val STREAM_QUIET_MS = 30_000L
+
+        /**
+         * Answer [callId], now or when its ring gets here. The system's
+         * call UI rings from a push, which can be well ahead of the event
+         * stream, and ahead of any controller when the push started the
+         * app. A ship from wire 21 gives the ring and its offer again to a
+         * client that has just come. False when no ring came in [waitMs],
+         * or the call ended first, and the system's call should end too.
+         */
+        suspend fun answerSoon(
+            callId: String,
+            waitMs: Long = DEFAULT_RING_TIMEOUT_MS,
+            quietMs: Long = STREAM_QUIET_MS,
+        ): Boolean {
+            val answer = held.updateAndGet {
+                if (callId in it) it else it + (callId to CompletableDeferred())
+            }.getValue(callId)
+            try {
+                started.value.forEach {
+                    it.takeHeldAnswer(callId)
+                    if (!answer.isCompleted) it.channel?.endQuietStream(quietMs)
+                }
+                withTimeoutOrNull(waitMs) { answer.await() }
+            } finally {
+                // Never left to answer a call whose system UI has gone.
+                answer.complete(false)
+                held.update { if (it[callId] === answer) it - callId else it }
+            }
+            return answer.await()
+        }
+
+        /** Whether [callId] is answered and waiting on its ring. */
+        fun answerHeld(callId: String): Boolean = held.value[callId]?.isActive == true
+
+        /** Let go of an answer that is still waiting: its call is over. */
+        fun dropAnswer(callId: String) {
+            held.value[callId]?.complete(false)
+        }
+
+        /**
+         * End [callId] from the system's call UI before its ring got here.
+         * The ring does not ring when it comes, and its caller is told then.
+         */
+        fun endEarly(callId: String) {
+            dropAnswer(callId)
+            untold.update { (it + callId).toList().takeLast(DECLINED_KEPT).toSet() }
+            declinedHere.update { (it - callId + callId).takeLast(DECLINED_KEPT) }
+            // It rang here meanwhile: declined the usual way.
+            started.value.firstOrNull { it.callId == callId }?.let {
+                takeUntold(callId)
+                it.reject(forCallId = callId)
+            }
+        }
 
         /** Peeks for a line per connect, 2 s then 6 s apart: enough for a host
          *  briefly asleep, few enough not to hammer one that is gone. */

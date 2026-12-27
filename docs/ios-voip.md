@@ -71,17 +71,31 @@ added the relay APNs leg and the iOS native front half.
 - From another ship, call the iPhone. Confirm it rings backgrounded,
   then killed. Confirm answering connects.
 
-## The one code gap: cold-launch answer
+## An answer before the ring
 
-The warm path (app alive, controller already holds the ring) is wired:
-`accept`/`reject` act on it. A **killed** app woken purely by the push
-has no controller state for the call — the ring came over APNs, not
-the suspended `/calls` channel, and the caller's one-shot `%offer` may
-already have passed. Joining from cold needs the caller to **re-offer
-when the callee answers**, a small `%trunk` protocol addition. Until
-that lands, a cold answer rings and connects the CallKit UI but does
-not join media. This is device-validation work — see
-`bindNativeCallActions` in `NativeCallActions.ios.kt`.
+The push rings the phone, but the call itself comes on `/calls`. The answer can be first: the event stream sleeps while the app is suspended, and a killed app has no `CallController` at all when the push starts it.
+
+- `IosVoipBridge.answer` hands the answer to `CallController.answerSoon`, which needs no controller. It is held by call id for 45 s, the time a caller rings.
+- The first controller to hear that ring answers it. A ship on wire 21 or later gives an unanswered ring and its offer, for a minute, to a client that has just opened `/calls`.
+- An answer that waits also hurries the stream: a quiet one is ended and resumed, and a long reconnect pause is cut short.
+- When no ring comes, or the caller hangs up, or another device answers, the CallKit call is ended. It does not sit there connected to nothing.
+- An end from CallKit before the ring (`endEarly`) drops the answer, so a late ring cannot open the microphone. The caller gets the reject when the ring comes.
+
+### Still open: a locked phone, app killed
+
+The saved login (`sessions.json`) is `NSFileProtectionComplete`, so it cannot be read while the phone is locked. A killed app that is answered behind the lock screen cannot sign in until the phone is unlocked and the app is opened. `App` reads the login again then. If that is within the 45 s the call joins, and if not the CallKit call ends.
+
+Joining with the phone still locked needs two more things: a login that can be read after the first unlock, and a controller that does not wait for the window, if iOS makes no window for a push start.
+
+### Device checks
+
+None of this has run on a device. `call-trace.txt` in the Files app has the times.
+
+1. App killed, phone unlocked: answer from the banner. It connects.
+2. App in the background for ten minutes, phone locked: answer. It connects.
+3. App killed, phone locked: answer, then unlock and open the app within 45 s. It connects, and the login screen does not show.
+4. App killed, phone locked: answer and leave it. CallKit ends the call after 45 s.
+5. Answer, then end at once. The caller stops ringing when the app is next connected, and the microphone never opens.
 
 ## APNs environment
 

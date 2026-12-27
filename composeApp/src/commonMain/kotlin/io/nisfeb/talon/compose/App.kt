@@ -635,6 +635,14 @@ fun App(
         loginNotice = io.nisfeb.talon.ui.screens.lapsedLoginNotice(ship)
     }
 
+    // Started behind the lock screen (a call's push), iOS keeps the saved
+    // sign-in unreadable, and this began signed out. In front, it reads.
+    LaunchedEffect(appForeground) {
+        appForeground?.collect { front ->
+            if (front && loggedInShip == null && addingFrom == null) loggedInShip = sessionStore.active()?.ship
+        }
+    }
+
     // Keyboard-shortcut request flags. Hoisted outside key() so the
     // onPreviewKeyEvent handler (on the Surface inside key()) can flip
     // them, and DmListScreen (also inside key()) can consume them.
