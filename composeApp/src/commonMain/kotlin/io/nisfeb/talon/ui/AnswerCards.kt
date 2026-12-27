@@ -63,6 +63,17 @@ fun AnswerCard(card: DictationCard, open: (String) -> Unit) {
     if (card.mail.isNotEmpty()) Mail(card.mail, open)
 }
 
+/**
+ * The chat messages a run read, in one line: the text assistant folds
+ * those rows under it (sneagan, 2026-12-26: "I don't know what the
+ * messages are under my assistant response but they appear useless").
+ * The days, tasks, people and mail stay open: for "how does my day
+ * look" the day and the unread mail are the answer. Null when the run
+ * read none.
+ */
+fun readSummary(card: DictationCard): String? = card.messages.size.takeIf { it > 0 }
+    ?.let { "What this answer read: $it ${if (it == 1) "message" else "messages"}" }
+
 /** What a tap on a calendar row opens. */
 const val CALENDAR_LINK = "calendar:"
 

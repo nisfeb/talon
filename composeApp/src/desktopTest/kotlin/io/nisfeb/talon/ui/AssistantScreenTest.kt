@@ -627,7 +627,14 @@ class AssistantScreenTest {
         ).joinToString(",")
         answer = "Here is what I found."
         ask("anything about the swap?")
-        waitUntil(timeoutMillis = 15_000) { shows("Here is what I found.") && shows("Seed catalogue") }
+        // Folded under one line that says what it is (sneagan, 2026-12-26:
+        // "I don't know what the messages are under my assistant response
+        // but they appear useless"), and opened with a tap.
+        waitUntil(timeoutMillis = 15_000) { shows("Here is what I found.") && shows("What this answer read: 1 message") }
+        assertTrue(!shows("Seeds are in the shed"), "folded until asked for")
+        assertTrue(shows("Seed swap") && shows("~bus") && shows("Seed catalogue"), "the day, the person and the mail stay open")
+        onNodeWithText("What this answer read", substring = true).performClick()
+        waitUntil(timeoutMillis = 5_000) { shows("Seeds are in the shed") }
         // The person by name and ship, the day's event, the message and the mail.
         assertTrue(shows("~bus") && shows("Today") && shows("Seed swap") && shows("Seeds are in the shed"))
         assertTrue(shows("Messages") && shows("Mail") && shows("The spring list"))
@@ -642,7 +649,7 @@ class AssistantScreenTest {
         answer = "Nothing else."
         ask("thanks")
         waitUntil(timeoutMillis = 10_000) { shows("Nothing else.") }
-        assertEquals(1, onAllNodesWithText("Seed catalogue").fetchSemanticsNodes().size)
+        assertEquals(1, onAllNodesWithText("What this answer read", substring = true).fetchSemanticsNodes().size)
     }
 
     // ─── what orrery leaves waiting ───────────────────────────────

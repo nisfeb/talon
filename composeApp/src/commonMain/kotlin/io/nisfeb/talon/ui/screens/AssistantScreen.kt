@@ -1818,8 +1818,21 @@ fun AssistantScreen(
                                                         i++
                                                     }
                                                     is Line.Card -> {
-                                                        androidx.compose.foundation.text.selection.DisableSelection {
-                                                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { io.nisfeb.talon.ui.AnswerCard(line.card, openCard) }
+                                                        // The chat messages it read are folded under what
+                                                        // they are: drawn open, they read as part of the
+                                                        // answer, and were mostly noise.
+                                                        androidx.compose.runtime.key(line) {
+                                                            var open by remember { mutableStateOf(false) }
+                                                            val read = io.nisfeb.talon.ui.readSummary(line.card)
+                                                            androidx.compose.foundation.text.selection.DisableSelection {
+                                                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                                    io.nisfeb.talon.ui.AnswerCard(line.card.copy(messages = emptyList()), openCard)
+                                                                    if (read != null) io.nisfeb.talon.ui.TextButton(onClick = { open = !open }) {
+                                                                        Text(read + if (open) " ▴" else " ▾")
+                                                                    }
+                                                                    if (open) io.nisfeb.talon.ui.AnswerCard(io.nisfeb.talon.ai.DictationCard(messages = line.card.messages), openCard)
+                                                                }
+                                                            }
                                                         }
                                                         i++
                                                     }
