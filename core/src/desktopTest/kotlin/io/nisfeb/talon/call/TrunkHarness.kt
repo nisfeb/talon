@@ -120,10 +120,14 @@ internal class TrunkHarness(ship: String = "~nec") {
             }
             req.url.encodedPath.also { opened += it to req.headers["Last-Event-ID"] } in reaped ->
                 respond("", HttpStatusCode.NotFound)
-            else -> respond(
-                sse.also { streams.incrementAndGet() }, HttpStatusCode.OK,
-                headersOf(HttpHeaders.ContentType, "text/event-stream"),
-            )
+            else -> {
+                // Our reader hung up on the last one: a new GET gets a new one.
+                if (sse.isClosedForWrite) sse = ByteChannel(autoFlush = true)
+                respond(
+                    sse.also { streams.incrementAndGet() }, HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "text/event-stream"),
+                )
+            }
         }
     }
 

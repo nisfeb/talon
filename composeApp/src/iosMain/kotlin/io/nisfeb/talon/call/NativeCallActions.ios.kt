@@ -20,8 +20,8 @@ import kotlinx.coroutines.launch
  * Ids are %trunk call ids, and [IosCallKit.PARTY] for the line, which
  * is how Swift maps a CallKit UUID back to what we mean.
  *
- * Still not handled — the cold path: a killed app woken purely by the
- * VoIP push has no controller state for the call. See docs/ios-voip.md.
+ * An answer or an end can come before the ring is here, or before this
+ * is bound: see [CallController.answerSoon] and docs/ios-voip.md.
  */
 actual fun bindNativeCallActions(
     controller: CallController,
@@ -60,11 +60,12 @@ internal object IosCallKitCalls {
         // resumed unmutes — only if the hold is what muted.
         var heldMute = false
         IosVoipBridge.actions = object : IosCallActions {
-            override fun onAnswer(callId: String) = controller.accept(forCallId = callId)
-
             override fun onEnd(callId: String) {
                 when {
                     callId == IosCallKit.PARTY -> party?.leave()
+                    // Its ring has not got here: there is nothing to hang up yet.
+                    controller.currentCallId == null || CallController.answerHeld(callId) ->
+                        CallController.endEarly(callId)
                     controller.state.value is CallUiState.Incoming -> controller.reject()
                     else -> controller.hangup()
                 }
@@ -135,7 +136,10 @@ internal object IosCallKitCalls {
                     reported = controller.currentCallId; outgoing = false; connected = false; lastMuted = null
                 }
                 is CallUiState.Active -> {
+                    // A ring answered as it lands can be Active before
+                    // this sees it Incoming, and must still be ended.
                     val id = reported ?: controller.currentCallId ?: s.peer
+                    reported = id
                     if (!connected) {
                         if (outgoing) kit.reportConnected(id) else kit.reportAnswered(id)
                         connected = true
@@ -144,11 +148,11 @@ internal object IosCallKitCalls {
                 }
                 is CallUiState.Ended -> {
                     reported?.let { kit.reportEnded(it, remote = true) }
-                    reported = null; connected = false; lastMuted = null
+                    reported = null; outgoing = false; connected = false; lastMuted = null
                 }
                 CallUiState.None -> {
                     reported?.let { kit.reportEnded(it, remote = false) }
-                    reported = null; connected = false; lastMuted = null
+                    reported = null; outgoing = false; connected = false; lastMuted = null
                 }
             }
         }

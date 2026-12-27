@@ -285,6 +285,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, PKPushRegistryDelegate, CXPr
                 // beside the live one: two bars, and CallKit's audio
                 // going to the phantom while the real call went silent.
                 CallTrace.log("ring-cancel \(callId): our own accept, re-reporting live uuid")
+                // Unless the answer still waits on its ring: then nothing of
+                // ours was sent, another device took the call, and letting
+                // the answer go ends this one. No-op once it is taken.
+                IosVoipBridge.shared.dropAnswer(callId: callId)
                 let update = CXCallUpdate()
                 update.remoteHandle = CXHandle(type: .generic, value: from)
                 update.localizedCallerName = from
@@ -368,6 +372,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, PKPushRegistryDelegate, CXPr
     // MARK: - CallKit
 
     func providerDidReset(_ provider: CXProvider) {
+        // An answer still waiting on its ring must not open the mic later.
+        for uuid in answered {
+            if let callId = uuidToCallId[uuid] { IosVoipBridge.shared.dropAnswer(callId: callId) }
+        }
         uuidToCallId.removeAll()
         callIdToUuid.removeAll()
         answered.removeAll()

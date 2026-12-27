@@ -283,6 +283,11 @@ class UrbitChannel internal constructor(
     val streamIdleMs: Long
         get() = lastStreamMs.let { if (it == 0L) Long.MAX_VALUE else nowMs() - it }
 
+    /** End the open stream if it has been quiet for [quietMs], so its reader resumes it at once. */
+    fun endQuietStream(quietMs: Long) {
+        if (lastStreamMs != 0L && streamIdleMs > quietMs) streamInbox?.close(IllegalStateException("the event stream went quiet"))
+    }
+
     /** When anything last arrived on the event stream, heartbeats included; 0 before it connects. */
     @Volatile
     var lastStreamMs: Long = 0L

@@ -2725,6 +2725,44 @@ class AppShellTest {
         assertTrue(after.none { it.startsWith("GET /~/channel/") }, "no stream for a ship not open: $after")
     }
 
+    // A call's push starts an iPhone's app behind the lock screen, where the
+    // saved sign-in cannot be read: unlocked, it still showed the login form.
+    @Test
+    fun `started while the sign-in could not be read, the app opens the ship once in front`() {
+        val saved = twoShips()
+        var locked = true
+        val store = object : io.nisfeb.talon.urbit.SessionStore by saved {
+            override fun all() = if (locked) emptyList() else saved.all()
+            override fun active() = if (locked) null else saved.active()
+            override fun activeShip() = active()?.ship
+        }
+        val front = kotlinx.coroutines.flow.MutableStateFlow(false)
+        app(sessions = { store }, foreground = front, waitForHome = false) {
+            waitUntil(timeoutMillis = 10_000) { showing("Connect") }
+            locked = false
+            front.value = true
+            home()
+            assertTrue(!showing("Connect"))
+        }
+    }
+
+    @Test
+    fun `coming back to the app while adding a ship stays on the login form`() {
+        val front = kotlinx.coroutines.flow.MutableStateFlow(true)
+        app(foreground = front) {
+            onNodeWithContentDescription("Switch node").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Add node") }
+            onNodeWithText("Add node").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Connect") }
+            front.value = false
+            waitForIdle()
+            front.value = true
+            waitForIdle()
+            mainClock.advanceTimeBy(1_000)
+            assertTrue(showing("Connect") && !present("New message"))
+        }
+    }
+
     // Picking the ship already open in the switcher closed the chat on screen.
     @Test
     fun `picking the ship already open keeps the chat`() = app(seed = {
