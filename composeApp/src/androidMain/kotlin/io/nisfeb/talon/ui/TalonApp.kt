@@ -2336,7 +2336,7 @@ fun TalonApp(
                 )
             }
 
-            locationsOpen -> io.nisfeb.talon.ui.LocationsScreen(onBack = { locationsOpen = false }, modifier = mod)
+            locationsOpen -> io.nisfeb.talon.ui.LocationsScreen(onBack = { locationsOpen = false }, modifier = mod, searchContacts = { app.db.contacts().search(it) }, us = loggedInShip)
 
             bookmarksOpen -> BookmarksScreen(
                 db = app.db,

@@ -1266,27 +1266,7 @@ private fun ReadingRow(orrery: OrreryRepo, here: Boolean, spent: Double?) {
 @Composable
 private fun LocationRow() {
     val sharing = io.nisfeb.talon.ui.rememberLocationSharing() ?: return
-    val scope = rememberCoroutineScope()
-    val on by sharing.on.collectAsState()
-    var note by remember { mutableStateOf<String?>(null) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Send where I am", style = MaterialTheme.typography.bodyMedium)
-            // It said "Never the coordinates", but since orrery 69 each fix also
-            // goes up to the metre, for the leave alert (2026-11-01).
-            Quiet("When this phone moves a few hundred metres, it tells Orrery on your node where you are, to the metre, for leave alerts and the shares you start. What Orrery learns about you keeps only the place, or the neighbourhood or town.")
-            if (on && !sharing.allowed()) Quiet("Location access for Groundwire is off, or not all the time, so nothing is sent.", error = true)
-            if (on && !sharing.names) Quiet("This phone cannot look place names up, so only places Orrery knows are sent.")
-        }
-        Switch(checked = on, onCheckedChange = { want ->
-            note = null
-            scope.launch {
-                if (!want) sharing.stop()
-                else if (!sharing.start()) note = "Groundwire needs location access all the time to hear a move with the app closed."
-            }
-        })
-    }
-    note?.let { Quiet(it, error = true) }
+    io.nisfeb.talon.ui.SendWhereIAmRow(sharing)
 }
 
 @Composable

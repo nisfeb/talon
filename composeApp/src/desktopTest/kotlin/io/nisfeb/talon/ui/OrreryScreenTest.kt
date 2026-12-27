@@ -68,6 +68,7 @@ class OrreryScreenTest {
         onPause: (suspend (Int) -> Result<io.nisfeb.talon.orrery.PauseState>)? = null,
         onResume: (suspend () -> Result<io.nisfeb.talon.orrery.PauseState>)? = null,
         actionsTab: @androidx.compose.runtime.Composable () -> Unit = { Text("The actions list") },
+        locationSharing: LocationSharing? = null,
         block: ComposeUiTest.() -> Unit,
     ) = runComposeUiTest {
         val item = mutableStateOf(openItem)
@@ -95,12 +96,43 @@ class OrreryScreenTest {
                         onPause = onPause,
                         onResume = onResume,
                         actionsTab = actionsTab,
+                        locationSharing = locationSharing,
                     )
                 }
             }
         }
         block()
     }
+
+    /** The phone's Send where I am, as a phone has it: off until turned on. */
+    private class FakeSending : LocationSharing {
+        override val on = kotlinx.coroutines.flow.MutableStateFlow(false)
+        override fun allowed() = true
+        override val names = true
+        var starts = 0
+        override suspend fun start(): Boolean { starts++; on.value = true; return true }
+        override fun stop() { on.value = false }
+    }
+
+    @Test
+    fun `the Orrery tab turns Send where I am on and off`() {
+        val sending = FakeSending()
+        orrery(locationSharing = sending) {
+            waitUntil(timeoutMillis = 5_000) { shows("Send where I am") }
+            onNodeWithText("Send where I am").performClick()
+            waitUntil(timeoutMillis = 5_000) { sending.on.value }
+            assertEquals(1, sending.starts)
+            onNodeWithText("Send where I am").performClick()
+            waitUntil(timeoutMillis = 5_000) { !sending.on.value }
+        }
+    }
+
+    @Test
+    fun `where orrery is not on for this device, the Orrery tab offers no Send where I am`() =
+        orrery(view = null, turnOn = { Result.success(Unit) }, locationSharing = FakeSending()) {
+            waitForIdle()
+            assertTrue(!shows("Send where I am"))
+        }
 
     private fun ComposeUiTest.shows(text: String) = onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 

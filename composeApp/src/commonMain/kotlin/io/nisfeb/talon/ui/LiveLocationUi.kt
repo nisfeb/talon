@@ -7,6 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import io.nisfeb.talon.data.ContactEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -381,9 +387,19 @@ const val LIVE_REREAD_MS = 60_000L
  * starts while the page is open appears on it.
  */
 @Composable
-fun LocationsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun LocationsScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** The contacts whose name or ship holds the text, as [io.nisfeb.talon.data.ContactDao.search] has them: for Share my location. */
+    searchContacts: (String) -> Flow<List<ContactEntity>> = { flowOf(emptyList()) },
+    /** The signed-in ship, never offered as someone to share with. */
+    us: String? = null,
+) {
     val live = LocalLiveLocation.current
     val shares = live?.shares?.collectAsState()?.value
+    // Share my location from here (sneagan, 2026-12-26): who first, then the profile's choices.
+    var picking by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     val inbound = shares?.inbound.orEmpty()
     // The map first where there is one and someone to show on it.
     var listChosen by remember { mutableStateOf<Boolean?>(null) }
@@ -401,6 +417,15 @@ fun LocationsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             if (canMap) TextButton(onClick = { listChosen = !list }) {
                 Text(if (list) "Map" else locationsListLabel(shares?.asks.orEmpty().size))
             }
+            if (live?.canShare == true) TextButton(onClick = { picking = true }) { Text("Share my location") }
+        }
+        if (picking) SharePicker(searchContacts, us, onPicked = { picking = false; picked = it }, onDismiss = { picking = false })
+        picked?.let { who ->
+            ShareLocationDialog(
+                who.map { it.first },
+                if (who.size == 1) "Share where you are with ${who.single().second}" else "Share where you are with ${who.size} people",
+                exactFirst = true, onDone = { picked = null },
+            )
         }
         androidx.compose.material3.HorizontalDivider()
         if (live == null) return@Column
@@ -464,6 +489,117 @@ fun LocationsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * Who to share where you are with, from Locations: contacts whose name
+ * or ship holds what is typed, and a ship typed in full though it is no
+ * contact. Up to [GROUP_SHARE_MAX], one grant each. Answers each ship
+ * with the name it is shown by.
+ */
+@Composable
+internal fun SharePicker(
+    search: (String) -> Flow<List<ContactEntity>>,
+    us: String?,
+    onPicked: (List<Pair<String, String>>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var q by remember { mutableStateOf("") }
+    val needle = q.trim()
+    val found by remember(needle) {
+        if (needle.isEmpty()) flowOf(emptyList()) else search(io.nisfeb.talon.data.escapeLikeNeedle(needle))
+    }.collectAsState(emptyList())
+    var picked by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    val typed = needle.lowercase().let { if (it.startsWith("~")) it else "~$it" }
+        .takeIf { needle.isNotEmpty() && io.nisfeb.talon.urbit.isValidPatp(it) && it != us && found.none { c -> c.ship == it } }
+    // The picked stay in sight while the search moves on.
+    val shown = picked.map { Triple(it.first, it.second, false) } +
+        found.filter { it.ship != us && picked.none { p -> p.first == it.ship } }
+            .map { Triple(it.ship, it.nickname?.takeIf(String::isNotBlank) ?: shipHandle(it.ship), false) } +
+        listOfNotNull(typed?.takeIf { t -> picked.none { it.first == t } }?.let { Triple(it, shipHandle(it), true) })
+    TalonDialog(
+        onDismissRequest = onDismiss,
+        title = "Share where you are with",
+        confirm = DialogAction("Next", enabled = picked.isNotEmpty()) { onPicked(picked) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                androidx.compose.material3.OutlinedTextField(
+                    q, { q = it }, label = { Text("Name or ship") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                if (shown.isEmpty()) Text(
+                    if (needle.isEmpty()) "Type a name or a ship." else "No contact or ship by that name.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    shown.forEach { (ship, name, stranger) ->
+                        val on = picked.any { it.first == ship }
+                        Row(
+                            Modifier.fillMaxWidth().toggleable(
+                                value = on, enabled = on || picked.size < GROUP_SHARE_MAX, role = Role.Checkbox,
+                                onValueChange = { picked = if (it) picked + (ship to name) else picked.filter { p -> p.first != ship } },
+                            ).padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null)
+                            Column(Modifier.padding(start = 8.dp)) {
+                                Text(name, style = MaterialTheme.typography.bodyLarge)
+                                val detail = if (stranger) "Not in your contacts" else shipHandle(ship).takeIf { it != name }
+                                detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            }
+                        }
+                    }
+                }
+                if (picked.size >= GROUP_SHARE_MAX) Text(
+                    "$GROUP_SHARE_MAX at most at once.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}
+
+/**
+ * Send where I am: the phone tells orrery where the owner is when they
+ * move. One switch per device, in Settings and on the Orrery page; the
+ * whole row turns it. [compact] leaves out the long account of what is
+ * sent, for a page where it sits above other things.
+ */
+@Composable
+fun SendWhereIAmRow(sharing: LocationSharing, compact: Boolean = false, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    val on by sharing.on.collectAsState()
+    var note by remember { mutableStateOf<String?>(null) }
+    val quiet = MaterialTheme.typography.bodySmall
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    val bad = MaterialTheme.colorScheme.error
+    Column(modifier) {
+        Row(
+            Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = { want ->
+                note = null
+                scope.launch {
+                    if (!want) sharing.stop()
+                    else if (!sharing.start()) note = "Groundwire needs location access all the time to hear a move with the app closed."
+                }
+            }),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Send where I am", style = MaterialTheme.typography.bodyMedium)
+                // It said "Never the coordinates", but since orrery 69 each fix also
+                // goes up to the metre, for the leave alert (2026-11-01).
+                if (!compact) Text(SEND_WHERE_I_AM_DETAIL, style = quiet, color = grey)
+                else Text(if (on) "Orrery hears where you are when you move, for leave alerts." else "Off: leave alerts are worked out from home.", style = quiet, color = grey)
+                if (on && !sharing.allowed()) Text("Location access for Groundwire is off, or not all the time, so nothing is sent.", style = quiet, color = bad)
+                if (on && !sharing.names && !compact) Text("This phone cannot look place names up, so only places Orrery knows are sent.", style = quiet, color = grey)
+            }
+            Switch(checked = on, onCheckedChange = null)
+        }
+        note?.let { Text(it, style = quiet, color = bad) }
+    }
+}
+
+/** What Settings says under Send where I am. */
+internal const val SEND_WHERE_I_AM_DETAIL =
+    "When this phone moves a few hundred metres, it tells Orrery on your node where you are, to the metre, for leave alerts and the shares you start. What Orrery learns about you keeps only the place, or the neighbourhood or town."
 
 /** The map's way to the list, saying when someone waits there for an answer. */
 internal fun locationsListLabel(asks: Int): String = if (asks > 0) "List ($asks waiting)" else "List"

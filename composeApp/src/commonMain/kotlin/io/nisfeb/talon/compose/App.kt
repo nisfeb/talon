@@ -3226,7 +3226,7 @@ fun App(
                         onOpenWebSettings = onOpenCalendarPage,
                         db = db, chat = repo, mail = mailRepo, ourShip = ship,
                     )
-                    showLocations -> io.nisfeb.talon.ui.LocationsScreen(onBack = { showLocations = false })
+                    showLocations -> io.nisfeb.talon.ui.LocationsScreen(onBack = { showLocations = false }, searchContacts = { db.contacts().search(it) }, us = ship)
                     showBookmarks -> BookmarksScreen(
                         db = db,
                         repo = repo,
