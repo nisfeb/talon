@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import io.nisfeb.talon.data.ContactEntity
@@ -399,7 +400,7 @@ fun LocationsScreen(
     val shares = live?.shares?.collectAsState()?.value
     // Share my location from here (sneagan, 2026-12-26): who first, then the profile's choices.
     var picking by remember { mutableStateOf(false) }
-    var picked by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    var picked by remember { mutableStateOf<List<SharePick>?>(null) }
     val inbound = shares?.inbound.orEmpty()
     // The map first where there is one and someone to show on it.
     var listChosen by remember { mutableStateOf<Boolean?>(null) }
@@ -417,14 +418,18 @@ fun LocationsScreen(
             if (canMap) TextButton(onClick = { listChosen = !list }) {
                 Text(if (list) "Map" else locationsListLabel(shares?.asks.orEmpty().size))
             }
-            if (live?.canShare == true) TextButton(onClick = { picking = true }) { Text("Share my location") }
+            // An icon: beside Map or List (3 waiting) a label left the title no room on a phone.
+            if (live?.canShare == true) IconButton(tip = "Share my location", onClick = { picking = true }) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Share, contentDescription = "Share my location")
+            }
         }
         if (picking) SharePicker(searchContacts, us, onPicked = { picking = false; picked = it }, onDismiss = { picking = false })
         picked?.let { who ->
             ShareLocationDialog(
-                who.map { it.first },
-                if (who.size == 1) "Share where you are with ${who.single().second}" else "Share where you are with ${who.size} people",
-                exactFirst = true, onDone = { picked = null },
+                who.map { it.ship },
+                if (who.size == 1) "Share where you are with ${who.single().name}" else "Share where you are with ${who.size} people",
+                // To the metre only for one contact, as a profile's share; the area for a crowd or a stranger, as a group's.
+                exactFirst = who.size == 1 && who.single().contact, onDone = { picked = null },
             )
         }
         androidx.compose.material3.HorizontalDivider()
@@ -493,14 +498,13 @@ fun LocationsScreen(
 /**
  * Who to share where you are with, from Locations: contacts whose name
  * or ship holds what is typed, and a ship typed in full though it is no
- * contact. Up to [GROUP_SHARE_MAX], one grant each. Answers each ship
- * with the name it is shown by.
+ * contact. Up to [GROUP_SHARE_MAX], one grant each.
  */
 @Composable
 internal fun SharePicker(
     search: (String) -> Flow<List<ContactEntity>>,
     us: String?,
-    onPicked: (List<Pair<String, String>>) -> Unit,
+    onPicked: (List<SharePick>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var q by remember { mutableStateOf("") }
@@ -508,14 +512,14 @@ internal fun SharePicker(
     val found by remember(needle) {
         if (needle.isEmpty()) flowOf(emptyList()) else search(io.nisfeb.talon.data.escapeLikeNeedle(needle))
     }.collectAsState(emptyList())
-    var picked by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    var picked by remember { mutableStateOf(listOf<SharePick>()) }
     val typed = needle.lowercase().let { if (it.startsWith("~")) it else "~$it" }
         .takeIf { needle.isNotEmpty() && io.nisfeb.talon.urbit.isValidPatp(it) && it != us && found.none { c -> c.ship == it } }
     // The picked stay in sight while the search moves on.
-    val shown = picked.map { Triple(it.first, it.second, false) } +
-        found.filter { it.ship != us && picked.none { p -> p.first == it.ship } }
-            .map { Triple(it.ship, it.nickname?.takeIf(String::isNotBlank) ?: shipHandle(it.ship), false) } +
-        listOfNotNull(typed?.takeIf { t -> picked.none { it.first == t } }?.let { Triple(it, shipHandle(it), true) })
+    val shown = picked +
+        found.filter { it.ship != us && picked.none { p -> p.ship == it.ship } }
+            .map { SharePick(it.ship, it.nickname?.takeIf(String::isNotBlank) ?: shipHandle(it.ship), contact = true) } +
+        listOfNotNull(typed?.takeIf { t -> picked.none { it.ship == t } }?.let { SharePick(it, shipHandle(it), contact = false) })
     TalonDialog(
         onDismissRequest = onDismiss,
         title = "Share where you are with",
@@ -530,19 +534,20 @@ internal fun SharePicker(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Column(Modifier.heightIn(max = 320.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                    shown.forEach { (ship, name, stranger) ->
-                        val on = picked.any { it.first == ship }
+                    shown.forEach { pick ->
+                        val (ship, name, contact) = pick
+                        val on = picked.any { it.ship == ship }
                         Row(
                             Modifier.fillMaxWidth().toggleable(
                                 value = on, enabled = on || picked.size < GROUP_SHARE_MAX, role = Role.Checkbox,
-                                onValueChange = { picked = if (it) picked + (ship to name) else picked.filter { p -> p.first != ship } },
+                                onValueChange = { picked = if (it) picked + pick else picked.filter { p -> p.ship != ship } },
                             ).padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null)
                             Column(Modifier.padding(start = 8.dp)) {
                                 Text(name, style = MaterialTheme.typography.bodyLarge)
-                                val detail = if (stranger) "Not in your contacts" else shipHandle(ship).takeIf { it != name }
+                                val detail = if (!contact) "Not in your contacts" else shipHandle(ship).takeIf { it != name }
                                 detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             }
                         }
@@ -556,6 +561,9 @@ internal fun SharePicker(
         },
     )
 }
+
+/** Someone picked to share with, by the name they are shown by, and whether they are in the contacts. */
+internal data class SharePick(val ship: String, val name: String, val contact: Boolean)
 
 /**
  * Send where I am: the phone tells orrery where the owner is when they

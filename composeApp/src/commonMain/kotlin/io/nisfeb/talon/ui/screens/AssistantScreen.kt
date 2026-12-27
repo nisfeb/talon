@@ -102,6 +102,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
@@ -1200,6 +1202,8 @@ fun AssistantScreen(
         val expanded = forceExpanded || maxWidth >= ExpandedThreshold
         // A phone's own Back does what the arrow does: from a conversation, the list.
         io.nisfeb.talon.ui.PlatformBackHandler(enabled = !expanded && !mobileShowSidebar && openJob == null) { mobileShowSidebar = true }
+        // And from a job, the list it was opened from, as its arrow does.
+        io.nisfeb.talon.ui.PlatformBackHandler(enabled = !expanded && openJob != null) { openJob = null; mobileShowSidebar = true }
 
         fun clearAll() {
             scope.launch {
@@ -1827,7 +1831,10 @@ fun AssistantScreen(
                                                             androidx.compose.foundation.text.selection.DisableSelection {
                                                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                                                     io.nisfeb.talon.ui.AnswerCard(line.card.copy(messages = emptyList()), openCard)
-                                                                    if (read != null) io.nisfeb.talon.ui.TextButton(onClick = { open = !open }) {
+                                                                    if (read != null) io.nisfeb.talon.ui.TextButton(
+                                                                        onClick = { open = !open },
+                                                                        modifier = Modifier.semantics { stateDescription = if (open) "Shown" else "Folded" },
+                                                                    ) {
                                                                         Text(read + if (open) " ▴" else " ▾")
                                                                     }
                                                                     if (open) io.nisfeb.talon.ui.AnswerCard(io.nisfeb.talon.ai.DictationCard(messages = line.card.messages), openCard)
@@ -2242,7 +2249,11 @@ fun AssistantScreen(
                             historyDao.deleteForConversation(conv.id)
                             convDao.delete(conv.id)
                         }
-                        if (currentConvId == conv.id) newConversation()
+                        if (currentConvId == conv.id) {
+                            newConversation()
+                            // On a phone the list is where Back led: deleting from it stays there.
+                            if (!expanded) mobileShowSidebar = true
+                        }
                     },
                     onLeave = onBack,
                     db = db,

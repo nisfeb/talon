@@ -5,7 +5,9 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -105,12 +107,13 @@ class LocationsShareTest {
         waitUntil(timeoutMillis = 5_000) { shows(text) }
         onNodeWithText(text).performClick()
     }
+    private fun ComposeUiTest.openPicker() = onNodeWithContentDescription("Share my location").performClick()
     private fun ComposeUiTest.search(q: String) = onNode(hasSetTextAction()).performTextInput(q)
     private fun FakeShip.shared() = api.filter { "/location/share" in it }
 
     @Test
     fun `Share my location finds a contact by name and shares with them`() = locations { ship ->
-        tap("Share my location")
+        openPicker()
         search("bus")
         tap("Bus Driver")
         tap("Next")
@@ -123,20 +126,20 @@ class LocationsShareTest {
     }
 
     @Test
-    fun `a ship typed in full is offered though it is no contact`() = locations { ship ->
-        tap("Share my location")
+    fun `a ship typed in full is offered though it is no contact, and gets the area unless asked`() = locations { ship ->
+        openPicker()
         search("sampel-palnet")
         tap("Not in your contacts")
         tap("Next")
         waitUntil(timeoutMillis = 5_000) { shows("Share where you are with ~sampel-palnet") }
         onNodeWithText("Share").performClick()
         waitUntil(timeoutMillis = 5_000) { ship.shared().isNotEmpty() }
-        assertTrue(ship.shared().single().contains(""""ship":"~sampel-palnet""""), ship.shared().toString())
+        assertTrue(ship.shared().single().contains(""""ship":"~sampel-palnet"""") && ship.shared().single().contains(""""precision":"area""""), ship.shared().toString())
     }
 
     @Test
-    fun `several people picked are each shared with`() = locations { ship ->
-        tap("Share my location")
+    fun `several people picked are each shared with, the area unless asked`() = locations { ship ->
+        openPicker()
         search("~")
         tap("Bus Driver")
         tap("~nec")
@@ -145,11 +148,12 @@ class LocationsShareTest {
         onNodeWithText("Share").performClick()
         waitUntil(timeoutMillis = 5_000) { ship.shared().size == 2 }
         assertTrue(ship.shared().any { "~bus" in it } && ship.shared().any { "~nec" in it }, ship.shared().toString())
+        assertTrue(ship.shared().all { """"precision":"area"""" in it }, ship.shared().toString())
     }
 
     @Test
     fun `Next waits for someone to be picked, and what is not a ship is not offered`() = locations { _ ->
-        tap("Share my location")
+        openPicker()
         onNodeWithText("Next").assertIsNotEnabled()
         search("nobody-here")
         waitForIdle()
@@ -160,6 +164,6 @@ class LocationsShareTest {
     @Test
     fun `where this device sends no fixes, Locations offers no share`() = locations(canShare = false) { _ ->
         waitForIdle()
-        assertTrue(!shows("Share my location"))
+        assertTrue(onAllNodesWithContentDescription("Share my location").fetchSemanticsNodes().isEmpty())
     }
 }
