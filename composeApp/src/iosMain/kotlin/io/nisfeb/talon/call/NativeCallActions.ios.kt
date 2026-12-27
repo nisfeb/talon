@@ -34,6 +34,17 @@ actual fun bindNativeCallActions(
 
 internal object IosCallKitCalls {
     private var scope: CoroutineScope? = null
+    private var bound: CallController? = null
+
+    /** Let go of [controller], unless another has been bound since. */
+    fun unbind(controller: CallController) {
+        if (bound !== controller) return
+        scope?.cancel()
+        scope = null
+        bound = null
+        IosVoipBridge.actions = null
+        callUp = false; partyUp = false; publishLive()
+    }
 
     // The two halves of IosVoipBridge.callLive: a 1:1 call and a party
     // line each hold the shared audio session on their own.
@@ -53,6 +64,7 @@ internal object IosCallKitCalls {
         scope?.cancel()
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         scope = s
+        bound = controller
         // The fresh collectors below re-emit the current states at once,
         // so this is only the gap between binds.
         callUp = false; partyUp = false; publishLive()
