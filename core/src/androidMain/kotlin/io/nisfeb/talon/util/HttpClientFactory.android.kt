@@ -6,6 +6,7 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.engine.okhttp.OkHttpConfig
 import android.os.Build
 import okhttp3.DnsCache
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.android.AndroidDns
 import java.util.concurrent.TimeUnit
@@ -60,18 +61,17 @@ fun echDnsOrNull(): okhttp3.Dns? =
     }
 
 /**
- * Every client built from this shares [sharedOkHttp], so DO NOT CLOSE
- * one. Closing a Ktor client built on a preconfigured OkHttpClient
- * shuts down that client's dispatcher, which is process-wide: every
- * request the app makes afterwards fails with "executor rejected"
- * until it is restarted, and nothing about the failure points back
- * here. Build one client and keep it, or use the app's own.
+ * Each engine gets its own dispatcher and shares [sharedOkHttp]'s
+ * connection pool and settings. Ktor shuts an engine's dispatcher down
+ * when its client closes, so with one dispatcher for all of them,
+ * closing any client stopped every request in the app until a restart
+ * ("executor rejected").
  */
 actual fun httpEngineFactory(): HttpClientEngineFactory<*> =
     object : HttpClientEngineFactory<OkHttpConfig> {
         override fun create(block: OkHttpConfig.() -> Unit): HttpClientEngine =
             OkHttp.create {
-                preconfigured = sharedOkHttp
+                preconfigured = sharedOkHttp.newBuilder().dispatcher(Dispatcher()).build()
                 block()
             }
     }
