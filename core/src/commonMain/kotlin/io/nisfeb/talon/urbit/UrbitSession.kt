@@ -8,6 +8,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Cookie
 import io.ktor.http.CookieEncoding
 import io.ktor.http.Url
+import io.ktor.http.isSecure
 import io.ktor.http.isSuccess
 import io.ktor.http.parameters
 import io.ktor.http.setCookie
@@ -104,8 +105,7 @@ class UrbitSession(
                 val ship = shipFromUrbauthCookieName(cookie.name)
                     ?: error("no urbauth cookie returned")
                 // Only now, signed in, is this session changed.
-                cookieStorage.clear()
-                cookieStorage.add(Cookie(cookie.name, cookie.value, CookieEncoding.RAW, domain = Url(url).host, path = "/"))
+                cookieStorage.open(url, Cookie(cookie.name, cookie.value, CookieEncoding.RAW, domain = Url(url).host, path = "/"))
                 baseUrl = url
                 shipName = ship
                 store.save(
@@ -146,8 +146,8 @@ class UrbitSession(
         if (saved == null) return null
         // Fresh cookie context so no stale cookies from a prior ship's
         // session bleed into the new host's requests.
-        cookieStorage.clear()
-        cookieStorage.add(
+        cookieStorage.open(
+            saved.shipUrl,
             Cookie(
                 name = saved.cookieName,
                 value = saved.cookieValue,
@@ -202,9 +202,10 @@ internal fun pickUrbauthCookie(cookies: List<Cookie>): Cookie? =
 
 /**
  * Minimal in-memory Ktor cookie storage — no persistence, wiped on
- * logout. The session only ever talks to its own ship's host, so
- * get() returns every stored cookie regardless of request URL (the
- * urbauth cookie must ride every channel/scry/poke). Guarded because
+ * logout. The cookie is the owner's key to the ship, so it goes to the
+ * ship's own address and nowhere else, and no other host may set one:
+ * this session's client also uploads to storage hosts and asks for the
+ * weather, and each of them was sent it. Guarded because
  * concurrent HTTP calls (parallel scries, uploads, pokes) hit it at
  * once and a bare list would corrupt under concurrent structural
  * modification.
@@ -214,9 +215,34 @@ internal class SessionCookieStorage(
 ) : io.ktor.client.plugins.cookies.CookiesStorage {
     private val lock = SynchronizedObject()
     private val cookies = mutableListOf<Cookie>()
+    /** The ship's address, set and cleared with its cookie. */
+    private var ship: Url? = null
+
+    /** Start over with [cookie], for the ship at [shipUrl] only. */
+    fun open(shipUrl: String, cookie: Cookie) {
+        val url = Url(shipUrl)
+        synchronized(lock) {
+            ship = url
+            cookies.clear()
+            cookies.add(cookie)
+        }
+    }
 
     override suspend fun get(requestUrl: Url): List<Cookie> =
-        synchronized(lock) { cookies.toList() }
+        synchronized(lock) { if (isShip(requestUrl)) cookies.toList() else emptyList() }
+
+    /**
+     * The port counts: a storage server can share the ship's host. A ship
+     * saved as http:// whose proxy redirects to https:// is still the ship;
+     * the other way round would put the cookie in the clear.
+     */
+    private fun isShip(url: Url): Boolean {
+        val s = ship ?: return false
+        if (!url.host.equals(s.host, ignoreCase = true)) return false
+        val sameOrigin = url.port == s.port && url.protocol.isSecure() == s.protocol.isSecure()
+        val upgraded = !s.protocol.isSecure() && s.port == 80 && url.protocol.isSecure() && url.port == 443
+        return sameOrigin || upgraded
+    }
 
     override suspend fun addCookie(requestUrl: Url, cookie: Cookie) {
         val authShip = shipFromUrbauthCookieName(cookie.name)
@@ -225,17 +251,19 @@ internal class SessionCookieStorage(
             val expected = expectedShip()
             if (expected != null && authShip != expected) return
         }
-        add(cookie)
+        synchronized(lock) {
+            if (!isShip(requestUrl)) return
+            cookies.removeAll { it.name == cookie.name }
+            cookies.add(cookie)
+        }
     }
 
     override fun close() {}
 
-    fun add(cookie: Cookie) = synchronized(lock) {
-        cookies.removeAll { it.name == cookie.name }
-        cookies.add(cookie)
-    }
-
     fun snapshot(): List<Cookie> = synchronized(lock) { cookies.toList() }
 
-    fun clear() = synchronized(lock) { cookies.clear() }
+    fun clear() = synchronized(lock) {
+        ship = null
+        cookies.clear()
+    }
 }

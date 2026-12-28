@@ -161,6 +161,28 @@ class TlonChatRepoUploadTest {
         assertTrue("memex" !in io.nisfeb.talon.util.errorDetailsOf(e), io.nisfeb.talon.util.errorDetailsOf(e))
     }
 
+    // The upload goes through the signed-in client, which sent the owner's
+    // login cookie to the bucket and to Tlon's hosting (2026-12-28).
+    @Test
+    fun `neither the bucket nor Tlon's hosting is sent the ship's login cookie`() = live {
+        hosted()
+        ownBucket()
+        val answer = ship.answerApi
+        ship.answerApi = { method, path, body -> if (method == "PUT" && path.startsWith("/pics/talon/")) "" else answer(method, path, body) }
+        val cookies = java.util.concurrent.ConcurrentHashMap<String, String>()
+        ship.externalHttp = { req ->
+            cookies[req.url.host] = req.headers[io.ktor.http.HttpHeaders.Cookie].orEmpty()
+            null
+        }
+        val signedIn = UrbitSession(ship.http, ship.session).apply { tryRestore("~zod") }
+        repo.attachForTest(ship.channel, "~zod", http = signedIn.http, base = "https://my.ship")
+        repo.uploadImage(png, "image/png", "cat.png")
+        ownBucket(presigned = true)
+        hostedRepo.attachForTest(ship.channel, "~zod", http = signedIn.http, base = "https://zod.tlon.network")
+        hostedRepo.uploadImage(byteArrayOf(5, 6), "image/png", "dog.png")
+        for (host in listOf("s3.test", "memex.tlon.network", "bucket.test")) assertEquals("", cookies[host], "$host in $cookies")
+    }
+
     @Test
     fun `an empty file is refused before anything is sent`() = live {
         hosted()
