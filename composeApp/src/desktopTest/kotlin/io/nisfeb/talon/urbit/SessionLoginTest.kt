@@ -41,6 +41,8 @@ class SessionLoginTest {
 
     /** The Cookie header on each request to the open ship. */
     private val sentToZod = CopyOnWriteArrayList<String>()
+    /** The same, on each request to any other ship. */
+    private val sentElsewhere = CopyOnWriteArrayList<String>()
 
     private fun open(live: Boolean = true, login: () -> Pair<HttpStatusCode, String?>): Pair<UrbitSession, Store> {
         lateinit var session: UrbitSession
@@ -50,6 +52,7 @@ class SessionLoginTest {
                 // Eyre refreshes the session cookie on every answer.
                 return@MockEngine respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.SetCookie, "${auth("zod")}=0vzod; Path=/; Max-Age=604800"))
             }
+            sentElsewhere += req.headers[HttpHeaders.Cookie].orEmpty()
             // While the other ship answers, the open ship's own traffic
             // goes on through its session, and its cookie lands in the jar.
             if (live) session.http.get("https://zod.test/~/scry/y.json")
@@ -92,8 +95,10 @@ class SessionLoginTest {
         assertEquals("~bus" to "https://bus.test", session.shipName to session.baseUrl)
         assertEquals("0vbus", store.saved.getValue("~bus").cookieValue)
         assertEquals("~bus", store.activeShip())
+        session.http.get("https://bus.test/~/scry/x.json")
+        assertEquals("${auth("bus")}=0vbus", sentElsewhere.last(), "one cookie in the jar, the new ship's")
         session.touchZod()
-        assertEquals("${auth("bus")}=0vbus", sentToZod.last(), "one cookie in the jar, the new ship's")
+        assertEquals("", sentToZod.last(), "and the ship left is not sent it")
     }
 
     @Test
