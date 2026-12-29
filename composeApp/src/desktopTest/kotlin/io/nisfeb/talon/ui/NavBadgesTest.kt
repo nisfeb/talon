@@ -99,6 +99,21 @@ class NavBadgesTest {
     }
 
     @Test
+    fun `a channel of a group since left is not counted while this session has no answer about groups`() = badges(seed = {
+        groups().upsertGroups(listOf(GroupEntity("~bus/live", "Live", null)))
+        groups().upsertChannelGroups(listOf(ChannelGroupEntity("chat/~bus/general", "~bus/live", title = "General")))
+        chat("chat/~bus/general", 2, 1)
+        chat("chat/~old/gone", 99, 2)
+    }) { _, repo, _ ->
+        until("counted the live one alone") { badges.chats == 2 }
+        // The ship has no answer for the groups: still not counted.
+        runCatching { repo.bootstrapGroupsForTest() }
+        waitForIdle()
+        assertEquals(false, repo.groupsKnown.value)
+        assertEquals(2, badges.chats)
+    }
+
+    @Test
     fun `mail and offered calendars show theirs, and nothing until they have answered`() = badges { _, _, _ ->
         assertEquals(null, badges.badge(RailItem.Mail))
         assertEquals(null, badges.badge(RailItem.Calendar))

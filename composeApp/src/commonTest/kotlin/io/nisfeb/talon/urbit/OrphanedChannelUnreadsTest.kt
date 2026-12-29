@@ -75,7 +75,10 @@ class OrphanedChannelUnreadsTest {
             groups = listOf(GroupEntity("~bus/crew", "Crew", null)),
             channelGroups = listOf(ChannelGroupEntity("chat/~bus/general", "~bus/crew")),
         )
-        assertFalse(isOrphanedChannel("chat/~old/ui-chat", map, groupsKnown = false))
+        assertFalse(isOrphanedChannel("chat/~old/ui-chat", ContactMap.EMPTY, groupsKnown = false))
+        // The channels kept from the last session say it before this one's read lands.
+        assertTrue(isOrphanedChannel("chat/~old/ui-chat", map, groupsKnown = false))
+        assertFalse(isOrphanedChannel("chat/~bus/general", map, groupsKnown = false))
         assertTrue(isOrphanedChannel("chat/~old/ui-chat", map, groupsKnown = true))
         assertTrue(isOrphanedChannel("diary/~old/screeds", map, groupsKnown = true))
         assertTrue(isOrphanedChannel("heap/~old/gallery", map, groupsKnown = true))

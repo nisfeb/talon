@@ -618,6 +618,24 @@ class HomeScreenTest {
     }
 
     @Test
+    fun `orphaned channels stay off Home chats and New before this session has read the groups`() = home(
+        seed = {
+            messages().upsert(msg("~bus", "~bus", "real dm", 1_000))
+            messages().upsert(msg("chat/~old/ui-chat", "~old", "ghost channel msg", 2_000))
+            unreads().upsert(UnreadEntity("~bus", count = 1, notifyCount = 0, recencyMs = 1_000))
+            unreads().upsert(UnreadEntity("chat/~old/ui-chat", count = 99, notifyCount = 1, recencyMs = 2_000))
+        },
+        contacts = ContactMap(
+            groups = listOf(io.nisfeb.talon.data.GroupEntity("~bus/live", "Live", null)),
+            channelGroups = listOf(io.nisfeb.talon.data.ChannelGroupEntity("chat/~bus/general", "~bus/live")),
+        ),
+        groupsKnown = false,
+    ) {
+        waitUntil(timeoutMillis = 5_000) { shows("real dm") }
+        assertTrue(!shows("ghost channel msg"), "orphaned channel must not appear on Home")
+    }
+
+    @Test
     fun `a long press arranges the page, and a widget taken off is saved gone`() = home {
         onAllNodesWithText("Mail")[0].performTouchInput { longClick() }
         waitUntil(timeoutMillis = 5_000) { shows("Done") }

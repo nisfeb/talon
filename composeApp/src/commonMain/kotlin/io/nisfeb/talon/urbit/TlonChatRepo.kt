@@ -428,6 +428,8 @@ class TlonChatRepo(
     /** The ship's word on joined groups, read as a connect reads it. */
     internal suspend fun bootstrapGroupsForTest() = bootstrapGroups(channel!!)
 
+    internal suspend fun readOrphansForTest() = readOrphans(channel!!)
+
     /** Whether `%groups` has been read at least once this session: distinguishes
      *  orphaned channels/groups from a cold start whose group map hasn't landed yet. */
     private val _groupsKnown = MutableStateFlow(false)
@@ -1034,6 +1036,11 @@ class TlonChatRepo(
             // The ship is back: what waited for it goes, now that the reading
             // above has reaped any queued channel post that landed after all.
             scheduleDrain(0, wake = true)
+            // After the counts above are in, so what it clears stays cleared.
+            if (!skipBootstrap) launch {
+                io.nisfeb.talon.util.runSuspendCatching { readOrphans(ch) }
+                    .onFailure { Log.w(TAG, "orphaned channels not read; the next connect tries again", it) }
+            }
 
             // Stage two: deep history fill-out. Fires on firstRun only —
             // reconnects already pulled the same window via the small
@@ -5772,11 +5779,11 @@ class TlonChatRepo(
         }
     }
 
-    /** One read of [source] to %activity, under the mark this ship takes; up to [upTo] ms, or now. */
-    private suspend fun sendActivityRead(ch: UrbitChannel, source: JsonObject, upTo: Long? = null) {
+    /** One read of [source] to %activity, under the mark this ship takes; up to [upTo] ms, or now. [deep] reads its threads too. */
+    private suspend fun sendActivityRead(ch: UrbitChannel, source: JsonObject, upTo: Long? = null, deep: Boolean = false) {
         // A notebook's badge is its notes': only a deep read clears them.
         val notebook = source.containsKey("notebook")
-        val action = activityReadAction(source, deep = notebook, upTo = upTo)
+        val action = activityReadAction(source, deep = deep || notebook, upTo = upTo)
         // activity-action-2 (12.1.0) is the mark Tlon's client sends,
         // and the only one that names a notebook. A ship that is
         // older refuses it; the original mark says the same of
@@ -6336,9 +6343,10 @@ class TlonChatRepo(
         bootstrapGroups(ch)
     }
 
-    private suspend fun bootstrapGroups(channel: UrbitChannel) {
+    /** True when the ship named channels of ours: only then does one it left out mean anything. */
+    private suspend fun bootstrapGroups(channel: UrbitChannel): Boolean {
         val body = scryNewest(channel, "groups", "/v3/groups", "/v2/groups")
-        val obj = body as? JsonObject ?: return
+        val obj = body as? JsonObject ?: return false
         // Pure parse extracted to GroupsScryParser.kt for unit-test
         // coverage of the wire-shape contract — including the
         // iteration-order-as-ordinal invariant the home-list "host
@@ -6370,6 +6378,35 @@ class TlonChatRepo(
             db.groups().upsertChannelGroupsKeepingPin(parsed.channelGroups)
         }
         _groupsKnown.value = true
+        return parsed.channelGroups.isNotEmpty()
+    }
+
+    /**
+     * Tells the ship that channels in none of our groups are read, their
+     * threads too. No list shows them, so nobody could, and the ship went
+     * on counting them on every device. Read, not deleted: `%del` would
+     * take the channel's history and volume with it.
+     *
+     * The groups are read again after the unreads, and only then is
+     * anything marked: a group joined between the two is not an orphan.
+     */
+    private suspend fun readOrphans(ch: UrbitChannel) {
+        val unread = channelGroupFlagsFromUnreads(ch.scry("activity", "/v4/activity/unreads") as? JsonArray ?: return)
+        if (orphansOf(unread).isEmpty() || !bootstrapGroups(ch)) return
+        for ((nest, group) in orphansOf(unread)) {
+            val source = activityReadSource(nest, group) ?: continue
+            io.nisfeb.talon.util.runSuspendCatching { sendActivityRead(ch, source, deep = true) }
+                .onSuccess { clearRemovedChannelUnreads(listOf(nest)) }
+                .onFailure { Log.w(TAG, "orphan $nest not read; the next connect tries again", it) }
+        }
+    }
+
+    /** Those of [unread] (nest to group) in no group of ours. A group of ours with no channels yet is still loading. */
+    private suspend fun orphansOf(unread: Map<String, String>): Map<String, String> {
+        val ours = db.groups().allChannelGroups()
+        val nests = ours.mapTo(HashSet()) { it.nest }
+        val loading = db.groups().allGroups().mapTo(HashSet()) { it.flag } - ours.mapTo(HashSet()) { it.groupFlag }
+        return unread.filter { (nest, group) -> isChannelNest(nest) && nest !in nests && group !in loading }
     }
 
     // ───────── clubs ─────────
