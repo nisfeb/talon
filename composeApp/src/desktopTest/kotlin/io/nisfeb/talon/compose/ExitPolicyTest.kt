@@ -1,5 +1,17 @@
 package io.nisfeb.talon.compose
 
+import com.sun.net.httpserver.HttpServer
+import io.ktor.client.engine.okhttp.OkHttpConfig
+import io.ktor.client.request.get
+import io.nisfeb.talon.util.createAppHttpClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -24,6 +36,30 @@ class ExitPolicyTest {
         ) { did += "shutdown" }
         assertTrue(exited.await(2, TimeUnit.SECONDS))
         assertEquals(listOf("shutdown", "exit 0"), did.toList())
+    }
+
+    // The ship session is built on the app's client, as here.
+    @Test
+    fun `quitting cancels the ship's requests and refuses new ones`() = runBlocking<Unit> {
+        val arrived = CompletableDeferred<Unit>()
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+            createContext("/") { arrived.complete(Unit) } // never answers
+            start()
+        }
+        val url = "http://127.0.0.1:${server.address.port}/"
+        val app = createAppHttpClient()
+        val ship = app.config { }
+        try {
+            val stream = async(Dispatchers.IO) { runCatching { ship.get(url) } }
+            withTimeout(10_000) { arrived.await() }
+            ExitPolicy.stopRequests(app)
+            assertTrue(withTimeout(5_000) { stream.await() }.isFailure, "the open request ends")
+            assertTrue(withTimeout(5_000) { async(Dispatchers.IO) { runCatching { ship.get(url) } }.await() }.isFailure, "a new one is refused")
+            val threads = (app.engine.config as OkHttpConfig).preconfigured!!.dispatcher.executorService
+            withTimeout(5_000) { while (!threads.isShutdown) delay(10) }
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

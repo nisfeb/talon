@@ -63,9 +63,10 @@ fun echDnsOrNull(): okhttp3.Dns? =
 /**
  * Each engine gets its own dispatcher and shares [sharedOkHttp]'s
  * connection pool and settings. Ktor shuts down an engine's dispatcher
- * when its client closes. When all engines shared one, closing any
- * client made every later request fail with "executor rejected" until
- * the app was restarted.
+ * when the last client on that engine closes. When all engines shared
+ * one, that made every later request in the app fail with "executor
+ * rejected" until a restart. Closing still drops the shared pool's idle
+ * connections, so the next request may have to reconnect.
  */
 actual fun httpEngineFactory(): HttpClientEngineFactory<*> =
     object : HttpClientEngineFactory<OkHttpConfig> {

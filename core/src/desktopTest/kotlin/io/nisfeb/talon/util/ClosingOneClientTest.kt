@@ -1,10 +1,14 @@
 package io.nisfeb.talon.util
 
 import com.sun.net.httpserver.HttpServer
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttpConfig
 import io.ktor.client.request.get
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Request
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -20,10 +24,13 @@ import kotlin.test.assertTrue
  * stopped every request in the app until a restart. Found 2026-12-28.
  */
 class ClosingOneClientTest {
+    private fun threadsOf(client: HttpClient) =
+        (client.engine.config as OkHttpConfig).preconfigured!!.dispatcher.executorService
+
     @Test
     fun `the others still work`() = runBlocking {
         val threads = Executors.newCachedThreadPool()
-        val arrived = CountDownLatch(1)
+        val arrived = CountDownLatch(2)
         val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
             executor = threads
             createContext("/slow") { arrived.countDown(); Thread.sleep(1000); it.sendResponseHeaders(204, -1); it.close() }
@@ -37,9 +44,11 @@ class ClosingOneClientTest {
             assertEquals(204, app.get(url).status.value)
             assertEquals(204, download.get(url).status.value)
             val midway = async(Dispatchers.IO) { app.get("${url}slow").status.value }
+            val itsOwn = async(Dispatchers.IO) { download.get("${url}slow").status.value }
             assertTrue(arrived.await(10, TimeUnit.SECONDS))
             download.close()
-            Thread.sleep(200) // the engine stops its threads just after
+            assertEquals(204, itsOwn.await(), "the closed client's own request, midway")
+            withTimeout(10_000) { while (!threadsOf(download).isShutdown) delay(10) }
             assertEquals(204, app.get(url).status.value, "a client already open")
             assertEquals(204, midway.await(), "a request midway")
             assertEquals(204, createAppHttpClient().get(url).status.value, "a new one")
