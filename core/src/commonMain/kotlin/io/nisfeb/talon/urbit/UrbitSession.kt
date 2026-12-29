@@ -8,11 +8,11 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Cookie
 import io.ktor.http.CookieEncoding
 import io.ktor.http.Url
-import io.ktor.http.isSecure
 import io.ktor.http.isSuccess
 import io.ktor.http.parameters
 import io.ktor.http.setCookie
 import io.nisfeb.talon.util.ioDispatcher
+import io.nisfeb.talon.util.sameServer
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.withContext
@@ -231,18 +231,7 @@ internal class SessionCookieStorage(
     override suspend fun get(requestUrl: Url): List<Cookie> =
         synchronized(lock) { if (isShip(requestUrl)) cookies.toList() else emptyList() }
 
-    /**
-     * The port counts: a storage server can share the ship's host. A ship
-     * saved as http:// whose proxy redirects to https:// is still the ship;
-     * the other way round would put the cookie in the clear.
-     */
-    private fun isShip(url: Url): Boolean {
-        val s = ship ?: return false
-        if (!url.host.equals(s.host, ignoreCase = true)) return false
-        val sameOrigin = url.port == s.port && url.protocol.isSecure() == s.protocol.isSecure()
-        val upgraded = !s.protocol.isSecure() && s.port == 80 && url.protocol.isSecure() && url.port == 443
-        return sameOrigin || upgraded
-    }
+    private fun isShip(url: Url): Boolean = ship?.let { sameServer(it, url) } == true
 
     override suspend fun addCookie(requestUrl: Url, cookie: Cookie) {
         val authShip = shipFromUrbauthCookieName(cookie.name)

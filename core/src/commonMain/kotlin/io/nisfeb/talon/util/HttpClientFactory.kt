@@ -1,10 +1,17 @@
 package io.nisfeb.talon.util
 
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
+import io.ktor.client.plugins.api.SendingRequest
+import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.http.HttpHeaders
+import io.ktor.http.Url
+import io.ktor.http.isSecure
+import io.ktor.util.AttributeKey
 
 /**
  * Default HTTP `User-Agent` sent when a request does not specify one.
@@ -34,6 +41,36 @@ fun createImageKtorHttpClient(engine: HttpClientEngineFactory<*>): HttpClient = 
 }
 
 /**
+ * Whether [url] is on the server at [home], so what is secret to one may go
+ * to the other. The port counts: a storage server can share the ship's
+ * host. A ship saved as http:// whose proxy redirects to https:// is still
+ * the ship; the other way round would put the cookie in the clear.
+ */
+internal fun sameServer(home: Url, url: Url): Boolean {
+    if (!url.host.equals(home.host, ignoreCase = true)) return false
+    val sameOrigin = url.port == home.port && url.protocol.isSecure() == home.protocol.isSecure()
+    val upgraded = !home.protocol.isSecure() && home.port == 80 && url.protocol.isSecure() && url.port == 443
+    return sameOrigin || upgraded
+}
+
+private val CookieHome = AttributeKey<Url>("CookieHome")
+
+/**
+ * A Cookie header set by hand goes only to the server it was set for. On a
+ * redirect to another, Ktor drops Authorization but keeps Cookie.
+ */
+private val CookieStaysHome = createClientPlugin("CookieStaysHome") {
+    onRequest { request, _ ->
+        if (HttpHeaders.Cookie in request.headers) request.attributes.put(CookieHome, request.url.build())
+    }
+    // Once for each hop.
+    on(SendingRequest) { request, _ ->
+        val home = request.attributes.getOrNull(CookieHome)
+        if (home != null && !sameServer(home, request.url.build())) request.headers.remove(HttpHeaders.Cookie)
+    }
+}
+
+/**
  * The app's shared HttpClient — Ktor over the platform engine, replacing
  * the OkHttpClient that used to be threaded through commonMain.
  *
@@ -42,9 +79,12 @@ fun createImageKtorHttpClient(engine: HttpClientEngineFactory<*>): HttpClient = 
  * way OkHttp's per-call timeout used to. Cookies aren't installed here;
  * UrbitSession derives its own cookie-scoped client via HttpClient.config.
  */
-fun createAppHttpClient(): HttpClient = HttpClient(httpEngineFactory()) {
+fun createAppHttpClient(): HttpClient = HttpClient(httpEngineFactory()) { appDefaults() }
+
+internal fun HttpClientConfig<*>.appDefaults() {
     expectSuccess = false
     followRedirects = true
+    install(CookieStaysHome)
     install(UserAgent) {
         agent = DEFAULT_USER_AGENT
     }
