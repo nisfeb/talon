@@ -356,7 +356,8 @@ class CallController(
         val id = callId
         val p = peer
         val live = _state.value is CallUiState.Outgoing || _state.value is CallUiState.Active
-        endLocal("stopped")
+        // Media that fails to close must not keep the hangup from going.
+        runCatching { endLocal("stopped") }.onFailure { Log.w(TAG, "ending the call here failed", it) }
         if (ch == null) {
             started.update { it - this }
             return

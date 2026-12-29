@@ -105,6 +105,29 @@ class CallEndsTest {
     }
 
     @Test
+    fun `media that fails to close still hangs up`() = runBlocking<Unit> {
+        val h = TrunkHarness()
+        val inUse = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val c = CallController(h.session, CallEngineProvider {
+            object : CallEngine by HangingCallEngine() {
+                override suspend fun createOffer(): SessionDesc { inUse.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+                override fun close() = error("the audio device is gone")
+            }
+        })
+        c.start()
+        h.awaitConnected()
+        withTimeout(10_000) { c.policy.first { it != null } }
+        c.placeCall("~zod")
+        withTimeout(10_000) { inUse.await() }
+        val id = c.currentCallId!!
+        val began = System.currentTimeMillis()
+        CallController.stopAll()
+        val took = System.currentTimeMillis() - began
+        assertEquals(1, hangups(h, id))
+        assertTrue(took < 2_500, "waited $took ms")
+    }
+
+    @Test
     fun `stopping everything gives up on a ship that does not answer`() = runBlocking<Unit> {
         val h = TrunkHarness()
         placed(h)
