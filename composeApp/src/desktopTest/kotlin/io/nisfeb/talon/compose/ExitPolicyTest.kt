@@ -3,11 +3,16 @@ package io.nisfeb.talon.compose
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.engine.okhttp.OkHttpConfig
 import io.ktor.client.request.get
+import io.nisfeb.talon.call.CallController
+import io.nisfeb.talon.call.CallEngineProvider
+import io.nisfeb.talon.urbit.FakeShip
+import io.nisfeb.talon.urbit.UrbitSession
 import io.nisfeb.talon.util.createAppHttpClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.net.InetAddress
@@ -59,6 +64,27 @@ class ExitPolicyTest {
             withTimeout(5_000) { while (!threads.isShutdown) delay(10) }
         } finally {
             server.stop(0)
+        }
+    }
+
+    // The window going stops the call too, at the same moment.
+    @Test
+    fun `quitting in a call hangs up before requests are cancelled`() = runBlocking<Unit> {
+        for (windowToo in listOf(false, true)) {
+            val ship = FakeShip()
+            ship.scries["trunk/policy"] = "{}"
+            val session = UrbitSession(ship.http, ship.session).apply { tryRestore(ship.us) }
+            val calls = CallController(session, CallEngineProvider { error("no media here") })
+            fun sent(kind: String) = ship.pokesTo("trunk").count { kind in it.json.toString() }
+            calls.start()
+            withTimeout(10_000) { while (ship.subscribed.none { it.startsWith("trunk/") }) delay(10) }
+            withTimeout(10_000) { calls.policy.first { it != null } }
+            calls.placeCall("~nec")
+            withTimeout(10_000) { while (sent("\"ring\"") == 0) delay(10) }
+            if (windowToo) Thread { calls.stop() }.start()
+            ExitPolicy.stopRequests(ship.http)
+            assertEquals(1, sent("\"hangup\""), "windowToo=$windowToo")
+            assertTrue(runCatching { ship.http.get("https://ship.test/") }.isFailure, "then nothing more goes")
         }
     }
 

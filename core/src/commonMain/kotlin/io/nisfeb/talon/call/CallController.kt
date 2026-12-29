@@ -11,6 +11,7 @@ import io.nisfeb.talon.util.backgroundExceptionHandler
 import io.nisfeb.talon.util.ioDispatcher
 import io.nisfeb.talon.util.nowMs
 import kotlin.concurrent.Volatile
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -328,6 +329,7 @@ class CallController(
 
     fun start() {
         if (loop != null) return
+        stopping.value = false
         started.update { it + this }
         loop = scope.launch { runLoop() }
         scope.launch {
@@ -337,8 +339,13 @@ class CallController(
         }
     }
 
+    private val stopping = atomic(false)
+
     fun stop() {
-        started.update { it - this }
+        // Once: quitting stops it from [stopAll] and as the window goes,
+        // on two threads, and the second could end the call here before
+        // the first had read whom to tell.
+        if (!stopping.compareAndSet(false, true)) return
         loop?.cancel()
         loop = null
         val ch = channel
@@ -349,15 +356,17 @@ class CallController(
         val id = callId
         val p = peer
         val live = _state.value is CallUiState.Outgoing || _state.value is CallUiState.Active
-        endLocal("stopped")
-        if (ch == null) return
+        // Media that fails to close must not keep the hangup from going.
+        runCatching { endLocal("stopped") }.onFailure { Log.w(TAG, "ending the call here failed", it) }
+        if (ch == null) {
+            started.update { it - this }
+            return
+        }
         scope.launch {
-            // Bounded: the ack would come down the stream just cancelled.
-            // Not held for a stream either: that wait outlasts this one,
-            // and the hangup was never sent.
             if (live && id != null && p != null) withTimeoutOrNull(STOP_HANGUP_MS) {
-                runCatching { ch.poke(TrunkWire.AGENT, TrunkWire.ACTION_MARK, TrunkWire.sendAction(p, TrunkSig.Hangup(id)), hold = false) }
+                runCatching { ch.poke(TrunkWire.AGENT, TrunkWire.ACTION_MARK, TrunkWire.sendAction(p, TrunkSig.Hangup(id)), last = true) }
             }
+            started.update { it - this@CallController } // only now: [stopAll] waits on it
             ch.deleteSoon(scope, timeoutMs = 3_000)
         }
     }
@@ -2357,8 +2366,18 @@ class CallController(
     }
 
     companion object {
-        /** The controllers started in this process, for [declineWithoutApp]. */
+        /** The controllers started in this process, for [declineWithoutApp] and [stopAll]. */
         private val started = MutableStateFlow<Set<CallController>>(emptySet())
+
+        /**
+         * Stop every controller and wait until its hangup is sent, or for
+         * [STOP_HANGUP_MS]. For quitting, before requests are cancelled.
+         */
+        suspend fun stopAll() {
+            // Each on its own scope: media that hangs as it closes holds up no quit.
+            started.value.forEach { it.scope.launch { it.stop() } }
+            withTimeoutOrNull(STOP_HANGUP_MS) { started.first { it.isEmpty() } }
+        }
 
         /** Calls declined from the notification ([declineWithoutApp]), newest last: none rings here. */
         private val declinedHere = MutableStateFlow<List<String>>(emptyList())

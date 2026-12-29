@@ -75,6 +75,82 @@ class CallEndsTest {
         h.awaitPut { it.contains("\"action\":\"delete\"") }
     }
 
+    private suspend fun placed(h: TrunkHarness): Pair<CallController, String> {
+        val c = CallController(h.session, CallEngineProvider { HangingCallEngine() })
+        c.start()
+        h.awaitConnected()
+        withTimeout(10_000) { c.policy.first { it != null } }
+        c.placeCall("~zod")
+        h.awaitPut { TrunkHarness.sigIdIn(it, "ring") != null }
+        return c to c.currentCallId!!
+    }
+
+    // Quitting cancels every request next, so the hangup must be out.
+    @Test
+    fun `stopping everything waits for the hangup, whoever stopped the call first`() = runBlocking<Unit> {
+        for (windowFirst in listOf(false, true)) {
+            val h = TrunkHarness()
+            val (c, id) = placed(h)
+            h.putDelayMs = 500
+            if (windowFirst) c.stop()
+            val began = System.currentTimeMillis()
+            CallController.stopAll()
+            val took = System.currentTimeMillis() - began
+            assertEquals(1, hangups(h, id), "windowFirst=$windowFirst")
+            assertTrue(took < 2_500, "sent is enough, no ack is coming: waited $took ms")
+            c.stop()
+            delay(700)
+            assertEquals(1, hangups(h, id), "told once")
+        }
+    }
+
+    @Test
+    fun `media that fails to close still hangs up`() = runBlocking<Unit> {
+        val h = TrunkHarness()
+        val inUse = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val c = CallController(h.session, CallEngineProvider {
+            object : CallEngine by HangingCallEngine() {
+                override suspend fun createOffer(): SessionDesc { inUse.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+                override fun close() = error("the audio device is gone")
+            }
+        })
+        c.start()
+        h.awaitConnected()
+        withTimeout(10_000) { c.policy.first { it != null } }
+        c.placeCall("~zod")
+        withTimeout(10_000) { inUse.await() }
+        val id = c.currentCallId!!
+        val began = System.currentTimeMillis()
+        CallController.stopAll()
+        val took = System.currentTimeMillis() - began
+        assertEquals(1, hangups(h, id))
+        assertTrue(took < 2_500, "waited $took ms")
+    }
+
+    @Test
+    fun `stopping everything gives up on a ship that does not answer`() = runBlocking<Unit> {
+        val h = TrunkHarness()
+        placed(h)
+        h.putDelayMs = 60_000
+        val began = System.currentTimeMillis()
+        CallController.stopAll()
+        val took = System.currentTimeMillis() - began
+        assertTrue(took in 2_500..5_000, "waited $took ms")
+    }
+
+    @Test
+    fun `stopping everything with no call waits for no ship`() = runBlocking<Unit> {
+        val h = TrunkHarness()
+        val c = CallController(h.session, CallEngineProvider { HangingCallEngine() })
+        c.start()
+        h.awaitConnected()
+        h.putDelayMs = 60_000
+        val began = System.currentTimeMillis()
+        CallController.stopAll()
+        val took = System.currentTimeMillis() - began
+        assertTrue(took < 2_000, "waited $took ms")
+    }
+
     // Two of our devices answering at once both send an accept; the
     // caller takes the first. The other never connects, and its give-up
     // must not hang up the call the first is on.
