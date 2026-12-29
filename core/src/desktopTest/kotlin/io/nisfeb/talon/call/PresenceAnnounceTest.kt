@@ -88,7 +88,8 @@ class PresenceAnnounceTest {
             line.value = PartyState.Connecting("lounge")
             c.beginPresenceAnnounce("~bus", "lounge", line)
             h.await { sent(h, "enter-room", "~bus") >= 3 }
-            kotlin.test.assertTrue(sent(h, "occupancy-of", "~bus") >= 3)
+            // The ask goes just after its beat's enter-room.
+            h.await { sent(h, "occupancy-of", "~bus") >= 3 }
         } finally {
             c.stop()
         }

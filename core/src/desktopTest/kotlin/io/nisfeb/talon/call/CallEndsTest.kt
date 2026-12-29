@@ -54,6 +54,27 @@ class CallEndsTest {
         assertTrue(h2.putsSnapshot().none { TrunkHarness.sigIdIn(it, "reject") != null || TrunkHarness.sigIdIn(it, "hangup") != null })
     }
 
+    // The stream closing first held the hangup back for longer than stop
+    // waits, so it was never sent. This ran in either order before.
+    @Test
+    fun `letting go of a call with the stream already down still hangs up`() = runBlocking<Unit> {
+        val h = TrunkHarness()
+        val c = CallController(h.session, CallEngineProvider { HangingCallEngine() })
+        c.start()
+        h.awaitConnected()
+        withTimeout(10_000) { c.policy.first { it != null } }
+        c.placeCall("~zod")
+        h.awaitPut { TrunkHarness.sigIdIn(it, "ring") != null }
+        val id = c.currentCallId!!
+        h.streamDelayMs = 60_000
+        val asked = h.opened.size
+        h.endStream()
+        h.await { h.opened.size > asked } // down, and the next one not answered
+        c.stop()
+        h.awaitPut { TrunkHarness.sigIdIn(it, "hangup") == id }
+        h.awaitPut { it.contains("\"action\":\"delete\"") }
+    }
+
     // Two of our devices answering at once both send an accept; the
     // caller takes the first. The other never connects, and its give-up
     // must not hang up the call the first is on.

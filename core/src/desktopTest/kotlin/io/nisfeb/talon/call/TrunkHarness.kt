@@ -46,7 +46,7 @@ internal class TrunkHarness(ship: String = "~nec") {
     /** Every PUT as (channel path, body), in arrival order. */
     fun putsWithPaths(): List<Pair<String, String>> = synchronized(puts) { putPaths.zip(puts) }
 
-    /** Called with each PUT body as it arrives, before the poke ack.
+    /** Called with each PUT body as it arrives, before it is recorded or acked.
      *  Runs on the engine's thread — keep it tiny. */
     var onPut: ((String) -> Unit)? = null
 
@@ -58,6 +58,9 @@ internal class TrunkHarness(ship: String = "~nec") {
 
     /** How long each scry takes to answer: a slow ship. */
     @Volatile var scryDelayMs = 0L
+
+    /** How long the ship takes to answer an event stream asked for. */
+    @Volatile var streamDelayMs = 0L
 
     /** Scries answered, and event streams opened, so far. */
     val scries = java.util.concurrent.atomic.AtomicInteger()
@@ -94,8 +97,8 @@ internal class TrunkHarness(ship: String = "~nec") {
         when {
             req.method.value == "PUT" -> {
                 val body = (req.body as TextContent).text
-                synchronized(puts) { puts += body; putPaths += req.url.encodedPath }
                 onPut?.invoke(body)
+                synchronized(puts) { puts += body; putPaths += req.url.encodedPath }
                 // Ack every poke in the batch so poke() returns promptly.
                 val pokeIds = runCatching {
                     Json.parseToJsonElement(body).jsonArray.mapNotNull { msg ->
@@ -120,10 +123,13 @@ internal class TrunkHarness(ship: String = "~nec") {
             }
             req.url.encodedPath.also { opened += it to req.headers["Last-Event-ID"] } in reaped ->
                 respond("", HttpStatusCode.NotFound)
-            else -> respond(
-                sse.also { streams.incrementAndGet() }, HttpStatusCode.OK,
-                headersOf(HttpHeaders.ContentType, "text/event-stream"),
-            )
+            else -> {
+                if (streamDelayMs > 0) kotlinx.coroutines.delay(streamDelayMs)
+                respond(
+                    sse.also { streams.incrementAndGet() }, HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "text/event-stream"),
+                )
+            }
         }
     }
 

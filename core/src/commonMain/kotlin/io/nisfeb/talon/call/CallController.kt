@@ -353,8 +353,10 @@ class CallController(
         if (ch == null) return
         scope.launch {
             // Bounded: the ack would come down the stream just cancelled.
+            // Not held for a stream either: that wait outlasts this one,
+            // and the hangup was never sent.
             if (live && id != null && p != null) withTimeoutOrNull(STOP_HANGUP_MS) {
-                runCatching { ch.poke(TrunkWire.AGENT, TrunkWire.ACTION_MARK, TrunkWire.sendAction(p, TrunkSig.Hangup(id))) }
+                runCatching { ch.poke(TrunkWire.AGENT, TrunkWire.ACTION_MARK, TrunkWire.sendAction(p, TrunkSig.Hangup(id)), hold = false) }
             }
             ch.deleteSoon(scope, timeoutMs = 3_000)
         }
