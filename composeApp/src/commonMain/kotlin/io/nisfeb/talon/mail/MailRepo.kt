@@ -294,8 +294,20 @@ class MailRepo(
         seenUnread = null
         pageCache.value = emptyMap()
         threadCache.value = emptyMap()
+        forgetShip()
         pollStopped = false
         if (poll) startPolling()
+        // Detach emptied the drafts; with the folder still open on them
+        // nothing else would read them again.
+        if (_folder.value == MailFolder.Drafts) scope.launch { refreshDrafts() }
+    }
+
+    /** What is the last ship's alone: who we were on it, its drafts, filters and lists. */
+    private fun forgetShip() {
+        ourShip = null
+        _drafts.value = emptyList()
+        _rules.value = emptyList()
+        _lists.value = emptyList()
     }
 
     fun detach() {
@@ -310,6 +322,7 @@ class MailRepo(
         _error.value = null
         pageCache.value = emptyMap()
         threadCache.value = emptyMap()
+        forgetShip()
     }
 
     /**
@@ -354,8 +367,11 @@ class MailRepo(
             Log.w(TAG, "inbox not read beside the open listing", e)
             return@withLock
         }
+        if (api !== a) return@withLock
         pageCache.update { it + (INBOX to p) }
         INBOX.stored?.let { store(it, p) }
+        // The disk write is a wait too: a detach during it must not seed a baseline.
+        if (api !== a) return@withLock
         announceInbox(p)
     }
 
@@ -389,16 +405,21 @@ class MailRepo(
         // A 403 stopped the poll; signed in again, this read is the first
         // to go through, and nothing else would start it again.
         if (pollStopped) { pollStopped = false; startPolling(readFirst = false) }
+        if (api !== a) return@withLock
         if (ourShip == null) {
-            ourShip = try {
+            val who = try {
                 a.whoami()
             } catch (e: AuspexError) {
                 // Mail still works; filing to Lattice is what breaks,
                 // and a quiet null there reads as "no address" rather
                 // than a failure. Say which it was.
-                _error.value = e.said()
+                if (api === a) _error.value = e.said()
                 null
             }
+            // Detached, or on another ship, while whoami was out: its
+            // answer is of the old ship, and so is the page announced.
+            if (api !== a) return@withLock
+            ourShip = who
         }
         announce(p, key)
     }
@@ -422,8 +443,15 @@ class MailRepo(
                 query = key.query.takeIf { it.isNotEmpty() },
                 limit = limit.coerceAtMost(MAX_PAGE),
             )
+            // Detached, or attached to another ship, while this was out:
+            // its answer is of a ship no longer shown, and detach's clearing
+            // stands.
+            if (api !== a) return null
             pageCache.update { it + (key to p) }
             key.stored?.let { store(it, p) }
+            // The write to disk is a wait too: a detach during it has
+            // cleared the screen and this must not put the page back.
+            if (api !== a) return null
             lastReadMs = nowMs()
             // Somebody who changed folder while this was on its way sees the new one.
             if (pageKey() == key) _page.value = p
@@ -431,7 +459,7 @@ class MailRepo(
             askAgainMs = firstRetryMs
             return p
         } catch (e: AuspexError) {
-            onFailure(e, probeAbsentApp = true)
+            if (api === a) onFailure(e, probeAbsentApp = true)
             return null
         } finally {
             if (spin) _loading.value = false
@@ -492,7 +520,10 @@ class MailRepo(
             }
             probeAbsentApp && e is AuspexError.Refused && e.status == AuspexApi.NOT_FOUND -> {
                 val url = shipUrl
+                val asked = api
                 val grubbery = url != null && LatticeInstall.hasShell(http, url)
+                // The probe is a wait: detached or moved on, it is of a ship no longer shown.
+                if (api !== asked) return
                 _availability.value =
                     if (grubbery) MailAvailability.NOT_FETCHED else MailAvailability.NO_GRUBBERY
                 _error.value = null
@@ -588,7 +619,10 @@ class MailRepo(
     /** Read one thread. Null when it is gone, which the reader shows
      *  differently from a thread that failed to load. */
     suspend fun loadThread(id: String): MailThread? {
-        val t = call { it.thread(id).also { _error.value = null } }
+        val asked = api
+        val t = call { a -> a.thread(id).also { if (api === a) _error.value = null } }
+        // Of a ship since detached: not kept, nor is its absence a deletion.
+        if (api !== asked) return t
         when {
             t != null -> {
                 keepThread(t)
@@ -828,7 +862,7 @@ class MailRepo(
         return try {
             block(a)
         } catch (e: AuspexError) {
-            onFailure(e, probeAbsentApp)
+            if (api === a) onFailure(e, probeAbsentApp)
             null
         }
     }
@@ -1033,7 +1067,7 @@ class MailRepo(
     }) { it.setLabel(threadId, label, add) }
 
     suspend fun refreshRules() {
-        call { _rules.value = it.rules() }
+        call { a -> a.rules().let { v -> if (api === a) _rules.value = v } }
     }
 
     /**
@@ -1049,7 +1083,7 @@ class MailRepo(
     suspend fun deleteRule(id: String) = carry { mutate(::refreshRules) { it.deleteRule(id) } }
 
     suspend fun refreshLists() {
-        call { _lists.value = it.lists() }
+        call { a -> a.lists().let { v -> if (api === a) _lists.value = v } }
     }
 
     suspend fun saveList(l: MailingList) = carry { mutate(::refreshLists) { it.saveList(l) } }
@@ -1062,7 +1096,7 @@ class MailRepo(
     val drafts: StateFlow<List<Draft>> = _drafts.asStateFlow()
 
     suspend fun refreshDrafts() {
-        call { _drafts.value = it.drafts() }
+        call { a -> a.drafts().let { v -> if (api === a) _drafts.value = v } }
     }
 
     /** Store a draft. The id comes from the caller and stays the same

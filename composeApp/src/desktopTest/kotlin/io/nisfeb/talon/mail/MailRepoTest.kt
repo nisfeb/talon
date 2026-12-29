@@ -7,14 +7,18 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteReadChannel
-import kotlinx.coroutines.CoroutineScope
+import io.nisfeb.talon.data.MailRowDao
+import io.nisfeb.talon.data.MailRowEntity
+import kotlinx.coroutines.*
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /**
  * What the mailbox does when the ship answers, and what it concludes
@@ -66,6 +70,69 @@ class MailRepoTest {
         repeat(200) {
             kotlinx.coroutines.delay(20)
             if (!r.loading.value && r.page.value != null) return
+        }
+    }
+
+    // A detach clears what the last ship showed. A read already out when it
+    // came was answered afterwards, and wrote that ship's listing back.
+    @Test
+    fun `a read in flight when mail is detached does not write back after it`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val asked = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val http = HttpClient(
+                MockEngine {
+                    asked.complete(Unit)
+                    answer.await()
+                    respond(ByteReadChannel(emptyPage), HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+                },
+            )
+            val r = MailRepo(http, scope, pollIntervalMs = 60 * 60 * 1000L)
+            r.attach("https://ship.test", poll = false)
+            val read = scope.launch { r.refresh(asked = true) }
+            asked.await()
+            r.detach()
+            answer.complete(Unit)
+            read.join()
+            assertNull(r.page.value, "the old ship's listing came back after detach")
+            assertEquals(MailAvailability.UNKNOWN, r.availability.value)
+            assertTrue(!r.loading.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // Signed in as another ship, the mailbox is that ship's: who we are,
+    // and the drafts, filters and lists, are not the last ship's.
+    @Test
+    fun `attached to another ship after detach, nothing of the first ship stays`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val http = HttpClient(
+                MockEngine { req ->
+                    val bus = req.url.host == "bus.test"
+                    val body = when {
+                        req.url.encodedPath.endsWith("/api/whoami") -> if (bus) """{"ship":"~bus"}""" else """{"ship":"~zod"}"""
+                        req.url.encodedPath.endsWith("/api/drafts") -> if (bus) "[]" else """[{"id":"d1","subject":"zod's"}]"""
+                        else -> emptyPage
+                    }
+                    respond(ByteReadChannel(body), HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+                },
+            )
+            val r = MailRepo(http, scope, pollIntervalMs = 60 * 60 * 1000L)
+            r.attach("https://zod.test", poll = false)
+            r.refresh()
+            r.refreshDrafts()
+            assertEquals("~zod", r.ourShip)
+            assertEquals(1, r.drafts.value.size)
+            r.detach()
+            r.attach("https://bus.test", poll = false)
+            assertTrue(r.drafts.value.isEmpty(), "the first ship's drafts still shown")
+            r.refresh()
+            assertEquals("~bus", r.ourShip)
+        } finally {
+            scope.cancel()
         }
     }
 
@@ -257,6 +324,143 @@ class MailRepoTest {
             r.refresh()
             settle(r)
             assertEquals(false, r.hasMore.value, "nothing to show, nothing more")
+        }
+    }
+
+    // ---- a ship that goes away while a read is out ----
+
+    private val emptyInbox = """{"total":0,"offset":0,"limit":50,"view":"inbox","threads":[]}"""
+    private fun listing(id: String) = """{"total":1,"offset":0,"limit":50,"view":"inbox","threads":[
+        {"id":"$id","subject":"s$id","from":"~nec","snippet":"","verdict":"verified","forged":false,"count":1,"last":5,
+        "unread":true,"participants":["~nec"],"unreadable":0,"archived":false,"labels":[]}]}"""
+
+    /** Holds the first request to zod whose path ends with [hold]. */
+    private inner class Rig(hold: String, held: Pair<Int, String>, rows: MailRowDao? = null, zodInbox: String = emptyInbox) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val asked = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        val hits = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val http = HttpClient(MockEngine { req ->
+            val p = req.url.encodedPath; val zod = req.url.host == "zod.test"
+            hits += "${req.method.value} ${req.url.host} $p"
+            val (c, b) = if (zod && p.endsWith(hold)) { asked.complete(Unit); go.await(); held }
+            else 200 to when {
+                p.endsWith("/api/whoami") -> if (zod) """{"ship":"~zod"}""" else """{"ship":"~bus"}"""
+                p.endsWith("/api/drafts") || p.endsWith("/api/rules") || p.endsWith("/api/lists") -> "[]"
+                else -> if (zod) zodInbox else listing("bus1")
+            }
+            respond(ByteReadChannel(b), HttpStatusCode.fromValue(c), headersOf("Content-Type", "application/json"))
+        })
+        val r = MailRepo(http, scope, pollIntervalMs = 3_600_000L, rows = rows, focusFreshMs = 0L)
+    }
+    private fun run(rig: Rig, b: suspend Rig.() -> Unit) = runBlocking { try { withTimeout(15_000) { rig.b() } } finally { rig.scope.cancel() } }
+
+    @Test fun `a whoami answered after a switch of ship leaves the new ship alone`() = run(Rig("/api/whoami", 200 to """{"ship":"~zod"}""", zodInbox = listing("zod1"))) {
+        val fired = java.util.concurrent.CopyOnWriteArrayList<Any>()
+        r.onNewMail = { l -> l.forEach { n -> fired.add(n) } }
+        r.attach("https://zod.test", poll = false)
+        val read = scope.launch { r.refresh() }
+        asked.await(); r.detach(); r.attach("https://bus.test", poll = false)
+        go.complete(Unit); read.join()
+        r.refresh(); r.refresh()
+                assertEquals("~bus", r.ourShip); assertTrue(fired.isEmpty(), "old backlog announced: $fired")
+    }
+
+    @Test fun `drafts answered after a switch of ship are dropped`() = run(Rig("/api/drafts", 200 to """[{"id":"d1","subject":"zod's"}]""")) {
+        r.attach("https://zod.test", poll = false)
+        val read = scope.launch { r.refreshDrafts() }
+        asked.await(); r.detach(); r.attach("https://bus.test", poll = false)
+        go.complete(Unit); read.join()
+        assertEquals(emptyList(), r.drafts.value.map { it.subject })
+    }
+
+    private class SlowDao : MailRowDao {
+        val storing = CompletableDeferred<Unit>(); val go = CompletableDeferred<Unit>()
+        override suspend fun listing(listing: String) = emptyList<MailRowEntity>()
+        override suspend fun clear(listing: String) { storing.complete(Unit); go.await() }
+        override suspend fun insert(rows: List<MailRowEntity>) {}
+        override suspend fun dropThread(threadId: String) {}
+    }
+    @Test fun `a detach while the page is written to disk leaves nothing shown`() { val dao = SlowDao(); run(Rig("/none", 200 to "", dao, listing("zod1"))) {
+        r.attach("https://zod.test", poll = false)
+        val read = scope.launch { r.refresh() }
+        dao.storing.await(); r.detach(); dao.go.complete(Unit); read.join()
+        assertNull(r.page.value); assertEquals(MailAvailability.UNKNOWN, r.availability.value)
+    } }
+
+    @Test fun `the app probe answered after detach writes nothing`() = run(Rig("desks/stock", 404 to "", zodInbox = "")) {
+        // zod's inbox is 404
+        val h = HttpClient(MockEngine { req ->
+            if (req.url.encodedPath.endsWith("desks/stock")) { asked.complete(Unit); go.await() }
+            respondError(HttpStatusCode.NotFound, "")
+        })
+        val m = MailRepo(h, scope, pollIntervalMs = 3_600_000L)
+        m.attach("https://zod.test", poll = false)
+        val read = scope.launch { m.refresh() }
+        asked.await(); m.detach(); go.complete(Unit); read.join()
+        assertEquals(MailAvailability.UNKNOWN, m.availability.value)
+    }
+
+
+            @Test fun `drafts open across a re-login to the same ship are read again`() = run(Rig("/none", 200 to "")) {
+        val h = HttpClient(MockEngine { req ->
+            val p = req.url.encodedPath
+            respond(ByteReadChannel(if (p.endsWith("/api/drafts")) """[{"id":"d1","subject":"mine"}]""" else if (p.endsWith("whoami")) """{"ship":"~zod"}""" else emptyInbox),
+                HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+        })
+        val m = MailRepo(h, scope, pollIntervalMs = 3_600_000L)
+        m.attach("https://zod.test"); m.selectFolder(MailFolder.Drafts)
+        while (m.drafts.value.isEmpty()) delay(10)
+        m.detach(); m.attach("https://zod.test")
+        m.selectFolder(MailFolder.Drafts); delay(1500)
+        assertEquals(1, m.drafts.value.size, "Drafts open shows none after a re-login to the same ship")
+    }
+
+    @Test fun `rules and lists answered after a switch of ship are dropped`() {
+        for (which in listOf("rules", "lists")) run(Rig("/api/$which", 200 to if (which == "rules") """[{"id":"r1","subject":"zods"}]""" else """[{"name":"zods","members":[]}]""")) {
+            r.attach("https://zod.test", poll = false)
+            val read = scope.launch { if (which == "rules") r.refreshRules() else r.refreshLists() }
+            asked.await(); r.detach(); r.attach("https://bus.test", poll = false)
+            go.complete(Unit); read.join()
+            assertTrue(r.rules.value.isEmpty() && r.lists.value.isEmpty(), "$which of the old ship shown: ${r.rules.value} ${r.lists.value}")
+        }
+    }
+
+    @Test fun `an inbox read answered after detach is not cached`() = run(Rig("/api/inbox", 200 to listing("zod1"))) {
+        r.attach("https://zod.test", poll = false)
+        val read = scope.launch { r.refresh() }
+        asked.await(); r.detach(); go.complete(Unit); read.join()
+        assertNull(r.inbox.value, "the old ship's inbox cached after detach")
+    }
+
+    @Test fun `a read refused after detach does not sign anything out`() = run(Rig("/api/inbox", 403 to """{"error":"forbidden"}""")) {
+        r.attach("https://zod.test", poll = false)
+        val read = scope.launch { r.refresh() }
+        asked.await(); r.detach(); go.complete(Unit); read.join()
+        assertEquals(MailAvailability.UNKNOWN, r.availability.value)
+    }
+
+    private class InboxSlowDao : MailRowDao {
+        val storing = CompletableDeferred<Unit>(); val go = CompletableDeferred<Unit>()
+        override suspend fun listing(listing: String) = emptyList<MailRowEntity>()
+        override suspend fun clear(listing: String) { if (listing == "inbox") { storing.complete(Unit); go.await() } }
+        override suspend fun insert(rows: List<MailRowEntity>) {}
+        override suspend fun dropThread(threadId: String) {}
+    }
+
+    @Test fun `a detach while the inbox read beside another folder is stored seeds no baseline`() {
+        val dao = InboxSlowDao()
+        run(Rig("/none", 200 to "", dao, listing("zod1"))) {
+            val fired = java.util.concurrent.CopyOnWriteArrayList<Any>()
+            r.onNewMail = { l -> l.forEach { n -> fired.add(n) } }
+            r.attach("https://zod.test", poll = false)
+            r.selectFolder(MailFolder.View(MailView.SENT))
+            while (r.page.value == null) delay(10)
+            r.setForeground(false); r.setForeground(true)
+            dao.storing.await(); r.detach(); r.attach("https://bus.test", poll = false)
+            dao.go.complete(Unit); delay(300)
+            r.selectFolder(MailFolder.View(MailView.INBOX)); r.refresh()
+            assertTrue(fired.isEmpty(), "the old ship's baseline announced the new ship's mail: $fired")
         }
     }
 }
