@@ -351,7 +351,7 @@ class MailRepoTest {
             }
             respond(ByteReadChannel(b), HttpStatusCode.fromValue(c), headersOf("Content-Type", "application/json"))
         })
-        val r = MailRepo(http, scope, pollIntervalMs = 3_600_000L, rows = rows)
+        val r = MailRepo(http, scope, pollIntervalMs = 3_600_000L, rows = rows, focusFreshMs = 0L)
     }
     private fun run(rig: Rig, b: suspend Rig.() -> Unit) = runBlocking { try { withTimeout(15_000) { rig.b() } } finally { rig.scope.cancel() } }
 
@@ -423,6 +423,44 @@ class MailRepoTest {
             asked.await(); r.detach(); r.attach("https://bus.test", poll = false)
             go.complete(Unit); read.join()
             assertTrue(r.rules.value.isEmpty() && r.lists.value.isEmpty(), "$which of the old ship shown: ${r.rules.value} ${r.lists.value}")
+        }
+    }
+
+    @Test fun `an inbox read answered after detach is not cached`() = run(Rig("/api/inbox", 200 to listing("zod1"))) {
+        r.attach("https://zod.test", poll = false)
+        val read = scope.launch { r.refresh() }
+        asked.await(); r.detach(); go.complete(Unit); read.join()
+        assertNull(r.inbox.value, "the old ship's inbox cached after detach")
+    }
+
+    @Test fun `a read refused after detach does not sign anything out`() = run(Rig("/api/inbox", 403 to """{"error":"forbidden"}""")) {
+        r.attach("https://zod.test", poll = false)
+        val read = scope.launch { r.refresh() }
+        asked.await(); r.detach(); go.complete(Unit); read.join()
+        assertEquals(MailAvailability.UNKNOWN, r.availability.value)
+    }
+
+    private class InboxSlowDao : MailRowDao {
+        val storing = CompletableDeferred<Unit>(); val go = CompletableDeferred<Unit>()
+        override suspend fun listing(listing: String) = emptyList<MailRowEntity>()
+        override suspend fun clear(listing: String) { if (listing == "inbox") { storing.complete(Unit); go.await() } }
+        override suspend fun insert(rows: List<MailRowEntity>) {}
+        override suspend fun dropThread(threadId: String) {}
+    }
+
+    @Test fun `a detach while the inbox read beside another folder is stored seeds no baseline`() {
+        val dao = InboxSlowDao()
+        run(Rig("/none", 200 to "", dao, listing("zod1"))) {
+            val fired = java.util.concurrent.CopyOnWriteArrayList<Any>()
+            r.onNewMail = { l -> l.forEach { n -> fired.add(n) } }
+            r.attach("https://zod.test", poll = false)
+            r.selectFolder(MailFolder.View(MailView.SENT))
+            while (r.page.value == null) delay(10)
+            r.setForeground(false); r.setForeground(true)
+            dao.storing.await(); r.detach(); r.attach("https://bus.test", poll = false)
+            dao.go.complete(Unit); delay(300)
+            r.selectFolder(MailFolder.View(MailView.INBOX)); r.refresh()
+            assertTrue(fired.isEmpty(), "the old ship's baseline announced the new ship's mail: $fired")
         }
     }
 }

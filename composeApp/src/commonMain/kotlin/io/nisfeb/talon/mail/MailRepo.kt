@@ -370,6 +370,8 @@ class MailRepo(
         if (api !== a) return@withLock
         pageCache.update { it + (INBOX to p) }
         INBOX.stored?.let { store(it, p) }
+        // The disk write is a wait too: a detach during it must not seed a baseline.
+        if (api !== a) return@withLock
         announceInbox(p)
     }
 
