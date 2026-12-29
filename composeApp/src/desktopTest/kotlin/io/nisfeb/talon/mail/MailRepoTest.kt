@@ -10,6 +10,7 @@ import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -66,6 +67,36 @@ class MailRepoTest {
         repeat(200) {
             kotlinx.coroutines.delay(20)
             if (!r.loading.value && r.page.value != null) return
+        }
+    }
+
+    // A detach clears what the last ship showed. A read already out when it
+    // came was answered afterwards, and wrote that ship's listing back.
+    @Test
+    fun `a read in flight when mail is detached does not write back after it`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val asked = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val http = HttpClient(
+                MockEngine {
+                    asked.complete(Unit)
+                    answer.await()
+                    respond(ByteReadChannel(emptyPage), HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+                },
+            )
+            val r = MailRepo(http, scope, pollIntervalMs = 60 * 60 * 1000L)
+            r.attach("https://ship.test", poll = false)
+            val read = scope.launch { r.refresh(asked = true) }
+            asked.await()
+            r.detach()
+            answer.complete(Unit)
+            read.join()
+            assertNull(r.page.value, "the old ship's listing came back after detach")
+            assertEquals(MailAvailability.UNKNOWN, r.availability.value)
+            assertTrue(!r.loading.value)
+        } finally {
+            scope.cancel()
         }
     }
 

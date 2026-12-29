@@ -354,6 +354,7 @@ class MailRepo(
             Log.w(TAG, "inbox not read beside the open listing", e)
             return@withLock
         }
+        if (api !== a) return@withLock
         pageCache.update { it + (INBOX to p) }
         INBOX.stored?.let { store(it, p) }
         announceInbox(p)
@@ -389,6 +390,7 @@ class MailRepo(
         // A 403 stopped the poll; signed in again, this read is the first
         // to go through, and nothing else would start it again.
         if (pollStopped) { pollStopped = false; startPolling(readFirst = false) }
+        if (api !== a) return@withLock
         if (ourShip == null) {
             ourShip = try {
                 a.whoami()
@@ -422,6 +424,10 @@ class MailRepo(
                 query = key.query.takeIf { it.isNotEmpty() },
                 limit = limit.coerceAtMost(MAX_PAGE),
             )
+            // Detached, or attached to another ship, while this was out:
+            // its answer is of a ship no longer shown, and detach's clearing
+            // stands.
+            if (api !== a) return null
             pageCache.update { it + (key to p) }
             key.stored?.let { store(it, p) }
             lastReadMs = nowMs()
@@ -431,7 +437,7 @@ class MailRepo(
             askAgainMs = firstRetryMs
             return p
         } catch (e: AuspexError) {
-            onFailure(e, probeAbsentApp = true)
+            if (api === a) onFailure(e, probeAbsentApp = true)
             return null
         } finally {
             if (spin) _loading.value = false
@@ -588,7 +594,10 @@ class MailRepo(
     /** Read one thread. Null when it is gone, which the reader shows
      *  differently from a thread that failed to load. */
     suspend fun loadThread(id: String): MailThread? {
-        val t = call { it.thread(id).also { _error.value = null } }
+        val asked = api
+        val t = call { a -> a.thread(id).also { if (api === a) _error.value = null } }
+        // Of a ship since detached: not kept, nor is its absence a deletion.
+        if (api !== asked) return t
         when {
             t != null -> {
                 keepThread(t)
@@ -828,7 +837,7 @@ class MailRepo(
         return try {
             block(a)
         } catch (e: AuspexError) {
-            onFailure(e, probeAbsentApp)
+            if (api === a) onFailure(e, probeAbsentApp)
             null
         }
     }
