@@ -16,8 +16,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Closing any one client stopped every request in the app, until a
- * restart: they shared one set of threads (found 2026-12-28).
+ * All clients used to share one set of threads. Closing any one of them
+ * stopped every request in the app until a restart. Found 2026-12-28.
  */
 class ClosingOneClientTest {
     @Test
