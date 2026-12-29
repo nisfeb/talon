@@ -294,8 +294,17 @@ class MailRepo(
         seenUnread = null
         pageCache.value = emptyMap()
         threadCache.value = emptyMap()
+        forgetShip()
         pollStopped = false
         if (poll) startPolling()
+    }
+
+    /** What is the last ship's alone: who we were on it, its drafts, filters and lists. */
+    private fun forgetShip() {
+        ourShip = null
+        _drafts.value = emptyList()
+        _rules.value = emptyList()
+        _lists.value = emptyList()
     }
 
     fun detach() {
@@ -310,6 +319,7 @@ class MailRepo(
         _error.value = null
         pageCache.value = emptyMap()
         threadCache.value = emptyMap()
+        forgetShip()
     }
 
     /**

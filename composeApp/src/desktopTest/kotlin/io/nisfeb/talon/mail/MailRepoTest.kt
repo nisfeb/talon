@@ -100,6 +100,39 @@ class MailRepoTest {
         }
     }
 
+    // Signed in as another ship, the mailbox is that ship's: who we are,
+    // and the drafts, filters and lists, are not the last ship's.
+    @Test
+    fun `attached to another ship after detach, nothing of the first ship stays`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val http = HttpClient(
+                MockEngine { req ->
+                    val bus = req.url.host == "bus.test"
+                    val body = when {
+                        req.url.encodedPath.endsWith("/api/whoami") -> if (bus) """{"ship":"~bus"}""" else """{"ship":"~zod"}"""
+                        req.url.encodedPath.endsWith("/api/drafts") -> if (bus) "[]" else """[{"id":"d1","subject":"zod's"}]"""
+                        else -> emptyPage
+                    }
+                    respond(ByteReadChannel(body), HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+                },
+            )
+            val r = MailRepo(http, scope, pollIntervalMs = 60 * 60 * 1000L)
+            r.attach("https://zod.test", poll = false)
+            r.refresh()
+            r.refreshDrafts()
+            assertEquals("~zod", r.ourShip)
+            assertEquals(1, r.drafts.value.size)
+            r.detach()
+            r.attach("https://bus.test", poll = false)
+            assertTrue(r.drafts.value.isEmpty(), "the first ship's drafts still shown")
+            r.refresh()
+            assertEquals("~bus", r.ourShip)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     // A loop's run builds its own mail and calendar, then detaches them.
     // Detached, they still ran: the mail's relister and its listing's
     // flows, on the process scope, one more set for every scheduled run.
