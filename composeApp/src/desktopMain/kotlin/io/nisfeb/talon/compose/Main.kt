@@ -208,7 +208,8 @@ private class DesktopAppGraph {
     fun shutdown() {
         // Best-effort teardown. Order matters:
         //  1. Cancel update scope so its in-flight HTTP calls bail.
-        //  2. Cancel the ship's requests, which run on ktorHttp's own
+        //  2. Hang up a call in progress (3s at most), then
+        //     cancel the ship's requests, which run on ktorHttp's own
         //     dispatcher. Then cancelAll() on the shared one, which
         //     pictures and the image downloader use.
         //  3. shutdownNow() then awaitTermination(2s).
@@ -248,7 +249,7 @@ private class DesktopAppGraph {
             }
         }
         // The local ship last: |exit lets it checkpoint, and its stop can
-        // take a minute, past ExitPolicy's 10 s halt. First, the halt cut
+        // take a minute, past ExitPolicy's 13 s halt. First, the halt cut
         // off the database close above; now it can only cut the wait for
         // a ship that was already told to exit.
         runCatching { kotlinx.coroutines.runBlocking { localShip.stop() } }

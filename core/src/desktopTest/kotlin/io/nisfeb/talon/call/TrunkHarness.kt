@@ -59,6 +59,9 @@ internal class TrunkHarness(ship: String = "~nec") {
     /** How long each scry takes to answer: a slow ship. */
     @Volatile var scryDelayMs = 0L
 
+    /** How long each PUT takes to be recorded and answered. */
+    @Volatile var putDelayMs = 0L
+
     /** How long the ship takes to answer an event stream asked for. */
     @Volatile var streamDelayMs = 0L
 
@@ -98,6 +101,7 @@ internal class TrunkHarness(ship: String = "~nec") {
             req.method.value == "PUT" -> {
                 val body = (req.body as TextContent).text
                 onPut?.invoke(body)
+                if (putDelayMs > 0) kotlinx.coroutines.delay(putDelayMs)
                 synchronized(puts) { puts += body; putPaths += req.url.encodedPath }
                 // Ack every poke in the batch so poke() returns promptly.
                 val pokeIds = runCatching {
@@ -109,10 +113,13 @@ internal class TrunkHarness(ship: String = "~nec") {
                 }.getOrDefault(emptyList())
                 for (id in pokeIds) {
                     val err = pokeErr
-                    emit(
-                        if (err == null) """{"id":$id,"response":"poke","ok":true}"""
-                        else """{"id":$id,"response":"poke","err":"$err"}""",
-                    )
+                    // A stream already closed loses the ack, not the PUT.
+                    runCatching {
+                        emit(
+                            if (err == null) """{"id":$id,"response":"poke","ok":true}"""
+                            else """{"id":$id,"response":"poke","err":"$err"}""",
+                        )
+                    }
                 }
                 respond("", HttpStatusCode.NoContent)
             }

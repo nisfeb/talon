@@ -1,7 +1,9 @@
 package io.nisfeb.talon.compose
 
 import io.ktor.client.HttpClient
+import io.nisfeb.talon.call.CallController
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 
 /**
  * How Talon leaves, whatever state it is in. A process left behind
@@ -11,7 +13,7 @@ import kotlinx.coroutines.cancel
  */
 internal object ExitPolicy {
     /** How long shutting down may take before the process is halted anyway. */
-    const val SHUTDOWN_GRACE_MS = 10_000L
+    const val SHUTDOWN_GRACE_MS = 13_000L
 
     /**
      * Run [shutdown], then exit with [code]. If either hangs (a socket
@@ -37,11 +39,16 @@ internal object ExitPolicy {
     }
 
     /**
-     * Cancel every request on [app]'s engine and refuse new ones. The
+     * Hang up a call in progress, then cancel every request on [app]'s
+     * engine and refuse new ones. Cancelled first, the hangup was lost
+     * and the other person sat on a dead call. The
      * ship session is built on the same engine and holds it open, so
      * closing [app] alone would leave the event stream running.
      */
-    fun stopRequests(app: HttpClient) = app.engine.cancel()
+    fun stopRequests(app: HttpClient) {
+        runCatching { runBlocking { CallController.stopAll() } }
+        app.engine.cancel()
+    }
 
     /**
      * For what nothing caught. Out of memory leaves nothing in the

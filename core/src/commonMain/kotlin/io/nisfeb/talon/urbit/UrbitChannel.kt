@@ -364,8 +364,12 @@ class UrbitChannel internal constructor(
          * wrong ship.
          */
         confirm: Boolean = false,
-        /** Wait for a stream that is down ([awaitStream]). False on a channel about to be deleted: none is coming. */
-        hold: Boolean = true,
+        /**
+         * The last poke on a channel about to be deleted. Its stream is
+         * closed, so this waits for neither a stream ([awaitStream]) nor
+         * an ack: it is done when eyre has taken it.
+         */
+        last: Boolean = false,
     ): Long {
         val id = nextRequestId()
         val msg = buildJsonObject {
@@ -376,10 +380,14 @@ class UrbitChannel internal constructor(
             put("mark", mark)
             put("json", payload)
         }
+        if (last) {
+            put(buildJsonArray { add(msg) }, hold = false)
+            return id
+        }
         val ack = CompletableDeferred<String?>()
         pokeLock.withLock { pendingPokes[id] = ack }
         try {
-            put(buildJsonArray { add(msg) }, hold)
+            put(buildJsonArray { add(msg) })
         } catch (t: Throwable) {
             pokeLock.withLock { pendingPokes.remove(id) }
             throw t
