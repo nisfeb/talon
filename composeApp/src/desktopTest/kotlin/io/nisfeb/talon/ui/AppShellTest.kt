@@ -4872,4 +4872,25 @@ class AppShellTest {
             io.nisfeb.talon.ai.McpSecretStores.reset()
         }
     }
+
+    // A user's report (2026-12-29): a group they had left came back to
+    // Unread on every open. Opening the app is enough to end it.
+    @Test
+    fun `opening the app reads an orphaned channel on the ship for good`() {
+        var kept: AppDatabase? = null
+        app(
+            seed = { unreads().upsert(io.nisfeb.talon.data.UnreadEntity("chat/~old/ui-chat", count = 99, notifyCount = 1, recencyMs = 100)) },
+            onDb = { kept = it },
+            setup = {
+                scries["groups/v3/groups"] = """{"~bus/garden":{"meta":{"title":"The Garden"},"channels":{"chat/~bus/general":{"meta":{"title":"general"}}}}}"""
+                scries["activity/v6/activity/full"] = """{"channel/chat/~old/ui-chat":{"count":99,"notify-count":1,"recency":100,"notify":true,"unread":null}}"""
+                scries["activity/v4/activity/unreads"] = """[{"source":{"channel":{"nest":"chat/~old/ui-chat","group":"~old/crew"}},"activity":{"count":99}}]"""
+            },
+        ) { ship ->
+            waitUntil(timeoutMillis = 15_000) {
+                ship.pokesTo("activity").any { it.json.toString() == """{"read":{"source":{"channel":{"nest":"chat/~old/ui-chat","group":"~old/crew"}},"action":{"all":{"time":null,"deep":true}}}}""" }
+            }
+            waitUntil(timeoutMillis = 5_000) { kotlinx.coroutines.runBlocking { kept!!.unreads().getOne("chat/~old/ui-chat") == null } }
+        }
+    }
 }

@@ -682,6 +682,73 @@ class TlonChatRepoSendTest {
         )
     }
 
+    private val orphan = "chat/~old/ui-chat"
+    private val ourGroups = """{"$flag":{"meta":{"title":"Bus"},"channels":{"$nest":{"meta":{"title":"general"}}}}}"""
+    private fun unreadOn(vararg nests: Pair<String, String>) {
+        ship.scries["activity/v4/activity/unreads"] = nests.joinToString(",", "[", "]") { (n, g) ->
+            """{"source":{"channel":{"nest":"$n","group":"$g"}},"activity":{"count":3,"notify-count":1,"recency":100}}"""
+        }
+    }
+    private fun readPoke(n: String, g: String) =
+        """{"read":{"source":{"channel":{"nest":"$n","group":"$g"}},"action":{"all":{"time":null,"deep":true}}}}"""
+
+    // Wire: activity-json's `read` with all-read's `deep`, which reads the
+    // channel's threads too (app/activity.hoon +read).
+    @Test
+    fun `orphaned channels are read on the ship, threads too, and ours are left alone`() = live {
+        ship.scries["groups/v3/groups"] = ourGroups
+        unreadOn(nest to flag, orphan to "~old/crew", "diary/~bus/removed" to flag)
+        db.unreads().upsert(UnreadEntity(nest, count = 3, notifyCount = 1, recencyMs = 100))
+        db.unreads().upsert(UnreadEntity(orphan, count = 3, notifyCount = 1, recencyMs = 100))
+        db.threadUnreads().upsert(ThreadUnreadEntity(orphan, "170141184506", count = 1, notifyCount = 1, recencyMs = 100))
+
+        repo.readOrphansForTest()
+
+        assertEquals(
+            setOf(readPoke(orphan, "~old/crew"), readPoke("diary/~bus/removed", flag)),
+            ship.pokesTo("activity").map { it.json.toString() }.toSet(),
+        )
+        assertEquals(2, ship.pokesTo("activity").size)
+        assertEquals(3, db.unreads().getOne(nest)?.count)
+        assertNull(db.unreads().getOne(orphan))
+        assertNull(db.threadUnreads().getOne(orphan, "170141184506"))
+    }
+
+    // Any answer that does not name our channels would make every one of
+    // them look orphaned.
+    @Test
+    fun `nothing is marked read when the ship does not say which channels are ours`() = live {
+        unreadOn(nest to flag, orphan to "~old/crew")
+        for (answer in listOf("{}", "null", """{"$flag":{"meta":{"title":"Bus"},"channels":{}}}""")) {
+            ship.scries["groups/v3/groups"] = answer
+            repo.readOrphansForTest()
+        }
+        ship.scries.remove("groups/v3/groups")
+        assertTrue(runCatching { repo.readOrphansForTest() }.isFailure, "no answer is not empty")
+        assertTrue(ship.pokesTo("activity").isEmpty())
+    }
+
+    @Test
+    fun `a group joined since the last read, or still loading its channels, is not an orphan`() = live {
+        ship.scries["groups/v3/groups"] = """{"$flag":{"meta":{},"channels":{"$nest":{}}},
+            "~new/joined":{"meta":{},"channels":{"chat/~new/hall":{}}},"~new/loading":{"meta":{},"channels":{}}}"""
+        unreadOn("chat/~new/hall" to "~new/joined", "chat/~new/lobby" to "~new/loading")
+        repo.readOrphansForTest()
+        assertTrue(ship.pokesTo("activity").isEmpty())
+    }
+
+    @Test
+    fun `an orphan the ship refuses to read keeps its count, and the rest are still read`() = live {
+        ship.scries["groups/v3/groups"] = ourGroups
+        unreadOn(orphan to "~old/crew", "heap/~old/pics" to "~old/crew")
+        db.unreads().upsert(UnreadEntity(orphan, count = 3, notifyCount = 1, recencyMs = 100))
+        db.unreads().upsert(UnreadEntity("heap/~old/pics", count = 3, notifyCount = 1, recencyMs = 100))
+        ship.refuse = { if (orphan in it.json.toString()) "nope" else null }
+        repo.readOrphansForTest()
+        assertEquals(3, db.unreads().getOne(orphan)?.count)
+        assertNull(db.unreads().getOne("heap/~old/pics"))
+    }
+
     @Test
     fun `activity bootstrap prunes unread rows that vanished from the ship`() = live {
         db.unreads().upsert(UnreadEntity("chat/~old/gone", count = 5, notifyCount = 1, recencyMs = 100))

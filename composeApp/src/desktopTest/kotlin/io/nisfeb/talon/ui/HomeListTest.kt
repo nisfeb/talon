@@ -837,6 +837,22 @@ class HomeListTest {
         }
     }
 
+    @Test
+    fun `orphaned channels stay hidden from the start, before this session has read the groups`() = home(seed = {
+        groups().upsertGroups(listOf(GroupEntity("~bus/live", "Live", null)))
+        groups().upsertChannelGroups(listOf(ChannelGroupEntity("chat/~bus/general", "~bus/live", title = "General")))
+        messages().upsert(msg("chat/~bus/general", "170141184501", "~bus", "active message", 1_000))
+        messages().upsert(msg("chat/~old/ui-chat", "170141184502", "~old", "hey ~zod stale orphan", 2_000))
+        unreads().upsert(UnreadEntity("chat/~bus/general", count = 1, notifyCount = 0, recencyMs = 1_000))
+        unreads().upsert(UnreadEntity("chat/~old/ui-chat", count = 99, notifyCount = 1, recencyMs = 2_000))
+    }) {
+        assertEquals(false, repo.groupsKnown.value)
+        tap("Unread", substring = true)
+        shows("active message", substring = true)
+        onAllNodesWithText("stale orphan", substring = true).assertCountEquals(0)
+        onAllNodesWithText("Mentions", substring = true).assertCountEquals(0)
+    }
+
     // ─── the More menu and folders ─────────────────────────────────
 
     @Test

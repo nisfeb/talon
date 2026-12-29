@@ -333,6 +333,29 @@ class HomeRowsTest {
         assertEquals(listOf("conv:~zod"), rows.map { it.key })
     }
 
+    @Test
+    fun `folder view hides stale groups and orphaned channels from the kept channels, before the groups are read`() {
+        val rows = buildFolderRows(
+            members = listOf(
+                FolderMemberEntity(folderId = 1L, whom = "~old/gone", ordinal = 0, kind = FolderMemberEntity.KIND_GROUP),
+                FolderMemberEntity(folderId = 1L, whom = "chat/~old/ui-chat", ordinal = 1, kind = FolderMemberEntity.KIND_WHOM),
+                FolderMemberEntity(folderId = 1L, whom = "~zod", ordinal = 2, kind = FolderMemberEntity.KIND_WHOM),
+            ),
+            allConvs = listOf(
+                msg("chat/~old/ui-chat", 200L) to 99,
+                msg("~zod", 100L) to 1,
+            ),
+            contactMap = contactMapWith(
+                groups = listOf(GroupEntity("~bus/live", title = "Live", image = null)),
+                channelGroups = listOf(ChannelGroupEntity("chat/~bus/general", "~bus/live")),
+            ),
+            expandedGroups = emptySet(),
+            allUnreads = mapOf("chat/~old/ui-chat" to 99, "~zod" to 1),
+            groupsKnown = false,
+        )
+        assertEquals(listOf("conv:~zod"), rows.map { it.key })
+    }
+
     // ─── FolderItemOrder.Recent ──────────────────────────────────
 
     @Test

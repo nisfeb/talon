@@ -174,7 +174,7 @@ private fun isChannelNest(whom: String): Boolean =
 
 /**
  * Whether [whom] is a group channel (`chat/`, `diary/`, `heap/`) whose
- * enclosing group is absent from [contactMap] once `%groups` has synced.
+ * enclosing group is absent from [contactMap] once the groups are known.
  * Orphaned channels are already excluded from Groups/DMs and should not
  * surface as phantom unreads in Unread, Mentions, or Home either.
  */
@@ -182,7 +182,16 @@ internal fun isOrphanedChannel(
     whom: String,
     contactMap: ContactMap,
     groupsKnown: Boolean,
-): Boolean = groupsKnown && isChannelNest(whom) && contactMap.groupOfChannel(whom) == null
+): Boolean = isChannelNest(whom) && contactMap.groupOfChannel(whom) == null && groupsKnown(contactMap, groupsKnown)
+
+/**
+ * Whether [contactMap] can say which groups we are in: `%groups` was read
+ * this session, or its channels are kept from an earlier one. Waiting for
+ * this session's read showed every orphan's unreads at each start, and
+ * for as long as that read failed.
+ */
+private fun groupsKnown(contactMap: ContactMap, readThisSession: Boolean): Boolean =
+    readThisSession || contactMap.channelGroups.isNotEmpty()
 
 fun buildFolderRows(
     members: List<FolderMemberEntity>,
@@ -203,7 +212,7 @@ fun buildFolderRows(
      *  zombie heads whose "Leave group" errors with `go-abed-group-not-found`. */
     groupsKnown: Boolean = false,
 ): List<HomeRow> {
-    val activeMembers = if (!groupsKnown) members else members.filterNot { m ->
+    val activeMembers = if (!groupsKnown(contactMap, groupsKnown)) members else members.filterNot { m ->
         (io.nisfeb.talon.data.isGroupMember(m) && contactMap.group(m.whom) == null) ||
             (!io.nisfeb.talon.data.isGroupMember(m) && isOrphanedChannel(m.whom, contactMap, groupsKnown = true))
     }

@@ -90,6 +90,20 @@ class TlonChatRepoStartupTest {
     }
 
     @Test
+    fun `signing in reads the orphaned channels on the ship and no others`() = started(prepare = {
+        scries["groups/v2/groups"] = """{"~bus/garden":{"meta":{"title":"The Garden"},
+            "channels":{"chat/~bus/general":{"meta":{"title":"general"}}}}}"""
+        scries["activity/v4/activity/unreads"] = """[
+            {"source":{"channel":{"nest":"chat/~bus/general","group":"~bus/garden"}},"activity":{"count":2}},
+            {"source":{"channel":{"nest":"chat/~old/ui-chat","group":"~old/crew"}},"activity":{"count":99}}]"""
+    }) { _ ->
+        fun reads() = ship.pokesTo("activity").map { it.json.toString() }.filter { it.startsWith("""{"read"""") }
+        until("the orphan read") { reads().isNotEmpty() }
+        delay(500)
+        assertTrue(reads().all { "chat/~old/ui-chat" in it }, "${reads()}")
+    }
+
+    @Test
     fun `a ship missing most scries still loads what it has`() = started(prepare = {
         scries["groups-ui/v6/init-posts/10/10"] = initPosts
     }) { repo ->
