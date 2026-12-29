@@ -1,5 +1,8 @@
 package io.nisfeb.talon.compose
 
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.cancel
+
 /**
  * How Talon leaves, whatever state it is in. A process left behind
  * holds the single-instance lock ([SingleInstance]), and every launch
@@ -32,6 +35,13 @@ internal object ExitPolicy {
             exit(code)
         }
     }
+
+    /**
+     * Cancel every request on [app]'s engine and refuse new ones. The
+     * ship session is built on the same engine and holds it open, so
+     * closing [app] alone would leave the event stream running.
+     */
+    fun stopRequests(app: HttpClient) = app.engine.cancel()
 
     /**
      * For what nothing caught. Out of memory leaves nothing in the

@@ -208,8 +208,9 @@ private class DesktopAppGraph {
     fun shutdown() {
         // Best-effort teardown. Order matters:
         //  1. Cancel update scope so its in-flight HTTP calls bail.
-        //  2. dispatcher.cancelAll() — soft signal to dispatcher-
-        //     tracked calls (enqueue + EventSources).
+        //  2. Cancel the ship's requests, which run on ktorHttp's own
+        //     dispatcher. Then cancelAll() on the shared one, which
+        //     pictures and the image downloader use.
         //  3. shutdownNow() then awaitTermination(2s).
         //     OkHttp 4.x's Dispatcher constructs its executor with
         //     a NON-daemon thread factory (verified against
@@ -227,6 +228,7 @@ private class DesktopAppGraph {
         //     the App composition; closing here ensures WAL flush even
         //     if the App's deferred-close daemon hasn't fired yet.
         runCatching { updateScope.cancel() }
+        runCatching { ExitPolicy.stopRequests(ktorHttp) }
         runCatching { http.dispatcher.cancelAll() }
         runCatching {
             val exec = http.dispatcher.executorService

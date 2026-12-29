@@ -4,6 +4,7 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.engine.okhttp.OkHttpConfig
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -38,17 +39,18 @@ fun newImageOkHttpClient(): OkHttpClient = sharedOkHttp.newBuilder()
     .build()
 
 /**
- * Every client built from this shares [sharedOkHttp], so DO NOT CLOSE
- * one except on the way out of the process. Closing a Ktor client
- * built on a preconfigured OkHttpClient shuts down that client's
- * dispatcher, which is shared: every request afterwards fails with
- * "executor rejected", and nothing about the failure points back here.
+ * Each engine gets its own dispatcher and shares [sharedOkHttp]'s
+ * connection pool and settings. Ktor shuts down an engine's dispatcher
+ * when the last client on that engine closes. When all engines shared
+ * one, that made every later request in the app fail with "executor
+ * rejected" until a restart. Closing still drops the shared pool's idle
+ * connections, so the next request may have to reconnect.
  */
 actual fun httpEngineFactory(): HttpClientEngineFactory<*> =
     object : HttpClientEngineFactory<OkHttpConfig> {
         override fun create(block: OkHttpConfig.() -> Unit): HttpClientEngine =
             OkHttp.create {
-                preconfigured = sharedOkHttp
+                preconfigured = sharedOkHttp.newBuilder().dispatcher(Dispatcher()).build()
                 block()
             }
     }

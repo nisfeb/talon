@@ -171,7 +171,6 @@ class ImageUserAgentTest {
     @Test
     fun `createAppHttpClient and createImageKtorHttpClient send Groundwire User-Agent and preserve explicit UA`() =
         withAntiOkHttpImageServer { base, received ->
-            // Do not close clients backed by sharedOkHttp (closing shuts down the shared dispatcher).
             val appClient = createAppHttpClient()
             assertEquals(200, appClient.get("$base/ok.png").status.value)
             assertEquals(

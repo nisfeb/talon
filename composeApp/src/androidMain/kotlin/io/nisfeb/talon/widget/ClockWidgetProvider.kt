@@ -326,18 +326,7 @@ class ClockWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        /**
-         * One client for the life of the process, and never closed.
-         *
-         * The platform engine factory hands Ktor a shared OkHttpClient
-         * so that every request in the app goes over one connection
-         * pool with one set of timeouts. Closing a Ktor client built
-         * on it shuts that pool's dispatcher down — for the whole
-         * process, not just for the widget — and every request the app
-         * makes afterwards fails with "executor rejected" until it is
-         * restarted. The widget updates twice an hour, so one client
-         * held open costs nothing and is the only safe shape.
-         */
+        /** One client for the life of the process, reused by each update. */
         private val http: HttpClient by lazy {
             HttpClient(io.nisfeb.talon.util.httpEngineFactory())
         }

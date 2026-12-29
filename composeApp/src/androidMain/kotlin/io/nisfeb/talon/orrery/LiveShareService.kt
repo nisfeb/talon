@@ -68,15 +68,19 @@ object LiveShares {
         val app = ctx.applicationContext as? TalonApplication ?: return@withContext null
         val s = app.sessionStore.active() ?: return@withContext null
         val now = System.currentTimeMillis()
-        sendFastUntil(locationShares(OrreryApi(app.session.http, createAppHttpClient(), s.shipUrl).locationDoc(), now), now)
+        createAppHttpClient().use { bare ->
+            sendFastUntil(locationShares(OrreryApi(app.session.http, bare, s.shipUrl).locationDoc(), now), now)
+        }
     }
 
     /** Stop every share on the ship: the notification's Stop. */
     internal suspend fun stopAll(ctx: Context) = withContext(Dispatchers.IO) {
         val app = ctx.applicationContext as? TalonApplication ?: return@withContext
         val s = app.sessionStore.active() ?: return@withContext
-        val api = OrreryApi(app.session.http, createAppHttpClient(), s.shipUrl)
-        locationShares(api.locationDoc(), System.currentTimeMillis()).out.forEach { api.unshareLocation(it.ship) }
+        createAppHttpClient().use { bare ->
+            val api = OrreryApi(app.session.http, bare, s.shipUrl)
+            locationShares(api.locationDoc(), System.currentTimeMillis()).out.forEach { api.unshareLocation(it.ship) }
+        }
     }
 
     internal const val TAG = "LiveShares"
