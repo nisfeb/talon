@@ -51,4 +51,16 @@ class UrbAwareUriHandlerTest {
         UrbAwareUriHandler(delegate) { error("not furum") }.openUri("https://sharer.io/apps/furum/about")
         assertEquals("https://sharer.io/apps/furum/about", delegate.opened)
     }
+
+    @Test
+    fun routesAGlurffToHandlerAndTheRestOfItsSiteToDelegate() {
+        val link = "https://glurff.com/~ref%5Bnote-~2026.12.30..17.24.55..1351%7C~minder-folden%5D"
+        val delegate = RecordingDelegate()
+        var urb: String? = null
+        UrbAwareUriHandler(delegate) { urb = it }.openUri(link)
+        assertEquals(link, urb)
+        assertNull(delegate.opened)
+        UrbAwareUriHandler(delegate) { error("not a Glurff") }.openUri("https://glurff.com/guest/")
+        assertEquals("https://glurff.com/guest/", delegate.opened)
+    }
 }
