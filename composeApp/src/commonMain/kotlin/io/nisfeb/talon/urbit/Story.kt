@@ -52,7 +52,7 @@ sealed interface StoryPart {
     ) : StoryPart
 
     @androidx.compose.runtime.Immutable
-    data class Code(val code: String) : StoryPart
+    data class Code(val code: String, val lang: String? = null) : StoryPart
 
     /**
      * GFM table. `header` is one cell per column; `rows` is a list of
@@ -667,7 +667,7 @@ object Story {
         }
         (block["code"] as? JsonObject)?.let { code ->
             val body = code["code"].asStr() ?: ""
-            return StoryPart.Code(body)
+            return StoryPart.Code(body, code["lang"].asStr())
         }
         (block["link"] as? JsonObject)?.let { link ->
             // Tlon's server-enriched URL preview. `meta` is a flat string

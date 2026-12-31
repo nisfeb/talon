@@ -314,6 +314,8 @@ fun StoryRenderer(
      *  message containing a link would be swallowed; plain text falls
      *  through to the row's own clickable instead. */
     onMessageTap: (() -> Unit)? = null,
+    /** Who posted it, for Run on its code ([LocalCodeRunner]); null offers none. */
+    author: String? = null,
 ) {
     // SelectionContainer makes the rendered text drag-selectable on
     // both targets — mouse-drag on desktop, long-press-and-drag on
@@ -531,6 +533,7 @@ fun StoryRenderer(
                     lng = part.lng,
                 )
             }
+            if (author != null) RunCodeButton(author, remember(part) { io.nisfeb.talon.urbit.dojoCommands(part) })
         }
 
         // Inline media players below the text content, one per linked

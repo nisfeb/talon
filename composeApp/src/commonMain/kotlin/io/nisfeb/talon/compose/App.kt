@@ -2122,8 +2122,10 @@ fun App(
               onDispose { ownedFriendInviteClient?.close() }
           }
           val friendInviteService = ownedFriendInviteClient ?: existingFriendInviteService
+          val codeRunner = remember(session, repo) { session.shipName?.let { io.nisfeb.talon.ui.CodeRunner(session, it, repo.pushScope) } }
           androidx.compose.runtime.CompositionLocalProvider(
               io.nisfeb.talon.ui.LocalFriendInviteService provides friendInviteService,
+              io.nisfeb.talon.ui.LocalCodeRunner provides codeRunner,
               io.nisfeb.talon.ui.LocalSentInvites provides remember(drafts, loggedInShip) { io.nisfeb.talon.ui.DraftSentInvites(drafts) },
               io.nisfeb.talon.ui.LocalDictation provides hostVoice.dictation,
               io.nisfeb.talon.ui.LocalDesktopMicPicker provides desktopMicPicker,
@@ -2164,6 +2166,7 @@ fun App(
               },
           ) {
             io.nisfeb.talon.ui.ShareBackOffer()
+            codeRunner?.let { io.nisfeb.talon.ui.RunCodeDialog(it) }
             io.nisfeb.talon.ui.StickerModalHost(
                 target = stickerSheet,
                 stickerRepo = stickerRepo,
