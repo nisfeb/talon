@@ -162,6 +162,8 @@ fun firstUrbUrl(parts: List<io.nisfeb.talon.urbit.StoryPart>): String? {
                 end = p.text.length,
             )
             for (ann in anns) {
+                // A Glurff is not a page lattice could preview.
+                if (io.nisfeb.talon.urbit.GlurffLink.parse(ann.item) != null) continue
                 if (ann.item.startsWith(io.nisfeb.talon.urbit.UrbLink.SCHEME)) return ann.item
             }
         }

@@ -1445,6 +1445,53 @@ class AppShellTest {
         assertTrue(onAllNodes(hasSetTextAction() and !androidx.compose.ui.test.hasContentDescription("Search")).fetchSemanticsNodes().size >= 2, "the chat's composer and the thread's, side by side")
     }
 
+    // Somebody's Glurff, by either of its links, opens in this ship's own
+    // Glurff, and on glurff.com where the ship has none.
+    @Test
+    fun `a Glurff's link opens on our ship, from the chat and from a thread`() = glurffTapped(
+        "https://glurff.com/~ref%5Bnote-~2026.12.30..17.24.55..1351%7C~minder-folden%7C~minder-folden's%2520Glurff%5D", installed = true,
+    )
+
+    @Test
+    fun `a Glurff's urb address opens on glurff com where our ship has none, from the chat and from a thread`() = glurffTapped(
+        "urb://~minder-folden/glurff/note-~2026.12.30..17.24.55..1351", installed = false,
+    )
+
+    private fun glurffTapped(link: String, installed: Boolean) {
+        val opened = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val inline = if (link.startsWith("http")) """{"link":{"href":"$link","content":"$link"}}""" else "\"$link\""
+        val label = io.nisfeb.talon.urbit.shortLinkLabel(link)
+        app(
+            seed = { messages().upsert(MessageEntity("~bus", "~bus/170141184506", "~bus", 1_000, """[{"inline":[$inline]}]""", "/chat")) },
+            setup = { answerApi = { _, path, _ -> if (installed && path == "/apps/glurff/") "{}" else null } },
+            uriHandler = object : androidx.compose.ui.platform.UriHandler { override fun openUri(uri: String) { opened += uri } },
+        ) { ship ->
+            fun tapped(times: Int) {
+                waitUntil(timeoutMillis = 10_000) { opened.size == times }
+                val page = opened.last()
+                if (installed) assertTrue(page.startsWith("http") && page.endsWith("/apps/glurff/?w=~minder-folden") && "glurff.com" !in page, page)
+                else assertEquals("https://glurff.com/~ref%5Bnote-~2026.12.30..17.24.55..1351%7C~minder-folden%5D", page)
+            }
+            val words = { onAllNodesWithText(label) }
+            onNodeWithText("DMs").performClick()
+            onNodeWithText("~bus").performClick()
+            waitUntil(timeoutMillis = 5_000) { !showing("Select a chat to begin") && words().fetchSemanticsNodes().isNotEmpty() }
+            words().onLast().performMouseInput { click(androidx.compose.ui.geometry.Offset(12f, 8f)) }
+            tapped(1)
+            val menu = { onAllNodesWithText("Reply in thread").fetchSemanticsNodes().isNotEmpty() }
+            for (attempt in 1..3) {
+                onAllNodesWithContentDescription("Message actions").onFirst().performClick()
+                if (runCatching { waitUntil(timeoutMillis = 1_500) { menu() } }.isSuccess) break
+            }
+            val before = words().fetchSemanticsNodes().size
+            onNodeWithText("Reply in thread").performClick()
+            waitUntil(timeoutMillis = 5_000) { words().fetchSemanticsNodes().size > before }
+            words().onLast().performMouseInput { click(androidx.compose.ui.geometry.Offset(12f, 8f)) }
+            tapped(2)
+            assertTrue(ship.pokes.none { it.app == "hood" }, "nothing is installed by a tap")
+        }
+    }
+
     // "Dropdown instead of panes": in a window too narrow for list, chat
     // and thread side by side, the thread opens over the chat, the list
     // stays, and closing the thread brings the chat back.

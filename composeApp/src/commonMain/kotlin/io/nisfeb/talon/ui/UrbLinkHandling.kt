@@ -8,6 +8,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import io.nisfeb.talon.urbit.FurumLink
+import io.nisfeb.talon.urbit.GlurffLink
 import io.nisfeb.talon.urbit.UrbLink
 import io.nisfeb.talon.urbit.UrbLinkLauncher
 
@@ -72,10 +73,10 @@ class UrbAwareUriHandler(
 
 /**
  * Whether [url] opens through the reader's own ship: an urb:// address,
- * or a furum board or post, whose page the sharer's ship would refuse
- * the reader.
+ * a furum board or post, whose page the sharer's ship would refuse the
+ * reader, or somebody's Glurff.
  */
-fun opensOnShip(url: String): Boolean = UrbLink.isUrbUrl(url) || FurumLink.parse(url) != null
+fun opensOnShip(url: String): Boolean = UrbLink.isUrbUrl(url) || FurumLink.parse(url) != null || GlurffLink.parse(url) != null
 
 /**
  * Offered when a tapped link can't resolve because the app that reads

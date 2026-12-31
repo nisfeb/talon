@@ -13,11 +13,13 @@ import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 import io.nisfeb.talon.urbit.FurumLink
+import io.nisfeb.talon.urbit.GlurffLink
 import io.nisfeb.talon.urbit.LatticeInstall
 import io.nisfeb.talon.urbit.UrbHttp
 import io.nisfeb.talon.util.nowMs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -26,6 +28,9 @@ import kotlinx.serialization.json.JsonElement
  * board or post in furum. It opens at once, a webview popover on mobile
  * and the system browser on desktop, and where the ship answers 404 it
  * offers the app (from ~ricsul-bilwyt).
+ *
+ * Somebody's Glurff opens in the ship's own Glurff, and on glurff.com, as a
+ * guest, where the ship has none: that one is not offered.
  *
  * Call it where [LocalUriHandler] is still the platform's, before the
  * app root provides [UrbAwareUriHandler]: a furum page's own URL is a
@@ -53,12 +58,27 @@ fun rememberUrbLinkHandler(
     var installing by remember { mutableStateOf(false) }
     var installError by remember { mutableStateOf<String?>(null) }
 
-    fun pageOf(url: String, s: String): String = FurumLink.parse(url)?.pageUrl(s) ?: UrbHttp.readerUrl(s, url)
+    fun pageOf(url: String, s: String): String =
+        FurumLink.parse(url)?.pageUrl(s) ?: GlurffLink.parse(url)?.pageUrl(s) ?: UrbHttp.readerUrl(s, url)
 
     fun open(url: String) {
-        val s = shipUrl() ?: return
+        val glurff = GlurffLink.parse(url)
+        val s = shipUrl()
+        if (s == null) {
+            glurff?.let { runCatching { uriHandler.openUri(it.webUrl) } }
+            return
+        }
         if (isUrbWebViewSupported) {
             viewUrl = url
+        } else if (glurff != null) {
+            // Asked first, unlike the others: a browser cannot come back
+            // from the ship's 404 to glurff.com. No answer is not a no.
+            scope.launch {
+                val there = withTimeoutOrNull(GLURFF_PROBE_MS) {
+                    LatticeInstall.probe { http.get(GlurffLink.home(s)) { cookie()?.let { header(HttpHeaders.Cookie, it) } } }
+                }
+                runCatching { uriHandler.openUri(if (there == false) glurff.webUrl else glurff.pageUrl(s)) }
+            }
         } else {
             runCatching { uriHandler.openUri(pageOf(url, s)) }
         }
@@ -137,11 +157,15 @@ fun rememberUrbLinkHandler(
         val c = cookie()
         if (s != null && c != null) {
             UrbViewerSheet(
-                address = FurumLink.parse(u)?.shorthand ?: u,
+                address = FurumLink.parse(u)?.shorthand ?: GlurffLink.parse(u)?.address ?: u,
                 pageUrl = pageOf(u, s),
                 shipUrl = s, cookie = c, onDismiss = { viewUrl = null },
                 // The app is not on the ship: offer it, then open the page again.
-                onMissing = { viewUrl = null; offerUrl = u },
+                onMissing = {
+                    viewUrl = null
+                    val glurff = GlurffLink.parse(u)
+                    if (glurff != null) runCatching { uriHandler.openUri(glurff.webUrl) } else offerUrl = u
+                },
             )
         }
     }
@@ -150,6 +174,9 @@ fun rememberUrbLinkHandler(
 }
 
 private const val INSTALL_TIMEOUT_MS = 120_000L
+
+/** How long a tap waits to hear whether the ship has Glurff. */
+private const val GLURFF_PROBE_MS = 3_000L
 
 /** Whether furum answers the owner on [shipUrl]: its about page, which any furum serves. */
 private suspend fun furumAnswers(http: HttpClient, shipUrl: String, cookie: String?): Boolean =
