@@ -2030,6 +2030,7 @@ private fun MessageRow(
                     // on desktop so a left-press-drag in text selects rather than
                     // opening the menu (right-click opens it instead).
                     onMessageTap = if (tapOpens) onMenuExpand else null,
+                    author = m.author,
                 )
             }
             // Only a post that could run long is measured for a fold.

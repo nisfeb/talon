@@ -1492,6 +1492,96 @@ class AppShellTest {
         }
     }
 
+    // Posted code runs only after its window is confirmed, from the chat and
+    // from a thread, and what it printed stays between the reader and the ship.
+    private fun codeApp(author: String, story: String, dojo: FakeShip.FakeDojo = FakeShip.FakeDojo(), block: ComposeUiTest.(FakeShip, FakeShip.FakeDojo) -> Unit) = app(
+        seed = { messages().upsert(MessageEntity("~bus", "~bus/170141184506", author, 1_000, story, "/chat")) },
+        setup = { this.dojo = dojo },
+    ) { ship ->
+        onNodeWithText("DMs").performClick()
+        onNodeWithText("~bus").performClick()
+        waitUntil(timeoutMillis = 5_000) { !showing("Select a chat to begin") }
+        block(ship, dojo)
+    }
+
+    private fun ComposeUiTest.confirmRun() {
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Run") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Run").performClick()
+    }
+
+    private fun ComposeUiTest.openThread() {
+        val menu = { onAllNodesWithText("Reply in thread").fetchSemanticsNodes().isNotEmpty() }
+        for (attempt in 1..3) {
+            onAllNodesWithContentDescription("Message actions").onFirst().performClick()
+            if (runCatching { waitUntil(timeoutMillis = 1_500) { menu() } }.isSuccess) break
+        }
+        onNodeWithText("Reply in thread").performClick()
+    }
+
+    @Test
+    fun `posted Hoon runs on our ship once confirmed, from the chat and from a thread`() {
+        val dojo = FakeShip.FakeDojo().apply { run = { listOf(FakeShip.FakeDojo.tan("4"), FakeShip.FakeDojo.CLEARED, FakeShip.FakeDojo.PROMPT) } }
+        codeApp("~bus", """[{"block":{"code":{"code":"(add 2 2)","lang":"hoon"}}}]""", dojo) { ship, _ ->
+            val run = { onAllNodesWithText("Run…") }
+            waitUntil(timeoutMillis = 5_000) { run().fetchSemanticsNodes().isNotEmpty() }
+            run().onLast().performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("Run this on ~zod?") }
+            assertTrue(onAllNodesWithText("Posted by ~bus", substring = true).fetchSemanticsNodes().isNotEmpty())
+            assertTrue(onAllNodesWithText("full control of your node", substring = true).fetchSemanticsNodes().isNotEmpty())
+            // Enter does not confirm, and Cancel runs nothing.
+            onAllNodes(isRoot()).onLast().performKeyInput { pressKey(Key.Enter) }
+            mainClock.advanceTimeBy(1_000)
+            onAllNodes(isRoot()).onLast().performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+            onNodeWithText("Cancel").performClick()
+            waitUntil(timeoutMillis = 5_000) { !showing("Run this on ~zod?") }
+            assertTrue(ship.pokesTo("dojo").isEmpty() && ship.subscribed.none { it.startsWith("dojo") }, "nothing before it is confirmed")
+
+            run().onLast().performClick()
+            confirmRun()
+            waitUntil(timeoutMillis = 10_000) { showing("Ran on ~zod") && showing("4") }
+            assertEquals(listOf("(add 2 2)"), dojo.ran.toList())
+            onNodeWithText("Close").performClick()
+            waitUntil(timeoutMillis = 5_000) { ship.deleted.isNotEmpty() }
+
+            val before = run().fetchSemanticsNodes().size
+            openThread()
+            waitUntil(timeoutMillis = 5_000) { run().fetchSemanticsNodes().size > before }
+            run().onLast().performClick()
+            confirmRun()
+            waitUntil(timeoutMillis = 10_000) { showing("Ran on ~zod") && dojo.ran.size == 2 }
+            assertTrue(ship.pokes.all { it.app == "dojo" || "(add 2 2)" !in it.json.toString() }, "nothing is posted back")
+        }
+    }
+
+    @Test
+    fun `an install posted as words names its publisher, and goes on after its window is closed`() {
+        val slow = FakeShip.FakeDojo().apply { run = { Thread.sleep(1_500); listOf("""{"txt":">="}""", FakeShip.FakeDojo.CLEARED, FakeShip.FakeDojo.PROMPT) } }
+        codeApp("~bus", """[{"inline":["try |install ",{"ship":"~sampel-palnet"}," %my-app"]}]""", slow) { ship, dojo ->
+            waitUntil(timeoutMillis = 5_000) { showing("Install…") }
+            onAllNodesWithText("Install…").onLast().performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("This installs %my-app from ~sampel-palnet", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(showing("|install ~sampel-palnet %my-app"), "the command itself")
+            confirmRun()
+            waitUntil(timeoutMillis = 5_000) { showing("Running on ~zod") }
+            onNodeWithText("Close").performClick()
+            waitUntil(timeoutMillis = 10_000) { dojo.ran.toList() == listOf("|install ~sampel-palnet %my-app") && ship.deleted.isNotEmpty() }
+        }
+    }
+
+    @Test
+    fun `a failed run says so, and other code has no Run`() {
+        val dojo = FakeShip.FakeDojo().apply { run = { listOf(FakeShip.FakeDojo.tan("dojo: hoon expression failed"), FakeShip.FakeDojo.CLEARED, FakeShip.FakeDojo.PROMPT) } }
+        codeApp("~zod", """[{"block":{"code":{"code":"!!","lang":"text"}}},{"block":{"code":{"code":"print(2)","lang":"python"}}}]""", dojo) { _, _ ->
+            waitUntil(timeoutMillis = 5_000) { showing("Run…") }
+            assertEquals(1, onAllNodesWithText("Run…").fetchSemanticsNodes().size)
+            onNodeWithText("Run…").performClick()
+            waitUntil(timeoutMillis = 5_000) { showing("You posted this. It runs with full control of your node.") }
+            confirmRun()
+            waitUntil(timeoutMillis = 10_000) { showing("It did not finish") && showing("It failed on your node.") }
+        }
+    }
+
     // "Dropdown instead of panes": in a window too narrow for list, chat
     // and thread side by side, the thread opens over the chat, the list
     // stays, and closing the thread brings the chat back.

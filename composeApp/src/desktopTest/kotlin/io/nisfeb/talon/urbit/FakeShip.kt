@@ -191,6 +191,51 @@ internal class FakeShip(val us: String = "~zod", timeouts: Boolean = false) {
     /** The ship's calendar; null for none, every read of it a 404. */
     @Volatile var calendar: FakeCalendar? = null
 
+    /**
+     * %dojo as its app and lib/sole.hoon answer: a prompt for each session,
+     * an edit refused unless made on the right clock, and a command run by
+     * the `ret` after it. [run] is what a command does, in facts.
+     */
+    class FakeDojo {
+        /** Every command run, in order. */
+        val ran: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+        /** The facts a command answers with, after the line said back; [prompt] last, or it is still going. */
+        @Volatile var run: (String) -> List<String> = { listOf(tan("done"), CLEARED, PROMPT) }
+        internal var typed = ""
+        /** Dojo's own edits so far in this session, and the client's. */
+        internal var ours = 0
+        internal var theirs = 0
+        companion object {
+            const val PROMPT = """{"pro":{"cad":"> ","vis":true,"tag":""}}"""
+            const val CLEARED = """[{"det":{"ler":[0,0],"ted":{"set":""}}}]"""
+            fun tan(text: String) = """{"tan":${JsonPrimitive(text + "\n\n")}}"""
+        }
+    }
+
+    /** The ship's dojo; null for a ship that answers its pokes and nothing more. */
+    @Volatile var dojo: FakeDojo? = null
+
+    /** What [dojo] answers [p] with: why it is refused, or its facts. */
+    private fun FakeDojo.take(p: Poke): Pair<String?, List<String>> {
+        val dat = p.json.jsonObject["dat"]!!
+        if (dat is JsonPrimitive) {
+            val line = typed
+            ran += line
+            val facts = run(line)
+            // A line it cannot read is not said back.
+            val all = if ("\"hop\"" in facts.firstOrNull().orEmpty()) facts
+            else listOf("""[{"txt":${JsonPrimitive("> $line")}},{"act":"nex"},{"det":{"ler":[0,0],"ted":{"set":""}}}]""") + facts
+            ours += all.count { "\"det\"" in it }
+            return null to all
+        }
+        val det = dat.jsonObject["det"]!!.jsonObject
+        val ler = det["ler"]!!.jsonArray.map { it.jsonPrimitive.long.toInt() }
+        if (ler != listOf(ours, theirs)) return "clock $ler, not [$ours, $theirs]" to emptyList()
+        theirs++
+        typed = det["ted"]!!.jsonObject["set"]!!.jsonPrimitive.content
+        return null to emptyList()
+    }
+
     /** Vere's own /~_~/healthz: 204 idle, 429 busy, a proxy's 502 down. */
     @Volatile var health: Int = 204
 
@@ -337,12 +382,17 @@ internal class FakeShip(val us: String = "~zod", timeouts: Boolean = false) {
                             attempted += p
                             lose(p)?.let { throw it }
                             pokes += p
-                            val err = refuse(p)
+                            val said = if (p.app == "dojo") dojo?.take(p) else null
+                            val err = refuse(p) ?: said?.first
                             if (!silent(p)) answer(
                                 path,
                                 if (err == null) """{"id":$id,"response":"poke","ok":"ok"}"""
                                 else """{"id":$id,"response":"poke","err":${JsonPrimitive(err)}}""",
                             )
+                            said?.second?.forEach { fact ->
+                                val watch = subIds.entries.first { it.key.startsWith("dojo/sole/") }.value
+                                answer(path, """{"id":$watch,"response":"diff","mark":"sole-effect","json":$fact}""")
+                            }
                             landThenFail(p)?.let { throw it }
                         }
                         "ack" -> { o["event-id"]?.jsonPrimitive?.content?.toLongOrNull()?.let { acked += it } }
@@ -357,6 +407,12 @@ internal class FakeShip(val us: String = "~zod", timeouts: Boolean = false) {
                                 if (err == null) """{"id":$id,"response":"subscribe","ok":"ok"}"""
                                 else """{"id":$id,"response":"subscribe","err":${JsonPrimitive(err)}}""",
                             )
+                            if (err == null && watch.startsWith("dojo/sole/")) dojo?.let { d ->
+                                // One session at a time is kept, as the app runs them.
+                                subIds.keys.removeAll { it.startsWith("dojo/sole/") && it != watch }
+                                d.ours = 0; d.theirs = 0
+                                answer(path, """{"id":$id,"response":"diff","mark":"sole-effect","json":${FakeDojo.PROMPT}}""")
+                            }
                             if (err == null) answerWatch(watch)?.let { facts ->
                                 for (fact in facts) answer(path, """{"id":$id,"response":"diff","json":$fact}""")
                                 answer(path, """{"id":$id,"response":"quit"}""")

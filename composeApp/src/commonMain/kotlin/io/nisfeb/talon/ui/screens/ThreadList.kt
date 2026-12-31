@@ -926,6 +926,7 @@ private fun ThreadMessage(
                 // Touch only: null on desktop so a left-press-drag selects
                 // text rather than opening the menu (hover "⋯" opens it).
                 onMessageTap = if (tapOpens) onMenuExpand else null,
+                author = m.author,
             )
             }
             val folded: @Composable () -> Unit = {
