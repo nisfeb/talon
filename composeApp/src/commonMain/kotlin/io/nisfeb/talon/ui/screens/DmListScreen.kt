@@ -419,7 +419,7 @@ fun DmListScreen(
     }.collectAsState(initial = snap.groupOrders)
 
     // Tab selection state. Either a custom folder is selected, or one
-    // of the three derived "special" tabs (All, Unread, Mentions).
+    // of the two derived "special" tabs (All, Mentions).
     // Seeded from HomeListSnapshot so back-navigation from a chat
     // returns the user to whatever tab they were on, not the
     // fresh-launch auto-landed folder.
@@ -601,13 +601,12 @@ fun DmListScreen(
         }
     }
 
-    // Unread view rows — flat list of whoms with unread > 0, most recent
-    // first. Derived from the same `rows` snapshot; empty when caught up.
-    // Orphaned channels (no longer in any joined group once `%groups` has
-    // synced) are hidden here just as in the Groups/DMs tabs.
-    val unreadRows = remember(rows, contactMap, groupsKnown) {
-        rows.filter { (m, unread) -> unread > 0 && !isOrphanedChannel(m.whom, contactMap, groupsKnown) }
-            .sortedByDescending { (m, _) -> m.sentMs }
+    // Each tab's count is the sum of its own rows' badges, whichever tab is open.
+    val groupsUnread = remember(homeRows) {
+        homeRows.filterIsInstance<HomeRow.GroupHead>().sumOf { it.totalUnread }
+    }
+    val dmsUnread = remember(homeRows) {
+        homeRows.filterIsInstance<HomeRow.Flat>().sumOf { it.unread }
     }
 
     // Folder view rows — a blend of group heads (collapsible) and loose
@@ -861,7 +860,6 @@ fun DmListScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        val totalUnread = remember(unreadRows) { unreadRows.sumOf { it.second } }
         val totalMentions = remember(visibleMentionUnreads) {
             visibleMentionUnreads.sumOf { it.notifyCount }
         }
@@ -1154,7 +1152,6 @@ fun DmListScreen(
                 folders = folders,
                 selectedFolderId = selectedFolderId,
                 selectedSpecial = selectedSpecial,
-                unreadCount = totalUnread,
                 mentionCount = totalMentions,
                 editMode = editMode,
                 onToggleEditMode = {
@@ -1232,10 +1229,10 @@ fun DmListScreen(
             io.nisfeb.talon.ui.AdaptiveTabRow(
                 labels = homeTabs.map { t ->
                     when (t) {
-                        HomeTab.Groups -> "Groups"
-                        HomeTab.Dms -> "DMs"
+                        HomeTab.Groups -> tabLabel("Groups", groupsUnread)
+                        HomeTab.Dms -> tabLabel("DMs", dmsUnread)
                         HomeTab.PartyLines -> "Party lines"
-                        HomeTab.Threads -> if (threadsUnread > 0) "Threads · $threadsUnread" else "Threads"
+                        HomeTab.Threads -> tabLabel("Threads", threadsUnread)
                     }
                 },
                 selected = homeTabs.indexOf(selectedHomeTab).coerceAtLeast(0),
@@ -1537,31 +1534,7 @@ fun DmListScreen(
                 }
                 }
             }
-            if (selectedFolderId == null && selectedSpecial == SpecialTab.Unread) {
-                // Unread view — flat list of whoms with pending pings.
-                // Read-only (no drag-reorder, no section headers).
-                if (unreadRows.isEmpty()) {
-                    item(key = "__unread_empty") {
-                        SpecialEmpty("You're all caught up.")
-                    }
-                } else {
-                    items(
-                        items = unreadRows,
-                        key = { "unr:${it.first.whom}" },
-                        contentType = { "unr" },
-                    ) { (m, unread) ->
-                        ConversationRow(
-                            m = m,
-                            unread = unread,
-                            contactMap = contactMap,
-                            draft = drafts[m.whom],
-                            onClick = onRowOpen,
-                            onLongClick = onRowLongPress,
-                            open = m.whom == openWhom,
-                        )
-                    }
-                }
-            } else if (selectedFolderId == null && selectedSpecial == SpecialTab.Mentions) {
+            if (selectedFolderId == null && selectedSpecial == SpecialTab.Mentions) {
                 // Mentions view — whoms where %activity reports a non-zero
                 // notify-count (@-mentions and replies-to-your-posts).
                 // `mentionRows` is hoisted above the LazyColumn so the
@@ -1946,7 +1919,7 @@ fun DmListScreen(
         }
         }
         } // the chats' own list
-        // Only valid for the All tab: the Unread / Mentions tabs render
+        // Only valid for the All tab: the Mentions tab renders
         // a different flat list, so unreadIndices (built from homeRows)
         // would not line up with listState. Folder views are short
         // enough not to need the hint.
@@ -2360,14 +2333,13 @@ private fun FolderTabs(
     folders: List<FolderEntity>,
     selectedFolderId: Long?,
     selectedSpecial: SpecialTab,
-    unreadCount: Int,
     mentionCount: Int,
     editMode: Boolean,
     onToggleEditMode: () -> Unit,
     onSelectFolder: (Long?) -> Unit,
     onSelectSpecial: (SpecialTab) -> Unit,
     onLongPress: (FolderEntity) -> Unit,
-    /** Long-press on the All / Unread / Mentions special tabs.
+    /** Long-press on the All / Mentions special tabs.
      *  Same intent as [onLongPress] for folder chips — surfaces the
      *  "mark all read" affordance regardless of which tab the user
      *  reached for. */
@@ -2383,11 +2355,8 @@ private fun FolderTabs(
     val specialActive = selectedFolderId == null
     val showMentions = mentionCount > 0 ||
         (specialActive && selectedSpecial == SpecialTab.Mentions)
-    val showUnread = unreadCount > 0 ||
-        (specialActive && selectedSpecial == SpecialTab.Unread)
     val totalItems = folders.size +
         (if (showMentions) 1 else 0) +
-        (if (showUnread) 1 else 0) +
         2 + // __all, __edit
         (if (editMode || creating) 1 else 0)
     // Track folder additions so:
@@ -2410,21 +2379,21 @@ private fun FolderTabs(
             }
         }
     }
-    // Unread and Mentions come and go as the list fills. A chip inserted
-    // before the one the strip is anchored on would sit off the left edge
-    // ("ead"), so the strip goes back to its start, unless the owner has
-    // dragged it by hand. The first run is skipped: it is not a change, and
-    // the hoisted state may hold where the owner left it.
+    // Mentions comes and goes as the list fills. A chip inserted before
+    // the one the strip is anchored on would sit off the left edge, so the
+    // strip goes back to its start, unless the owner has dragged it by hand.
+    // The first run is skipped: it is not a change, and the hoisted state
+    // may hold where the owner left it.
     var draggedByHand by remember { mutableStateOf(false) }
     LaunchedEffect(rowState) {
         rowState.interactionSource.interactions.collect {
             if (it is androidx.compose.foundation.interaction.DragInteraction.Start) draggedByHand = true
         }
     }
-    var specialsSeen by remember { mutableStateOf(showUnread to showMentions) }
-    LaunchedEffect(showUnread, showMentions) {
-        if (specialsSeen != (showUnread to showMentions)) {
-            specialsSeen = showUnread to showMentions
+    var mentionsSeen by remember { mutableStateOf(showMentions) }
+    LaunchedEffect(showMentions) {
+        if (mentionsSeen != showMentions) {
+            mentionsSeen = showMentions
             if (!draggedByHand) rowState.scrollToItem(0)
         }
     }
@@ -2487,9 +2456,9 @@ private fun FolderTabs(
             )
         }
         // Special tabs on the right, in priority order:
-        //   Mentions (highest-signal) → Unread → All (scavenge pile).
-        // Mentions / Unread hide when empty — the tab is a pile of
-        // pending items, so no items = no tab.
+        //   Mentions (highest-signal) → All (scavenge pile).
+        // Mentions hides when empty — the tab is a pile of pending
+        // items, so no items = no tab.
         // Only keep the tab visible while actively selected — if the
         // user switches to a folder (specialActive = false) or another
         // special tab, the empty tab should disappear.
@@ -2500,17 +2469,6 @@ private fun FolderTabs(
                     badgeCount = mentionCount,
                     selected = specialActive && selectedSpecial == SpecialTab.Mentions,
                     onClick = { onSelectSpecial(SpecialTab.Mentions) },
-                    onLongClick = onSpecialLongPress,
-                )
-            }
-        }
-        if (showUnread) {
-            item(key = "__unread") {
-                TabChip(
-                    text = "Unread",
-                    badgeCount = unreadCount,
-                    selected = specialActive && selectedSpecial == SpecialTab.Unread,
-                    onClick = { onSelectSpecial(SpecialTab.Unread) },
                     onLongClick = onSpecialLongPress,
                 )
             }
@@ -3158,10 +3116,14 @@ private fun formatRelative(ms: Long): String {
 }
 
 /** Derived "special" tabs that aren't user-created folders. */
-internal enum class SpecialTab { All, Unread, Mentions }
+internal enum class SpecialTab { All, Mentions }
 
 /** The All view's two peers. The tabs are the section headers now. */
 internal enum class HomeTab { Groups, Dms, PartyLines, Threads }
+
+/** "DMs · 7", or the bare name when nothing waits. Capped as the badges are, so a backlog does not crowd the row. */
+private fun tabLabel(name: String, unread: Int): String =
+    if (unread > 0) "$name · ${io.nisfeb.talon.ui.notificationBadgeLabel(unread)}" else name
 
 @Composable
 private fun SpecialEmpty(text: String) {

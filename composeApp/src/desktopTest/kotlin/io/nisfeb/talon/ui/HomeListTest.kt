@@ -1,5 +1,7 @@
 package io.nisfeb.talon.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.ComposeUiTest
@@ -167,6 +169,16 @@ class HomeListTest {
         onNodeWithText(text, substring = substring).performClick()
     }
 
+    /** Taps the tab [name], whatever count it carries ("DMs · 7"). */
+    private fun ComposeUiTest.tapTab(name: String) {
+        val tab = androidx.compose.ui.test.SemanticsMatcher("the $name tab") { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty()
+                .any { it.text == name || it.text.startsWith("$name · ") }
+        }
+        waitUntil(timeoutMillis = 20_000) { onAllNodes(tab).fetchSemanticsNodes().isNotEmpty() }
+        onNode(tab).performClick()
+    }
+
     // sneagan, 2026-10-19: "mark all read should also clear the reactions".
     // A reaction to the owner notifies and is never unread: no count here,
     // but the ship keeps it on the iPhone's icon until the chat is read.
@@ -186,10 +198,8 @@ class HomeListTest {
     fun `mark all read takes the chats whose only news is a reaction, and leaves the rest`() = home(seed = threeDms) { ship ->
         ship.scries["activity/v6/activity/full"] = reactedAndUnread
         runBlocking { repo.bootstrapActivityForTest() }
-        // The Unread tab comes in ahead of All once the activity lands: a
-        // press made before it moves All is lost (and the tab to tap does
-        // not matter: Mark all read takes every chat).
-        shows("Unread", substring = true)
+        // The activity has landed once the DMs tab counts it.
+        shows("DMs · 1")
         waitForIdle()
         onNodeWithText("All").performTouchInput { longClick() }
         shows("Clears the unread badge on 2 chats.")
@@ -220,7 +230,7 @@ class HomeListTest {
         messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "first", 1_000))
         messages().upsert(msg("~bus", "~bus/170141184507", "~bus", "see you soon", 2_000))
     }) {
-        tap("DMs")
+        tapTab("DMs")
         shows("see you soon", substring = true)
         tap("~bus")
         waitForIdle()
@@ -233,7 +243,7 @@ class HomeListTest {
         messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hey ~zod", 1_000))
         unreads().upsert(UnreadEntity("~bus", count = 1, notifyCount = 1, recencyMs = 1_000))
     }) {
-        shows("Unread")
+        shows("DMs · 1")
         waitForIdle()
         assertTrue(onAllNodesWithText("Mentions").fetchSemanticsNodes().isEmpty(), "no Mentions tab for a DM")
     }
@@ -279,7 +289,7 @@ class HomeListTest {
 
     @Test
     fun `typing in the list's search bar narrows the list there, and the search page stays shut`() = home(seed = gardenAndFriends) {
-        tap("DMs", substring = true)
+        tapTab("DMs")
         shows("lunch tomorrow?")
         typeInTheBar("gard")
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("lunch tomorrow?").fetchSemanticsNodes().isEmpty() }
@@ -294,7 +304,7 @@ class HomeListTest {
 
     @Test
     fun `the bar's first row, or Enter, searches the messages for what it holds`() = home(seed = gardenAndFriends) {
-        tap("DMs", substring = true)
+        tapTab("DMs")
         shows("lunch tomorrow?")
         typeInTheBar("lunch")
         waitUntil(timeoutMillis = 5_000) { has("Search messages for \u201clunch\u201d") }
@@ -315,7 +325,7 @@ class HomeListTest {
 
     @Test
     fun `a group nobody has written in is found by its name`() = home(seed = gardenAndFriends) {
-        tap("DMs", substring = true)
+        tapTab("DMs")
         shows("lunch tomorrow?")
         typeInTheBar("quiet")
         waitUntil(timeoutMillis = 5_000) { has("Quiet Corner", substring = true) }
@@ -358,24 +368,22 @@ class HomeListTest {
         messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
         unreads().upsert(UnreadEntity("~bus", count = 7, notifyCount = 0, recencyMs = 1_000))
     }) {
-        tap("DMs")
+        tapTab("DMs")
         // The bubble says its count once, as "7 unread", not its text again.
         waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("hello?") and hasContentDescription("7 unread")).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
-    fun `the unread folder holds only what is unread, and a read one has no count`() = home(seed = {
+    fun `a read conversation has no count, and the unread one beside it does`() = home(seed = {
         messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "waiting on you", 1_000))
         messages().upsert(msg("~nec", "~nec/170141184507", "~nec", "all caught up", 2_000))
         unreads().upsert(UnreadEntity("~bus", count = 2, notifyCount = 0, recencyMs = 1_000))
         unreads().upsert(UnreadEntity("~nec", count = 0, notifyCount = 0, recencyMs = 2_000))
     }) {
-        tap("DMs")
+        tapTab("DMs")
         shows("all caught up")
         onAllNodes(hasText("all caught up") and hasContentDescription("unread", substring = true)).assertCountEquals(0)
-        tap("Unread", substring = true)
-        shows("waiting on you")
-        onAllNodesWithText("all caught up").assertCountEquals(0)
+        onAllNodes(hasText("waiting on you") and hasContentDescription("2 unread")).assertCountEquals(1)
     }
 
     @Test
@@ -384,7 +392,7 @@ class HomeListTest {
         groups().upsertChannelGroups(listOf(ChannelGroupEntity("chat/~bus/general", "~bus/garden", title = "general")))
         messages().upsert(msg("chat/~bus/general", "170141184506", "~bus", "in the garden", 1_000))
     }) {
-        tap("Groups")
+        tapTab("Groups")
         shows("~bus: in the garden", substring = true)
         assertTrue(onAllNodesWithText("channel", substring = true).fetchSemanticsNodes().isEmpty(), "one channel has nothing to unfold")
         tap("The Garden")
@@ -433,7 +441,7 @@ class HomeListTest {
 
     @Test
     fun `as a card, a group shows its newest words with who said them, and a tap on them unfolds its channels`() = home(seed = garden) {
-        tap("Groups")
+        tapTab("Groups")
         shows("The Garden")
         shows("You: I will bring bread", substring = true)
         assertTrue(onAllNodesWithText("· active", substring = true).fetchSemanticsNodes().isEmpty(), "a card, not the head over its channels")
@@ -463,7 +471,7 @@ class HomeListTest {
     // no chat. Anywhere on it (2026-11-08): the name, or "N channels".
     @Test
     fun `a tap on a card unfolds its channel rows without opening anything, and a row opens its channel`() = home(seed = hall) {
-        tap("Groups")
+        tapTab("Groups")
         shows("12 channels")
         fun rows() = onAllNodesWithText("a-long-channel-name-", substring = true).fetchSemanticsNodes()
         assertEquals(0, rows().size, "no channel names on the card")
@@ -487,7 +495,7 @@ class HomeListTest {
     // sneagan, 2026-11-06: edge to edge, touching, a fine rule between.
     @Test
     fun `cards run edge to edge and touch, with only a rule between`() = home(seed = { garden(); hall() }) {
-        tap("Groups")
+        tapTab("Groups")
         shows("The Garden")
         shows("The Hall")
         val root = onRoot().fetchSemanticsNode().boundsInRoot
@@ -502,7 +510,7 @@ class HomeListTest {
     // sneagan, 2026-11-06: the faces of recent speakers came off the cards.
     @Test
     fun `a card shows no faces of who has been talking`() = home(seed = garden) {
-        tap("Groups")
+        tapTab("Groups")
         shows("You: I will bring bread", substring = true)
         val faces = androidx.compose.ui.test.SemanticsMatcher("a face pile") { n ->
             val cd = androidx.compose.ui.semantics.SemanticsProperties.ContentDescription
@@ -526,7 +534,7 @@ class HomeListTest {
     fun `a draft waiting in a channel is on the card`() {
         val drafts = InMemoryDraftStore().apply { save("chat/~bus/general", "bring the cake") }
         home(seed = garden, drafts = drafts) {
-            tap("Groups")
+            tapTab("Groups")
             shows("Draft in general: bring the cake", substring = true)
         }
     }
@@ -625,10 +633,10 @@ class HomeListTest {
         shows("Group 00")
         val list = io.nisfeb.talon.ui.screens.HomeListSnapshot.active!!.listState
         runOnIdle { runBlocking { list.scrollToItem(25) } }
-        tap("DMs")
+        tapTab("DMs")
         shows("a DM")
         assertEquals(0, list.firstVisibleItemIndex, "DMs from its own top")
-        tap("Groups")
+        tapTab("Groups")
         shows("Group 25")
         assertEquals(25, list.firstVisibleItemIndex)
     }
@@ -660,7 +668,7 @@ class HomeListTest {
         messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hey stranger", 1_000))
         messages().upsert(msg("~nec", "~nec/170141184507", "~nec", "a friend says hi", 2_000))
     }) {
-        tap("DMs")
+        tapTab("DMs")
         shows("a friend says hi", substring = true)
         shows("wants to message you", substring = true)
         assertTrue(onAllNodesWithText("hey stranger", substring = true).fetchSemanticsNodes().isEmpty(), "not a chat yet")
@@ -676,7 +684,7 @@ class HomeListTest {
         },
         seed = { messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "not a favourite", 1_000)) },
     ) {
-        tap("DMs")
+        tapTab("DMs")
         shows("~wes")
         val nec = onNodeWithText("~nec").fetchSemanticsNode().boundsInRoot
         val wes = onNodeWithText("~wes").fetchSemanticsNode().boundsInRoot
@@ -690,7 +698,7 @@ class HomeListTest {
     fun `with nobody starred there is no favourites row`() = home(seed = {
         messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello", 1_000))
     }) {
-        tap("DMs")
+        tapTab("DMs")
         shows("hello", substring = true)
         assertTrue(onAllNodes(androidx.compose.ui.test.SemanticsMatcher("opens a chat from the row") {
             val click = androidx.compose.ui.semantics.SemanticsActions.OnClick
@@ -811,7 +819,7 @@ class HomeListTest {
     }
 
     @Test
-    fun `orphaned channels hide from Unread and Mentions once groups sync, while Mark all read still clears them on the ship`() = home(seed = {
+    fun `orphaned channels hide from the list and Mentions once groups sync, while Mark all read still clears them on the ship`() = home(seed = {
         groups().upsertGroups(listOf(GroupEntity("~bus/live", "Live", null)))
         groups().upsertChannelGroups(listOf(ChannelGroupEntity("chat/~bus/general", "~bus/live", title = "General")))
         messages().upsert(msg("chat/~bus/general", "170141184501", "~bus", "active message", 1_000))
@@ -823,13 +831,13 @@ class HomeListTest {
         ship.scries["activity/v4/activity/unreads"] = """[{"source":{"channel":{"nest":"chat/~old/ui-chat","group":"~old/gone"}},"activity":{"count":99,"notify-count":1,"recency":2000}}]"""
         runBlocking { repo.bootstrapGroupsForTest() }
         waitForIdle()
-        tap("Unread", substring = true)
+        shows("Groups · 1")
         shows("active message", substring = true)
         onAllNodesWithText("stale orphan", substring = true).assertCountEquals(0)
         // Mentions tab hides too (only the orphaned channel had a mention).
         onAllNodesWithText("Mentions", substring = true).assertCountEquals(0)
         // Mark all read still reaches %activity for the orphaned channel via /v4/activity/unreads.
-        onNodeWithText("Unread", substring = true).performTouchInput { longClick() }
+        onNodeWithText("All").performTouchInput { longClick() }
         shows("Mark all chats as read?")
         tap("Mark read")
         waitUntil(timeoutMillis = 5_000) {
@@ -847,7 +855,7 @@ class HomeListTest {
         unreads().upsert(UnreadEntity("chat/~old/ui-chat", count = 99, notifyCount = 1, recencyMs = 2_000))
     }) {
         assertEquals(false, repo.groupsKnown.value)
-        tap("Unread", substring = true)
+        shows("Groups · 1")
         shows("active message", substring = true)
         onAllNodesWithText("stale orphan", substring = true).assertCountEquals(0)
         onAllNodesWithText("Mentions", substring = true).assertCountEquals(0)
@@ -1105,7 +1113,7 @@ class HomeListTest {
             ui = ui,
             seed = { messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "first chat row", 1_000)) },
         ) {
-            tap("DMs")
+            tapTab("DMs")
             shows("~nec")
             shows("first chat row", substring = true)
             // Handle stays hidden outside edit mode.
@@ -1436,7 +1444,7 @@ class HomeListTest {
     }
 
     private fun ComposeUiTest.leaf(text: String) = onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-    /** The count's badge in the list, not the Unread chip's, which is the lowest of them. */
+    /** The count's badge in the list: the lowest, where a chip above carries the same. */
     private fun ComposeUiTest.badge(count: Int) =
         onAllNodes(hasContentDescription("$count unread"), useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.maxByOrNull { it.top }!!
 
@@ -1445,7 +1453,7 @@ class HomeListTest {
 
     @Test
     fun `a group's name has the whole first line, with the time at the right`() = home(seed = fourChannels("~bus/garden", "The Garden", unread = 3)) {
-        tap("Groups")
+        tapTab("Groups")
         shows("The Garden")
         val name = leaf("The Garden")
         val time = leaf(io.nisfeb.talon.util.formatMonthDay(4 * day))
@@ -1470,7 +1478,7 @@ class HomeListTest {
         fourChannels("~bus/hall", "The Hall", unread = 12, sentAt = 8 * day)()
         fourChannels("~bus/yard", "The Yard", unread = 0, sentAt = 6 * day)()
     }) {
-        tap("Groups")
+        tapTab("Groups")
         shows("The Hall")
         shows("The Garden")
         shows("The Yard")
@@ -1492,7 +1500,7 @@ class HomeListTest {
         groups().upsertChannelGroups(listOf(ChannelGroupEntity("chat/~bus/solo-one", "~bus/solo", title = "one")))
         messages().upsert(msg("chat/~bus/solo-one", "170141184509", "~bus", "alone here", 2_000))
     }) {
-        tap("Groups")
+        tapTab("Groups")
         shows("The Yard")
         shows("The Solo")
         val channels = onAllNodesWithText("4 channels", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
@@ -1512,7 +1520,7 @@ class HomeListTest {
 
     @Test
     fun `the preview no longer ends in the time`() = home(seed = fourChannels("~bus/garden", "The Garden", unread = 0)) {
-        tap("Groups")
+        tapTab("Groups")
         shows("You: I will bring bread")
         assertTrue(onAllNodesWithText(" · ", substring = true).fetchSemanticsNodes().isEmpty(), "no time hanging on the preview")
     }
@@ -1522,7 +1530,7 @@ class HomeListTest {
         seed = fourChannels("~bus/garden", "The Riverside Garden Co-operative of Friends", unread = 12),
         paneWidth = 240.dp,
     ) {
-        tap("Groups")
+        tapTab("Groups")
         shows("The Riverside", substring = true)
         val name = leaf("The Riverside Garden Co-operative of Friends")
         val time = leaf(io.nisfeb.talon.util.formatMonthDay(4 * day))
@@ -1540,7 +1548,7 @@ class HomeListTest {
         seed = fourChannels("~bus/garden", "The Garden", unread = 12),
         paneWidth = 340.dp,
     ) {
-        tap("Groups")
+        tapTab("Groups")
         shows("The Garden")
         val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
         onNodeWithText("The Garden", useUnmergedTree = true).fetchSemanticsNode()
@@ -1550,7 +1558,7 @@ class HomeListTest {
 
     @Test
     fun `a screen reader hears the group, its unread and its channels`() = home(seed = fourChannels("~bus/garden", "The Garden", unread = 12)) {
-        tap("Groups")
+        tapTab("Groups")
         shows("The Garden")
         val cfg = onNodeWithText("The Garden").fetchSemanticsNode().config
         val cd = androidx.compose.ui.semantics.SemanticsProperties.ContentDescription
@@ -1564,7 +1572,7 @@ class HomeListTest {
 
     @Test
     fun `an unfolded channel has its time at the right and its count under it`() = home(seed = fourChannels("~bus/garden", "The Garden", unread = 2)) {
-        tap("Groups")
+        tapTab("Groups")
         tap("The Garden")
         shows("general")
         val time = leaf(io.nisfeb.talon.util.formatMonthDay(3 * day))
@@ -1572,21 +1580,43 @@ class HomeListTest {
         assertEquals(time.right, count.right, 1f, "the count is in the time's column")
         assertTrue(count.top >= time.bottom - 2f, "under the time")
         shows("nec: see you at 7", substring = true)
-        assertTrue(onAllNodesWithText(" · ", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty(), "no time in the preview line")
+        // The tab's own "Groups · 2" is the only one.
+        assertEquals(
+            listOf("Groups · 2"),
+            onAllNodesWithText(" · ", substring = true, useUnmergedTree = true).fetchSemanticsNodes()
+                .flatMap { n -> n.config[SemanticsProperties.Text].map { it.text } },
+            "no time in the preview line",
+        )
     }
 
     @Test
-    fun `the Groups and DMs tabs carry no count, and the Unread tab still does`() = home(seed = {
+    fun `the Groups and DMs tabs each carry their own count, and there is no Unread chip`() = home(seed = {
         garden()
         messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
         unreads().upsert(UnreadEntity("~bus", count = 7, notifyCount = 0, recencyMs = 1_000))
     }) {
-        shows("Groups")
+        // Both at once: a tab's count does not wait for the tab to be opened.
+        shows("Groups · 2")
+        shows("DMs · 7")
+        onAllNodesWithText("Unread").assertCountEquals(0)
+        tap("DMs · 7")
+        shows("Groups · 2")
+        // Read: the count goes, and the other tab's stays.
+        runBlocking { db.unreads().upsert(UnreadEntity("~bus", count = 0, notifyCount = 0, recencyMs = 1_000)) }
         shows("DMs")
-        assertTrue(onAllNodesWithText("Groups · ", substring = true).fetchSemanticsNodes().isEmpty())
-        assertTrue(onAllNodesWithText("DMs · ", substring = true).fetchSemanticsNodes().isEmpty())
-        shows("Unread")
-        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("Unread") and hasContentDescription("9 unread")).fetchSemanticsNodes().isNotEmpty() }
+        shows("Groups · 2")
+    }
+
+    @Test
+    fun `a tab's count leaves out a group since left, and stops at 99+`() = home(seed = {
+        garden()
+        messages().upsert(msg("chat/~old/ui-chat", "170141184502", "~old", "stale orphan", 2_000))
+        unreads().upsert(UnreadEntity("chat/~old/ui-chat", count = 50, notifyCount = 0, recencyMs = 2_000))
+        messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
+        unreads().upsert(UnreadEntity("~bus", count = 140, notifyCount = 0, recencyMs = 1_000))
+    }) {
+        shows("DMs · 99+")
+        shows("Groups · 2")
     }
 
     @Test
@@ -1605,22 +1635,7 @@ class HomeListTest {
     // The strip anchors on the first visible chip by key. With no folder yet
     // that chip is All, so a chip inserted before it is scrolled off the left.
     @Test
-    fun `Unread arriving late does not scroll the strip`() = home(seed = {}, paneWidth = 240.dp, railShown = true) {
-        shows("All")
-        runBlocking {
-            db.messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
-            db.unreads().upsert(UnreadEntity("~bus", count = 2, notifyCount = 0, recencyMs = 1_000))
-        }
-        shows("Unread")
-        waitForIdle()
-        Thread.sleep(300)
-        waitForIdle()
-        val b = onNodeWithText("Unread").fetchSemanticsNode().boundsInRoot
-        assertTrue(b.left >= 0f, "the Unread chip is whole, not scrolled off to the left: $b")
-    }
-
-    @Test
-    fun `Mentions arriving late does the same`() = home(seed = {}, paneWidth = 240.dp, railShown = true) {
+    fun `Mentions arriving late does not scroll the strip`() = home(seed = {}, paneWidth = 240.dp, railShown = true) {
         shows("All")
         runBlocking {
             db.messages().upsert(msg("chat/~bus/talk", "170141184506", "~bus", "hey ~zod look at this", 2_000))
@@ -1635,7 +1650,7 @@ class HomeListTest {
     }
 
     @Test
-    fun `a strip the owner has scrolled stays put when Unread arrives`() = home(seed = fourFolders, paneWidth = 240.dp, railShown = true) {
+    fun `a strip the owner has scrolled stays put when Mentions arrives`() = home(seed = fourFolders, paneWidth = 240.dp, railShown = true) {
         shows("Work")
         repeat(2) {
             onRoot().performTouchInput {
@@ -1649,10 +1664,10 @@ class HomeListTest {
         val before = composed()
         assertTrue("Work" !in before, "the owner scrolled the strip: $before")
         runBlocking {
-            db.messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
-            db.unreads().upsert(UnreadEntity("~bus", count = 2, notifyCount = 0, recencyMs = 1_000))
+            db.messages().upsert(msg("chat/~bus/talk", "170141184506", "~bus", "hey ~zod look at this", 1_000))
+            db.unreads().upsert(UnreadEntity("chat/~bus/talk", count = 2, notifyCount = 2, recencyMs = 1_000))
         }
-        waitUntil(timeoutMillis = 20_000) { onAllNodes(hasContentDescription("2 unread")).fetchSemanticsNodes().isNotEmpty() || onAllNodesWithText("Unread").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 20_000) { onAllNodes(hasContentDescription("2 unread")).fetchSemanticsNodes().isNotEmpty() || onAllNodesWithText("Mentions").fetchSemanticsNodes().isNotEmpty() }
         waitForIdle()
         Thread.sleep(300)
         waitForIdle()
@@ -1660,13 +1675,13 @@ class HomeListTest {
     }
 
     @Test
-    fun `Unread leaving does not strand the strip`() = home(seed = {
-        messages().upsert(msg("~bus", "~bus/170141184506", "~bus", "hello?", 1_000))
-        unreads().upsert(UnreadEntity("~bus", count = 2, notifyCount = 0, recencyMs = 1_000))
+    fun `Mentions leaving does not strand the strip`() = home(seed = {
+        messages().upsert(msg("chat/~bus/talk", "170141184506", "~bus", "hey ~zod look at this", 1_000))
+        unreads().upsert(UnreadEntity("chat/~bus/talk", count = 2, notifyCount = 2, recencyMs = 1_000))
     }, paneWidth = 240.dp, railShown = true) {
-        shows("Unread")
-        runBlocking { db.unreads().upsert(UnreadEntity("~bus", count = 0, notifyCount = 0, recencyMs = 1_000)) }
-        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Unread").fetchSemanticsNodes().isEmpty() }
+        shows("Mentions")
+        runBlocking { db.unreads().upsert(UnreadEntity("chat/~bus/talk", count = 0, notifyCount = 0, recencyMs = 1_000)) }
+        waitUntil(timeoutMillis = 20_000) { onAllNodesWithText("Mentions").fetchSemanticsNodes().isEmpty() }
         waitForIdle()
         Thread.sleep(300)
         waitForIdle()
