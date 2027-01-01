@@ -188,7 +188,7 @@ Once delivery is bulletproof, polish what reaches the user.
 
 - **Channel taxonomy**: separate `IMPORTANCE_HIGH` channels for DM / mention / watchword / channel post / digest. Per-category tuning.
 - **Re-alert on dismiss-without-read**: if user swipes a DM notification away without tapping it, re-post 10 minutes later. Configurable; off by default; on for an "important contacts" list.
-- **Persistent unread tally**: a single ongoing low-priority notification showing total unread, surviving dismiss. Tap → opens the unread tab. Goes away when all read.
+- **Persistent unread tally**: a single ongoing low-priority notification showing total unread, surviving dismiss. Tap → opens the chat list. Goes away when all read.
 - **Lock-screen previews**: respect OS, allow per-conversation override.
 - **Critical alerts tier**: bypass DND. Both Android (`SOURCE_PRIORITY` channel + `setBypassDnd`) and macOS (Critical Alerts entitlement, Apple-approval-gated).
 

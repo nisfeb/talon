@@ -271,21 +271,21 @@ class AppShellTest {
         assertEquals(talonColors(false).surface, card, "this test means the light theme")
     }
 
-    // The list fills after its first frame, and Unread is put in before All.
-    // A narrow strip stays anchored on All and hid the left of it ("nread").
+    // The list fills after its first frame, and Mentions is put in before All.
+    // A narrow strip stays anchored on All and hid the left of it.
     @Test
-    fun `the Unread chip is whole when it arrives on a narrow folder strip`() = app(density = 0.8f, seed = {
-        messages().upsert(MessageEntity("~nec", "170141184501", "~nec", 99_000, """[{"inline":["hello"]}]""", "/chat"))
-        unreads().upsert(io.nisfeb.talon.data.UnreadEntity("~nec", count = 15, notifyCount = 0, recencyMs = 99_000))
+    fun `the Mentions chip is whole when it arrives on a narrow folder strip`() = app(density = 0.8f, seed = {
+        messages().upsert(MessageEntity("chat/~nec/talk", "170141184501", "~nec", 99_000, """[{"inline":["hey ~zod"]}]""", "/chat"))
+        unreads().upsert(io.nisfeb.talon.data.UnreadEntity("chat/~nec/talk", count = 15, notifyCount = 15, recencyMs = 99_000))
     }) {
-        waitUntil(timeoutMillis = 20_000) { showing("Unread") }
+        waitUntil(timeoutMillis = 20_000) { showing("Mentions") }
         waitForIdle()
-        val chip = onAllNodesWithText("Unread", useUnmergedTree = true).onFirst().fetchSemanticsNode()
+        val chip = onAllNodesWithText("Mentions", useUnmergedTree = true).onFirst().fetchSemanticsNode()
         assertEquals(chip.size.width.toFloat(), chip.boundsInRoot.width, 0.5f, "the word is not cut at the strip's edge")
     }
 
     @Test
-    fun `the Unread tab's total is the sidebar's Chats badge, with a muted chat, a blocked one and a group`() = app(
+    fun `the Groups and DMs counts add up to the sidebar's Chats badge, with a muted chat, a blocked one and a group`() = app(
         seed = {
             groups().upsertGroups(listOf(io.nisfeb.talon.data.GroupEntity("~bus/crew", "The Crew", null)))
             groups().upsertChannelGroups(listOf("general", "random").map { io.nisfeb.talon.data.ChannelGroupEntity("chat/~bus/$it", "~bus/crew", title = it) })
@@ -312,12 +312,10 @@ class AppShellTest {
             (node.cd() +
                 node.children.flatMap { it.cd() })
                 .mapNotNull { said.find(it)?.groupValues?.get(1)?.toInt() }
-        val chip = onAllNodes(androidx.compose.ui.test.hasText("Unread") and androidx.compose.ui.test.hasClickAction())
-            .fetchSemanticsNodes().flatMap(::numbers)
+        waitUntil(timeoutMillis = 5_000) { showing("Groups · 11") && showing("DMs · 9") }
         val side = onAllNodes(androidx.compose.ui.test.hasContentDescription("Chats, ", substring = true))
             .fetchSemanticsNodes().flatMap(::numbers)
-        assertEquals(listOf(20), chip.distinct(), "the Unread tab counts every unread chat")
-        assertEquals(listOf(20), side.distinct(), "the sidebar's Chats badge says the same")
+        assertEquals(listOf(20), side.distinct(), "the sidebar's Chats badge is the two tabs' sum")
     }
 
     /** The node of [item] on the sidebar: its label, or its icon where only icons show. */
@@ -1153,6 +1151,19 @@ class AppShellTest {
         onNodeWithText("Joined the group", substring = true).performClick()
         // The group's page: kept here, so as a member's, with no channels.
         waitUntil(timeoutMillis = 5_000) { showing("No channels in this group yet.") }
+    }
+
+    @Test
+    fun `reading a chat takes its count off the DMs tab`() = app(seed = {
+        messages().upsert(MessageEntity("~bus", "~bus/170141184506", "~bus", 1_000, """[{"inline":["hello there"]}]""", "/chat"))
+        unreads().upsert(io.nisfeb.talon.data.UnreadEntity("~bus", count = 3, notifyCount = 0, recencyMs = 1_000))
+    }) {
+        waitUntil(timeoutMillis = 5_000) { showing("DMs · 3") }
+        onNodeWithText("DMs · 3").performClick()
+        waitUntil(timeoutMillis = 5_000) { showing("hello there") }
+        onNodeWithText("~bus").performClick()
+        waitUntil(timeoutMillis = 10_000) { !showing("DMs · 3") }
+        onNodeWithText("DMs").assertExists()
     }
 
     @Test

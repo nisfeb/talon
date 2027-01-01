@@ -70,7 +70,7 @@ fun rememberMenuBadges(
     }
 }
 
-/** The unread messages of the chats the list's Unread tab shows: none of a group since left. */
+/** The unread messages of the chats the list shows, its Groups and DMs tabs together: none of a group since left. */
 internal fun chatsUnread(db: AppDatabase, repo: TlonChatRepo): Flow<Int> = combine(
     db.latestPerConversation(), db.unreads().stream(), db.contactMap(), repo.groupsKnown,
 ) { latest, unreads, contacts, groupsKnown ->
