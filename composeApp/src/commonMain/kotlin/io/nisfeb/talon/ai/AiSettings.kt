@@ -171,6 +171,16 @@ object AiSettings {
     ) {
         fun hasKey(): Boolean = apiKey.isNotBlank()
 
+        /**
+         * Whether calls go through an Armillary's own proxy (a vendor's,
+         * or this ship's with the owner's key) and not straight to
+         * OpenRouter on a lease. The ship answers only whole bodies and
+         * refuses a request that asks for a stream. Read off the address
+         * the call goes to, so it is right whenever the vendor changes mode.
+         */
+        val throughArmillaryProxy: Boolean
+            get() = provider == Provider.Custom && baseUrl.orEmpty().contains("/apps/armillary/v1")
+
         /** The model everything but message reading uses. */
         val frontier: Slot get() = Slot(provider, apiKey, model, baseUrl)
 

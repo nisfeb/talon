@@ -80,6 +80,8 @@ class AgentClient(
      * `text/event-stream`, emitting incremental [onTextDelta] and
      * [onThinkingDelta] chunks as tokens arrive. Falls back transparently
      * to normal JSON parsing if the server responds with `application/json`.
+     * Armillary's proxy is not asked to stream, since it refuses to: its whole
+     * answer comes as one delta.
      */
     suspend fun streamWithTools(
         system: String,
@@ -169,7 +171,8 @@ class AgentClient(
             payload = JsonObject(payload + ("usage" to buildJsonObject { put("include", true) }))
         }
         if (cfg.zdrOnly) payload = JsonObject(payload + ("provider" to buildJsonObject { put("zdr", true) }))
-        if (stream) {
+        val askStream = stream && !cfg.throughArmillaryProxy
+        if (askStream) {
             payload = JsonObject(
                 payload +
                     ("stream" to JsonPrimitive(true)) +
@@ -178,7 +181,7 @@ class AgentClient(
         }
         val headers: HttpRequestBuilder.() -> Unit = {
             header("Authorization", "Bearer ${cfg.apiKey}")
-            if (stream) header("Accept", "text/event-stream")
+            if (askStream) header("Accept", "text/event-stream")
         }
         return if (stream) {
             executeStream(cfg, model, endpoint, payload.toString(), headers, isAnthropic = false, onTextDelta, onThinkingDelta)
@@ -609,6 +612,7 @@ internal fun buildOpenAiRequest(
                                     put("name", c.name)
                                     put("arguments", c.args.toString())
                                 })
+                                c.extraContent?.let { put("extra_content", it) }
                             })
                         }
                     }
@@ -659,6 +663,7 @@ internal fun parseOpenAiTurn(body: JsonObject, usage: TurnUsage? = null): AgentT
             name = fn["name"]?.jsonPrimitive?.content.orEmpty(),
             args = args,
             argError = argError,
+            extraContent = o["extra_content"] as? JsonObject,
         )
     }.orEmpty()
     return if (calls.isEmpty()) AgentTurn.Final(text.orEmpty(), thinking = reasoning, usage = usage, cutOff = cutOffOf(finishReason(body)))
@@ -680,7 +685,7 @@ internal class OpenAiSseAssembler(
 ) {
     private val text = StringBuilder()
     private val thinking = StringBuilder()
-    private class PendingCall(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder())
+    private class PendingCall(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder(), var extra: JsonObject? = null)
     private val calls = LinkedHashMap<Int, PendingCall>()
     private var lastUsage: JsonObject? = null
     var streamError: String? = null
@@ -722,6 +727,7 @@ internal class OpenAiSseAssembler(
             val idx = tc["index"]?.jsonPrimitive?.intOrNull ?: calls.size
             val slot = calls.getOrPut(idx) { PendingCall() }
             tc["id"].asText()?.takeIf { it.isNotEmpty() }?.let { slot.id = it }
+            (tc["extra_content"] as? JsonObject)?.let { slot.extra = it }
             val fn = tc["function"] as? JsonObject
             fn?.get("name").asText()?.takeIf { it.isNotEmpty() }?.let { slot.name = it }
             fn?.get("arguments").asText()?.let { slot.args.append(it) }
@@ -738,7 +744,7 @@ internal class OpenAiSseAssembler(
         }
         val builtCalls = calls.entries.sortedBy { it.key }.map { (_, c) ->
             val (args, argError) = parseArgs(c.args.toString())
-            ToolCall(id = c.id, name = c.name, args = args, argError = argError)
+            ToolCall(id = c.id, name = c.name, args = args, argError = argError, extraContent = c.extra)
         }
         return AgentTurn.Calls(text.toString().ifBlank { null }, builtCalls, thinking = thinkStr, usage = usage)
     }

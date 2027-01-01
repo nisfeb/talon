@@ -73,12 +73,16 @@ sealed interface AgentMessage {
 /** A tool invocation the model requested. [args] is the decoded
  *  arguments object (already JSON for both dialects). [argError] is
  *  non-null when the model emitted malformed or non-object JSON so the
- *  loop can feed the parse error back instead of silently passing `{}`. */
+ *  loop can feed the parse error back instead of silently passing `{}`.
+ *  [extraContent] is the call's `extra_content` as the provider sent it,
+ *  sent back unread: Gemini's OpenAI route keeps its thought signature
+ *  there and refuses the next request without it. */
 data class ToolCall(
     val id: String,
     val name: String,
     val args: JsonObject,
     val argError: String? = null,
+    val extraContent: JsonObject? = null,
 )
 
 data class ToolResult(

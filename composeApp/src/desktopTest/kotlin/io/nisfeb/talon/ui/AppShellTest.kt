@@ -4474,6 +4474,69 @@ class AppShellTest {
         }
     }
 
+    /**
+     * The owner's own Armillary with the owner's own Gemini key, on a ship
+     * whose only MCP is Grubbery's: the proxy refuses a stream as
+     * armillary's +serve-proxy does, the model refuses a tool call that
+     * comes back without its signature as Gemini does, and a tool that
+     * writes still asks first.
+     */
+    @Test
+    fun `the assistant works through the ship's own Armillary proxy, tools and all`() {
+        val asked: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+        val signed = """"extra_content":{"google":{"thought_signature":"sig+/="}}"""
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/apps/armillary/v1/chat/completions") { ex ->
+            val sent = ex.requestBody.readBytes().decodeToString()
+            asked += sent
+            val toolRan = "the file is written" in sent
+            val (status, body) = when {
+                "\"stream\"" in sent -> 400 to """{"error":{"message":"stream: not supported on the proxy; take a lease"}}"""
+                toolRan && signed !in sent -> 400 to """{"error":{"message":"Function call is missing a thought_signature"}}"""
+                toolRan -> 200 to """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"All written down."}}]}"""
+                else -> 200 to """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[
+                    {"id":"c1","type":"function",$signed,"function":{"name":"write_file","arguments":"{}"}}]}}]}"""
+            }
+            val out = body.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(status, out.size.toLong())
+            ex.responseBody.use { it.write(out) }
+        }
+        server.start()
+        try {
+            app(
+                ai = assistantAi("http://127.0.0.1:${server.address.port}/apps/armillary/v1"),
+                setup = {
+                    val tool = """{"name":"write_file","description":"Write a file","inputSchema":{"type":"object"}}"""
+                    answerApi = { method, path, body ->
+                        when {
+                            method == "GET" && path == "/grubbery/mcp/api/tools" -> """{"jsonrpc":"2.0","id":1,"result":{"tools":[$tool]}}"""
+                            path != "/grubbery/mcp" -> null
+                            "tools/list" in body -> """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"call_tool"},{"name":"list_tools"}]}}"""
+                            "tools/call" in body -> """{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"the file is written"}]}}"""
+                            else -> """{"jsonrpc":"2.0","id":1,"result":{}}"""
+                        }
+                    }
+                },
+            ) { ship ->
+                fun toolCalls() = ship.api.count { it.startsWith("POST /grubbery/mcp") && "tools/call" in it }
+                waitUntil(timeoutMillis = 10_000) { present("Assistant") }
+                onNodeWithContentDescription("Assistant").performClick()
+                waitUntil(timeoutMillis = 10_000) { showing("Node tools: 1 available") }
+                onNode(hasSetTextAction()).performTextInput("write it down")
+                onNodeWithContentDescription("Send").performClick()
+                waitUntil(timeoutMillis = 15_000) { showing("Allow") }
+                assertEquals(0, toolCalls(), "a write ran before it was allowed")
+                onNodeWithText("Allow").performClick()
+                waitUntil(timeoutMillis = 15_000) { showing("All written down.") }
+                assertEquals(1, toolCalls())
+                assertEquals(2, asked.size, "$asked")
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test
     fun `desktop Home Talk with no desk opens Assistant and routes the spoken turn to the model`() {
         withMockModelServer(answer = "Sunny all week.") { baseUrl, asked ->

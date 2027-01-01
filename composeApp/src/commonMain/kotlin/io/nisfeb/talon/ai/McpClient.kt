@@ -15,6 +15,7 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.nisfeb.talon.util.ioDispatcher
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -117,7 +118,8 @@ object McpSessions {
 
 /**
  * Streamable HTTP (MCP 2025-11-25) client supporting both:
- *  - the ship's Eyre `/mcp` endpoint (reusing the session cookie jar), and
+ *  - the ship's Eyre `/mcp` endpoint (reusing the session cookie jar), which the
+ *    %mcp desk serves, or Grubbery's own `/grubbery/mcp` on a ship without it, and
  *  - arbitrary external HTTPS MCP servers with Bearer / API-key / custom headers.
  *
  * Implements `Mcp-Session-Id` lifecycle + `DELETE` teardown, `application/json`
@@ -128,7 +130,7 @@ class McpClient(
     private val http: HttpClient,
     baseUrl: String,
     /** When true, [baseUrl] is already the full MCP endpoint URL (external server); otherwise `/mcp` is appended (ship). */
-    fullEndpointUrl: Boolean = false,
+    private val fullEndpointUrl: Boolean = false,
     /** Extra HTTP headers (e.g. `Authorization: Bearer ...`, API keys). */
     private val extraHeaders: Map<String, String> = emptyMap(),
     /** Optional dynamic header resolver invoked before each request (e.g. proactive OAuth token refresh). */
@@ -139,7 +141,9 @@ class McpClient(
      */
     private val onUnauthorized: (suspend () -> Map<String, String>?)? = null,
 ) : McpConnection {
-    private val endpoint: String = if (fullEndpointUrl) baseUrl.trimEnd('/') else baseUrl.trimEnd('/') + "/mcp"
+    private val base = baseUrl.trimEnd('/')
+    private val chosen = atomic(if (fullEndpointUrl) base else "$base/mcp")
+    private val endpoint: String get() = chosen.value
     private val endpointUrl: Url = Url(endpoint)
     private val nextId = atomic(1)
     private val initialized = atomic(false)
@@ -200,7 +204,10 @@ class McpClient(
                 parsed.response
             } else {
                 runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
-            } ?: error(diagnoseFailure(method, resp.status.value, body))
+            }
+            if (obj == null || ("result" !in obj && obj["error"] !is JsonObject)) {
+                throw NotMcp(diagnoseFailure(method, resp.status.value, body))
+            }
             obj["error"]?.jsonObject?.let { err ->
                 throw McpException(
                     err["code"]?.jsonPrimitive?.intOrNull ?: -1,
@@ -209,6 +216,9 @@ class McpClient(
             }
             obj["result"] ?: JsonObject(emptyMap())
         }
+
+    /** Whatever answered was not an MCP server: no JSON-RPC reply came back. */
+    private class NotMcp(message: String) : IllegalStateException(message)
 
     private fun diagnoseFailure(method: String, code: Int, body: String): String {
         val detail = body.trim().take(200)
@@ -238,6 +248,30 @@ class McpClient(
 
     override suspend fun initialize() {
         if (initialized.value) return
+        try {
+            handshake()
+        } catch (e: NotMcp) {
+            if (fullEndpointUrl) throw e
+            val first = endpoint
+            chosen.value = "$base/grubbery/mcp"
+            try {
+                handshake()
+            } catch (c: CancellationException) {
+                chosen.value = first
+                throw c
+            } catch (_: Exception) {
+                // Neither answers: /mcp's own trouble is the one to say.
+                chosen.value = first
+                throw e
+            }
+        }
+        notify("notifications/initialized")
+        initialized.value = true
+    }
+
+    private suspend fun handshake() {
+        // A session from an address that failed means nothing to the next one.
+        sessionId.value = null
         rpc(
             "initialize",
             buildJsonObject {
@@ -252,8 +286,6 @@ class McpClient(
                 )
             },
         )
-        notify("notifications/initialized")
-        initialized.value = true
     }
 
     /**

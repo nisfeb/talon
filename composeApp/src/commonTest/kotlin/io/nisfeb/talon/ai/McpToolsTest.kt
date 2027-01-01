@@ -160,6 +160,68 @@ class McpToolsTest {
         assertTrue(Regex("^[A-Za-z0-9_-]{1,64}$").matches(out[2].spec.name))
     }
 
+    /** A ship whose [routes] answer a POST, each with a status and a body; what was asked, as "METHOD path". */
+    private fun mcpShip(asked: MutableList<String>, routes: Map<String, Pair<HttpStatusCode, String>>, full: Boolean = false) = McpClient(
+        HttpClient(MockEngine { req ->
+            asked += "${req.method.value} ${req.url.encodedPath}"
+            // A session belongs to the address that gave it.
+            req.headers["Mcp-Session-Id"]?.let { assertEquals("s-${req.url.encodedPath.removeSuffix("/api/tools")}", it) }
+            val (status, body) = routes[req.url.encodedPath] ?: (HttpStatusCode.NotFound to "")
+            respond(body, status, io.ktor.http.headersOf("Mcp-Session-Id", "s-${req.url.encodedPath}"))
+        }) { install(io.ktor.client.plugins.HttpTimeout) },
+        if (full) "https://ship.test/mcp" else "https://ship.test/",
+        fullEndpointUrl = full,
+    )
+
+    private val answers = HttpStatusCode.OK to """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"call_tool"}]}}"""
+
+    @Test
+    fun `a ship with no MCP at its root is asked at Grubbery's own, and everything after goes there`() = runTest {
+        // Nothing bound, another app's page at the root, and another app's JSON refusal.
+        listOf(
+            HttpStatusCode.NotFound to "",
+            HttpStatusCode.OK to "<html></html>",
+            HttpStatusCode.NotFound to """{"error":"not found"}""",
+        ).forEach { atRoot ->
+            val asked = mutableListOf<String>()
+            val client = mcpShip(asked, mapOf("/mcp" to atRoot, "/grubbery/mcp" to answers, "/grubbery/mcp/api/tools" to answers))
+            repeat(2) { client.initialize() }
+            client.listTools()
+            client.callTool("x", JsonObject(emptyMap()))
+            assertEquals("s-/grubbery/mcp", client.currentSessionId)
+            client.close()
+            assertEquals(
+                listOf("POST /mcp", "POST /grubbery/mcp", "POST /grubbery/mcp", "POST /grubbery/mcp", "GET /grubbery/mcp/api/tools", "POST /grubbery/mcp", "DELETE /grubbery/mcp"),
+                asked, "$atRoot",
+            )
+        }
+    }
+
+    @Test
+    fun `a root MCP that answers, or refuses for itself, is not passed over`() = runTest {
+        suspend fun asked(atRoot: Pair<HttpStatusCode, String>, full: Boolean = false): Pair<Throwable?, List<String>> {
+            val asked = mutableListOf<String>()
+            val failure = runCatching { mcpShip(asked, mapOf("/mcp" to atRoot, "/grubbery/mcp" to answers), full).initialize() }.exceptionOrNull()
+            return failure to asked.filter { "grubbery" in it }
+        }
+        assertEquals(null to emptyList(), asked(answers))
+        val refused = asked(HttpStatusCode.OK to """{"jsonrpc":"2.0","id":1,"error":{"code":-1,"message":"no"}}""")
+        assertTrue(refused.first is McpException && refused.second.isEmpty(), "$refused")
+        val signedOut = asked(HttpStatusCode.Unauthorized to "")
+        assertTrue("401" in signedOut.first!!.message!! && signedOut.second.isEmpty(), "$signedOut")
+        // A server elsewhere, given by its whole address, is asked nowhere else.
+        val elsewhere = asked(HttpStatusCode.NotFound to "", full = true)
+        assertTrue("404" in elsewhere.first!!.message!! && elsewhere.second.isEmpty(), "$elsewhere")
+    }
+
+    @Test
+    fun `where neither answers the first refusal is the one said, and a later try starts at the root`() = runTest {
+        val asked = mutableListOf<String>()
+        val client = mcpShip(asked, mapOf("/grubbery/mcp" to (HttpStatusCode.Forbidden to "forbidden")))
+        repeat(2) { assertTrue("404" in runCatching { client.initialize() }.exceptionOrNull()!!.message!!) }
+        assertEquals(listOf("POST /mcp", "POST /grubbery/mcp", "POST /mcp", "POST /grubbery/mcp"), asked)
+    }
+
     @Test
     fun `isLoopbackHost recognizes only localhost forms`() {
         // These pass the ship's HTTPS-or-loopback gate over http; the rest

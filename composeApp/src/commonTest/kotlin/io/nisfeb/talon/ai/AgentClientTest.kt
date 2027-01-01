@@ -2,6 +2,7 @@ package io.nisfeb.talon.ai
 
 import io.ktor.client.engine.mock.respond
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -393,6 +394,66 @@ class AgentClientTest {
         val fTurn = jsonClient.streamWithTools("SYS", listOf(AgentMessage.User("hi")), emptyList(), onTextDelta = { fallbackDeltas += it }) as AgentTurn.Final
         assertEquals("plain json", fTurn.text)
         assertEquals(listOf("plain json"), fallbackDeltas)
+    }
+
+    private var accepted: String? = null
+
+    /** The request body sent for [cfg], and the turn and deltas its plain JSON answer came to. */
+    private suspend fun streamed(cfg: AiSettings.Config): Triple<JsonObject, AgentTurn, List<String>> {
+        var sent: JsonObject? = null
+        val deltas = mutableListOf<String>()
+        val turn = AgentClient(
+            http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { req ->
+                sent = Json.parseToJsonElement((req.body as io.ktor.http.content.TextContent).text).jsonObject
+                accepted = req.headers["Accept"]
+                respond("""{"choices":[{"message":{"role":"assistant","content":"whole","reasoning_content":"hmm"}}]}""", io.ktor.http.HttpStatusCode.OK, io.ktor.http.headersOf("Content-Type", "application/json"))
+            }) { install(io.ktor.client.plugins.HttpTimeout) },
+        ) { cfg }.streamWithTools("SYS", listOf(AgentMessage.User("hi")), listOf(tool), onTextDelta = { deltas += it }, onThinkingDelta = { deltas += it })
+        return Triple(sent!!, turn, deltas)
+    }
+
+    @Test
+    fun `Armillary's proxy is not asked to stream and its whole answer shows, and a lease still streams`() = kotlinx.coroutines.test.runTest {
+        // The proxy answers a stream with 400 "stream: not supported on the proxy; take a lease".
+        val (sent, turn, deltas) = streamed(paidSettings(row = armillaryRow(base = "https://ship.test/apps/armillary/v1")).forFeature(AiFeature.Assistant))
+        assertNull(sent["stream"])
+        assertNull(sent["stream_options"])
+        assertTrue("event-stream" !in accepted.orEmpty(), "$accepted")
+        assertEquals(1, sent["tools"]!!.jsonArray.size)
+        assertEquals("whole", (turn as AgentTurn.Final).text)
+        assertEquals(listOf("hmm", "whole"), deltas)
+
+        // The same row on a lease, and a server of the owner's own.
+        listOf(
+            paidSettings().forFeature(AiFeature.Assistant),
+            AiSettings.Config(provider = AiSettings.Provider.Custom, apiKey = "k", model = "m", baseUrl = "https://llm.example/v1"),
+        ).forEach { cfg ->
+            val body = streamed(cfg).first
+            assertEquals("true", body["stream"]!!.jsonPrimitive.content, "${cfg.baseUrl}")
+            assertTrue("stream_options" in body)
+            assertEquals("text/event-stream", accepted)
+        }
+    }
+
+    @Test
+    fun `a tool call's extra_content goes back as it came, and only where it came`() {
+        // Gemini signs the first of parallel calls and refuses the next request without it.
+        val extra = """{"google":{"thought_signature":"sig+/="}}"""
+        fun call(id: String, more: String) = """{"index":${id.last()},"id":"$id","function":{"name":"search_history","arguments":"{}"}$more}"""
+        val signed = call("c0", ""","extra_content":$extra""")
+        val plain = call("c1", "")
+        val whole = parseOpenAiTurn(Json.parseToJsonElement("""{"choices":[{"message":{"tool_calls":[$signed,$plain]}}]}""").jsonObject)
+        val streamed = OpenAiSseAssembler().apply {
+            onLine("""data: {"choices":[{"delta":{"tool_calls":[$signed]}}]}""")
+            onLine("""data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":""}}]}}]}""")
+            onLine("""data: {"choices":[{"delta":{"tool_calls":[$plain]}}]}""")
+        }.finish()
+        listOf(whole, streamed).forEach { turn ->
+            val body = buildOpenAiRequest("m", "SYS", listOf(AgentMessage.Assistant(null, (turn as AgentTurn.Calls).calls)), emptyList(), 256)
+            val sent = body["messages"]!!.jsonArray.last().jsonObject["tool_calls"]!!.jsonArray.map { it.jsonObject }
+            assertEquals(Json.parseToJsonElement(extra), sent[0]["extra_content"])
+            assertEquals(setOf("id", "type", "function"), sent[1].keys)
+        }
     }
 
     @Test

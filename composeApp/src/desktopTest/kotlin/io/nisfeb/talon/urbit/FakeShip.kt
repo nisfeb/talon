@@ -510,7 +510,7 @@ internal class FakeShip(val us: String = "~zod", timeouts: Boolean = false) {
             }
             // An app's own HTTP API (%notes' v1, orrery's reads, Grubbery's shell, …): recorded, and answered by [answerApi].
             req.method != HttpMethod.Get || path.startsWith("/notes/") || path.startsWith("/apps/orrery/") ||
-                path.startsWith("/apps/grubbery/") || path == "/apps/glurff/" -> {
+                path.startsWith("/apps/grubbery/") || path.startsWith("/grubbery/") || path == "/apps/glurff/" -> {
                 val raw = req.body.toByteArray()
                 val body = raw.decodeToString()
                 api += "${req.method.value} $path $body"
